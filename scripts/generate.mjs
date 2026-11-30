@@ -107,18 +107,14 @@ function dependencyVersion(manifest, dependency) {
   const version = manifest.dependencies?.[dependency] ?? manifest.devDependencies?.[dependency];
 
   if (!version) {
-    throw new Error(
-      `apps/mobile-app must declare ${dependency} to generate a React Native package.`
-    );
+    throw new Error(`apps/expo must declare ${dependency} to generate a React Native package.`);
   }
 
   return version;
 }
 
 async function reactNativeDependencies(root) {
-  const appManifest = JSON.parse(
-    await readFile(path.join(root, 'apps/mobile-app/package.json'), 'utf8')
-  );
+  const appManifest = JSON.parse(await readFile(path.join(root, 'apps/expo/package.json'), 'utf8'));
 
   return {
     '@testing-library/react-native': dependencyVersion(

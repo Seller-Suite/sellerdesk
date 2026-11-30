@@ -27,8 +27,8 @@ For every Expo SDK upgrade:
 2. From the repository root, update Expo and its compatibility set in the mobile workspace:
 
    ```sh
-   pnpm --filter ./apps/mobile-app exec expo install expo@latest
-   pnpm --filter ./apps/mobile-app exec expo install --fix
+   pnpm --filter ./apps/expo exec expo install expo@latest
+   pnpm --filter ./apps/expo exec expo install --fix
    ```
 
    For SDK patch alignment without a major upgrade, run only the second command.

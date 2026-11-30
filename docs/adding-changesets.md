@@ -52,7 +52,7 @@ The important starter-specific choices are:
 - `privatePackages.tag: false` avoids creating release tags for packages that are not published.
 
 If only the shared packages should have versions, select `@starter/theme`, `@starter/ui`, and
-`@starter/utils` when creating changesets and leave `@starter/mobile-app` out.
+`@starter/utils` when creating changesets and leave `@starter/expo` out.
 
 ## 3. Add convenient scripts
 

@@ -14,7 +14,7 @@ const generatorPath = path.join(repositoryRoot, 'scripts/generate.mjs');
 async function createWorkspace() {
   const workspace = await mkdtemp(path.join(tmpdir(), 'expo-turbo-generator-'));
   const themeDirectory = path.join(workspace, 'packages/theme');
-  const appDirectory = path.join(workspace, 'apps/mobile-app');
+  const appDirectory = path.join(workspace, 'apps/expo');
 
   await mkdir(themeDirectory, { recursive: true });
   await mkdir(appDirectory, { recursive: true });

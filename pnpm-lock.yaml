@@ -84,7 +84,7 @@ importers:
         specifier: ~6.0.3
         version: 6.0.3
 
-  apps/mobile-app:
+  apps/expo:
     dependencies:
       '@expo/metro-runtime':
         specifier: ~57.0.18

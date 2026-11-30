@@ -5,16 +5,16 @@
 - Run pnpm commands from the repository root.
 - Use Node 24 and pnpm 10.11.1, as pinned by the repository.
 - This starter targets Expo SDK 57 and React Native 0.86.
-- The Expo Router app lives in `apps/mobile-app`.
+- The Expo Router app lives in `apps/expo`.
 - Shared packages live in `packages/theme`, `packages/ui`, and `packages/utils`.
 - Internal dependencies use `workspace:*`; packages import public entrypoints, never another
   workspace's source files.
 
 ## Code boundaries
 
-- Keep `apps/mobile-app/src/app` routes-only. Put screen bodies and behavior in `src/screens`.
+- Keep `apps/expo/src/app` routes-only. Put screen bodies and behavior in `src/screens`.
 - The app owns native configuration, product decisions, and Unistyles registration.
-- EAS workflows live under `apps/mobile-app/.eas/workflows` and stay manual by default in the
+- EAS workflows live under `apps/expo/.eas/workflows` and stay manual by default in the
   unlinked template.
 - Shared UI may consume theme and utils, but must not configure global themes or import app code.
 - Utils stay runtime-independent. Do not add React or React Native dependencies there.

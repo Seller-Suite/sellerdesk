@@ -5,7 +5,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const requireApp = createRequire(new URL('../apps/mobile-app/package.json', import.meta.url));
+const requireApp = createRequire(new URL('../apps/expo/package.json', import.meta.url));
 const requireRouter = createRequire(requireApp.resolve('expo-router/package.json'));
 const queryStringPath = requireRouter.resolve('query-string');
 const queryString = requireRouter('query-string');

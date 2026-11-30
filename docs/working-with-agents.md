@@ -55,7 +55,7 @@ A few things are specific to this starter:
   `pnpm android`, not Expo Go.
 - Give interactive elements a stable `testID` when a task adds them. Argent and Maestro both target
   elements more reliably by identifier than by visible text.
-- The Maestro flow in `apps/mobile-app/.maestro` remains the smoke path that EAS workflows run. Use
+- The Maestro flow in `apps/expo/.maestro` remains the smoke path that EAS workflows run. Use
   device tooling to verify a change while working on it, not as a replacement for that flow.
 
 `argent init --local` instead commits a devDependency and its configuration for the whole team.

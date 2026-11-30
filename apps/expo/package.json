@@ -1,5 +1,5 @@
 {
-  "name": "@starter/mobile-app",
+  "name": "@starter/expo",
   "main": "index.ts",
   "version": "0.0.0",
   "private": true,

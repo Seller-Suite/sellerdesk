@@ -4,15 +4,15 @@ This starter has one architectural rule: dependencies point toward the app.
 
 ```text
 @starter/theme ─┐
-                 ├─> @starter/ui ─> @starter/mobile-app
-@starter/utils ─┘                  └> @starter/mobile-app
+                 ├─> @starter/ui ─> @starter/expo
+@starter/utils ─┘                  └> @starter/expo
 ```
 
 It is a small rule, but it prevents the monorepo from turning into a knot as the product grows.
 
 ## The app owns product decisions
 
-`apps/mobile-app` owns navigation, screens, native configuration, and Unistyles registration. Expo
+`apps/expo` owns navigation, screens, native configuration, and Unistyles registration. Expo
 Router files under `src/app` only connect a URL to a screen; the screen body belongs under
 `src/screens` where it is easier to test and move.
 
