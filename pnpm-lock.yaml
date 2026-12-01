@@ -84,7 +84,7 @@ importers:
         specifier: ~6.0.3
         version: 6.0.3
 
-  apps/mobile-app:
+  apps/expo:
     dependencies:
       '@expo/metro-runtime':
         specifier: ~57.0.18
@@ -92,13 +92,13 @@ importers:
       '@react-native/normalize-colors':
         specifier: 0.86.3
         version: 0.86.3
-      '@starter/theme':
+      '@repo/theme':
         specifier: workspace:*
         version: link:../../packages/theme
-      '@starter/ui':
+      '@repo/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@starter/utils':
+      '@repo/utils':
         specifier: workspace:*
         version: link:../../packages/utils
       expo:
@@ -194,10 +194,10 @@ importers:
 
   packages/ui:
     dependencies:
-      '@starter/theme':
+      '@repo/theme':
         specifier: workspace:*
         version: link:../theme
-      '@starter/utils':
+      '@repo/utils':
         specifier: workspace:*
         version: link:../utils
     devDependencies:

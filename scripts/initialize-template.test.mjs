@@ -81,19 +81,13 @@ test('updates the app identity defaults used by Expo configuration', async (cont
 
   await initialize(workspace);
 
-  const appIdentitySource = await readFile(
-    path.join(workspace, 'apps/mobile-app/app.config.ts'),
-    'utf8'
-  );
+  const appIdentitySource = await readFile(path.join(workspace, 'apps/expo/app.config.ts'), 'utf8');
 
   assert.match(appIdentitySource, /androidPackage: 'com\.acme\.mobile'/);
   assert.match(appIdentitySource, /iosBundleIdentifier: 'com\.acme\.mobile'/);
   assert.doesNotMatch(appIdentitySource, /com\.example\.expoturbostarter/);
 
-  const smokeFlow = await readFile(
-    path.join(workspace, 'apps/mobile-app/.maestro/smoke.yml'),
-    'utf8'
-  );
+  const smokeFlow = await readFile(path.join(workspace, 'apps/expo/.maestro/smoke.yml'), 'utf8');
   assert.match(smokeFlow, /assertVisible: 'Acme Mobile'/);
 
   const environmentExample = await readFile(path.join(workspace, '.env.example'), 'utf8');
@@ -109,7 +103,7 @@ test('keeps generated source formatted for long valid scopes and renames project
     scope: '@release-validation',
   });
 
-  const homeScreenPath = path.join(workspace, 'apps/mobile-app/src/screens/home/home-screen.tsx');
+  const homeScreenPath = path.join(workspace, 'apps/expo/src/screens/home/home-screen.tsx');
   const homeScreenSource = await readFile(homeScreenPath, 'utf8');
   const readmeSource = await readFile(path.join(workspace, 'README.md'), 'utf8');
   const agentGuidanceSource = await readFile(path.join(workspace, 'AGENTS.md'), 'utf8');

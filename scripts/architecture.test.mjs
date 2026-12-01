@@ -9,7 +9,7 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 test('shared packages cannot deep-import another workspace package', async () => {
   const eslint = new ESLint({ cwd: repositoryRoot });
   const [result] = await eslint.lintText(
-    "import { Button } from '@starter/ui/button';\nexport { Button };\n",
+    "import { Button } from '@repo/ui/button';\nexport { Button };\n",
     {
       filePath: path.join(repositoryRoot, 'packages/theme/src/example.ts'),
     }

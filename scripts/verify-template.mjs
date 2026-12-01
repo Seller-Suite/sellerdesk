@@ -79,10 +79,7 @@ try {
   const sourceManifest = JSON.parse(
     await readFile(path.join(repositoryRoot, 'package.json'), 'utf8')
   );
-  const appIdentitySource = await readFile(
-    path.join(workspace, 'apps/mobile-app/app.config.ts'),
-    'utf8'
-  );
+  const appIdentitySource = await readFile(path.join(workspace, 'apps/expo/app.config.ts'), 'utf8');
 
   assert.equal(initializationRecord.scope, '@release-validation');
   assert.equal(initializationRecord.templateVersion, sourceManifest.version);
@@ -96,7 +93,7 @@ try {
   await run('pnpm', ['export:web'], workspace);
   await run(
     'pnpm',
-    ['--dir', 'apps/mobile-app', 'exec', 'expo', 'prebuild', '--no-install', '--clean'],
+    ['--dir', 'apps/expo', 'exec', 'expo', 'prebuild', '--no-install', '--clean'],
     workspace
   );
 

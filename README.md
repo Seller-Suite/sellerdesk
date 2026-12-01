@@ -10,7 +10,7 @@ boundaries honest. Auth, data fetching, analytics, and every other product decis
 
 ## What is in the box
 
-- `apps/mobile-app` — the Expo app, routes, screens, and native configuration
+- `apps/expo` — the Expo app, routes, screens, and native configuration
 - `packages/theme` — semantic light and dark tokens
 - `packages/ui` — accessible React Native building blocks styled with Unistyles
 - `packages/utils` — plain TypeScript helpers with no React Native dependency
@@ -77,8 +77,8 @@ Dependencies point toward the app:
 
 ```text
 theme ─┐
-       ├─> ui ─> mobile-app
-utils ─┘       └> mobile-app
+       ├─> ui ─> expo
+utils ─┘       └> expo
 ```
 
 Shared packages do not import app code, and consumers use package entrypoints instead of reaching
@@ -184,7 +184,7 @@ vendor, and a folder full of pretend product code. Add those when your app asks 
 error boundary reports through a small app-owned adapter so the eventual observability vendor does
 not leak into shared packages.
 
-Non-secret Expo values live in `apps/mobile-app/app.config.ts` with local fallbacks. Copy
+Non-secret Expo values live in `apps/expo/app.config.ts` with local fallbacks. Copy
 `.env.example` to `.env` when you need overrides, and add `EAS_PROJECT_ID` only after creating an EAS
 project.
 

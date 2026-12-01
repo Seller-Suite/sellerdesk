@@ -13,8 +13,8 @@ import {
   Screen,
   Text,
   TextInput,
-} from '@starter/ui';
-import { clamp } from '@starter/utils';
+} from '@repo/ui';
+import { clamp } from '@repo/utils';
 
 export function HomeScreen() {
   const { theme } = useUnistyles();

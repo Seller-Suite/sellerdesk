@@ -1,8 +1,8 @@
 /** @type {import('react-native-unistyles/plugin').UnistylesPluginOptions} */
 const unistylesOptions = {
   root: 'src',
-  autoProcessImports: ['@starter/ui'],
-  autoProcessPaths: ['@starter/ui'],
+  autoProcessImports: ['@repo/ui'],
+  autoProcessPaths: ['@repo/ui'],
 };
 
 module.exports = function babelConfig(api) {

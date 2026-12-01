@@ -7,7 +7,7 @@ from this template cannot accidentally spend build minutes or publish an update.
 ## Link the generated app
 
 Run `pnpm run setup` first and commit `.template-initialized.json`. Then, from
-`apps/mobile-app`, link the app to an EAS project using the pinned major accepted by `eas.json`:
+`apps/expo`, link the app to an EAS project using the pinned major accepted by `eas.json`:
 
 ```sh
 pnpm dlx eas-cli@21.0.2 init
@@ -36,7 +36,7 @@ The native smoke workflow builds installable Android and iOS artifacts, then run
 Maestro flow on both:
 
 ```sh
-cd apps/mobile-app
+cd apps/expo
 pnpm dlx eas-cli@21.0.2 workflow:run .eas/workflows/e2e.yml
 ```
 
@@ -55,7 +55,7 @@ Update the user-facing `version` in `app.config.ts`, merge only after GitHub CI 
 pass, then dispatch:
 
 ```sh
-cd apps/mobile-app
+cd apps/expo
 pnpm dlx eas-cli@21.0.2 workflow:run .eas/workflows/production.yml
 ```
 

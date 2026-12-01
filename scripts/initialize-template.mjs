@@ -230,7 +230,7 @@ await writeIfChanged(
   changedFiles
 );
 
-const appIdentityPath = path.join(root, 'apps/mobile-app/app.config.ts');
+const appIdentityPath = path.join(root, 'apps/expo/app.config.ts');
 let appIdentity = await readFile(appIdentityPath, 'utf8');
 appIdentity = replaceStringProperty(appIdentity, 'appName', values.appName);
 appIdentity = replaceStringProperty(appIdentity, 'appSlug', values.appSlug);
@@ -242,9 +242,9 @@ await writeIfChanged(appIdentityPath, appIdentity, changedFiles);
 const appNameFiles = [
   'AGENTS.md',
   'README.md',
-  'apps/mobile-app/.maestro/smoke.yml',
-  'apps/mobile-app/src/screens/home/home-screen.tsx',
-  'apps/mobile-app/src/screens/home/home-screen.test.tsx',
+  'apps/expo/.maestro/smoke.yml',
+  'apps/expo/src/screens/home/home-screen.tsx',
+  'apps/expo/src/screens/home/home-screen.test.tsx',
 ];
 
 for (const appNameFile of appNameFiles) {

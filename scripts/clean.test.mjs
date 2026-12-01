@@ -12,7 +12,7 @@ test('cleans generated output from apps and generated packages', async (context)
 
   const generatedPaths = [
     path.join(workspace, '.turbo'),
-    path.join(workspace, 'apps/mobile-app/.expo'),
+    path.join(workspace, 'apps/expo/.expo'),
     path.join(workspace, 'packages/analytics/coverage'),
     path.join(workspace, 'packages/ui/dist'),
   ];

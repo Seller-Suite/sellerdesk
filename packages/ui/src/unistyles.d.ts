@@ -1,4 +1,4 @@
-import type { AppTheme, breakpoints } from '@starter/theme';
+import type { AppTheme, breakpoints } from '@repo/theme';
 
 declare module 'react-native-unistyles' {
   export interface UnistylesThemes {

@@ -3,16 +3,16 @@
 This starter has one architectural rule: dependencies point toward the app.
 
 ```text
-@starter/theme ─┐
-                 ├─> @starter/ui ─> @starter/mobile-app
-@starter/utils ─┘                  └> @starter/mobile-app
+@repo/theme ─┐
+              ├─> @repo/ui ─> @repo/expo
+@repo/utils ─┘               └> @repo/expo
 ```
 
 It is a small rule, but it prevents the monorepo from turning into a knot as the product grows.
 
 ## The app owns product decisions
 
-`apps/mobile-app` owns navigation, screens, native configuration, and Unistyles registration. Expo
+`apps/expo` owns navigation, screens, native configuration, and Unistyles registration. Expo
 Router files under `src/app` only connect a URL to a screen; the screen body belongs under
 `src/screens` where it is easier to test and move.
 
@@ -26,13 +26,13 @@ avoid exposing raw error messages to users.
 
 ## Packages have one job
 
-`@starter/theme` contains semantic design tokens and the typed light and dark themes. It has no React
+`@repo/theme` contains semantic design tokens and the typed light and dark themes. It has no React
 or React Native dependency.
 
-`@starter/utils` contains runtime-independent TypeScript helpers. If a helper needs a native module,
+`@repo/utils` contains runtime-independent TypeScript helpers. If a helper needs a native module,
 it does not belong here.
 
-`@starter/ui` turns the theme into accessible React Native primitives. It may depend on theme and
+`@repo/ui` turns the theme into accessible React Native primitives. It may depend on theme and
 utils, but it never registers global themes or imports from the app.
 
 All internal imports go through package entrypoints. Deep imports save a few keystrokes today and
