@@ -20,9 +20,12 @@
   "dependencies": {
     "@expo/metro-runtime": "~57.0.18",
     "@react-native/normalize-colors": "0.86.3",
+    "@repo/api-client": "workspace:*",
+    "@repo/auth": "workspace:*",
     "@repo/theme": "workspace:*",
     "@repo/ui": "workspace:*",
     "@repo/utils": "workspace:*",
+    "@tanstack/react-query": "5.108.4",
     "expo": "~57.0.33",
     "expo-constants": "~57.0.24",
     "expo-dev-client": "~57.0.21",

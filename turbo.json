@@ -3,10 +3,14 @@
   "globalDependencies": ["eslint.config.mjs", "prettier.config.mjs", "tsconfig.base.json"],
   "globalEnv": [
     "ANDROID_PACKAGE",
+    "API_PORT",
     "APP_NAME",
     "APP_SCHEME",
     "APP_SLUG",
+    "CORS_ORIGIN",
+    "DATABASE_URL",
     "EAS_PROJECT_ID",
+    "EXPO_PUBLIC_API_URL",
     "IOS_BUNDLE_IDENTIFIER"
   ],
   "tasks": {

@@ -1,3 +1,3 @@
-export { assertNever } from './assert-never';
+export { assertNever } from './assertNever';
 export { clamp } from './clamp';
-export { isDefined } from './is-defined';
+export { isDefined } from './isDefined';
