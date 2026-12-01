@@ -51,8 +51,8 @@ The important starter-specific choices are:
 - `privatePackages.version: true` lets Changesets version the private app and packages.
 - `privatePackages.tag: false` avoids creating release tags for packages that are not published.
 
-If only the shared packages should have versions, select `@starter/theme`, `@starter/ui`, and
-`@starter/utils` when creating changesets and leave `@starter/expo` out.
+If only the shared packages should have versions, select `@repo/theme`, `@repo/ui`, and
+`@repo/utils` when creating changesets and leave `@repo/expo` out.
 
 ## 3. Add convenient scripts
 
@@ -107,7 +107,7 @@ the release.
 
 To publish `theme`, `ui`, or `utils` to npm:
 
-1. Choose a real npm scope and run the starter setup script if the packages still use `@starter`.
+1. Choose a real npm scope and run the starter setup script if the packages still use `@repo`.
 2. Remove `"private": true` from only the packages you intend to publish. Keep the root and mobile app
    private.
 3. Change `access` in `.changeset/config.json` to `public` for public scoped packages.

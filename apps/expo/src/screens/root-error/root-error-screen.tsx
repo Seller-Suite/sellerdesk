@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
-import { Button, Screen, Text } from '@starter/ui';
+import { Button, Screen, Text } from '@repo/ui';
 
 import { reportError } from '@/observability/error-reporter';
 

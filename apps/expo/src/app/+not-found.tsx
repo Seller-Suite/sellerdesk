@@ -1,6 +1,6 @@
 import { Link, Stack } from 'expo-router';
 
-import { Pressable, Screen, Text } from '@starter/ui';
+import { Pressable, Screen, Text } from '@repo/ui';
 
 export default function NotFoundRoute() {
   return (

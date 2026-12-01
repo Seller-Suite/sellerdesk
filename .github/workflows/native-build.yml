@@ -42,7 +42,7 @@ jobs:
         uses: ./.github/actions/setup
 
       - name: Generate Android project
-        run: pnpm --filter @starter/expo exec expo prebuild --platform android --no-install --clean
+        run: pnpm --filter @repo/expo exec expo prebuild --platform android --no-install --clean
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -67,7 +67,7 @@ jobs:
         uses: ./.github/actions/setup
 
       - name: Generate iOS project
-        run: pnpm --filter @starter/expo exec expo prebuild --platform ios --no-install --clean
+        run: pnpm --filter @repo/expo exec expo prebuild --platform ios --no-install --clean
 
       - name: Install CocoaPods
         working-directory: apps/expo/ios

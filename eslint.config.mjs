@@ -41,7 +41,7 @@ export default defineConfig([
         {
           patterns: [
             {
-              group: ['@starter/*/*'],
+              group: ['@repo/*/*'],
               message: 'Import another workspace package through its public entrypoint.',
             },
             {
@@ -61,7 +61,7 @@ export default defineConfig([
         {
           patterns: [
             {
-              group: ['@starter/*/*'],
+              group: ['@repo/*/*'],
               message: 'Import workspace packages through their public entrypoints.',
             },
           ],

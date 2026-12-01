@@ -1,6 +1,6 @@
 import { useUnistyles } from 'react-native-unistyles';
 
-import { Card, Screen, Text } from '@starter/ui';
+import { Card, Screen, Text } from '@repo/ui';
 
 const boundaries = [
   ['App', 'Where your product gets opinionated: routes, screens, native config, and behavior.'],

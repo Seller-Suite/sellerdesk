@@ -85,9 +85,9 @@ sellerdesk/
 ```
 
 - `apps/` are executable/deployable units. `packages/` are importable libraries or feature modules. A feature package is not a separate Expo app or micro-frontend.
-- Use workspace package names such as `@sellerdesk/inbox`, `@sellerdesk/orders`, `@sellerdesk/ui`; each has a clear public entry point and explicit dependencies. Do not import another package's private internals via relative paths.
+- Use workspace package names such as `@repo/inbox`, `@repo/orders`, `@repo/ui`; each has a clear public entry point and explicit dependencies. Do not import another package's private internals via relative paths.
 - Feature packages can contain screens, components, hooks, API adapters and tests. Keep backend business rules in API/domain modules, not client feature packages.
-- Expo Router owns routes, authentication gates, workspace context, layout and navigation. Routes should be thin adapters that import feature screens. For example, `apps/expo/app/(workspace)/orders/index.tsx` can export the screen from `@sellerdesk/orders`.
+- Expo Router owns routes, authentication gates, workspace context, layout and navigation. Routes should be thin adapters that import feature screens. For example, `apps/expo/app/(workspace)/orders/index.tsx` can export the screen from `@repo/orders`.
 - Share primitives, types, validation and query helpers; avoid a catch-all shared package. Compose cross-feature workflows (e.g. Inbox launching Create Order) at a route, shell or dedicated workflow layer; prevent circular feature dependencies.
 - Keep server-only dependencies, database credentials, Supabase service credentials and Chatwoot credentials out of Expo bundles. Use type-only imports for Hono contract types; export contracts without importing server startup code at runtime.
 - Do not require a separate server or build pipeline for every business module. Start as a modular monolith. Split services only for a demonstrated operational need.
@@ -132,7 +132,7 @@ Use a shared implementation when feasible; platform-specific files only when lay
 Hono RPC provides typed transport; TanStack Query handles fetching, caching, mutations, pagination, refetch and invalidation. Drizzle is not a frontend state library.
 
 - Use one appropriately scoped QueryClient per app session. Include workspace, entity identifiers and filters in query keys (e.g. `['orders', workspaceId, filters]`). Clear or isolate cached data on logout/workspace changes.
-- Centralize auth headers and API errors in `@sellerdesk/api-client`. Read the current Supabase session token when making authorized requests. Use public API URL configuration only on the client.
+- Centralize auth headers and API errors in `@repo/api-client`. Read the current Supabase session token when making authorized requests. Use public API URL configuration only on the client.
 - Throw meaningful errors for non-success API responses; do not cache errors as successful data. Use query/mutation hooks instead of ad hoc fetch effects in screens.
 - Configure native focus and connectivity handling with React Native AppState and an appropriate network-status integration. Use intentional stale times and bounded retry policies; avoid automatically retrying non-idempotent mutations.
 - Realtime can deliver workspace-authorized events after Chatwoot webhook processing and database updates. Update targeted query caches or invalidate affected keys; deduplicate messages and recover missed events on reconnect. Realtime is not a replacement for fetching initial history.

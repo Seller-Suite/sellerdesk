@@ -1,5 +1,5 @@
 {
-  "name": "@starter/ui",
+  "name": "@repo/ui",
   "version": "0.0.0",
   "private": true,
   "exports": {
@@ -14,8 +14,8 @@
     "test:coverage": "jest --coverage --runInBand"
   },
   "dependencies": {
-    "@starter/theme": "workspace:*",
-    "@starter/utils": "workspace:*"
+    "@repo/theme": "workspace:*",
+    "@repo/utils": "workspace:*"
   },
   "peerDependencies": {
     "react": "*",

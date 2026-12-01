@@ -1,5 +1,5 @@
 {
-  "name": "@starter/expo",
+  "name": "@repo/expo",
   "main": "index.ts",
   "version": "0.0.0",
   "private": true,
@@ -20,9 +20,9 @@
   "dependencies": {
     "@expo/metro-runtime": "~57.0.18",
     "@react-native/normalize-colors": "0.86.3",
-    "@starter/theme": "workspace:*",
-    "@starter/ui": "workspace:*",
-    "@starter/utils": "workspace:*",
+    "@repo/theme": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "@repo/utils": "workspace:*",
     "expo": "~57.0.33",
     "expo-constants": "~57.0.24",
     "expo-dev-client": "~57.0.21",

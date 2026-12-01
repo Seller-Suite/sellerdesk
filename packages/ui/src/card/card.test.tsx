@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
-import { darkTheme } from '@starter/theme';
+import { darkTheme } from '@repo/theme';
 
 import { Text } from '../text';
 import { Card } from './card';

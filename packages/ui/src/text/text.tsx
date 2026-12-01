@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { Text as NativeText } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
-import type { TypographyVariant } from '@starter/theme';
+import type { TypographyVariant } from '@repo/theme';
 
 export type TextProps = ComponentProps<typeof NativeText> & {
   variant?: TypographyVariant;

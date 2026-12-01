@@ -1,4 +1,4 @@
-import { breakpoints, darkTheme, lightTheme, type AppTheme } from '@starter/theme';
+import { breakpoints, darkTheme, lightTheme, type AppTheme } from '@repo/theme';
 import { StyleSheet } from 'react-native-unistyles';
 
 declare module 'react-native-unistyles' {

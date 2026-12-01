@@ -1,0 +1,10 @@
+{
+  "templateVersion": "1.0.2",
+  "repoName": "expo-turbo-starter",
+  "scope": "@repo",
+  "appName": "Expo Turbo Starter",
+  "appSlug": "expo-turbo-starter",
+  "appScheme": "expo-turbo-starter",
+  "iosBundleId": "com.example.expoturbostarter",
+  "androidPackage": "com.example.expoturbostarter"
+}
