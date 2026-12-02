@@ -8,7 +8,7 @@ import {
 } from '@repo/contracts';
 import { z } from 'zod';
 
-import { authErrorCode } from './constants';
+import { ERROR_CODES } from './constants';
 
 const loginPassword = z.string().min(1).max(128);
 const socialInput = z.object({
@@ -61,7 +61,7 @@ export function createAuthInputHandler(
     ) {
       return Response.json(
         {
-          code: authErrorCode.EMAIL_UNAVAILABLE,
+          code: ERROR_CODES.EMAIL_UNAVAILABLE,
           message: 'Account email is unavailable right now.',
         },
         { status: 503 }
@@ -73,7 +73,7 @@ export function createAuthInputHandler(
     if (!validated.success) {
       return Response.json(
         {
-          code: authErrorCode.VALIDATION_ERROR,
+          code: ERROR_CODES.VALIDATION_ERROR,
           message: validated.error.issues[0]?.message ?? 'Invalid input.',
         },
         { status: 400 }

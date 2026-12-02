@@ -1,13 +1,13 @@
 import { ApiError, toApiError, useApiClient } from '@repo/api-client';
 import { useQuery } from '@tanstack/react-query';
 
-import { adminUsersQueryKey } from '../constants';
+import { ADMIN_USERS_QUERY_KEY } from '../constants';
 
 export function useUsers(adminId: string, page: number) {
   const client = useApiClient();
 
   return useQuery({
-    queryKey: [...adminUsersQueryKey, adminId, page],
+    queryKey: [...ADMIN_USERS_QUERY_KEY, adminId, page],
     staleTime: 0,
     gcTime: 0,
     queryFn: async ({ signal }) => {
