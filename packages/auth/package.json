@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@react-native/jest-preset": "0.86.3",
+    "@react-native/metro-config": "0.86.3",
     "@repo/theme": "workspace:*",
     "@testing-library/react-native": "14.1.0",
     "@types/react": "~19.2.18",
@@ -35,12 +36,10 @@
     "test-renderer": "1.2.0"
   },
   "dependencies": {
-    "@hookform/resolvers": "7.0.10",
     "@repo/api-client": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/ui": "workspace:*",
     "@tanstack/react-query": "5.108.4",
-    "react-hook-form": "7.92.0",
-    "zod": "4.6.6"
+    "react-hook-form": "7.92.0"
   }
 }

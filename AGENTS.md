@@ -26,7 +26,7 @@ Mockups are visual references, not executable specifications. Their sample custo
 | ORM and migrations       | Drizzle ORM and Drizzle Kit                                                                                             |
 | API client               | Hono RPC with type-only server contract imports                                                                         |
 | Server state             | TanStack Query (React Query)                                                                                            |
-| Auth, storage, real-time | Supabase Auth, Storage and Realtime (recommended integrations)                                                          |
+| Auth, storage, real-time | Better Auth for identity and sessions. Supabase Storage and Realtime remain integration options.                        |
 | Messaging                | Chatwoot with official Instagram and WhatsApp integrations                                                              |
 | Forms and validation     | React Hook Form and Zod (recommended)                                                                                   |
 | Styling and UI           | NativeWind and React Native Reusables (proposed; respect actual repo choices)                                           |
@@ -78,7 +78,7 @@ sellerdesk/
 │   ├── api-client/               # Hono RPC, request helpers
 │   ├── contracts/                # shared Zod schemas and DTOs
 │   ├── database/                 # server-only Drizzle schema/client/migrations
-│   ├── supabase/                 # platform-safe client/auth helpers; isolate server code
+│   ├── supabase/                 # platform-safe storage/realtime helpers; isolate server code
 │   ├── utils/
 │   └── config/                   # shared TS/lint configs as needed
 ├── package.json
@@ -120,7 +120,7 @@ Use a shared implementation when feasible; platform-specific files only when lay
 ## 4. API, data and security
 
 - Use Hono for authorized business APIs; Drizzle for database queries and migrations. Do not make the client write commerce tables directly simply because Supabase exposes a data API.
-- Supabase client access for Auth, Storage and Realtime is allowed where appropriate and protected by policies. Validate access tokens on the server and resolve workspace membership/permissions independently of client-supplied workspace IDs.
+- Supabase client access for Storage and Realtime is allowed where appropriate and protected by policies. Validate Better Auth sessions on the server and resolve workspace membership/permissions independently of client-supplied workspace IDs.
 - Every tenant-owned entity and business query must be workspace-scoped. Cross-workspace access must fail. Use foreign keys, uniqueness constraints and indexes reflecting tenancy. If a direct Postgres connection or privileged role bypasses RLS, explicitly enforce authorization in server queries; do not assume Supabase RLS automatically protects Drizzle. Use RLS and private Realtime/Storage policies for client-exposed resources.
 - Model users, workspaces, memberships/roles, connected channels, customers and channel identities, conversations/message references or projections, tags, notes, products/variants/categories, stock adjustments, orders/items, invoices, payments/refunds and integration events as needed. These are conceptual entities, not prescribed table names or a complete schema.
 - Keep channel identities distinct. Match customers across channels only on reliable identifiers or explicit linking; never merge by display name alone.
@@ -137,7 +137,7 @@ Use a shared implementation when feasible; platform-specific files only when lay
 Hono RPC provides typed transport; TanStack Query handles fetching, caching, mutations, pagination, refetch and invalidation. Drizzle is not a frontend state library.
 
 - Use one appropriately scoped QueryClient per app session. Include workspace, entity identifiers and filters in query keys (e.g. `['orders', workspaceId, filters]`). Clear or isolate cached data on logout/workspace changes.
-- Centralize auth headers and API errors in `@repo/api-client`. Read the current Supabase session token when making authorized requests. Use public API URL configuration only on the client.
+- Centralize auth headers and API errors in `@repo/api-client`. Send the Better Auth session cookie when making authorized requests. Use browser-managed cookies on web and SecureStore on native. Use public API URL configuration only on the client.
 - Throw meaningful errors for non-success API responses; do not cache errors as successful data. Use query/mutation hooks instead of ad hoc fetch effects in screens.
 - Configure native focus and connectivity handling with React Native AppState and an appropriate network-status integration. Use intentional stale times and bounded retry policies; avoid automatically retrying non-idempotent mutations.
 - Realtime can deliver workspace-authorized events after Chatwoot webhook processing and database updates. Update targeted query caches or invalidate affected keys; deduplicate messages and recover missed events on reconnect. Realtime is not a replacement for fetching initial history.

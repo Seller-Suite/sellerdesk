@@ -1,139 +1,238 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { ApiError } from '@repo/api-client';
-import { createUserSchema, type CreateUserInput } from '@repo/contracts';
-import { Button, Card, FormField, Screen, Text, TextInput } from '@repo/ui';
+import {
+  emailAddressSchema,
+  newPasswordSchema,
+  passwordRequirements,
+  usernameSchema,
+  type SocialProvider,
+} from '@repo/contracts';
+import { Button, FormField, Screen, Text, TextInput } from '@repo/ui';
+import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { View } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
 
-import { useCreateUser } from '../hooks/useCreateUser';
-import { useUsers } from '../hooks/useUsers';
+type Credentials = { email: string; password: string };
+type Registration = Credentials & { name: string };
+type AuthScreenProps = {
+  signIn: (input: Credentials) => Promise<string | undefined>;
+  signUp: (input: Registration) => Promise<string | undefined>;
+  onForgotPassword?: () => void;
+  onResendVerification?: (email?: string) => void;
+  initialNotice?: string;
+  providers?: SocialProvider[];
+  signInSocial?: (provider: SocialProvider) => Promise<string | undefined>;
+};
 
-export function AuthScreen() {
-  const { theme } = useUnistyles();
-  const createUser = useCreateUser();
-  const users = useUsers();
+const providerNames = { google: 'Google', facebook: 'Facebook', linkedin: 'LinkedIn' };
+
+export function AuthScreen({
+  signIn,
+  signUp,
+  onForgotPassword,
+  onResendVerification,
+  initialNotice,
+  providers,
+  signInSocial,
+}: AuthScreenProps) {
+  const [registering, setRegistering] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState<string>();
+  const [pendingProvider, setPendingProvider] = useState<SocialProvider>();
+  const identifierLabel = registering ? 'Email' : 'Email or username';
+  const [submitError, setSubmitError] = useState<string>();
   const {
     control,
-    formState: { errors },
+    formState: { errors, isSubmitting },
     handleSubmit,
     reset,
-    setError,
-  } = useForm<CreateUserInput>({
-    defaultValues: { email: '', name: '' },
-    resolver: zodResolver(createUserSchema),
-  });
+  } = useForm<Registration>({ defaultValues: { email: '', name: '', password: '' } });
 
-  const submit = handleSubmit(async (values) => {
-    if (createUser.isPending) {
-      return;
-    }
+  const submit = handleSubmit(async ({ email, name, password }) => {
+    setSubmitError(undefined);
+    const credentials = { email: email.trim().toLowerCase(), password };
 
     try {
-      await createUser.mutateAsync(values);
-      reset();
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'email_taken') {
-        setError('email', { message: error.message });
+      const error = registering
+        ? await signUp({ ...credentials, name: name.trim() })
+        : await signIn(credentials);
+      setSubmitError(error);
+      if (registering && !error) {
+        setVerificationEmail(credentials.email);
+        reset();
       }
+    } catch {
+      setSubmitError('Could not reach SellerDesk. Please try again.');
     }
   });
 
-  const submitError =
-    createUser.error &&
-    !(createUser.error instanceof ApiError && createUser.error.code === 'email_taken')
-      ? 'Could not save. Please try again.'
-      : undefined;
+  if (verificationEmail) {
+    return (
+      <Screen>
+        <Text variant="title">Check your email</Text>
+        <Text>
+          If an email can be sent to {verificationEmail}, it will contain a link to verify your
+          account.
+        </Text>
+        {onResendVerification ? (
+          <Button
+            label="Resend verification"
+            onPress={() => onResendVerification(verificationEmail)}
+          />
+        ) : null}
+        <Button
+          label="Back to sign in"
+          onPress={() => {
+            setVerificationEmail(undefined);
+            setRegistering(false);
+          }}
+          variant="secondary"
+        />
+      </Screen>
+    );
+  }
 
   return (
-    <Screen>
-      <View style={{ gap: theme.space.sm }}>
-        <Text selectable variant="title">
-          Add a user
-        </Text>
-        <Text selectable style={{ color: theme.colors.mutedText }}>
-          Saved straight to the database for now.
-        </Text>
-      </View>
+    <Screen contentContainerStyle={{ width: '100%', maxWidth: 480, alignSelf: 'center' }}>
+      <Text variant="title">
+        {registering ? 'Create your SellerDesk account' : 'Sign in to SellerDesk'}
+      </Text>
 
-      <FormField error={errors.name?.message} label="Name">
-        <Controller
-          control={control}
-          name="name"
-          render={({ field }) => (
-            <TextInput
-              accessibilityLabel="Name"
-              autoCapitalize="words"
-              autoComplete="name"
-              invalid={Boolean(errors.name)}
-              onBlur={field.onBlur}
-              onChangeText={field.onChange}
-              placeholder="Asha Rao"
-              value={field.value}
-            />
-          )}
-        />
-      </FormField>
+      {initialNotice ? <Text>{initialNotice}</Text> : null}
 
-      <FormField error={errors.email?.message} label="Email">
+      {registering ? (
+        <FormField error={errors.name?.message} label="Display name">
+          <Controller
+            control={control}
+            name="name"
+            rules={{
+              validate: (value) =>
+                (value.trim().length > 0 && value.trim().length <= 100) ||
+                'Enter a display name of 1 to 100 characters.',
+            }}
+            render={({ field }) => (
+              <TextInput
+                accessibilityLabel="Display name"
+                autoCapitalize="words"
+                autoComplete="name"
+                invalid={Boolean(errors.name)}
+                onBlur={field.onBlur}
+                onChangeText={field.onChange}
+                value={field.value}
+              />
+            )}
+          />
+        </FormField>
+      ) : null}
+
+      <FormField error={errors.email?.message} label={identifierLabel}>
         <Controller
           control={control}
           name="email"
+          rules={{
+            validate: (value) => {
+              const result = (
+                registering || value.includes('@') ? emailAddressSchema : usernameSchema
+              ).safeParse(value);
+              return (
+                result.success || result.error.issues[0]?.message || 'Enter your email or username.'
+              );
+            },
+          }}
           render={({ field }) => (
             <TextInput
-              accessibilityLabel="Email"
+              accessibilityLabel={identifierLabel}
               autoCapitalize="none"
-              autoComplete="email"
+              autoComplete={registering ? 'email' : 'username'}
               autoCorrect={false}
-              inputMode="email"
+              inputMode={registering ? 'email' : 'text'}
               invalid={Boolean(errors.email)}
               onBlur={field.onBlur}
               onChangeText={field.onChange}
-              onSubmitEditing={submit}
-              placeholder="asha@example.com"
-              returnKeyType="done"
               value={field.value}
             />
           )}
         />
       </FormField>
 
-      {submitError ? (
-        <Text accessibilityRole="alert" selectable style={{ color: theme.colors.danger }}>
-          {submitError}
-        </Text>
-      ) : null}
-      {createUser.isSuccess ? (
-        <Text accessibilityRole="alert" selectable style={{ color: theme.colors.success }}>
-          Saved.
-        </Text>
-      ) : null}
+      <FormField
+        error={errors.password?.message}
+        hint={registering ? passwordRequirements : undefined}
+        label="Password"
+      >
+        <Controller
+          control={control}
+          name="password"
+          rules={{
+            required: 'Enter your password.',
+            validate: (value) =>
+              !registering || newPasswordSchema.safeParse(value).success || passwordRequirements,
+          }}
+          render={({ field }) => (
+            <TextInput
+              accessibilityLabel="Password"
+              autoCapitalize="none"
+              autoComplete={registering ? 'new-password' : 'current-password'}
+              autoCorrect={false}
+              invalid={Boolean(errors.password)}
+              onBlur={field.onBlur}
+              onChangeText={field.onChange}
+              onSubmitEditing={() => {
+                if (!isSubmitting) void submit();
+              }}
+              returnKeyType="done"
+              secureTextEntry
+              value={field.value}
+            />
+          )}
+        />
+      </FormField>
 
-      <Button label="Save" loading={createUser.isPending} onPress={submit} />
+      {submitError ? <Text accessibilityRole="alert">{submitError}</Text> : null}
 
-      <View style={{ gap: theme.space.sm }}>
-        <Text variant="title">Saved users</Text>
-        {users.isPending ? <Text>Loading…</Text> : null}
-        {users.isError ? (
-          <View style={{ gap: theme.space.sm }}>
-            <Text accessibilityRole="alert" style={{ color: theme.colors.danger }}>
-              Could not load users.
-            </Text>
-            <Button label="Retry" onPress={() => users.refetch()} variant="secondary" />
-          </View>
-        ) : null}
-        {users.isSuccess && users.data.length === 0 ? (
-          <Text style={{ color: theme.colors.mutedText }}>No users yet.</Text>
-        ) : null}
-        {users.data?.map((user) => (
-          <Card key={user.id}>
-            <Text variant="label">{user.name}</Text>
-            <Text selectable style={{ color: theme.colors.mutedText }}>
-              {user.email}
-            </Text>
-          </Card>
-        ))}
-      </View>
+      <Button
+        label={registering ? 'Create account' : 'Sign in'}
+        loading={isSubmitting}
+        onPress={submit}
+      />
+      <Button
+        disabled={isSubmitting}
+        label={registering ? 'Back to sign in' : 'Create an account'}
+        onPress={() => {
+          reset();
+          setSubmitError(undefined);
+          setRegistering(!registering);
+        }}
+        variant="secondary"
+      />
+      {!registering && onForgotPassword ? (
+        <Button label="Forgot password?" onPress={onForgotPassword} variant="secondary" />
+      ) : null}
+      {!registering && onResendVerification ? (
+        <Button
+          label="Resend verification"
+          onPress={() => onResendVerification()}
+          variant="secondary"
+        />
+      ) : null}
+      {signInSocial
+        ? providers?.map((provider) => (
+            <Button
+              key={provider}
+              label={`Continue with ${providerNames[provider]}`}
+              loading={pendingProvider === provider}
+              disabled={Boolean(pendingProvider) || isSubmitting}
+              variant="secondary"
+              onPress={async () => {
+                setPendingProvider(provider);
+                setSubmitError(undefined);
+                try {
+                  setSubmitError(await signInSocial(provider));
+                } catch {
+                  setSubmitError('Could not start social sign-in. Please try again.');
+                } finally {
+                  setPendingProvider(undefined);
+                }
+              }}
+            />
+          ))
+        : null}
     </Screen>
   );
 }

@@ -1,24 +1,23 @@
-import { toApiError, useApiClient } from '@repo/api-client';
-import type { UserDto } from '@repo/contracts';
+import { ApiError, toApiError, useApiClient } from '@repo/api-client';
 import { useQuery } from '@tanstack/react-query';
 
-import { usersQueryKey } from '../constants';
-
-export function useUsers() {
+export function useUsers(adminId: string, page: number) {
   const client = useApiClient();
 
-  return useQuery<UserDto[], Error>({
-    queryKey: usersQueryKey,
-    queryFn: async () => {
-      const response = await client.auth.$get();
-
+  return useQuery({
+    queryKey: ['admin', 'users', adminId, page],
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const response = await client.api.admin.users.$get(
+        { query: { page: String(page) } },
+        { init: { signal } }
+      );
       if (!response.ok) {
         throw await toApiError(response);
       }
-
-      const body = await response.json();
-
-      return body.users;
+      return response.json();
     },
+    retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 2,
   });
 }
