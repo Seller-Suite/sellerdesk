@@ -13,36 +13,35 @@ import {
   verifications,
   type Database,
 } from '@repo/database';
-import { betterAuth, type BetterAuthOptions } from 'better-auth';
+import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { username } from 'better-auth/plugins';
 
-import { authClientIpHeader } from './clientIp';
-import type { createNovuMailer } from './novuMailer';
+import {
+  AUTH_APP_NAME,
+  AUTH_BASE_PATH,
+  AUTH_CLIENT_IP_HEADER,
+  AUTH_RATE_LIMIT,
+  DISABLED_AUTH_PATHS,
+  MAX_USERNAME_LENGTH,
+  PASSWORD_RESET_TTL_SECONDS,
+  PATHS,
+  VERIFICATION_CALLBACK,
+} from './constants';
+import type { AuthServiceOptions } from './types';
+import { generateUsername } from './utils';
 
-const basePath = '/api/auth';
-
+/** Configures Better Auth with SellerDesk's data adapter and security policies. */
 export function createAuthService(
   db: Database,
-  {
-    webOrigin,
-    sendMail,
-    ...options
-  }: {
-    baseURL: string;
-    secret: string;
-    trustedOrigins: string[];
-    webOrigin: string;
-    sendMail?: ReturnType<typeof createNovuMailer>;
-    socialProviders?: BetterAuthOptions['socialProviders'];
-  }
+  { webOrigin, sendMail, ...options }: AuthServiceOptions
 ) {
   return betterAuth({
     ...options,
-    appName: 'SellerDesk',
-    disabledPaths: ['/is-username-available'],
-    basePath,
+    appName: AUTH_APP_NAME,
+    disabledPaths: DISABLED_AUTH_PATHS,
+    basePath: AUTH_BASE_PATH,
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
@@ -56,23 +55,9 @@ export function createAuthService(
     }),
     advanced: {
       database: { generateId: 'uuid' },
-      ipAddress: { ipAddressHeaders: [authClientIpHeader] },
+      ipAddress: { ipAddressHeaders: [AUTH_CLIENT_IP_HEADER] },
     },
-    rateLimit: {
-      enabled: true,
-      storage: 'database',
-      window: 60,
-      max: 100,
-      customRules: {
-        '/sign-up/email': { window: 60, max: 5 },
-        '/sign-in/email': { window: 60, max: 10 },
-        '/sign-in/username': { window: 60, max: 10 },
-        '/send-verification-email': { window: 60, max: 3 },
-        '/change-password': { window: 60, max: 5 },
-        '/request-password-reset': { window: 60, max: 5 },
-        '/reset-password': { window: 60, max: 5 },
-      },
-    },
+    rateLimit: AUTH_RATE_LIMIT,
     user: {
       additionalFields: {
         role: { type: 'string', defaultValue: UserRole.USER, input: false },
@@ -85,6 +70,7 @@ export function createAuthService(
     databaseHooks: {
       user: {
         update: {
+          /** Keeps the generated username unchanged during profile updates. */
           before: async (user) => {
             const data = { ...user };
             delete data.username;
@@ -92,14 +78,9 @@ export function createAuthService(
           },
         },
         create: {
+          /** Assigns a server-generated username to each new user. */
           before: async (user) => {
-            const prefix =
-              user.name
-                .toLowerCase()
-                .replace(/[^a-z0-9]/g, '')
-                .slice(0, 10) || 'user';
-            const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 24);
-            return { data: { ...user, username: `${prefix}_${suffix}` } };
+            return { data: { ...user, username: generateUsername(user.name) } };
           },
         },
       },
@@ -108,8 +89,9 @@ export function createAuthService(
       enabled: true,
       requireEmailVerification: true,
       minPasswordLength: MIN_PASSWORD_LENGTH,
-      resetPasswordTokenExpiresIn: 30 * 60,
+      resetPasswordTokenExpiresIn: PASSWORD_RESET_TTL_SECONDS,
       revokeSessionsOnPasswordReset: true,
+      /** Sends an account recovery link using the configured mail provider. */
       sendResetPassword: async ({ user, url }) => {
         try {
           await sendMail?.('passwordReset', user, url);
@@ -121,9 +103,10 @@ export function createAuthService(
     emailVerification: {
       sendOnSignUp: true,
       autoSignInAfterVerification: false,
+      /** Sends an email verification link with the configured web callback. */
       sendVerificationEmail: async ({ user, url }) => {
         const link = new URL(url);
-        link.searchParams.set('callbackURL', new URL('/auth?verified=1', webOrigin).href);
+        link.searchParams.set('callbackURL', new URL(VERIFICATION_CALLBACK, webOrigin).href);
         try {
           await sendMail?.('verification', user, link.href);
         } catch {
@@ -131,11 +114,12 @@ export function createAuthService(
         }
       },
     },
-    plugins: [expo(), username({ displayUsername: false, maxUsernameLength: 40 })],
+    plugins: [expo(), username({ displayUsername: false, maxUsernameLength: MAX_USERNAME_LENGTH })],
     hooks: {
+      // Apply the shared password policy to resets and password changes.
       before: createAuthMiddleware(async (context) => {
         const changingPassword =
-          context.path === '/change-password' || context.path === '/reset-password';
+          context.path === PATHS.CHANGE_PASSWORD || context.path === PATHS.RESET_PASSWORD;
 
         if (changingPassword && !newPasswordSchema.safeParse(context.body?.newPassword).success) {
           throw new APIError('BAD_REQUEST', { message: passwordRequirements });

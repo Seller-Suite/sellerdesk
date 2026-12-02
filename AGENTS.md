@@ -111,7 +111,15 @@ packages/inbox/
 └── __tests__/              # mirrors src/, e.g. __tests__/screens/inbox-screen.test.tsx
 ```
 
-File and folder naming: use camelCase for source files and folders inside `src/` and `__tests__/` (for example `authScreen.tsx`, `useCreateUser.ts`, `formField/`), mirrored by the matching `*.test.ts(x)` name. Do not use kebab-case or dotted role suffixes such as `auth.service.ts`. Keep names that tools require (`index.ts`, `_layout.tsx`, `+not-found.tsx`, `*.config.*`, `*.d.ts`); workspace package directories and `@repo/*` names stay kebab-case. Put shared constants such as query keys, limits and error codes in a `constants.ts` at the narrowest module or submodule that uses them. Use `UPPER_SNAKE_CASE` for named constants and keep names concise when the scope supplies the context, such as `ERROR_CODES` in `admin/constants.ts` or `USERS_PAGE_SIZE` beside the admin user routes. Group sibling-shared types in `types.ts` and keep component prop types beside their component.
+File and folder naming: use camelCase for source files and folders inside `src/` and `__tests__/` (for example `authScreen.tsx`, `useCreateUser.ts`, `formField/`), mirrored by the matching `*.test.ts(x)` name. Do not use kebab-case or dotted role suffixes such as `auth.service.ts`. Keep names that tools require (`index.ts`, `_layout.tsx`, `+not-found.tsx`, `*.config.*`, `*.d.ts`); workspace package directories and `@repo/*` names stay kebab-case.
+
+Follow these file-placement rules strictly:
+
+- Put constants in `constants.ts`, reusable helpers in `utils.ts`, and shared types in `types.ts` at the narrowest folder that owns them. Keep admin-only items in the admin folder and auth-request-only items in the auth `requests/` folder.
+- Move an item to the nearest common parent only when more than one child scope uses it. Use app-level files for genuinely app-wide items.
+- Use `UPPER_SNAKE_CASE` for constants and concise names when the folder supplies the context, such as `ERROR_CODES` in `admin/constants.ts`. Keep component props and framework-required declarations beside their owners.
+- Add a brief one- or two-line comment to each function you add or change. State its purpose in plain language.
+- Keep route-specific decisions in the route handler. Shared helpers can handle validation, response creation and forwarding. Review file placement and naming before marking work complete.
 
 Tests live in a single `__tests__/` folder at the root of each app or package (next to `package.json`), mirroring the `src/` structure, never inside `src/`. Name files `*.test.ts` or `*.test.tsx`; shared test helpers go in `__tests__/utils/` and are not matched as tests. Jest is configured to run only `__tests__/**/*.test.{ts,tsx}`. In `apps/expo`, keep tests out of `src/app` because Expo Router treats every file there as a route.
 

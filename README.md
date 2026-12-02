@@ -111,7 +111,8 @@ To grant platform admin access, a database operator can promote an account they 
 UPDATE public.users SET role = 'admin' WHERE id = '<verified-user-uuid>';
 ```
 
-Refresh the app session after promotion and open `/admin`. Platform admin access is independent of
+Refresh the app session after promotion and open `/admin`. The screen fetches users from
+`GET /api/auth/admin/users`. Platform admin access is independent of
 workspace membership and only grants access to the current read-only user list.
 
 ## The one rule that matters

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { ADMIN_USERS_QUERY_KEY } from '../constants';
 
+/** Loads one page of users for the current administrator. */
 export function useUsers(adminId: string, page: number) {
   const client = useApiClient();
 
@@ -11,7 +12,7 @@ export function useUsers(adminId: string, page: number) {
     staleTime: 0,
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      const response = await client.api.admin.users.$get(
+      const response = await client.api.auth.admin.users.$get(
         { query: { page: String(page) } },
         { init: { signal } }
       );

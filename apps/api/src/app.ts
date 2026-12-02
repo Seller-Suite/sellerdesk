@@ -1,32 +1,20 @@
-import type { SocialProvider } from '@repo/contracts';
 import { Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/errorHandler';
-import { createAdminRoutes, type AdminUsersDependencies } from './modules/auth/admin/routes';
+import { requestIdMiddleware } from './middleware/requestId';
+import type { RequestContext } from './middleware/types';
+import { AUTH_BASE_PATH } from './modules/auth/constants';
+import type { AppDependencies } from './types';
 
-export type AppDependencies = {
-  corsOrigins: string[];
-  socialProviders?: SocialProvider[];
-  adminUsers: AdminUsersDependencies;
-  authHandler: (request: Request) => Promise<Response>;
-};
-
-export function createApp({
-  adminUsers,
-  corsOrigins,
-  authHandler,
-  socialProviders = [],
-}: AppDependencies) {
-  return new Hono()
+/** Builds the API and mounts all auth endpoints under the shared auth prefix. */
+export function createApp({ corsOrigins, authHandler }: AppDependencies) {
+  return new Hono<RequestContext>()
+    .use('*', requestIdMiddleware)
     .use('*', corsMiddleware(corsOrigins))
-    .use('/api/auth/*', bodyLimit({ maxSize: 10 * 1024 }))
     .onError(errorHandler)
     .get('/health', (c) => c.json({ status: 'ok' }))
-    .get('/api/auth/providers', (c) => c.json({ providers: socialProviders }))
-    .route('/api/admin', createAdminRoutes(adminUsers))
-    .on(['GET', 'POST'], '/api/auth/*', (c) => authHandler(c.req.raw));
+    .route(AUTH_BASE_PATH, authHandler);
 }
 
-export type AppType = ReturnType<typeof createApp>;
+export type { AppType } from './types';

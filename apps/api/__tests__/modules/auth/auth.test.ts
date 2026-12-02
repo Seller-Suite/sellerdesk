@@ -1,7 +1,15 @@
+import { createDatabase } from '@repo/database';
+
 import { createApp } from '../../../src/app';
+import { createAuthRouter } from '../../../src/modules/auth/router';
+
+jest.mock('@repo/database', () => ({
+  createDatabase: () => ({ db: { select: jest.fn() } }),
+}));
 
 const origin = 'http://localhost:8081';
 
+/** Mounts the real auth router with stubbed Better Auth and database access. */
 function setupApp() {
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
@@ -9,8 +17,13 @@ function setupApp() {
   return {
     app: createApp({
       corsOrigins: [origin],
-      authHandler,
-      adminUsers: { getSessionUser: async () => null, listUsers: async () => [] },
+      authHandler: createAuthRouter({
+        auth: { handler: authHandler, api: { getSession: async () => null } },
+        db: createDatabase('postgres://user:pass@localhost:5432/example').db,
+        socialProviders: [],
+        webOrigin: origin,
+        mailEnabled: false,
+      }),
     }),
     authHandler,
   };
@@ -30,13 +43,21 @@ describe('auth routing', () => {
     const result = await app.request('/api/auth/sign-in/email', {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify({ email: 'asha@example.com', password: 'Abcdef1!' }),
     });
 
     expect(result.status).toBe(200);
     expect(result.headers.get('Access-Control-Allow-Origin')).toBe(origin);
     expect(result.headers.get('Access-Control-Allow-Credentials')).toBe('true');
     expect(authHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves the admin list only under the auth prefix', async () => {
+    const { app, authHandler } = setupApp();
+
+    expect((await app.request('/api/auth/admin/users')).status).toBe(401);
+    expect((await app.request('/api/admin/users')).status).toBe(404);
+    expect(authHandler).not.toHaveBeenCalled();
   });
 
   it('denies CORS to origins outside the allowlist', async () => {

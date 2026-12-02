@@ -1,8 +1,10 @@
 import { UserRole, type UserDto } from '@repo/contracts';
 
-import { createApp } from '../../../../src/app';
+import { Hono } from 'hono';
 
-const path = '/api/admin/users';
+import { createAdminRoutes } from '../../../../src/modules/auth/admin/routes';
+
+const path = '/api/auth/admin/users';
 const account: UserDto = {
   id: '0b9c1c9e-6f0e-4a63-a6c3-3e9f1f8a2a11',
   name: 'Asha Rao',
@@ -12,14 +14,11 @@ const account: UserDto = {
   createdAt: '2026-12-01T10:00:00.000Z',
 };
 
+/** Mounts the admin route with controlled session and user-query results. */
 function setup(role: string | null, users: UserDto[] = []) {
   const listUsers = jest.fn(async () => users);
   const getSessionUser = jest.fn(async () => (role ? { role } : null));
-  const app = createApp({
-    corsOrigins: [],
-    authHandler: async () => new Response(null, { status: 404 }),
-    adminUsers: { getSessionUser, listUsers },
-  });
+  const app = new Hono().route('/api/auth/admin', createAdminRoutes({ getSessionUser, listUsers }));
   return { app, getSessionUser, listUsers };
 }
 

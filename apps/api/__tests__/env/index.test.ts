@@ -1,4 +1,5 @@
-import { parseCorsOrigins, parseEnv } from '../src/env';
+import { parseEnv } from '../../src/env';
+import { parseCorsOrigins } from '../../src/env/utils';
 
 const requiredEnv = {
   DATABASE_URL: 'postgres://localhost/example',

@@ -1,14 +1,15 @@
-import { createAuthInputHandler } from '../../../src/modules/auth/authInput';
+import { createAuthDispatcher } from '../../../src/modules/auth/authDispatcher';
 
 const webOrigin = 'https://app.example.com';
 
+/** Captures the request forwarded after auth input validation. */
 function setup(mailEnabled = true) {
   const handler = jest.fn(async (request: Request) => Response.json(await request.json()));
-  const send = createAuthInputHandler(handler, { webOrigin, mailEnabled });
+  const dispatchAuthRequest = createAuthDispatcher(handler, { webOrigin, mailEnabled });
   return {
     handler,
     post: (path: string, body: object) =>
-      send(
+      dispatchAuthRequest(
         new Request(`https://api.example.com/api/auth${path}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -66,10 +67,21 @@ it('rejects an invalid new password before handing it to Better Auth', async () 
   expect(handler).not.toHaveBeenCalled();
 });
 
-it('declines email signup while mail is unconfigured', async () => {
+it.each(['/sign-up/email', '/send-verification-email', '/request-password-reset'])(
+  'does not forward %s when mail is unconfigured',
+  async (path) => {
+    const { post, handler } = setup(false);
+    expect((await post(path, {})).status).toBe(503);
+    expect(handler).not.toHaveBeenCalled();
+  }
+);
+
+it('still forwards password reset completion when mail is unconfigured', async () => {
   const { post, handler } = setup(false);
-  expect((await post('/sign-up/email', {})).status).toBe(503);
-  expect(handler).not.toHaveBeenCalled();
+  expect(
+    (await post('/reset-password', { token: 'example', newPassword: 'Abcdef1!' })).status
+  ).toBe(200);
+  expect(handler).toHaveBeenCalledTimes(1);
 });
 
 it('forwards only provider and callback fields for redirect-based social sign-in', async () => {
