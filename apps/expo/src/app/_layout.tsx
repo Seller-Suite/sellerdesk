@@ -1,3 +1,4 @@
+import { UserRole } from '@repo/contracts';
 import { Button, Screen, Text } from '@repo/ui';
 import { Platform } from 'react-native';
 
@@ -64,7 +65,7 @@ export default function RootLayout() {
             <Stack.Screen name="index" options={{ title: 'SellerDesk' }} />
           </Stack.Protected>
           <Stack.Protected
-            guard={Boolean(user?.emailVerified && 'role' in user && user.role === 'admin')}
+            guard={Boolean(user?.emailVerified && 'role' in user && user.role === UserRole.ADMIN)}
           >
             <Stack.Screen name="admin" options={{ title: 'Users' }} />
           </Stack.Protected>

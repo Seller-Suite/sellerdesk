@@ -1,6 +1,6 @@
-import type { UserDto } from '@repo/contracts';
+import { UserRole, type UserDto } from '@repo/contracts';
 
-import { createApp } from '../../../src/app';
+import { createApp } from '../../../../src/app';
 
 const path = '/api/admin/users';
 const account: UserDto = {
@@ -8,7 +8,7 @@ const account: UserDto = {
   name: 'Asha Rao',
   email: 'asha@example.com',
   emailVerified: false,
-  role: 'user',
+  role: UserRole.USER,
   createdAt: '2026-12-01T10:00:00.000Z',
 };
 
@@ -26,7 +26,7 @@ function setup(role: string | null, users: UserDto[] = []) {
 describe('admin users API', () => {
   it.each([
     [null, 401],
-    ['user', 403],
+    [UserRole.USER, 403],
   ] as const)('denies a session with role %s before querying users', async (role, status) => {
     const { app, listUsers } = setup(role);
     const response = await app.request(path, { headers: { 'x-role': 'admin' } });
@@ -55,7 +55,7 @@ describe('admin users API', () => {
   });
 
   it('rejects an invalid page number', async () => {
-    const { app, listUsers } = setup('admin');
+    const { app, listUsers } = setup(UserRole.ADMIN);
 
     expect((await app.request(path + '?page=0')).status).toBe(400);
     expect(listUsers).not.toHaveBeenCalled();

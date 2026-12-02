@@ -1,3 +1,4 @@
+import { UserRole } from '@repo/contracts';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 
 import { createDatabase } from '../src/client';
@@ -29,7 +30,7 @@ describe('auth schema', () => {
       'updated_at',
     ]);
     expect(users.email.isUnique).toBe(true);
-    expect(users.role.default).toBe('user');
+    expect(users.role.default).toBe(UserRole.USER);
     expect(users.role.notNull).toBe(true);
     expect(config.enableRLS).toBe(true);
   });

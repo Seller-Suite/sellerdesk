@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { UserRole } from './enums';
+
 export const MIN_PASSWORD_LENGTH = 8;
 export const passwordRequirements = `Use at least ${MIN_PASSWORD_LENGTH} characters, including an uppercase letter, a lowercase letter, a digit, and a special character.`;
 
@@ -43,7 +45,7 @@ export const userSchema = z.object({
   email: z.string(),
   createdAt: z.iso.datetime(),
   emailVerified: z.boolean(),
-  role: z.enum(['user', 'admin']),
+  role: z.enum(UserRole),
 });
 
 export type UserDto = z.infer<typeof userSchema>;

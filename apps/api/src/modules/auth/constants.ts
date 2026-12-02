@@ -1,0 +1,4 @@
+export const authErrorCode = {
+  EMAIL_UNAVAILABLE: 'AUTH_EMAIL_UNAVAILABLE',
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+} as const;

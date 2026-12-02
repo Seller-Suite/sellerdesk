@@ -23,6 +23,7 @@
     "@react-native/normalize-colors": "0.86.3",
     "@repo/api-client": "workspace:*",
     "@repo/auth": "workspace:*",
+    "@repo/contracts": "workspace:*",
     "@repo/theme": "workspace:*",
     "@repo/ui": "workspace:*",
     "@repo/utils": "workspace:*",

@@ -1,3 +1,4 @@
+import { UserRole } from '@repo/contracts';
 import {
   bigint,
   boolean,
@@ -16,7 +17,7 @@ const authTimestamps = () => ({
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const userRole = pgEnum('user_role', ['user', 'admin']);
+export const userRole = pgEnum('user_role', UserRole);
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -25,7 +26,7 @@ export const users = pgTable('users', {
   username: text('username').notNull().unique(),
   emailVerified: boolean('email_verified').notNull().default(false),
   image: text('image'),
-  role: userRole('role').notNull().default('user'),
+  role: userRole('role').notNull().default(UserRole.USER),
   ...authTimestamps(),
 }).enableRLS();
 

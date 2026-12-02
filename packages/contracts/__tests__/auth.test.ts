@@ -1,5 +1,7 @@
 import { apiErrorSchema, createUserSchema, newPasswordSchema, userSchema } from '../src/auth';
 
+import { UserRole } from '../src/enums';
+
 describe('createUserSchema', () => {
   it('trims the name and normalizes the email', () => {
     const result = createUserSchema.parse({ name: '  Asha Rao ', email: '  Asha@Example.COM ' });
@@ -44,7 +46,7 @@ describe('userSchema', () => {
       email: 'asha@example.com',
       createdAt: '2026-12-01T10:00:00.000Z',
       emailVerified: false,
-      role: 'user',
+      role: UserRole.USER,
     };
 
     expect(userSchema.parse(user)).toEqual(user);

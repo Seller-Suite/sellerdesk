@@ -1,5 +1,10 @@
 import { expo } from '@better-auth/expo';
-import { MIN_PASSWORD_LENGTH, newPasswordSchema, passwordRequirements } from '@repo/contracts';
+import {
+  MIN_PASSWORD_LENGTH,
+  newPasswordSchema,
+  passwordRequirements,
+  UserRole,
+} from '@repo/contracts';
 import {
   accounts,
   rateLimits,
@@ -70,7 +75,7 @@ export function createAuthService(
     },
     user: {
       additionalFields: {
-        role: { type: 'string', defaultValue: 'user', input: false },
+        role: { type: 'string', defaultValue: UserRole.USER, input: false },
       },
     },
     account: {

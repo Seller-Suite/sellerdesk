@@ -15,3 +15,4 @@ export {
   type CreateUserInput,
   type UserDto,
 } from './auth';
+export { UserRole } from './enums';

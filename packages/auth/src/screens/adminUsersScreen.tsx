@@ -1,3 +1,4 @@
+import { UserRole } from '@repo/contracts';
 import { ApiError } from '@repo/api-client';
 import { Button, Card, Screen, Text } from '@repo/ui';
 import { useState } from 'react';
@@ -27,7 +28,7 @@ export function AdminUsersScreen({ adminId }: { adminId: string }) {
             <Card key={user.id}>
               <Text variant="label">{user.name}</Text>
               <Text selectable>{user.email}</Text>
-              <Text>{user.role === 'admin' ? 'Admin' : 'User'}</Text>
+              <Text>{user.role === UserRole.ADMIN ? 'Admin' : 'User'}</Text>
               <Text>{user.emailVerified ? 'Email verified' : 'Email unverified'}</Text>
             </Card>
           ))}

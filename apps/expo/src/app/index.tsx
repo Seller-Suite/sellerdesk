@@ -1,3 +1,4 @@
+import { UserRole } from '@repo/contracts';
 import { Button, Screen, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
@@ -37,7 +38,7 @@ export default function IndexRoute() {
       <Text selectable>{data?.user.email}</Text>
       {user?.username ? <Text selectable>Username {user.username}</Text> : null}
       {error ? <Text accessibilityRole="alert">Could not sign out. Please try again.</Text> : null}
-      {user && 'role' in user && user.role === 'admin' ? (
+      {user && 'role' in user && user.role === UserRole.ADMIN ? (
         <Button label="Manage users" onPress={() => router.push('/admin')} variant="secondary" />
       ) : null}
       <Button label="Sign out" loading={busy} onPress={signOut} />

@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/errorHandler';
-import { createAdminRoutes, type AdminUsersDependencies } from './modules/auth/adminRoutes';
+import { createAdminRoutes, type AdminUsersDependencies } from './modules/auth/admin/routes';
 
 export type AppDependencies = {
   corsOrigins: string[];

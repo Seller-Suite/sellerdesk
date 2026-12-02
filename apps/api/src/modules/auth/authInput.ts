@@ -8,6 +8,8 @@ import {
 } from '@repo/contracts';
 import { z } from 'zod';
 
+import { authErrorCode } from './constants';
+
 const loginPassword = z.string().min(1).max(128);
 const socialInput = z.object({
   provider: z.enum(socialProviders),
@@ -58,7 +60,10 @@ export function createAuthInputHandler(
       ['/sign-up/email', '/send-verification-email', '/request-password-reset'].includes(path)
     ) {
       return Response.json(
-        { code: 'AUTH_EMAIL_UNAVAILABLE', message: 'Account email is unavailable right now.' },
+        {
+          code: authErrorCode.EMAIL_UNAVAILABLE,
+          message: 'Account email is unavailable right now.',
+        },
         { status: 503 }
       );
     }
@@ -68,7 +73,7 @@ export function createAuthInputHandler(
     if (!validated.success) {
       return Response.json(
         {
-          code: 'VALIDATION_ERROR',
+          code: authErrorCode.VALIDATION_ERROR,
           message: validated.error.issues[0]?.message ?? 'Invalid input.',
         },
         { status: 400 }
