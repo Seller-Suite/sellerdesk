@@ -1,0 +1,30 @@
+{
+  "name": "@repo/api",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    ".": "./src/app.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "build": "tsc --noEmit",
+    "lint": "eslint src __tests__ --max-warnings=0",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --runInBand",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage --runInBand"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "0.9.1",
+    "@repo/contracts": "workspace:*",
+    "@repo/database": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "supabase": "^3.5.0"
+  }
+}

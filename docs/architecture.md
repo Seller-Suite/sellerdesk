@@ -12,15 +12,29 @@ It is a small rule, but it prevents the monorepo from turning into a knot as the
 
 ## The app owns product decisions
 
-`apps/expo` owns navigation, screens, native configuration, and Unistyles registration. Expo
-Router files under `src/app` only connect a URL to a screen; the screen body belongs under
-`src/screens` where it is easier to test and move.
+`apps/expo` owns navigation, native configuration, Unistyles registration, and app-wide providers.
+Expo Router files under `src/app` only connect a URL to a screen. Feature screens live in feature
+packages (for example `@repo/auth`) and the route re-exports them; only app-shell screens such as
+the root error boundary stay under `src/screens`.
 
-The app is also the right home for choices that are not universal: authentication, API clients,
+The app is also the right home for choices that are not universal: API base URL configuration,
 state management, analytics, feature flags, and error reporting.
 
+## The API and data layer
+
+`apps/api` is a Hono service that runs on Bun. Its `app.ts` exports `AppType`, and
+`@repo/api-client` imports that type only (never the runtime) to build a typed Hono RPC client.
+`@repo/contracts` holds the Zod schemas shared by the API and the app, and `@repo/database` holds the
+server-only Drizzle schema, client and migrations. `apps/expo` and the feature packages never import
+`@repo/database`.
+
+```text
+@repo/contracts ─┬─> @repo/api ─(type only)─> @repo/api-client ─> @repo/auth ─> @repo/expo
+@repo/database ──┘
+```
+
 The root Expo Router error boundary renders an app-owned recovery screen and reports through
-`src/observability/error-reporter.ts`. Its default implementation is deliberately a no-op. Configure
+`src/observability/errorReporter.ts`. Its default implementation is deliberately a no-op. Configure
 that adapter when the product selects an observability vendor; keep vendor SDKs out of shared UI and
 avoid exposing raw error messages to users.
 

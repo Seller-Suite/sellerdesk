@@ -4,5 +4,5 @@
     "jsx": "react-jsx",
     "types": ["jest", "react", "react-native"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "__tests__/**/*.tsx", "__tests__/**/*.ts"]
 }

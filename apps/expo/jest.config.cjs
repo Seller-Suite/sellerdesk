@@ -4,6 +4,7 @@ module.exports = {
   watchman: false,
   setupFiles: ['react-native-unistyles/mocks', '<rootDir>/jest.setup.ts'],
   testEnvironment: 'node',
+  testMatch: ['<rootDir>/__tests__/**/*.test.{ts,tsx}'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },

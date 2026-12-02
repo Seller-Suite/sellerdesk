@@ -51,6 +51,8 @@ jobs:
 
       - name: Export web app
         run: pnpm export:web
+        env:
+          EXPO_PUBLIC_API_URL: http://localhost:3001
 
       - name: Audit dependencies
         run: pnpm audit:dependencies
@@ -75,6 +77,9 @@ jobs:
 
       - name: Run shared package Jest suites with coverage
         run: pnpm test:coverage:packages
+
+      - name: Run API Jest suite with coverage
+        run: pnpm test:coverage:api
 
   app-tests:
     name: App tests

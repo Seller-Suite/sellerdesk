@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit",
-    "lint": "eslint src --max-warnings=0",
+    "lint": "eslint src __tests__ --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",

@@ -7,6 +7,7 @@ SellerDesk is a multi-tenant SaaS workspace for small social-commerce businesses
 Use this file as the repository-level implementation guide. Inspect the actual repository, manifests, lockfile, existing conventions and nearest nested AGENTS.md before editing. The folder layout below is a target architecture, not a claim about files already created. Preserve working code and do not scaffold a second application or replace dependencies merely to match this guide. Explicit newer user decisions override older PRD and mockup details; flag unresolved contradictions rather than silently expanding scope.
 
 Product sources:
+
 - SellerDesk MVP Product Requirements Document v1.0 (provided separately).
 - [SellerDesk UI/UX specification and mockups](https://docs.google.com/document/d/1GXaLuXPNiYMpimvG6o7SMs-Obtl5cSFIuO1DId6Kr6o/edit?tab=t.0).
 - This file incorporates subsequent decisions: Expo-only frontend, Drizzle, Supabase, Bun/Hono direction, four inbox filters, divider-handle customer panel, rounded mobile navigation, no customer-level outstanding balance.
@@ -15,24 +16,24 @@ Mockups are visual references, not executable specifications. Their sample custo
 
 ## 2. Technology choices
 
-| Layer | Direction |
-| --- | --- |
-| Frontend | One Expo / React Native / React Native Web app for web, Android and iOS; Expo Router |
-| Language | TypeScript, strict mode |
-| Monorepo | Turborepo, workspace packages |
-| Backend | Hono on Bun |
-| Database | Supabase-hosted PostgreSQL |
-| ORM and migrations | Drizzle ORM and Drizzle Kit |
-| API client | Hono RPC with type-only server contract imports |
-| Server state | TanStack Query (React Query) |
-| Auth, storage, real-time | Supabase Auth, Storage and Realtime (recommended integrations) |
-| Messaging | Chatwoot with official Instagram and WhatsApp integrations |
-| Forms and validation | React Hook Form and Zod (recommended) |
-| Styling and UI | NativeWind and React Native Reusables (proposed; respect actual repo choices) |
-| Local state | React state/context; Zustand only if needed |
-| Jobs | Separate worker when needed; BullMQ + Redis is a proposed option, not a mandatory MVP dependency |
-| Package manager | Bun is preferred for a new setup; retain existing package manager and lockfile if already established |
-| Deployment | Static or appropriately hosted Expo web build, native Expo builds, independently deployed Hono API; Docker is an option |
+| Layer                    | Direction                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Frontend                 | One Expo / React Native / React Native Web app for web, Android and iOS; Expo Router                                    |
+| Language                 | TypeScript, strict mode                                                                                                 |
+| Monorepo                 | Turborepo, workspace packages                                                                                           |
+| Backend                  | Hono on Bun                                                                                                             |
+| Database                 | Supabase-hosted PostgreSQL                                                                                              |
+| ORM and migrations       | Drizzle ORM and Drizzle Kit                                                                                             |
+| API client               | Hono RPC with type-only server contract imports                                                                         |
+| Server state             | TanStack Query (React Query)                                                                                            |
+| Auth, storage, real-time | Supabase Auth, Storage and Realtime (recommended integrations)                                                          |
+| Messaging                | Chatwoot with official Instagram and WhatsApp integrations                                                              |
+| Forms and validation     | React Hook Form and Zod (recommended)                                                                                   |
+| Styling and UI           | NativeWind and React Native Reusables (proposed; respect actual repo choices)                                           |
+| Local state              | React state/context; Zustand only if needed                                                                             |
+| Jobs                     | Separate worker when needed; BullMQ + Redis is a proposed option, not a mandatory MVP dependency                        |
+| Package manager          | Bun is preferred for a new setup; retain existing package manager and lockfile if already established                   |
+| Deployment               | Static or appropriately hosted Expo web build, native Expo builds, independently deployed Hono API; Docker is an option |
 
 Do not introduce Next.js, Express, NestJS, Prisma or a second web frontend without an explicit architecture decision. Bun is the backend runtime, not a replacement for the React Native runtime. Keep a supported Node.js version available for Expo/Metro/EAS tooling; verify actual tool and dependency compatibility. Do not assume all npm packages work identically on Bun. Check installed versions and official documentation when adding integrations.
 
@@ -98,17 +99,21 @@ Feature package example:
 packages/inbox/
 ├── package.json
 ├── tsconfig.json
-└── src/
-    ├── index.ts
-    ├── screens/
-    │   ├── inbox-screen.tsx
-    │   ├── inbox-screen.web.tsx
-    │   └── inbox-screen.native.tsx
-    ├── components/
-    ├── hooks/
-    ├── api/
-    └── tests/
+├── src/
+│   ├── index.ts
+│   ├── screens/
+│   │   ├── inbox-screen.tsx
+│   │   ├── inbox-screen.web.tsx
+│   │   └── inbox-screen.native.tsx
+│   ├── components/
+│   ├── hooks/
+│   └── api/
+└── __tests__/              # mirrors src/, e.g. __tests__/screens/inbox-screen.test.tsx
 ```
+
+File and folder naming: use camelCase for source files and folders inside `src/` and `__tests__/` (for example `authScreen.tsx`, `useCreateUser.ts`, `formField/`), mirrored by the matching `*.test.ts(x)` name. Do not use kebab-case or dotted role suffixes such as `auth.service.ts`. Keep names that tools require (`index.ts`, `_layout.tsx`, `+not-found.tsx`, `*.config.*`, `*.d.ts`); workspace package directories and `@repo/*` names stay kebab-case. Put a module's shared constants (query keys, limits, other literals) in one `constants.ts` and types shared by its siblings in one `types.ts`, rather than one file per constant or type; component prop types stay beside their component.
+
+Tests live in a single `__tests__/` folder at the root of each app or package (next to `package.json`), mirroring the `src/` structure, never inside `src/`. Name files `*.test.ts` or `*.test.tsx`; shared test helpers go in `__tests__/utils/` and are not matched as tests. Jest is configured to run only `__tests__/**/*.test.{ts,tsx}`. In `apps/expo`, keep tests out of `src/app` because Expo Router treats every file there as a route.
 
 Use a shared implementation when feasible; platform-specific files only when layout or APIs differ. If using platform-specific route files within the Expo Router directory, follow the installed router version's rules, including a default route where required. Prefer platform-specific screen files outside the route directory. Ensure package exports resolve with Metro and web bundling. Do not assume a desktop `.web.tsx` layout is usable at narrow browser widths.
 
@@ -148,6 +153,7 @@ P1: basic automations and reminders, team assignment/private notes per PRD prior
 P2 / out of scope: advanced AI/chatbots, visual automation builder, mass campaigns, marketplace synchronization, full accounting/GST filing, warehouse/multi-location inventory, advanced shipping/accounting integrations. Razorpay integration is future work; initial payment recording is manual. Customer-level outstanding balance is explicitly excluded; order/invoice-level remaining amounts and partial payments are retained.
 
 Recommended desktop main sidebar:
+
 - Workspace selector at top.
 - Workspace: Overview, Unified Inbox, Orders, Products & Inventory, Customers, Invoices & Payments.
 - Growth: Automations, Reports & Analytics (only expose when available).

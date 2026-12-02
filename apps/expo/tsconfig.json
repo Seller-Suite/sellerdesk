@@ -11,6 +11,8 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
+    "__tests__/**/*.tsx",
+    "__tests__/**/*.ts",
     "config/**/*.ts",
     "app.config.ts",
     ".expo/types/**/*.ts",
