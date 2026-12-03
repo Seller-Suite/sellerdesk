@@ -37,11 +37,12 @@ const initializationArguments = [
   'com.canary.mobile',
 ];
 
-function run(command, arguments_, cwd) {
+/** Runs a canary step in CI mode with optional step-specific environment values. */
+function run(command, arguments_, cwd, env = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, arguments_, {
       cwd,
-      env: { ...process.env, CI: 'true' },
+      env: { ...process.env, CI: 'true', ...env },
       stdio: 'inherit',
     });
 
@@ -90,7 +91,7 @@ try {
   await run('pnpm', ['expo:doctor'], workspace);
   await run('pnpm', ['check:workflows'], workspace);
   await run('pnpm', ['audit:dependencies'], workspace);
-  await run('pnpm', ['export:web'], workspace);
+  await run('pnpm', ['export:web'], workspace, { EXPO_PUBLIC_API_URL: 'http://localhost:3001' });
   await run(
     'pnpm',
     ['--dir', 'apps/expo', 'exec', 'expo', 'prebuild', '--no-install', '--clean'],
