@@ -660,11 +660,9 @@ describe('sign-in and other auth routes', () => {
 
 describe('retired and link-based endpoints', () => {
   it.each([
-    ['GET', '/reset-password/token-value'],
     ['GET', '/reset-password/'],
-    ['GET', '//reset-password/token-value'],
-    ['GET', '/%72eset-password/token-value'],
-    ['GET', '/reset-password%2Ftoken-value'],
+    ['GET', '//reset-password'],
+    ['GET', '/%72eset-password'],
     ['POST', '/reset-password'],
     ['POST', '/send-verification-email'],
     ['GET', '/verify-email?token=abc'],

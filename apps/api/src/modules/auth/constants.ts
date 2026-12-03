@@ -38,9 +38,6 @@ export const DISABLED_AUTH_PATHS = [
   '/delete-user/callback',
 ];
 
-/** Path prefixes refused in full; GET /reset-password/:token carries its token in the path, so it cannot be listed exactly. */
-export const DISABLED_AUTH_PATH_PREFIXES = ['/reset-password/'];
-
 /** Maps each email-otp purpose that Better Auth issues to the mail kind it should trigger. */
 export const OTP_MAIL_KINDS: Partial<Record<string, AuthMailKind>> = {
   'email-verification': 'verification',

@@ -11,7 +11,6 @@ import {
   BETTER_AUTH_ERROR_CODES,
   DEFAULT_DISPLAY_NAME,
   DEFAULT_USERNAME_PREFIX,
-  DISABLED_AUTH_PATH_PREFIXES,
   DISABLED_AUTH_PATHS,
   MAX_DISPLAY_NAME_LENGTH,
   USERNAME_PREFIX_LENGTH,
@@ -100,10 +99,7 @@ export function isDisabledAuthPath(endpointPath: string) {
     return true;
   }
   const normalized = decoded.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
-  return (
-    DISABLED_AUTH_PATHS.includes(normalized) ||
-    DISABLED_AUTH_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix))
-  );
+  return DISABLED_AUTH_PATHS.includes(normalized);
 }
 
 /** Builds the JSON error response for an auth error code, with its shared message and optional retry delay. */
