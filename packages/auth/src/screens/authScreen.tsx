@@ -202,7 +202,7 @@ export function AuthScreen({
         variant="secondary"
       />
       {!registering && onForgotPassword ? (
-        <Button label="Forgot password?" onPress={onForgotPassword} variant="secondary" />
+        <Button label="Forgot or set password?" onPress={onForgotPassword} variant="secondary" />
       ) : null}
       {!registering && onResendVerification ? (
         <Button

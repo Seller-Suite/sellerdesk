@@ -3,6 +3,7 @@ import { AuthScreen, RecoveryScreen, useCreateUser } from '@repo/auth';
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
+import { Platform } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
 
@@ -66,10 +67,16 @@ export default function AuthRoute() {
         }
         return result.error?.message;
       }}
-      signInSocial={async (provider) =>
-        (await authClient.signIn.social({ provider, callbackURL: '/', errorCallbackURL: '/auth' }))
-          .error?.message
-      }
+      signInSocial={async (provider) => {
+        // Browsers resolve relative redirects against the API, while Expo resolves them to deep links.
+        const webOrigin = Platform.OS === 'web' ? window.location.origin : undefined;
+        const result = await authClient.signIn.social({
+          provider,
+          callbackURL: webOrigin ? new URL('/', webOrigin).href : '/',
+          errorCallbackURL: webOrigin ? new URL('/auth', webOrigin).href : '/auth',
+        });
+        return result.error?.message;
+      }}
       signUp={signUp}
     />
   );

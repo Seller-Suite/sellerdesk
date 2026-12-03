@@ -17,7 +17,7 @@ const copy = {
     success: 'If your account needs verification, check your email for a link.',
   },
   forgot: {
-    title: 'Forgot password',
+    title: 'Reset or set your password',
     action: 'Send reset link',
     success: 'If an account exists for that email, check your inbox for a reset link.',
   },

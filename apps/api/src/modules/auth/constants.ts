@@ -28,6 +28,12 @@ const RATE_LIMIT_WINDOW_SECONDS = 60;
 const PASSWORD_MUTATION_LIMIT = { window: RATE_LIMIT_WINDOW_SECONDS, max: 5 };
 const SIGN_IN_LIMIT = { window: RATE_LIMIT_WINDOW_SECONDS, max: 10 };
 
+export const ACCOUNT_LINKING = {
+  enabled: true,
+  requireLocalEmailVerified: true,
+  allowDifferentEmails: false,
+};
+
 export const AUTH_RATE_LIMIT = {
   enabled: true,
   storage: 'database',

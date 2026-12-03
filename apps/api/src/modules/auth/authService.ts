@@ -19,6 +19,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { username } from 'better-auth/plugins';
 
 import {
+  ACCOUNT_LINKING,
   AUTH_APP_NAME,
   AUTH_BASE_PATH,
   AUTH_CLIENT_IP_HEADER,
@@ -65,7 +66,7 @@ export function createAuthService(
     },
     account: {
       encryptOAuthTokens: true,
-      accountLinking: { enabled: true, disableImplicitLinking: true, allowDifferentEmails: false },
+      accountLinking: ACCOUNT_LINKING,
     },
     databaseHooks: {
       user: {
