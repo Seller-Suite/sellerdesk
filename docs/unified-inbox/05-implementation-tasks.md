@@ -192,11 +192,11 @@ Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come fr
 ### FND-10 / FND-11 / FND-12 — UI primitives (three batches) `M · M · L`
 
 - **Spec:** `04` §2 table.
-  - FND-10: `Avatar`, `ChannelBadge`, `Badge`, `Chip`, `Skeleton`/`SkeletonRow`, `EmptyState`, `Banner`, `Toast`/`ToastProvider`.
-  - FND-11: `Segmented` (tablist), `SearchInput`, `IconButton` (44 pt, required label), `ListRow`, `PaneLayout`.
+  - FND-10: `Avatar`, `ChannelBadge`, `Badge`, `Chip`, `Skeleton`/`SkeletonRow`, `EmptyState`, `Toast`/`ToastProvider`. Reuse the existing `Banner` from `@repo/ui`.
+  - FND-11: `Segmented` (tablist), `SearchInput`, `ListRow`, `PaneLayout`. Reuse the existing `IconButton` from `@repo/ui` (44 pt minimum target, required accessible label).
   - FND-12: `Modal`, `BottomSheet`, `Menu`, `DividerHandle`, `FloatingBottomNav` (focus management, Escape on web, Android back).
-- **Rules:** Unistyles with the repo's existing pattern (`useUnistyles()` + style arrays; `mq` only where needed); no web-only libs; `accessibilityLabel`/roles; no fake presence prop on `Avatar`.
-- **Tests (RNTL):** render, a11y labels/roles, states, 44 pt targets, keyboard behaviour where applicable. Before FND-10, decide the icon source: no icon library is installed today; check maintenance and security of `@expo/vector-icons` (see `04` §8.4) and confirm with the user before adding it.
+- **Rules:** Shared primitives must use NativeWind `className` styling; no web-only libs; `accessibilityLabel`/roles; no fake presence prop on `Avatar`.
+- **Tests (RNTL):** render, a11y labels/roles, states, 44 pt targets, keyboard behaviour where applicable. Reuse the existing `Icon` from `@repo/ui` for shared primitives.
 
 ### FND-13 — App shell, `(workspace)` route group, workspace context `M`
 

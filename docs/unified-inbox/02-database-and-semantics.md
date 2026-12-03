@@ -412,21 +412,105 @@ Expected for M: All 12, ordered by `sort_at` as C11, C08, C12, C01, C02, C03, C0
 7. Given a message and a timeline event written in one conversation, when the timeline is read, then both are ordered by seq with no duplicate or gap in a page.
 8. Given a contact from channel A, when a conversation on channel B references it, then the database rejects the row (composite FK).
 
-**Status and reopen** 9. Given an open conversation with Needs Action, when the seller resolves, then status resolved, `cleared_through = last_incoming_seq`, manual false. 10. Given a resolved conversation, when the seller resolves again, then 200 with the same state, no outbox row, no event. 11. Given a resolved conversation, when the customer writes, then same conversation id, status open, `last_incoming_seq` = new seq, `needs_action_auto` true. 12. Given a snoozed conversation, when the customer writes, then status open and `snoozed_until` null. 13. Given a resolved conversation with no new inbound, when the seller reopens, then Needs Action stays false. 14. Given a resolved conversation, when a seller reply is accepted, then status open and Needs Action false (default; Q-DB-5). 15. Given a resolved conversation, when `PUT needs-action {value: true}`, then 422 `validation_failed`, `fields.status`.
+**Status and reopen**
 
-**Messages and delivery** 16. Given a WhatsApp image with a caption, when mapped, then kind media and preview is the caption; without a caption, preview is "Photo". 17. Given an unknown WhatsApp message type, when mapped, then an `unsupported` placeholder is stored and the receipt is done (no throw). 18. Given a webhook batch with three changes, when drained, then all three are processed with one receipt each. 19. Given status `delivered` then `read` on Instagram, when applied, then one grey tick at each stage. 20. Given status `failed` after `delivered`, when applied, then it is ignored and status stays `delivered`. 21. Given status `failed` after `read`, when applied, then it is ignored. 22. Given status `failed` after `sent`, when applied, then status failed with the safe code, and Retry is offered. 23. Given `failed` then `delivered`, when applied, then status delivered (non-absorbing). 24. Given `read` then a late `sent`, when applied, then status stays `read`; an equal status writes no version. 25. Given a status for an unknown `provider_message_id`, when drained, then the receipt is held with backoff and goes `dead` with a metric after the last attempt, never dropped. 26. Given an unsend (`is_deleted`) of the latest public message, when applied, then the placeholder is shown, the preview becomes "Message deleted", seq and timestamps are unchanged, and unread is unchanged. 27. Given a native echo, when mapped, then origin `native_echo`, no delivery status, and it counts as a reply. 28. Given a private note, when inserted, then it is absent from preview, `sort_at`, unread, Needs Action, search and every provider call.
+9. Given an open conversation with Needs Action, when the seller resolves, then status resolved, `cleared_through = last_incoming_seq`, manual false.
+10. Given a resolved conversation, when the seller resolves again, then 200 with the same state, no outbox row, no event.
+11. Given a resolved conversation, when the customer writes, then same conversation id, status open, `last_incoming_seq` = new seq, `needs_action_auto` true.
+12. Given a snoozed conversation, when the customer writes, then status open and `snoozed_until` null.
+13. Given a resolved conversation with no new inbound, when the seller reopens, then Needs Action stays false.
+14. Given a resolved conversation, when a seller reply is accepted, then status open and Needs Action false (default; Q-DB-5).
+15. Given a resolved conversation, when `PUT needs-action {value: true}`, then 422 `validation_failed`, `fields.status`.
 
-**Outbound send** 29. Given the WhatsApp window expired, when a free-form send is posted, then 409 `window_expired`, no message row, no outbox row, no provider call. 30. Given an open window, when a send is posted, then message `pending` and outbox `pending` are written in one transaction and 202 is returned. 31. Given a provider 5xx, when the send call fails, then outbox stays `sending`, there is no second provider call, no `failed` status, and it becomes `abandoned` at lease expiry. 32. Given a provider 4xx refusal, when recorded, then message `failed` with a safe code and outbox `failed` with payload retained. 33. Given the same `clientMessageId` and hash, when replayed, then the original note or current provider-send result is returned without creating an outbox row or calling the provider again. After the replay deadline, the old key and replay state are removed together before reuse. 34. Given the same `clientMessageId` with a different hash, when posted, then 409 `idempotency_conflict`. 35. Given a `failed` send, when the user retries, then the same message row is reused, the window is re-checked, and exactly one provider call is made. 36. Given an `abandoned` send, when the loop runs, then nothing is resent automatically and the UI shows "Not confirmed". After the 90-day cleanup deletes the outbox row, a fresh timeline read still returns `sendAbandoned = true` and `retryEligible = false`. 37. Given a customer message that arrives while a seller send is pending, when the send is accepted, then Needs Action stays true. 38. Given an unapproved template, when sent, then 422 `template_not_approved` and no rows. 39. Given a disconnected channel with an expired window, a provider send returns 409 `channel_disconnected` (checked first); a private note is stored locally without an outbox row or provider call.
+**Messages and delivery**
 
-**Unread** 40. Given member joined at J and a customer message before J with no read row, when computed, then hasUnread false and count 0. 41. Given a customer message after J with no read row, when computed, then hasUnread true and count 1; with one backlog message before J also present, the count is still 1. 42. Given `last_read_seq = last_incoming_seq`, when computed, then hasUnread false (strict >). 43. Given mark-read with `throughMessageId` m, when posted, then cursor = m.seq and messages after m stay unread. 44. Given a forced unread and mark-read with source `arrival`, when posted, then the forced flag stays true. 45. Given mark-unread on a conversation with no read row and no newer message, when posted, then hasUnread true and count 1; given three unread messages after the baseline instead, when posted, then the count stays 3 when the backlog precedes them in seq order. If a pre-baseline arrival has a higher seq than a post-baseline message, the cut stays below the post-baseline message so it remains unread. 46. Given two concurrent mark-read calls with different targets, the cursor is the higher target. If markRead inserts after markUnread saw no row, the markUnread upsert sets only the forced flag and preserves the winning cursor. 47. Given 150 incoming messages after the cursor, when the badge is computed, then count 100, displayed "99+". 48. Given a member who joins after a conversation's backlog, when the Unread tab is listed, then the backlog is not in it.
+16. Given a WhatsApp image with a caption, when mapped, then kind media and preview is the caption; without a caption, preview is "Photo".
+17. Given an unknown WhatsApp message type, when mapped, then an `unsupported` placeholder is stored and the receipt is done (no throw).
+18. Given a webhook batch with three changes, when drained, then all three are processed with one receipt each.
+19. Given status `delivered` then `read` on Instagram, when applied, then one grey tick at each stage.
+20. Given status `failed` after `delivered`, when applied, then it is ignored and status stays `delivered`.
+21. Given status `failed` after `read`, when applied, then it is ignored.
+22. Given status `failed` after `sent`, when applied, then status failed with the safe code, and Retry is offered.
+23. Given `failed` then `delivered`, when applied, then status delivered (non-absorbing).
+24. Given `read` then a late `sent`, when applied, then status stays `read`; an equal status writes no version.
+25. Given a status for an unknown `provider_message_id`, when drained, then the receipt is held with backoff and goes `dead` with a metric after the last attempt, never dropped.
+26. Given an unsend (`is_deleted`) of the latest public message, when applied, then the placeholder is shown, the preview becomes "Message deleted", seq and timestamps are unchanged, and unread is unchanged.
+27. Given a native echo, when mapped, then origin `native_echo`, no delivery status, and it counts as a reply.
+28. Given a private note, when inserted, then it is absent from preview, `sort_at`, unread, Needs Action, search and every provider call.
 
-**Needs Action** 49. Given a customer message then a seller text reply, when recomputed, then `needs_action_auto` false. 50. Given a customer message then a native echo, when recomputed, then `needs_action_auto` false. 51. Given a customer message then a seller template, when recomputed, then `needs_action_auto` false (Q-DB-6). 52. Given a customer message then a private note only, when recomputed, then `needs_action_auto` true. 53. Given a customer message, a seller reply, then another customer message, when recomputed, then `needs_action_auto` true. 54. Given a manual flag set, when the seller replies later, then the conversation is still in Needs Action with reason `manual`. 55. Given a snoozed conversation with a waiting customer, when the Needs Action count is read, then it is excluded.
+**Outbound send**
 
-**Tabs, counts and search** 56. Given fixture F1, when counts are read for member M, then all 12, unread 4, needsAction 6, resolved 1. 57. Given two conversations with equal `sort_at`, when listed, then the higher id comes first, and two pages neither duplicate nor skip. 58. Given a conversation bumped during paging, when the head is refetched, then the list merges by id with no duplicate row. 59. Given a search query applied, when counts are read, then counts equal the unfiltered values. 60. Given stored "Priyá Sharmá", when `q = "priya"` is searched, then it matches (marks folded at write and at query). 61. Given `q = "a"` or `q = "%"`, when submitted, then 422 `validation_failed` on `fields.q`; a `%` in a name matches only literally. 62. Given phone digits 919876543210, when `q = "+91 98765"` is searched, then it matches. 63. Given "refund" appears only in a private note, when searched, then no match.
+29. Given the WhatsApp window expired, when a free-form send is posted, then 409 `window_expired`, no message row, no outbox row, no provider call.
+30. Given an open window, when a send is posted, then message `pending` and outbox `pending` are written in one transaction and 202 is returned.
+31. Given a provider 5xx, when the send call fails, then outbox stays `sending`, there is no second provider call, no `failed` status, and it becomes `abandoned` at lease expiry.
+32. Given a provider 4xx refusal, when recorded, then message `failed` with a safe code and outbox `failed` with payload retained.
+33. Given the same `clientMessageId` and hash, when replayed, then the original note or current provider-send result is returned without creating an outbox row or calling the provider again. After the replay deadline, the old key and replay state are removed together before reuse.
+34. Given the same `clientMessageId` with a different hash, when posted, then 409 `idempotency_conflict`.
+35. Given a `failed` send, when the user retries, then the same message row is reused, the window is re-checked, and exactly one provider call is made.
+36. Given an `abandoned` send, when the loop runs, then nothing is resent automatically and the UI shows "Not confirmed". After the 90-day cleanup deletes the outbox row, a fresh timeline read still returns `sendAbandoned = true` and `retryEligible = false`.
+37. Given a customer message that arrives while a seller send is pending, when the send is accepted, then Needs Action stays true.
+38. Given an unapproved template, when sent, then 422 `template_not_approved` and no rows.
+39. Given a disconnected channel with an expired window, a provider send returns 409 `channel_disconnected` (checked first); a private note is stored locally without an outbox row or provider call.
 
-**Customers and linking** 64. Given two identities named "Priya", when ingested, then no automatic link. 65. Given a WhatsApp contact whose phone equals a customer's phone, when ingested, then a suggestion only and `customer_id` null. 66. Given a contact and a seller-entered customer, when linked, then `customer_link_method = explicit`, `linked_by` and `linked_at` set, and `search_text` refreshed. 67. Given a contact already linked to customer A, when linked to B, then 422 `validation_failed`. 68. Given a profile refresh with a different provider name, when applied, then the seller's customer name is unchanged. 69. Given an Instagram profile fetch failure, when processed, then the message is stored with a placeholder name and a retry is scheduled. 70. Given an erasure request, when completed, then the contact is unlinked, mirrors and `search_text` are cleared, notes and tags are deleted, the conversation is kept, and an audit event is written.
+**Unread**
 
-**Tenancy, auth, realtime and logging** 71. Given a conversation id from another workspace, when requested, then 404 `conversation_not_found`. 72. Given a non-member, when any inbox route is called, then 404 `workspace_not_found`; given an agent calling an owner-only route, then 403 `forbidden`. 73. Given a removed member, when the next API request is made, then 404 `workspace_not_found`. 74. [Phase 2] Given the SSE stream, when a non-member, a removed member, a member of workspace B or a malformed workspace id connects to `workspace:A:inbox`, then the connection is refused (404) and a member of A is accepted. 75. [Phase 2] Given a publish failure, when the publisher errors, then the write commits and the row is correct. 76. [Phase 2] Given a rolled-back transaction, when the publisher runs, then no hint is sent for it. 77. [Phase 2] Given replayed, duplicated and permuted hints, when applied, then the client cache equals a fresh refetch. 78. [Phase 2] Given a removed member with an open stream, when the Q-DB-3 re-check runs (at most every 5 min), then the stream is closed. 79. [Phase 2] Given a hint payload, when serialised, then only the §3.2 keys appear; no content, phone, handle or token. 80. Given a connect ticket, when `complete` runs twice, then the second call returns 409 `connect_attempt_invalid` (SP-04). 81. Given a webhook with a bad signature or an unknown channel, when received, then it is rejected, counted by reason, and no receipt row is written (SP-01, SP-09). 82. Given a log line from the mapper, drain or reconciler, when scanned, then it has no content, contact field, token, `*_enc` or raw payload. 83. Given a real Postgres in CI, when all migrations run from an empty database to head, then they apply without error and the schema matches the Drizzle snapshot (SP-05). 84. Given `audit_events`, direct UPDATE/DELETE and retention function execution as the API role are refused. The scheduled function removes rows older than one year and leaves recent rows untouched; the trigger refuses UPDATE and direct DELETE outside the definer role.
+40. Given member joined at J and a customer message before J with no read row, when computed, then hasUnread false and count 0.
+41. Given a customer message after J with no read row, when computed, then hasUnread true and count 1; with one backlog message before J also present, the count is still 1.
+42. Given `last_read_seq = last_incoming_seq`, when computed, then hasUnread false (strict >).
+43. Given mark-read with `throughMessageId` m, when posted, then cursor = m.seq and messages after m stay unread.
+44. Given a forced unread and mark-read with source `arrival`, when posted, then the forced flag stays true.
+45. Given mark-unread on a conversation with no read row and no newer message, when posted, then hasUnread true and count 1; given three unread messages after the baseline instead, when posted, then the count stays 3 when the backlog precedes them in seq order. If a pre-baseline arrival has a higher seq than a post-baseline message, the cut stays below the post-baseline message so it remains unread.
+46. Given two concurrent mark-read calls with different targets, the cursor is the higher target. If markRead inserts after markUnread saw no row, the markUnread upsert sets only the forced flag and preserves the winning cursor.
+47. Given 150 incoming messages after the cursor, when the badge is computed, then count 100, displayed "99+".
+48. Given a member who joins after a conversation's backlog, when the Unread tab is listed, then the backlog is not in it.
+
+**Needs Action**
+
+49. Given a customer message then a seller text reply, when recomputed, then `needs_action_auto` false.
+50. Given a customer message then a native echo, when recomputed, then `needs_action_auto` false.
+51. Given a customer message then a seller template, when recomputed, then `needs_action_auto` false (Q-DB-6).
+52. Given a customer message then a private note only, when recomputed, then `needs_action_auto` true.
+53. Given a customer message, a seller reply, then another customer message, when recomputed, then `needs_action_auto` true.
+54. Given a manual flag set, when the seller replies later, then the conversation is still in Needs Action with reason `manual`.
+55. Given a snoozed conversation with a waiting customer, when the Needs Action count is read, then it is excluded.
+
+**Tabs, counts and search**
+
+56. Given fixture F1, when counts are read for member M, then all 12, unread 4, needsAction 6, resolved 1.
+57. Given two conversations with equal `sort_at`, when listed, then the higher id comes first, and two pages neither duplicate nor skip.
+58. Given a conversation bumped during paging, when the head is refetched, then the list merges by id with no duplicate row.
+59. Given a search query applied, when counts are read, then counts equal the unfiltered values.
+60. Given stored "Priyá Sharmá", when `q = "priya"` is searched, then it matches (marks folded at write and at query).
+61. Given `q = "a"` or `q = "%"`, when submitted, then 422 `validation_failed` on `fields.q`; a `%` in a name matches only literally.
+62. Given phone digits 919876543210, when `q = "+91 98765"` is searched, then it matches.
+63. Given "refund" appears only in a private note, when searched, then no match.
+
+**Customers and linking**
+
+64. Given two identities named "Priya", when ingested, then no automatic link.
+65. Given a WhatsApp contact whose phone equals a customer's phone, when ingested, then a suggestion only and `customer_id` null.
+66. Given a contact and a seller-entered customer, when linked, then `customer_link_method = explicit`, `linked_by` and `linked_at` set, and `search_text` refreshed.
+67. Given a contact already linked to customer A, when linked to B, then 422 `validation_failed`.
+68. Given a profile refresh with a different provider name, when applied, then the seller's customer name is unchanged.
+69. Given an Instagram profile fetch failure, when processed, then the message is stored with a placeholder name and a retry is scheduled.
+70. Given an erasure request, when completed, then the contact is unlinked, mirrors and `search_text` are cleared, notes and tags are deleted, the conversation is kept, and an audit event is written.
+
+**Tenancy, auth, realtime and logging**
+
+71. Given a conversation id from another workspace, when requested, then 404 `conversation_not_found`.
+72. Given a non-member, when any inbox route is called, then 404 `workspace_not_found`; given an agent calling an owner-only route, then 403 `forbidden`.
+73. Given a removed member, when the next API request is made, then 404 `workspace_not_found`.
+74. [Phase 2] Given the SSE stream, when a non-member, a removed member, a member of workspace B or a malformed workspace id connects to `workspace:A:inbox`, then the connection is refused (404) and a member of A is accepted.
+75. [Phase 2] Given a publish failure, when the publisher errors, then the write commits and the row is correct.
+76. [Phase 2] Given a rolled-back transaction, when the publisher runs, then no hint is sent for it.
+77. [Phase 2] Given replayed, duplicated and permuted hints, when applied, then the client cache equals a fresh refetch.
+78. [Phase 2] Given a removed member with an open stream, when the Q-DB-3 re-check runs (at most every 5 min), then the stream is closed.
+79. [Phase 2] Given a hint payload, when serialised, then only the §3.2 keys appear; no content, phone, handle or token.
+80. Given a connect ticket, when `complete` runs twice, then the second call returns 409 `connect_attempt_invalid` (SP-04).
+81. Given a webhook with a bad signature or an unknown channel, when received, then it is rejected, counted by reason, and no receipt row is written (SP-01, SP-09).
+82. Given a log line from the mapper, drain or reconciler, when scanned, then it has no content, contact field, token, `*_enc` or raw payload.
+83. Given a real Postgres in CI, when all migrations run from an empty database to head, then they apply without error and the schema matches the Drizzle snapshot (SP-05).
+84. Given `audit_events`, direct UPDATE/DELETE and retention function execution as the API role are refused. The scheduled function removes rows older than one year and leaves recent rows untouched; the trigger refuses UPDATE and direct DELETE outside the definer role.
 
 ## 5. Decisions that supersede earlier drafts
 

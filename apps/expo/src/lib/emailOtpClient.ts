@@ -1,8 +1,8 @@
-import type { ResetPasswordInput, authEmailSchema, emailCodeSchema } from '@repo/contracts';
+import type * as Contracts from '@repo/contracts';
 import type { BetterAuthClientPlugin } from 'better-auth/client';
 
-type EmailInput = ReturnType<typeof authEmailSchema.parse>;
-type EmailCodeInput = ReturnType<typeof emailCodeSchema.parse>;
+type EmailInput = ReturnType<typeof Contracts.authEmailSchema.parse>;
+type EmailCodeInput = ReturnType<typeof Contracts.emailCodeSchema.parse>;
 
 // Sends SellerDesk's public OTP payloads using Better Auth's platform-aware transport.
 export function sellerDeskEmailOtpClient() {
@@ -42,7 +42,7 @@ export function sellerDeskEmailOtpClient() {
             });
           },
           // Sends both password fields so the dispatcher can validate the confirmation.
-          resetPassword(body: ResetPasswordInput) {
+          resetPassword(body: Contracts.ResetPasswordInput) {
             return $fetch<{ success: boolean }>('/email-otp/reset-password', {
               method: 'POST',
               body,
