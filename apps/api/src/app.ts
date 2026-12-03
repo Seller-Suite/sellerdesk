@@ -2,21 +2,19 @@ import { Hono } from 'hono';
 
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/errorHandler';
-import { createAuthRoutes } from './modules/auth/authRoutes';
-import { createAuthService } from './modules/auth/authService';
-import type { UserRepository } from './modules/auth/types';
+import { requestIdMiddleware } from './middleware/requestId';
+import type { RequestContext } from './middleware/types';
+import { AUTH_BASE_PATH } from './modules/auth/constants';
+import type { AppDependencies } from './types';
 
-export type AppDependencies = {
-  corsOrigins: string[];
-  users: UserRepository;
-};
-
-export function createApp({ corsOrigins, users }: AppDependencies) {
-  return new Hono()
+/** Builds the API and mounts all auth endpoints under the shared auth prefix. */
+export function createApp({ corsOrigins, authHandler }: AppDependencies) {
+  return new Hono<RequestContext>()
+    .use('*', requestIdMiddleware)
     .use('*', corsMiddleware(corsOrigins))
     .onError(errorHandler)
     .get('/health', (c) => c.json({ status: 'ok' }))
-    .route('/auth', createAuthRoutes(createAuthService(users)));
+    .route(AUTH_BASE_PATH, authHandler);
 }
 
-export type AppType = ReturnType<typeof createApp>;
+export type { AppType } from './types';

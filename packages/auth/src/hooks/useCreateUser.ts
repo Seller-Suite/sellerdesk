@@ -1,23 +1,15 @@
-import { toApiError, useApiClient } from '@repo/api-client';
-import type { CreateUserInput, UserDto } from '@repo/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { CreateUserInput } from '@repo/contracts';
+import { useCallback } from 'react';
 
-import { usersQueryKey } from '../constants';
+type SignupInput = CreateUserInput & { password: string };
+type Signup = (input: SignupInput) => Promise<{ error?: { message?: string } | null }>;
 
-export function useCreateUser() {
-  const client = useApiClient();
-  const queryClient = useQueryClient();
-
-  return useMutation<UserDto, Error, CreateUserInput>({
-    mutationFn: async (input) => {
-      const response = await client.auth.$post({ json: input });
-
-      if (response.status === 201) {
-        return response.json();
-      }
-
-      throw await toApiError(response);
+export function useCreateUser(signUp: Signup) {
+  return useCallback(
+    async ({ name, email, password }: SignupInput) => {
+      const { error } = await signUp({ name, email, password });
+      return error ? (error.message ?? 'Could not create your account.') : undefined;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: usersQueryKey }),
-  });
+    [signUp]
+  );
 }

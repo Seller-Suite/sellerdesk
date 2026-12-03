@@ -29,9 +29,14 @@ server-only Drizzle schema, client and migrations. `apps/expo` and the feature p
 `@repo/database`.
 
 ```text
-@repo/contracts ─┬─> @repo/api ─(type only)─> @repo/api-client ─> @repo/auth ─> @repo/expo
-@repo/database ──┘
+@repo/contracts ─┬─> @repo/api ─(type only)─> @repo/api-client ─> @repo/expo
+@repo/database ──┘                                  @repo/auth ─> @repo/expo
 ```
+
+Better Auth handles identity and sessions under `/api/auth` and uses Drizzle for private auth tables.
+Expo uses browser cookies on web and SecureStore on native. Workspace authorization is a separate
+server concern. The Better Auth decision supersedes the Supabase Auth assumptions in the inbox
+planning documents.
 
 The root Expo Router error boundary renders an app-owned recovery screen and reports through
 `src/observability/errorReporter.ts`. Its default implementation is deliberately a no-op. Configure

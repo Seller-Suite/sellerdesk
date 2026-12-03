@@ -16,11 +16,15 @@
     "test:coverage": "jest --coverage --runInBand"
   },
   "dependencies": {
+    "@better-auth/expo": "1.7.29",
     "@hono/zod-validator": "0.9.1",
     "@repo/contracts": "workspace:*",
     "@repo/database": "workspace:*",
+    "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
+    "ioredis": "5.10.1",
+    "rate-limiter-flexible": "11.5.0",
     "zod": "4.6.6"
   },
   "devDependencies": {

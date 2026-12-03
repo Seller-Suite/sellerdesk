@@ -1,18 +1,37 @@
 import { createDatabase } from '@repo/database';
+import Redis from 'ioredis';
 
 import { createApp } from './app';
-import { parseCorsOrigins, parseEnv } from './env';
-import { createUserRepository } from './modules/auth/usersRepository';
+import { parseEnv } from './env';
+import { parseCorsOrigins } from './env/utils';
+import { createAuthHandler } from './modules/auth/authHandler';
+import { withAuthClientIp } from './modules/auth/utils';
+import { initializeMail } from './modules/mail';
+import { createRateLimiter } from './rateLimit/utils';
+import type { BunRequestServer } from './types';
 
 const env = parseEnv(process.env);
+initializeMail(env.NOVU_API_KEY);
 const { db } = createDatabase(env.DATABASE_URL);
-
-const app = createApp({
-  corsOrigins: parseCorsOrigins(env.CORS_ORIGIN),
-  users: createUserRepository(db),
+const corsOrigins = parseCorsOrigins(env.CORS_ORIGIN);
+const redis = new Redis(env.REDIS_URL, {
+  enableOfflineQueue: false,
+  autoResendUnfulfilledCommands: false,
+  commandTimeout: 1000,
+  connectTimeout: 3000,
 });
+const rateLimiter = createRateLimiter(redis, env.REDIS_RATE_LIMIT_PREFIX);
+const authHandler = createAuthHandler({ db, env, corsOrigins, rateLimiter });
+const app = createApp({ corsOrigins, authHandler });
 
 export default {
   port: env.API_PORT,
-  fetch: app.fetch,
+  /** Adds the trusted connection address before dispatching the request. */
+  fetch(request: Request, server: BunRequestServer) {
+    const proxyHeader = env.AUTH_TRUSTED_PROXY_IP_HEADER;
+    const address = proxyHeader
+      ? (request.headers.get(proxyHeader) ?? undefined)
+      : server.requestIP(request)?.address;
+    return app.fetch(withAuthClientIp(request, address));
+  },
 };

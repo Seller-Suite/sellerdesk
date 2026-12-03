@@ -1,7 +1,8 @@
+import { UserRole } from '@repo/contracts';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 
 import { createDatabase } from '../src/client';
-import { users } from '../src/schema';
+import { accounts, sessions, users, verifications } from '../src/schema';
 
 describe('createDatabase', () => {
   it('creates a lazy client that does not connect until queried', async () => {
@@ -12,8 +13,8 @@ describe('createDatabase', () => {
   });
 });
 
-describe('users table', () => {
-  it('declares the expected columns, a unique email index and a normalized-email check', () => {
+describe('auth schema', () => {
+  it('uses one users table with a unique email address', () => {
     const config = getTableConfig(users);
 
     expect(config.name).toBe('users');
@@ -21,10 +22,36 @@ describe('users table', () => {
       'id',
       'name',
       'email',
+      'username',
+      'email_verified',
+      'image',
+      'role',
       'created_at',
+      'updated_at',
     ]);
-    expect(config.indexes.map((index) => index.config.name)).toEqual(['users_email_unique']);
-    expect(config.indexes[0]?.config.unique).toBe(true);
-    expect(config.checks.map((constraint) => constraint.name)).toEqual(['users_email_normalized']);
+    expect(users.email.isUnique).toBe(true);
+    expect(users.role.default).toBe(UserRole.USER);
+    expect(users.role.notNull).toBe(true);
+    expect(config.enableRLS).toBe(true);
+  });
+
+  it.each([
+    ['accounts', accounts],
+    ['sessions', sessions],
+  ] as const)('links %s to users', (name, table) => {
+    const config = getTableConfig(table);
+    const [foreignKey] = config.foreignKeys;
+
+    expect(config.name).toBe(name);
+    expect(foreignKey?.reference().foreignTable).toBe(users);
+    expect(foreignKey?.onDelete).toBe('cascade');
+    expect(config.enableRLS).toBe(true);
+  });
+
+  it('protects verification records with row-level security', () => {
+    const config = getTableConfig(verifications);
+
+    expect(config.name).toBe('verifications');
+    expect(config.enableRLS).toBe(true);
   });
 });

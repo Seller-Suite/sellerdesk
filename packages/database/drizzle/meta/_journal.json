@@ -5,8 +5,36 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796139413349,
-      "tag": "0000_yummy_sabra",
+      "when": 1796219416829,
+      "tag": "0000_better_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796221937604,
+      "tag": "0001_auth_rate_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796222505967,
+      "tag": "0002_user_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796227959418,
+      "tag": "0003_auth_username",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796274043688,
+      "tag": "0004_remove_auth_rate_limits",
       "breakpoints": true
     }
   ]

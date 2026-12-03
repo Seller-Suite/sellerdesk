@@ -16,6 +16,7 @@
     "db:migrate": "node --env-file-if-exists=../../apps/api/.env ./node_modules/drizzle-kit/bin.cjs migrate"
   },
   "dependencies": {
+    "@repo/contracts": "workspace:*",
     "drizzle-orm": "0.45.4",
     "postgres": "4.2.0"
   },

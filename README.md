@@ -6,7 +6,7 @@ Most Expo ideas start with the same few hours of work: set up the workspace, mak
 wire in a theme, add tests, and teach CI how to run it all. This repo skips that part.
 
 It gives you one Expo Router app, three small shared packages, and enough guardrails to keep the
-boundaries honest. Auth, data fetching, analytics, and every other product decision are left to you.
+boundaries honest.
 
 ## What is in the box
 
@@ -70,6 +70,63 @@ pnpm run setup --yes \
 
 Commit the generated `.template-initialized.json` file. It records the template version and the
 non-secret choices made during setup, and running the command again with the same values is safe.
+
+## SellerDesk authentication
+
+Signup collects a display name, email and password. Business name belongs in workspace onboarding.
+Business contact details, invoice address, GST details and channel connections belong in workspace
+settings. Workspace membership and roles will be assigned by the server when those flows are added.
+
+For local development, copy `apps/api/.env.example` to `apps/api/.env`. Set
+`DATABASE_URL` to your development PostgreSQL database and generate `BETTER_AUTH_SECRET` with
+`openssl rand -base64 32`. Set `REDIS_URL` to the Redis TCP connection URL. Managed TLS endpoints
+use `rediss://`. Set `BETTER_AUTH_URL` to the externally reachable API origin and
+`CORS_ORIGIN` to the Expo web origin. Match `APP_SCHEME` to the Expo build's scheme.
+Set `EXPO_PUBLIC_API_URL` in `apps/expo/.env` to the API origin, using a host the device can reach.
+The web app and API should use the same site so browsers can send session cookies.
+
+Run `pnpm db:migrate` against a fresh development database, then `pnpm dev`.
+
+If your database already applied `0000_yummy_sabra`, the current migration chain has no in-place
+upgrade: `0000_better_auth` creates the `users` table again. If the old database is disposable,
+reset it before running `pnpm db:migrate`. Otherwise, point `DATABASE_URL` at a new empty database
+and keep the old database intact. This does not transfer existing users or data.
+
+Use a fresh Expo development build on iOS or Android to pick up SecureStore.
+Better Auth stores data in `users`,
+`sessions`, `accounts`, and `verifications`. Set `NOVU_API_KEY` to enable email signup, verification sends,
+and password reset. Configure SendGrid in Novu and use workflows `account-activation`
+(`confirmationLink` payload) and `password-reset` (`resetLink` payload). Override the workflow
+IDs only if yours differ. The first entry in `CORS_ORIGIN` is the web origin used for auth
+email links, including when the request starts in the native app.
+
+Set both API-side client ID and secret variables for each enabled social provider.
+Facebook sign-in also requires `NOVU_API_KEY` to send verification emails. Register
+`<BETTER_AUTH_URL>/api/auth/callback/google`, `/api/auth/callback/facebook`, and
+`/api/auth/callback/linkedin` at their respective providers. Use the Expo app's configured
+URL scheme for native redirects. Email and username sign-in require a verified email.
+
+Login sessions are stored in PostgreSQL with Better Auth's short-lived cookie cache enabled.
+Admin authorization checks read the current session from PostgreSQL. Auth rate-limit
+counters use fixed windows and are shared across API processes through Redis. The endpoint must allow writes and
+the limiter's scripting commands (`EVAL` and `EVALSHA`). Set `REDIS_RATE_LIMIT_PREFIX` per
+environment when sharing a Redis instance. Auth requests bypass throttling if the Redis check
+fails. Direct connections use the Bun connection address. When deploying behind a trusted reverse proxy, set
+`AUTH_TRUSTED_PROXY_IP_HEADER` to the single-address header the proxy overwrites on every request.
+Use that setting only when clients can reach the API exclusively through the proxy.
+
+### Admin user list
+
+Apply the user-role migration before starting the API. Every signup receives the `user` role.
+To grant platform admin access, a database operator can promote an account they have verified:
+
+```sql
+UPDATE public.users SET role = 'admin' WHERE id = '<verified-user-uuid>';
+```
+
+Refresh the app session after promotion and open `/admin`. The screen fetches users from
+`GET /api/auth/admin/users`. Platform admin access is independent of
+workspace membership and only grants access to the current read-only user list.
 
 ## The one rule that matters
 
