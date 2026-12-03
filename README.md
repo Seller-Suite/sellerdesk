@@ -103,8 +103,8 @@ Login sessions are stored in PostgreSQL with Better Auth's short-lived cookie ca
 Admin authorization checks read the current session from PostgreSQL. Auth rate-limit
 counters use fixed windows and are shared across API processes through Redis. The endpoint must allow writes and
 the limiter's scripting commands (`EVAL` and `EVALSHA`). Set `REDIS_RATE_LIMIT_PREFIX` per
-environment when sharing a Redis instance. Auth requests that require a rate-limit check return
-503 if Redis is unavailable. Direct connections use the Bun connection address. When deploying behind a trusted reverse proxy, set
+environment when sharing a Redis instance. Auth requests bypass throttling if the Redis check
+fails. Direct connections use the Bun connection address. When deploying behind a trusted reverse proxy, set
 `AUTH_TRUSTED_PROXY_IP_HEADER` to the single-address header the proxy overwrites on every request.
 Use that setting only when clients can reach the API exclusively through the proxy.
 

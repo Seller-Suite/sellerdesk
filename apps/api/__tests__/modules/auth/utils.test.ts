@@ -32,6 +32,7 @@ it('derives OAuth options and public names together without exposing credentials
 
 it('configures and advertises Facebook with email verification when Novu is configured', () => {
   const env = parseEnv({
+    REDIS_URL: 'redis://localhost:6379',
     DATABASE_URL: 'postgres://localhost/example',
     BETTER_AUTH_URL: 'http://localhost:3001',
     BETTER_AUTH_SECRET: 'test-secret-with-at-least-32-characters',

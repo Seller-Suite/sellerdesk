@@ -10,7 +10,6 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { username } from 'better-auth/plugins';
-import { HTTPException } from 'hono/http-exception';
 
 import {
   ACCOUNT_LINKING,
@@ -61,9 +60,7 @@ export function createAuthService(
             return await rateLimiter.consume('auth', key, rule);
           } catch {
             console.error('Auth rate-limit storage is unavailable.');
-            throw new HTTPException(503, {
-              message: 'Authentication is temporarily unavailable.',
-            });
+            return { allowed: true, retryAfter: null };
           }
         },
       },
