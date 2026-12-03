@@ -150,11 +150,18 @@ tx:
   matches := distinct contact ids in this workspace/channel where identity_ref is in refs
              UNION contact ids via inbox_contact_aliases where alias_ref is in refs
   if matches has more than one contact: hold receipt; do not select a contact or write a message
-  if matches has one contact: select it
+  if matches has one contact:
+    resolved := the only match
+    if WhatsApp and from is present and from != resolved.identity_ref:
+      hold receipt for identity review; leave identity, phone and aliases unchanged
+    contact := resolved
   if matches is empty:
     if canonical sender reference is missing: hold receipt
     else: INSERT contact by canonical sender reference (WhatsApp: from; Instagram: IGSID)
-  -- Check every proposed identity or alias against both namespaces under the same lock.
+  -- In the same locked transaction, check proposed references against both namespaces.
+  -- For a resolved or newly inserted WhatsApp contact, insert missing user_id (bsuid)
+  -- and parent_user_id (parent_bsuid) aliases for that contact. Skip existing aliases
+  -- of that contact without changing their kind; for a new value in both fields, use bsuid.
   -- outbound, before conversation lock: look up/lock the existing workspace/client id, if present
   -- Authorize the conversation first. If an unexpired key exists, compare the message request hash:
   -- equal -> 200 with the original note or current send state; different -> 409 idempotency_conflict.
@@ -280,7 +287,7 @@ apply(current, incoming):
 - The rule lives in the `UPDATE … WHERE` clause, so concurrent writers cannot regress a status.
 - Retry is offered only for a send whose server result has `retryEligible = true` (see below).
 - Instagram multipart: persist the part count before dispatch. Under the active attempt lease, commit `retry_blocked = true` before each provider call. After acceptance, increment `parts_accepted` and keep the block. A definitive refusal clears the block only if no part was accepted and no call is unconfirmed. Stop at the first failure or ambiguous outcome; only full acceptance marks the message sent. Lease expiry moves the outbox to `abandoned` without clearing counters or the block. A stale worker cannot clear the block or start another call.
-- When the outbox moves to `abandoned`, set the message's `send_abandoned = true` in the same transaction. Clear it only when an explicit retry starts a new attempt or a confirmed, matching provider status resolves the outcome (G15); bump the message version when it changes. Expiry of replay data never clears this projection.
+- When the outbox moves to `abandoned`, set the message's `send_abandoned = true` in the same transaction. Clear it only when an explicit retry starts a new attempt or a confirmed provider status resolves the specific abandoned attempt. A status for an earlier attempt, or one that matches only the message or client id, must not clear the flag. G15 remains open on which attempt identifiers are available and how to store them; without verified attempt-level correlation, leave the flag set. Bump the message version when the flag changes. Expiry of replay data never clears this projection.
 - Expose `retryEligible: boolean` and `partialDelivery: boolean` in `SendMessageResult` (including replay) and the timeline message. Partial delivery means at least one accepted part and fewer than planned; project it onto the message as parts are accepted, so it survives outbox cleanup. Bump the message version when either field changes with persisted delivery state. `retryEligible` is false for private notes, missing or expired outbox state, an active attempt, accepted or unconfirmed multipart sends, and completed sends. It is true only for an otherwise eligible failed or explicitly retryable abandoned send with the route, channel and window gates satisfied. Recheck under the attempt lock before retrying, even if the UI was offered Retry. Keep the existing duplicate warning for eligible abandoned sends; the original canonical payload must be supplied and match the saved hash if the abandoned row no longer holds the payload.
 - The Instagram UI shows a single grey tick for `sent`, `delivered` and `read` until a verified read signal exists (Q-DB-10).
 
