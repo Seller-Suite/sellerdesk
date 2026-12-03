@@ -2,6 +2,7 @@ import { parseEnv } from '../../src/env';
 import { parseCorsOrigins } from '../../src/env/utils';
 
 const requiredEnv = {
+  REDIS_URL: 'redis://localhost:6379',
   DATABASE_URL: 'postgres://localhost/example',
   BETTER_AUTH_URL: 'http://localhost:3001',
   BETTER_AUTH_SECRET: 'test-only-secret-with-at-least-32-characters',
@@ -13,6 +14,7 @@ describe('parseEnv', () => {
       ...requiredEnv,
       APP_SCHEME: 'expo-turbo-starter',
       API_PORT: 3001,
+      REDIS_RATE_LIMIT_PREFIX: 'sellerdesk:rate-limit',
       NOVU_VERIFICATION_WORKFLOW: 'account-activation',
       NOVU_PASSWORD_RESET_WORKFLOW: 'password-reset',
       CORS_ORIGIN: 'http://localhost:8081',
@@ -44,6 +46,8 @@ describe('parseEnv', () => {
 
   it.each([
     ['DATABASE_URL', undefined],
+    ['REDIS_URL', undefined],
+    ['REDIS_URL', 'https://redis.example.test'],
     ['AUTH_TRUSTED_PROXY_IP_HEADER', 'x-real-ip, x-forwarded-for'],
     ['BETTER_AUTH_SECRET', 'too-short'],
     ['BETTER_AUTH_URL', 'https://example.test/api/auth'],

@@ -1,9 +1,7 @@
 import { UserRole } from '@repo/contracts';
 import {
-  bigint,
   boolean,
   index,
-  integer,
   pgEnum,
   pgTable,
   text,
@@ -80,15 +78,4 @@ export const verifications = pgTable(
     ...authTimestamps(),
   },
   (table) => [index('verifications_identifier_idx').on(table.identifier)]
-).enableRLS();
-
-export const rateLimits = pgTable(
-  'rate_limits',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    key: text('key').notNull().unique(),
-    count: integer('count').notNull(),
-    lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
-  },
-  (table) => [index('rate_limits_last_request_idx').on(table.lastRequest)]
 ).enableRLS();

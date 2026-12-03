@@ -5,18 +5,12 @@ import {
   passwordRequirements,
   UserRole,
 } from '@repo/contracts';
-import {
-  accounts,
-  rateLimits,
-  sessions,
-  users,
-  verifications,
-  type Database,
-} from '@repo/database';
+import { accounts, sessions, users, verifications, type Database } from '@repo/database';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { username } from 'better-auth/plugins';
+import { HTTPException } from 'hono/http-exception';
 
 import {
   ACCOUNT_LINKING,
@@ -36,7 +30,7 @@ import { generateUsername } from './utils';
 /** Configures Better Auth with SellerDesk's data adapter and security policies. */
 export function createAuthService(
   db: Database,
-  { webOrigin, sendMail, ...options }: AuthServiceOptions
+  { webOrigin, sendMail, rateLimiter, ...options }: AuthServiceOptions
 ) {
   return betterAuth({
     ...options,
@@ -50,7 +44,6 @@ export function createAuthService(
         session: sessions,
         account: accounts,
         verification: verifications,
-        rateLimit: rateLimits,
       },
       transaction: true,
     }),
@@ -58,7 +51,23 @@ export function createAuthService(
       database: { generateId: 'uuid' },
       ipAddress: { ipAddressHeaders: [AUTH_CLIENT_IP_HEADER] },
     },
-    rateLimit: AUTH_RATE_LIMIT,
+    session: { cookieCache: { enabled: true } },
+    rateLimit: {
+      ...AUTH_RATE_LIMIT,
+      customStorage: {
+        /** Uses the shared Redis limiter for Better Auth's endpoint and IP policies. */
+        async consume(key, rule) {
+          try {
+            return await rateLimiter.consume('auth', key, rule);
+          } catch {
+            console.error('Auth rate-limit storage is unavailable.');
+            throw new HTTPException(503, {
+              message: 'Authentication is temporarily unavailable.',
+            });
+          }
+        },
+      },
+    },
     user: {
       additionalFields: {
         role: { type: 'string', defaultValue: UserRole.USER, input: false },

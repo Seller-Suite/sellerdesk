@@ -3,6 +3,7 @@ import type { SocialProvider } from '@repo/contracts';
 import type { Database } from '@repo/database';
 
 import type { Env } from '../../env/types';
+import type { RateLimiter } from '../../rateLimit/types';
 import type { AuthMailer } from './mail/types';
 export type AuthHandler = (request: Request) => Promise<Response>;
 
@@ -38,6 +39,7 @@ export type AuthHandlerOptions = {
   db: Database;
   env: AuthEnv;
   corsOrigins: string[];
+  rateLimiter: RateLimiter;
 };
 
 export type AuthServiceOptions = {
@@ -46,5 +48,6 @@ export type AuthServiceOptions = {
   trustedOrigins: string[];
   webOrigin: string;
   sendMail?: AuthMailer;
+  rateLimiter: RateLimiter;
   socialProviders?: BetterAuthOptions['socialProviders'];
 };

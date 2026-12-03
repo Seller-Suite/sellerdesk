@@ -1,16 +1,25 @@
 import { createDatabase } from '@repo/database';
+import Redis from 'ioredis';
 
 import { createApp } from './app';
 import { parseEnv } from './env';
 import { parseCorsOrigins } from './env/utils';
 import { createAuthHandler } from './modules/auth/authHandler';
 import { withAuthClientIp } from './modules/auth/utils';
+import { createRateLimiter } from './rateLimit/utils';
 import type { BunRequestServer } from './types';
 
 const env = parseEnv(process.env);
 const { db } = createDatabase(env.DATABASE_URL);
 const corsOrigins = parseCorsOrigins(env.CORS_ORIGIN);
-const authHandler = createAuthHandler({ db, env, corsOrigins });
+const redis = new Redis(env.REDIS_URL, {
+  enableOfflineQueue: false,
+  autoResendUnfulfilledCommands: false,
+  commandTimeout: 1000,
+  connectTimeout: 3000,
+});
+const rateLimiter = createRateLimiter(redis, env.REDIS_RATE_LIMIT_PREFIX);
+const authHandler = createAuthHandler({ db, env, corsOrigins, rateLimiter });
 const app = createApp({ corsOrigins, authHandler });
 
 export default {

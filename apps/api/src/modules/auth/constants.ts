@@ -36,7 +36,6 @@ export const ACCOUNT_LINKING = {
 
 export const AUTH_RATE_LIMIT = {
   enabled: true,
-  storage: 'database',
   window: RATE_LIMIT_WINDOW_SECONDS,
   max: 100,
   customRules: {

@@ -29,6 +29,13 @@
       "when": 1796227959418,
       "tag": "0003_auth_username",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796274043688,
+      "tag": "0004_remove_auth_rate_limits",
+      "breakpoints": true
     }
   ]
 }

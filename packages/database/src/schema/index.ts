@@ -1,1 +1,1 @@
-export { accounts, rateLimits, sessions, userRole, users, verifications } from './auth';
+export { accounts, sessions, userRole, users, verifications } from './auth';

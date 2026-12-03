@@ -36,6 +36,8 @@ export const ENV_SCHEMA = z.object({
   FACEBOOK_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
   LINKEDIN_CLIENT_ID: OPTIONAL_CREDENTIAL,
   LINKEDIN_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
+  REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  REDIS_RATE_LIMIT_PREFIX: z.string().trim().min(1).default('sellerdesk:rate-limit'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   AUTH_TRUSTED_PROXY_IP_HEADER: z
     .string()

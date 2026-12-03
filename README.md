@@ -79,7 +79,8 @@ settings. Workspace membership and roles will be assigned by the server when tho
 
 For local development, copy `apps/api/.env.example` to `apps/api/.env`. Set
 `DATABASE_URL` to your development PostgreSQL database and generate `BETTER_AUTH_SECRET` with
-`openssl rand -base64 32`. Set `BETTER_AUTH_URL` to the externally reachable API origin and
+`openssl rand -base64 32`. Set `REDIS_URL` to the Redis TCP connection URL. Managed TLS endpoints
+use `rediss://`. Set `BETTER_AUTH_URL` to the externally reachable API origin and
 `CORS_ORIGIN` to the Expo web origin. Match `APP_SCHEME` to the Expo build's scheme.
 Set `EXPO_PUBLIC_API_URL` in `apps/expo/.env` to the API origin, using a host the device can reach.
 The web app and API should use the same site so browsers can send session cookies.
@@ -97,8 +98,12 @@ Set both API-side client ID and secret variables for each enabled social provide
 `/api/auth/callback/linkedin` at their respective providers. Use the Expo app's configured
 URL scheme for native redirects. Email and username sign-in require a verified email.
 
-Auth rate limits use PostgreSQL, so API processes share counters. Direct connections use the Bun
-connection address. When deploying behind a trusted reverse proxy, set
+Login sessions are stored in PostgreSQL with Better Auth's short-lived cookie cache enabled.
+Admin authorization checks read the current session from PostgreSQL. Auth rate-limit
+counters use fixed windows and are shared across API processes through Redis. The endpoint must allow writes and
+the limiter's scripting commands (`EVAL` and `EVALSHA`). Set `REDIS_RATE_LIMIT_PREFIX` per
+environment when sharing a Redis instance. Auth requests that require a rate-limit check return
+503 if Redis is unavailable. Direct connections use the Bun connection address. When deploying behind a trusted reverse proxy, set
 `AUTH_TRUSTED_PROXY_IP_HEADER` to the single-address header the proxy overwrites on every request.
 Use that setting only when clients can reach the API exclusively through the proxy.
 
