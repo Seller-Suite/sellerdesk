@@ -1,0 +1,435 @@
+# 05 — Implementation tasks (one task at a time)
+
+> Status: PLAN. Nothing implemented. Read `01` first; each task points to the section of `01`–`04` that specifies it.
+> **How to use:** give the agent one task ID at a time ("do FND-05"). The agent reads the task, the referenced sections and the affected code, does only that task, runs the checks, and reports. Tick the box when merged.
+
+## 0. Working agreement (applies to every task)
+
+1. **One task = one branch = one reviewable change.** Do not start the next task in the same change. If a task turns out larger than one session, stop and split it.
+2. **Read before writing.** Open the files named in the task and the referenced doc sections; follow existing patterns (module layout, error handler, Zod usage, tests mirroring `src/` under `__tests__/`). camelCase files; constants/types/helpers in `constants.ts`/`types.ts`/`utils.ts` at the narrowest folder; a 1–2 line comment on every function added or changed (AGENTS.md).
+3. **Tests first for rules, tests alongside for plumbing.** Pure rules (`02` §2) are written test-first from the catalogue in `02` §4. Every tenant query gets a cross-tenant test. Bug fix = regression test.
+4. **Checks before handing back:** `pnpm lint`, `pnpm typecheck`, and the focused tests (`pnpm --filter @repo/<pkg> test`). Run `pnpm check` before closing a milestone. Report exactly what ran and what did not.
+5. **Migrations:** generate with `pnpm db:generate`, review the SQL, never hand-edit generated files, no destructive migration without explicit approval. Custom SQL only via `drizzle-kit generate --custom` and only where `02` says (extensions, triggers).
+6. **Dependencies:** add one only when necessary; before adding, check maintenance, release activity and advisories, and say why existing deps or a small implementation will not do (AGENTS.md). The lockfile must stay consistent with `pnpm install --frozen-lockfile`.
+7. **Env names** are added to `turbo.json` `globalEnv`, `.env.example` and the zod env schema together (`FND-02`). Values never go in code, docs or commits.
+8. **Security defaults:** tenant id first in every repository signature; no content/PII in logs; secrets only via the secret box; webhooks verified on raw bytes; no automatic re-send of an ambiguous send.
+9. **Stop and ask** when a task hits an open question (`06`) that has no default or when a default turns out wrong; do not guess a product rule.
+10. **Do not** add features not in the task, commented-out code, or alternate implementations.
+11. **Live Meta gate (Q-2).** There is no public HTTPS URL for the API yet, so nothing that needs Meta to reach us can be verified live. Build webhook, parser, drain, send and connect code against recorded or synthetic payload fixtures and Graph mocks, and mark each live check "pending Q-2" in the task report. SP-01…SP-04 and every "live" done-criterion wait for a URL. Do not suggest or set up tunnelling tools.
+
+**Sizes:** S ≈ half a day · M ≈ 1–2 days · L ≈ 3–5 days (one focused engineer, including tests). Estimates only.
+
+**Milestones**
+
+| M | Name | Exit criteria | Tasks |
+|---|---|---|---|
+| M0 | Ground + spikes | AGENTS.md aligned; baseline green; Meta app in development mode; SP-05 recorded (SP-01…04 wait for a public URL, Q-2) | T-*, SP-* |
+| M1 | Foundations + plans + roles | Authenticated workspace-scoped API; plans and entitlements enforced; shell + tokens + primitives; test harness with real Postgres | ENT-01…04, ENT-07, FND-* (incl. FND-19), ENT-05/06 |
+| M2 | Data + rules | All tables migrated; projection rules proven by the catalogue; cross-tenant tests green | DB-*, PRJ-* |
+| M3 | Read-only inbox | Real list/thread/counts from seeded or webhook-ingested data in the app; WhatsApp inbound working | API-01…03, 05, 07, META-01…05, UI-01…03, 06 |
+| M4 | Send + connect | WhatsApp send/receive end to end, templates, media; connect flows; customer panel | API-04, 06, 08, META-06…10, UI-04, 05, 07…09 |
+| M5 | Instagram + hardening | Instagram inbound/outbound/token refresh; observability, security review, perf, runbooks | META-11…14, REL-* |
+| M6 | Pilot | Pilot workspaces on live Meta app; kill switch proven | REL-07 |
+
+**Critical path:** T-004 (Meta program, external lead time) ∥ ENT-01/02 → FND-05/06 → DB-03 → PRJ-03 → META-02/03/04 → API-02/03 → UI-02/03. Frontend work (FND-09…14, UI-01) can run in parallel with DB/PRJ once `FND-16` exists. Instagram (META-11…14) does not block WhatsApp.
+
+---
+
+## Phase 0 — Ground rules, decisions and spikes
+
+### T-001 — Align AGENTS.md with the native decision  `S` · approved by the user (Q-7)
+- **Goal:** AGENTS.md currently names Chatwoot as the inbox engine (stack list, §7 inbox rules, open questions). Update it to: native Meta integration, Chatwoot as reference only; fix the stale facts found in review (Expo path is `apps/expo/src/app/`, Unistyles not NativeWind, pnpm/Node with Bun for API dev/start only).
+- **Do:** edit only the contradicting lines; keep rules that still apply (four filters, divider handle, window enforced server-side, private notes, no fake presence). Remove "Chatwoot only through a provider adapter" in favour of "Meta only through the `integrations/metaNative` adapter behind the `InboxProvider` port".
+- **Done when:** diff reviewed by the user; no other behaviour rules changed.
+
+### T-002 — Third-party notice scaffolding  `S` · only if Chatwoot code will be adapted
+- **Goal:** If any Chatwoot file is translated (not just used as a behavioural reference), add `THIRD_PARTY_NOTICES.md` and the header template (Chatwoot copyright + MIT permission text, source path and commit). Re-writing from behaviour needs no notice. Never use anything under `enterprise/`.
+- **Done when:** file and header template exist, or the team records "no code adapted, reference only" (then skip). Counsel confirms (Q-12).
+
+### T-003 — Baseline verification  `S`
+- **Do:** `pnpm install --frozen-lockfile`, then `pnpm check`. Record failures. Check `apps/expo/.maestro/smoke.yml` (stale "Hello, world"), template residue in `app.config.ts` (`APP_SCHEME`, bundle id), and the `SECURITY.md` audit-exception deadline that has passed.
+- **Done when:** a short list of baseline failures (if any) is written in the PR description and each is fixed or ticketed. Nothing else changed.
+
+### T-004 — Start the Meta program (human, week one)  `external` · owner: the user (Q-33)
+- **Do:** PP-1…PP-8 from `03` §A: Meta app, Business Verification, App Review, privacy/ToS/data-deletion pages, Embedded Signup + configuration id, test users/WABA/numbers, named owners. Measure lead times for PP-2 and PP-3 and record them in `06`. Current state (Q-8): the user has developer permissions on the Meta app only; Business Verification, App Review and Embedded Signup (Tech Provider) are not started and have no named owner. Development mode allows only app roles and a small set of test recipients, so P0 is built and tested in that mode; going live with real customers needs PP-2/PP-3.
+- **Done when:** owners assigned; app in development mode with WhatsApp + Instagram products; lead-time estimates recorded.
+
+### SP-01 — Webhook and signature capture  `M` · needs T-004 (dev app) and a public HTTPS URL for the API (Q-2: none for now, so this spike is deferred; rule 11)
+- **Goal:** Close G1–G4, G24, G31 in `03`: real payloads for WhatsApp and Instagram; signature header/scheme and whether it covers the exact raw body; batching of entries/messages/statuses; retry behaviour on non-200; max payload size; the field that carries Instagram read/postback events; the GET handshake `hub.mode`.
+- **Do:** deploy a throwaway receiver (log only headers and a salted hash of the body, never store content); send test messages; force a 500 and observe retries; test the Instagram signing secret (same app secret as WhatsApp or separate).
+- **Done when:** sanitised payload fixtures committed under `apps/api/__tests__/fixtures/meta/`; answers recorded in `03` (§G) and Q-META-1/2 closed.
+
+### SP-02 — WhatsApp send, templates, media  `M` · outbound calls need only the dev app token, so it can run without a public URL
+- **Goal:** G7, G11, G13–G17, G23, G27, G29: window length and anchor, error codes for closed window/bad params, template status set and paging, media size/MIME limits and URL expiry, whether a client idempotency key or `biz_opaque_callback_data` echo exists, rate-limit headers.
+- **Done when:** results recorded in `03`; fixtures for error responses committed; Q-META-5/12 updated.
+
+### SP-03 — Instagram OAuth, token, send, media URL  `M` · deferred until a public HTTPS callback URL exists (Q-2)
+- **Goal:** G8–G10, G12, G26, G28, G30: token lifetime/refresh endpoints, header auth, profile fields/permissions, read-event meaning, and the **critical** question: can Meta fetch outbound media from a short-lived signed URL (Q-META-3)?
+- **Done when:** recorded; Instagram outbound attachments are either enabled by evidence or disabled in P0.
+
+### SP-04 — Embedded Signup on web and native  `M` · deferred until a public HTTPS URL exists (Q-2)
+- **Goal:** G18/G19: exact `FB.login` options, `redirect_uri` requirement on code exchange, popup behaviour inside iOS/Android auth sessions, `WA_EMBEDDED_SIGNUP` event shape and ordering.
+- **Done when:** the connect page strategy for native (auth session vs in-app browser) is decided and recorded in `04` §1.
+
+### SP-05 — Database role and CI Postgres  `S`
+- **Goal:** Is the API's `DATABASE_URL` role the table owner / `BYPASSRLS`? (Do not read `.env`; test with a throwaway connection or ask the platform owner.) Can CI run a real Postgres as a plain service container (no Supabase)?
+- **Done when:** answer in `02` §0; `FND-03` approach chosen.
+
+### SP-09 — Hono raw-body signature check  `S`
+- **Do:** unit-test that the receiver can verify an HMAC over the exact bytes using Hono's raw body (`c.req.arrayBuffer()` once, before any JSON parse) with a known synthetic signature vector until SP-01 provides a captured vector.
+- **Done when:** a test proving verification passes for the vector and fails after a one-byte change. Repeat both assertions with the captured SP-01 vector once available.
+
+---
+
+## Phase 1a — Plans and entitlements (ENT)
+
+Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come from `06` Q-35; the mechanism does not wait for them (use placeholder values in tests only).
+
+### ENT-01 — Billing and plan schema  `M` · before FND-05
+- **Spec:** `07` §4. Tables `billing_accounts`, `plans`, `plan_entitlements`, `subscriptions`, `entitlement_overrides`; RLS enabled, no client policy; partial unique indexes (one default plan, one current subscription per account); `unique ... nullsNotDistinct` on overrides.
+- **Do:** Drizzle schema, export from the index, `pnpm db:generate`, review SQL. No raw SQL beyond what the generator emits.
+- **Tests (real Postgres):** one current subscription per account; one default plan; `(code, version)` unique; override uniqueness with null workspace.
+
+### ENT-02 — Registry, resolver and enforcement helpers  `M`
+- **Spec:** `07` §3, §5.1, §5.2.
+- **Do:** key registry and Zod schemas in `@repo/contracts`; `apps/api/src/modules/entitlements/` with `resolveEntitlements`, `assertEntitled`, `assertWithinLimit`, `PlanLimitReachedError` / `FeatureNotInPlanError` mapped to 403 `plan_limit_reached` / `feature_not_in_plan` in the error handler; `ensureBillingAccount(tx, userId)` which creates the account and default-plan subscription if missing; usage counters per key as small repository functions (tenant id first).
+- **Tests (real Postgres):** `07` §8 cases 2, 3, 5, 6, 7, 12, 15 (parallel creates, lock order, null/0 limits, overrides, suspended).
+
+### ENT-03 — Plan read API  `S`
+- **Do:** `GET /api/workspaces/:workspaceId/plan` and `plan` on `GET /api/workspaces` items (`07` §6). `Cache-Control: private, no-store`.
+- **Tests:** usage numbers match live counts; non-member 404; over-limit flag after a downgrade (case 9).
+
+### ENT-04 — Admin account, subscription and override API  `M`
+- **Do:** the admin routes of `07` §6 in the existing admin module style (admin guard, verified email): read-only catalogue, account lookup by owner email, assign subscription by plan code or version (optionally as a trial when the plan has `trialDays`; ends the old subscription and inserts a new one in one transaction), suspend/reactivate, overrides with reason and expiry; one `audit_events` row per write (ids and keys only). There are no routes that create or edit plans (EN-11).
+- **Tests:** non-admin 403; subscription history kept; two current subscriptions impossible; trial assignment sets `trial_ends_at`; audit rows written; retired plan cannot be assigned.
+
+### ENT-07 — Plan catalogue config and sync script  `M` · needs ENT-01
+- **Spec:** `07` §4a. Typed, Zod-validated `plans.config.ts` (signup switches, plans, entitlements with `period`/`anchor`, `trialDays`); `pnpm --filter api plans:sync` (dry run by default, `--apply`, `--move-subscribers <code>`); startup validation (registry keys, periods, one default plan, trial plan has `trialDays`). Placeholder numbers until Q-35b.
+- **Tests (real Postgres):** `07` §8 cases 17 and 18; idempotent re-run; a retired plan stays assignable only to existing subscribers.
+
+### ENT-05 — App plan context and limit prompts  `M` · needs FND-13, ENT-03
+- **Do:** workspace context loads the plan; shared `usePlanLimit(key)` hook; disabled-with-reason create buttons, a plan-and-usage screen and an over-limit banner (no upgrade UI; Q-40); server `plan_limit_reached` / `feature_not_in_plan` handled everywhere a create can fail; refetch after create, invite and connect.
+- **Tests (RNTL):** at-limit button disabled with reason; flag-off feature shows a "not in your plan" note; a server 403 shows the same prompt; over-limit banner.
+
+### ENT-06 — Admin screens  `M` · needs ENT-04
+- **Do:** under the existing `admin` route: read-only plan list, account lookup by owner email, assign plan or trial, overrides, suspend. Admin-only guard on the client is a convenience; the server decides.
+- **Tests (RNTL):** non-admin cannot reach the route; assign-plan flow; override form validation.
+
+---
+
+## Phase 1 — Foundations (FND)
+
+### FND-01 — Unify the API error envelope  `S`
+- **Why:** auth validation errors are flat `{code,message}` while `errorHandler` and the client expect `{error:{code,message,fields?}}` (`toApiError` falls back to `unknown_error`).
+- **Do:** make `modules/auth/requests/utils.ts` and the `emailUnavailable` path return the nested shape; align code casing to lowercase snake_case without breaking the existing screens; update `apiErrorSchema`/tests.
+- **Files:** `apps/api/src/modules/auth/**`, `packages/contracts/src/auth.ts`, `packages/api-client/src/errors.ts`, tests.
+- **Done when:** existing auth tests updated and green; a test shows the hc client surfaces `code` for a validation error.
+
+### FND-02 — Env scaffolding for inbox names  `S`
+- **Do:** add the names in `01` §5.7 to the zod env schema (optional until their feature ships, with defaults where listed), `turbo.json` `globalEnv`, and `.env.example`. Fail visibly when a feature flag is on and its required names are missing.
+- **Tests:** env parsing tests (defaults, required-together pairs, invalid values).
+
+### FND-03 — Real-Postgres integration test harness  `M` · needs SP-05
+- **Goal:** tests that run migrations against a real Postgres and exercise repositories (the current API tests mock `@repo/database`).
+- **Do:** test utilities in `apps/api/__tests__/utils/` (create schema/db per run, apply migrations, truncate between tests); a CI job with a Postgres service; keep unit tests DB-free and fast. Do not require Redis for these tests.
+- **Done when:** CI runs one trivial repository test against Postgres; locally runnable with a documented command.
+
+### FND-04 — Secret box (AES-256-GCM envelope)  `S`
+- **Spec:** `03` §F — format `v1.{keyId}.{nonce}.{ciphertext||tag}` base64url, 12-byte random nonce, AAD `workspaceId|table|rowId|column`, Node `crypto`, no new dependency; `INBOX_SECRETS_ENCRYPTION_KEY`, `INBOX_SECRETS_KEY_ID`, `INBOX_SECRETS_PREVIOUS_KEYS` for rotation.
+- **Tests:** round-trip; wrong AAD fails; tampered ciphertext fails; previous-key decrypt; unknown key id fails; output never logged.
+
+### FND-05 — Workspaces and members schema  `M`
+- **Depends on `ENT-01`:** `workspaces` carries `billing_account_id` (`07` §4). Do ENT-01 first.
+- **Spec:** `02` §1.1. Tables `workspaces`, `workspace_members` (`user_id` FK `users.id`, partial unique on active membership, `removed_at`), RLS enabled (no client policy), composite-FK target `unique (workspace_id, id)`. Reuse the existing Drizzle conventions in `packages/database/src/schema/auth.ts`.
+- **Do:** schema file, export from the index, `pnpm db:generate`, review SQL.
+- **Tests:** constraint tests on real Postgres (one active membership per user per workspace; role check; timezone default).
+
+### FND-06 — `requireAuth` and `requireWorkspace` middleware  `M`
+- **Entitlements:** after membership, `requireWorkspace` rejects with `403 feature_not_in_plan` when the workspace's `inbox.enabled` flag is off for inbox routes (`07` §5.3). The separate suspension write guard does not gate reads. Needs `ENT-02`.
+- **Spec:** `01` §5.1, §6 rules 1–2. `requireAuth`: Better Auth session via `auth.api.getSession` with `disableCookieCache`/`disableRefresh` and `emailVerified` required (copy the admin route behaviour; Q-DB-4). `requireWorkspace`: loads membership + role from `workspace_members` where `removed_at is null`, ignoring any client-supplied id except the path param; non-member/unknown → 404 `workspace_not_found`; `requirePermission(key)` → 403 `forbidden` (permission registry from `FND-19`; no route checks a role name). A platform admin who is not a member gets 404 like any non-member. Inbox-enabled gate via `INBOX_ENABLED_WORKSPACES`.
+- **Tests:** unauthenticated, unverified, non-member, removed member, wrong-role, disabled workspace; headers `Cache-Control: private, no-store`.
+
+### FND-07 — Workspaces API  `M`
+- **Entitlements (`ENT-02`):** `POST /api/workspaces` creates the creator's billing account if missing (default plan subscription), locks it, and calls `assertWithinLimit(workspaces.max)` in the same transaction (`07` §5.1). Lock order account → workspace.
+- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
+- **Tests:** create → owner; list only my workspaces; cross-workspace access 404.
+
+### FND-08 — api-client: centralised auth and errors  `S/M`
+- **Why:** cookie injection currently lives in `apps/expo/src/app/_layout.tsx`; AGENTS wants auth headers/errors centralised in `@repo/api-client`.
+- **Do:** move the custom `fetch` (web `credentials: 'include'`, native `Cookie` from the auth client) behind an api-client option/provider without changing behaviour; add typed workspace-scoped helpers if useful; keep `ApiError` mapping; 401 handling hook (re-check session once).
+- **Tests:** transport selection per platform (mocked), error mapping for nested envelope.
+
+### FND-09 — Theme tokens and contrast  `S`
+- **Spec:** `04` §3. Add tokens (`inputBorder`, `primarySubtle`/`onPrimarySubtle`, `lavenderBackground`, `privateNoteSurface/Border`, `noteSurface`, `unreadBadge/onUnreadBadge`, `channelInstagram/WhatsApp`, `overlay`) in light and dark; fix `focus` (light 2.98:1 fails 3:1) and input border (1.31:1). Values need design sign-off (Q-FE-8); do not derive from mockup pixels.
+- **Tests:** theme parity test (every light key has dark); contrast assertions for the stated pairs.
+
+### FND-10 / FND-11 / FND-12 — UI primitives (three batches)  `M · M · L`
+- **Spec:** `04` §2 table.
+  - FND-10: `Avatar`, `ChannelBadge`, `Badge`, `Chip`, `Skeleton`/`SkeletonRow`, `EmptyState`, `Banner`, `Toast`/`ToastProvider`.
+  - FND-11: `Segmented` (tablist), `SearchInput`, `IconButton` (44 pt, required label), `ListRow`, `PaneLayout`.
+  - FND-12: `Modal`, `BottomSheet`, `Menu`, `DividerHandle`, `FloatingBottomNav` (focus management, Escape on web, Android back).
+- **Rules:** Unistyles with the repo's existing pattern (`useUnistyles()` + style arrays; `mq` only where needed); no web-only libs; `accessibilityLabel`/roles; no fake presence prop on `Avatar`.
+- **Tests (RNTL):** render, a11y labels/roles, states, 44 pt targets, keyboard behaviour where applicable. Before FND-10, decide the icon source: no icon library is installed today; check maintenance and security of `@expo/vector-icons` (see `04` §8.4) and confirm with the user before adding it.
+
+### FND-13 — App shell, `(workspace)` route group, workspace context  `M`
+- **Do:** `apps/expo/src/app/(workspace)/_layout.tsx` under the existing `Stack.Protected`; workspace context (selected workspace id from `GET /api/workspaces`, persisted per user); sidebar (web/tablet) and floating bottom nav (mobile) showing **built modules only**; replace template residue (`+not-found.tsx` copy, scheme/bundle placeholders) as part of T-003 follow-up.
+- **Tests:** guard behaviour; workspace switch clears queries whose key[2] differs (needs FND-14).
+
+### FND-14 — Query client policy  `S`
+- **Do:** retry only network errors and 5xx (not 4xx except 429); wire `focusManager` to AppState (native) / visibility (web) and `onlineManager` to a network source (`expo-network` after a dependency check); clear queries on logout and on workspace switch; errors never cached as data.
+- **Tests:** retry predicate; clear-on-switch; focus triggers refetch.
+
+### FND-15 — Lint boundaries and architecture tests  `S`
+- **Do:** ESLint `no-restricted-imports`/boundary rules so `@repo/inbox` cannot import `@repo/database`, `@repo/api`, `apps/**`; extend `scripts/__tests__/architecture.test.mjs`; enforce `modules/inbox/**` not importing `integrations/metaNative/**`.
+- **Also:** an architecture test forbidding comparisons with role names (`owner`, `admin`, `moderator`, `agent`) outside `@repo/contracts` `permissions.ts` (`08` §3).
+- **Done when:** a deliberate violation fails lint; the rule is documented in the PR.
+
+### FND-16 — Contracts: enums, error codes, DTO skeleton  `S`
+- **Do:** in `@repo/contracts` add the enums of `01` §5.5, error code union of §5.3, (including `plan_limit_reached`, `feature_not_in_plan`, `invitation_invalid`), the entitlement key registry of `07` §3, Zod schemas for `Cursor`, `Workspace`, `InboxCounts`, `WindowInfo`, and stubs for the DTOs of §5.4 that later tasks fill. No runtime server/React dependency.
+- **Tests:** schema parse/reject cases; enum values match `01`.
+
+### FND-17 — Invitations, members management and workspace settings  `M`
+- **Entitlements (`ENT-02`):** invitation create checks `members.max` (active members + pending invitations); accept re-checks (active members only) (`07` §5.3).
+- **Spec:** `02` §1.1 (`workspace_invitations`, "Workspace lifecycle"); routes in `01` §5.2; error `invitation_invalid` in `01` §5.3.
+- **Do:** table and migration; token = 32 random bytes, only the SHA-256 is stored; `POST/GET/DELETE invitations`; `POST /api/workspaces/invitations/accept` (verified session, email must match, one transaction creating or reactivating the membership); `PATCH/DELETE members/:memberId`, `members/me/leave` with the last-owner invariant under a workspace row lock; `PATCH /api/workspaces/:workspaceId`; add a `workspaceInvitation` template to the existing mail module (`apps/api/src/modules/mail`, Novu; do not log the link); audit rows for every change (ids only); rate-limit invitation creation per workspace per hour with the existing Redis limiter.
+- **Tests (real Postgres):** invite then accept; expired, revoked, reused and wrong-email tokens all return 404 `invitation_invalid`; a pending invite per email is unique; role assignment follows `08` §1.2 (an owner can assign any role, an admin only `moderator` and `agent`, nobody above their own level); removing the last owner is refused; a removed member is reactivated on a new invite; an agent cannot invite; no token or email in logs.
+
+### FND-18 — Workspace onboarding and members screens  `M`
+- **Spec:** `04` §2 routes (`workspace/create`, `workspace/invite/[token]`, `(workspace)/settings/members`).
+- **Do:** create-workspace screen (first run and switcher), accept-invitation screen (signed-out users sign in and return), members screen with role change, removal, invite form and pending list, workspace switcher in the shell; all copy through `inboxStrings`.
+- **Tests (RNTL):** first-run redirect to create; invalid token shows the neutral message; role-gated controls hidden for agents; 44 pt targets and labels.
+
+### FND-19 — Roles and permissions registry  `S` · before FND-06
+- **Spec:** `08` §1 (roles `owner`, `admin`, `moderator`, `agent`; permission matrix; assignment rules).
+- **Do:** `@repo/contracts` `permissions.ts`: permission key union, role → permissions table, `canAssignRole(actorRole, targetRole)` and `canManageMember(actorRole, targetRole)`; export `WorkspaceRole`. No role-name checks anywhere else.
+- **Tests:** table-driven test of the whole matrix (`08` §2 case 1); assignment rules (`08` §2 cases 3, 4, 5).
+
+---
+
+## Phase 2 — Database (DB)
+
+All DB tasks: spec in `02` §1; constraint names `<table>_<cols>_unique|_<rule>_check|_<cols>_idx`; RLS enabled with no client policy; composite FKs `(workspace_id, id)`; tests on real Postgres (`FND-03`) for every unique/check/FK that carries a rule.
+
+### DB-01 — Channels, credentials, templates  `M`
+`inbox_channels` (unique `(type, provider_identity_ref)` globally), `inbox_channel_credentials` (token envelope, `unique(channel_id)`), `whatsapp_templates` (unique per channel/name/language). **Tests:** a number cannot be claimed by two workspaces; deleting credentials on disconnect; template uniqueness.
+
+### DB-02 — Contacts, aliases, customer slice  `M`
+`inbox_contacts` (unique `(workspace_id, channel_id, identity_ref)`; composite target `(workspace_id, channel_id, id)`), `inbox_contact_aliases`, `customers`, `tags`, `customer_tags`, `customer_notes`. **Tests:** same phone on two channels = two contacts; alias uniqueness; link check constraint; tag uniqueness by `name_key`.
+
+### DB-03 — Conversations, messages, attachments, sequence  `L`
+`inbox_item_seq`; `inbox_conversations` (unique `(workspace_id, channel_id, contact_id)`, check `needs_action = …`, all list/tab indexes); `inbox_messages` (`seq` unique, text provider id, dedupe unique `(workspace_id, channel_id, provider_message_id, provider_part_index)`, `client_message_id` unique, checks on direction/origin/private/delivery); `inbox_message_attachments`. **Tests:** every check; a contact from channel A cannot be used in a conversation on channel B (composite FK); duplicate provider id and part index rejected; multiple cards and a replay produce exactly one row per array entry.
+
+### DB-04 — Reads, timeline events, quick replies  `S`
+`inbox_conversation_reads` (no default cursor), `conversation_timeline_events` (shares `seq`), `quick_replies`. **Tests:** unique per member/conversation; shortcut format check.
+
+### DB-05 — Receipts, outbox, connect attempts, uploads, audit, erasure  `M`
+`inbox_webhook_events` (unique idempotency key, partial drain indexes), `inbox_outbox` (unique `client_message_id`, one send per message), `inbox_connect_attempts` (hash only), `inbox_attachment_uploads`, `audit_events` (no FK to workspace), `inbox_erasure_requests`. **Tests:** drain index usage by `EXPLAIN` in a test; outbox checks; connect ticket single-use update affects one row.
+
+### DB-06 — Custom migrations  `S`
+`pg_trgm` extension + GIN index on `search_text`; audit append-only trigger and restricted retention function (`02` §1.5); **Tests:** API role cannot update, delete or execute retention; scheduler removes only rows older than one year; trigram index present; migration applies on a clean database and is idempotent in CI.
+
+### DB-07 — Repository conventions and cross-tenant test kit  `S`
+Establish `modules/inbox/repository/*` with `workspaceId` as the first parameter, a lint/test guard that no query omits it, and a reusable fixture that creates two workspaces and asserts a function returns nothing/404 across them. **Done when:** the kit is used by the first repository and documented in the PR.
+
+---
+
+## Phase 3 — Projection domain (PRJ)
+
+Spec: `02` §2. Pure rules are test-first from `02` §4.
+
+### PRJ-01 — Pure rules: status rank, window, preview, search text  `M`
+`projection/statusRank.ts`, `window.ts`, `preview.ts`, `searchText.ts` exactly per `02` §2.6–2.8, including provider-time anchoring and the safety margin, `failed` rules, normalisation (NFKD, marks removed). **Tests:** catalogue cases 16–28, 60–63 (table-driven).
+
+### PRJ-02 — Pure rules: needs action and unread  `S`
+`needsAction.ts`, `unread.ts` per `02` §2.4–2.5 (cursor comparison, baseline `greatest(joined_at, connected_at)`, markRead/markUnread cut, cap 100). **Tests:** catalogue 9–15, 40–55.
+
+### PRJ-03 — Inbound write transaction  `L`
+Implement `02` §2.1: lock the channel; check all supplied sender references across both identity and alias namespaces; hold collisions or changed WhatsApp `from` for review; on resolution or creation, store missing `user_id` and `parent_user_id` aliases as `bsuid` and `parent_bsuid` respectively under the same lock → insert conversation (`ON CONFLICT`) → `SELECT … FOR UPDATE` → duplicate check → `nextval` **after** the lock → insert message → apply rules (last_incoming, reopen, needs-action, preview, sort_at, search_text) → bump versions only on change → mark receipt done, all in one transaction; no network I/O inside.
+- **Tests (real Postgres):** catalogue 1–8, 11–12, duplicate inbound no-op, concurrent first messages create one contact and one conversation, racing alias/identity writes and conflicts across `from`, `user_id` and `parent_user_id` hold the receipt without selecting a contact; multiple references to the same contact resolve once and new aliases survive replays without duplicates; a new `from` matched through `user_id` leaves the canonical identity and aliases unchanged; rolled-back seq leaves no dedupe key.
+
+### PRJ-04 — Outbound write path and send gates  `M`
+`02` §2.1 outbound branch + `01` F2: check message replay by client id and hash; apply gates only to new writes, with connection/window/template gates for provider sends only. Insert the message and hash in one transaction, with an outbox row for provider sends only. Expire both replay records together (§1.5). **Tests:** catalogue 29–39.
+
+### PRJ-05 — Commands: resolve, reopen, needs-action, read, unread  `M`
+`02` §2.4–2.5 tables: resolve writes `needs_action_cleared_through_seq` and clears the manual flag; reopen; needs-action 422 on resolved; markRead (`open` vs `arrival`, `throughMessageId` ownership check → `message_not_found`); markUnread cut and concurrent-safe upsert. **Tests:** catalogue 9–15, 40–48.
+
+### PRJ-06 — List, tabs, counts, search (keyset)  `L`
+`02` §2.9–2.10: predicates chosen in code (partial index), unread two-arm query, counts in one statement with caps, keyset on `(sort_at, id)`, filters (`channelId`, dates in workspace timezone; others 422), search validation (min 3, max 100, escaping, ORM only, no raw SQL). **Tests:** catalogue 56–63; paging without duplicates/skips; `EXPLAIN` checks for the main queries on a seeded dataset.
+
+### PRJ-07 — Timeline query  `S`
+`02` §2.11: two indexed arms ordered by `seq`, keyset `{ s: seq }`, hydrate the retained `sendAbandoned` message projection for “Not confirmed”, independent of the outbox. **Tests:** catalogue 7 and 36; page boundaries; after the 90-day outbox purge, a fresh page still shows “Not confirmed” and does not offer Retry.
+
+### PRJ-08 — Concurrency and invariants suite  `M`
+Dedicated tests for the lock-before-`nextval` rule (two concurrent writers; reader never sees higher seq without lower within a conversation), U1/U2 invariants, idempotent replay, and "no hint before commit" hook point. **Done when:** a failure of the lock order demonstrably fails a test.
+
+---
+
+## Phase 4 — API routes (API)
+
+Every route: Zod input/output from `@repo/contracts`, `requireAuth` + `requireWorkspace` + `requirePermission(key)`, nested errors, cross-tenant 404 test, no content/PII in logs.
+
+### API-01 — Inbox module skeleton, port, DI, feature flag  `M`
+`modules/inbox/` layout of `01` §3.2; `provider/inboxProvider.ts` (the port: `sendMessage`, `listTemplates`, `startChannelConnect`, `completeWhatsAppConnect`, `getChannelHealth`, `disconnectChannel`, `downloadAttachment`, `verifyAndParseWebhook`, …) and `providerEvents.ts` (normalised events); a fake provider for tests; wire in `app.ts`; `INBOX_ENABLED_WORKSPACES` gate. **Done when:** modules compile with the fake provider and the architecture lint passes.
+
+### API-02 — Conversations list, counts, detail  `M`
+Routes of `01` §5.2 backed by `PRJ-06`; detail includes read cursor, forced-unread, needs-action reason, window info (effective `expiresAt`). Cursor opaque base64url.
+
+### API-03 — Timeline and conversation commands  `M`
+`GET timeline`; `POST read|unread|status`; `PUT needs-action` backed by `PRJ-05/07`. Realtime hook point is a no-op interface (Phase 2).
+
+### API-04 — Send and retry routes  `M`
+`POST messages` and `POST messages/:id/retry` backed by `PRJ-04` with the fake provider; replay returns 200; 202 for accepted/ambiguous states per `01` F2; private notes (`isPrivate`) never reach a provider.
+
+### API-05 — Channels routes  `S`
+- **Entitlements (`ENT-02`):** the channel row is created in the connect-complete path (META-09/11); disconnect/health here need no check.
+List channels (no tokens), disconnect (deletes credentials, keeps row, writes `audit_events`), health read from the stored state. Permission: `channels.manage` for disconnect; reads need `inbox.read`.
+
+### API-06 — Customers slice routes  `L`
+Customer for conversation (get/create/link; explicit link only; suggestions by phone match never auto-link), `PATCH`/`DELETE` customer (erasure steps per `02`), tags, notes, summary (orders/total spent/customer since come from a provider interface that returns empty until the orders module exists, `CustomerSummary` has no balance). **Tests:** catalogue 64–70.
+
+### API-07 — Quick replies and templates read  `S`
+- **Entitlements (`ENT-02`):** quick-reply create calls `assertWithinLimit(quickReplies.max)`.
+CRUD for quick replies (admin writes, member reads); `GET templates` returns APPROVED only, filterable by language.
+
+### API-08 — Attachments: uploads, signed URLs, storage adapter  `M` · first ask the user about bucket privacy and CORS (Q-31), then add the `STORAGE_*` names to the env schema; the user supplies the values
+`AttachmentStorage` interface (`createUploadUrl`, `head`, a server-only bounded read and write for validation, `getDownloadUrl`, `delete` and a server-only `buildKey`) and one S3-compatible adapter on `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (dependency check first; the Ebat repo uses ^3.735.0). Config from `STORAGE_*` (`01` §5.7), endpoint optional (R2/MinIO), and `requestChecksumCalculation: WHEN_REQUIRED`. Uploads use server-generated staging keys; validated attachments use server-only keys `{workspaceId}/{conversationId}/{messageId}/{attachmentId}.{ext}`. Store keys only.
+
+- `POST attachments/uploads`: reserve a slot atomically (32 outstanding per workspace per `03` §F), then presign a PUT with both `Content-Type` and exact `Content-Length` in the signed headers. Storage must reject a mismatched body before accepting the object. Then check size and declared Content-Type with `head`, inspect the bounded byte stream, and promote the inspected bytes to the server-only key before marking the upload validated. Validation failures transition to rejected; validated uploads become consumed on attach. The 24 h cleanup covers pending, validated and rejected rows and unused objects; remove staging objects after URL expiry.
+- `GET …/url`: membership check, short TTL, never stored or logged. `POST …/copy`: retry. Missing storage configuration fails visibly at attachment module startup.
+- **Unit tests (in-memory fake):** size and workspace reservation limits, cross-workspace 404, SVG bytes with an allowlisted Content-Type rejected, size mismatch rejected at `head`, replayed PUT cannot alter validated bytes, expired and rejected upload cleanup, no URL in logs.
+- **Required adapter contract tests (real R2 and MinIO):** confirm the actual SDK presigner and supported web/native clients send a signed fixed length and that an exact-size body succeeds. Test missing or altered length, short and oversized bodies, and verify a rejected request leaves no object or replacement. Keep direct upload disabled for an adapter/client combination until it passes. A fake adapter or a later `head` rejection cannot establish this guarantee.
+
+---
+
+## Phase 5 — Meta integration (META)
+
+Spec: `03`. All HTTP to Meta goes through `metaGraphClient`; fixtures from SP-01/02/03; no live Meta in CI; every rule below cites its ID in `03`.
+
+### META-01 — Graph client, typed errors, budgets  `M`
+One `META_GRAPH_API_VERSION` constant for every call; bearer header; typed errors `{ httpStatus, code, subcode, type, safeMessage }` mapped to the `01` §5.3 codes; per-call timeouts; retries **only** for idempotent GETs with backoff; never for sends/uploads/code exchange; Redis budgets per workspace and channel that **fail closed** (`service_unavailable`); logs endpoint name only.
+**Tests:** error mapping table; no retry on POST; budget store down → refusal; token never in logs/URL.
+
+### META-02 — Webhook verifier, receiver, receipts  `M` · needs SP-09; SP-01 live confirmation is deferred (Q-2): build against the documented signature scheme and fixtures, re-verify when a URL exists
+`GET` handshake (constant-time compare, `hub.mode` rule per SP-01) and `POST` receiver for `/webhooks/meta/whatsapp` and `/webhooks/meta/instagram`: body cap → HMAC over raw bytes (fail-closed, no unsigned path) → parse → route by `phone_number_id`/IG account id (unknown → 200 no write + metric per Q-META-2) → one redacted receipt per change with the idempotency key (`03` §D2) → fast 200. Rejection reasons per `01` §5.6.
+**Tests:** valid/invalid/missing signature, one-byte tamper, oversize, unknown channel writes nothing, duplicate delivery creates one receipt, log scan for canaries.
+
+### META-03 — WhatsApp parser, inbound mapper, identity  `L`
+`whatsapp/whatsappWebhookParser.ts` (Zod over every entry/change/message/status), `whatsappInboundMapper.ts` (type table of `03` §B2; unknown → `unsupported` placeholder; reactions ignored; never throw), `whatsappIdentity.ts` (`wa_id` primary, BSUID aliases, never merge by name). Output normalised `ProviderEvent`s consumed by `PRJ-03`.
+**Tests:** one fixture per message type; alias matching; unknown type placeholder; multi-element batches.
+
+### META-04 — `webhookDrain` loop  `M`
+Claim with `SKIP LOCKED`, lease, bounded attempts with backoff, `dead` + metric, status receipts for unknown message ids **held** (not dropped), idempotent by design; runs behind `INBOX_LOOPS_ENABLED`; graceful shutdown. **Tests:** two drainers never process the same receipt; poison receipt goes dead; held status resolves when the message arrives.
+
+### META-05 — WhatsApp status ingestion  `S`
+`whatsappStatusMapper.ts` + apply via `statusRank` in the `UPDATE … WHERE` clause; error code/title mapped to a safe code (≤64 chars). **Tests:** catalogue 19–25.
+
+### META-06 — WhatsApp send and `outboxSender`  `L`
+`whatsappSendMessage.ts` (text, interactive per P0 scope, reply context), `outboxSender` loop: claim pending, mark `sending`, call Graph, store the provider id, set `sent`; 4xx → `failed` with safe code; timeout/5xx → leave `sending` until lease expiry → `abandoned` (never re-created); explicit retry reuses the message row. Enforce the W5 recipient hold at send acceptance, retry and queued dispatch.
+**Tests:** catalogue 30–36; a contact with valid `phone_e164` and an unresolved identity change returns 422 `validation_failed` at send and retry, with no new outbox work or Meta call; a hold raised after enqueue stops queued dispatch before any provider call; no second call on replay; ambiguous send never auto-resent; status webhook for an `abandoned` id flips it to `sent`.
+
+### META-07 — Media in and out  `M`
+`attachmentCopier` (host allowlist, no private addresses, redirect re-validation, byte cap while streaming, MIME sniffing, store to `AttachmentStorage`, `copy_status` transitions, retry/backoff) and `whatsappMediaUpload.ts` (upload then send by media id; upload failure fails the send; no link fallback). **Tests:** oversize, wrong type, expired URL → `expired`, failure keeps the message.
+
+### META-08 — Templates sync and send  `M`
+`templateSync` loop (paged, **complete-or-fail**, keep the old list on failure, delete absent rows only after a full success, APPROVED-only sendable); template send path (name+language exact match, parameter validation → `template_params_invalid`). **Tests:** partial page failure changes nothing; unapproved template → `template_not_approved`.
+
+### META-09 — WhatsApp connect (Embedded Signup)  `L` · needs SP-04, PP-5
+- **Entitlements (`ENT-02`):** `complete` calls `assertEntitled(channel.whatsapp)` and `assertWithinLimit(channels.max)` inside the transaction that creates or reactivates the channel; a refresh never counts (`07` §5.3).
+Server: `…/channels/whatsapp/connect` (ticket = single-use `state`, 10-minute expiry, hash stored) and `…/complete` (ticket-authenticated; single conditional update to consume; exchange code once, never retried; discover number; subscribe app to WABA and read back; encrypt+store token; health check; create channel `connected`; kick template sync). Page: `apps/expo/src/app/connect/whatsapp.tsx` (hold code and `WA_EMBEDDED_SIGNUP` event, dot-boundary origin check, ticket in URL fragment). **Tests:** replayed ticket → 409; cross-workspace ticket → 409; origin check rejects `evilfacebook.com`; no secrets in logs/URLs.
+
+### META-10 — `channelHealth` loop  `S`
+Read quality/status per channel on a jittered cadence within budgets (Q-META-10); map Meta auth errors to `reauthorization_required`; surface `status_reason` safely. **Tests:** auth error flips status; failures are visible state, not silent.
+
+### META-11 — Instagram connect (OAuth)  `M` · needs SP-03, PP-3
+- **Entitlements (`ENT-02`):** the OAuth callback calls `assertEntitled(channel.instagram)` and `assertWithinLimit(channels.max)` in the channel-creating transaction; an expired `state` fails before any check.
+`…/channels/instagram/connect` (server-stored single-use `state`, 15-minute expiry) and `GET /integrations/meta/instagram/callback` (validate state, exchange code, long-lived token, read account id/handle, encrypt token + expiry, create/update channel, subscribe fields, redirect to app; reconnect must match the account id; generic failure responses; per-IP rate limit; code never in a persistent URL/log).
+
+### META-12 — Instagram inbound and `profileFetch`  `M`
+`instagramWebhookParser`/`instagramInboundMapper` (messages, echoes, reads gated by the SP-03 result, postbacks, unsend → `is_deleted`), routing by `entry.id`, identity `(channel, IGSID)`; `profileFetch` loop async/fail-soft with placeholder name and retry. **Tests:** profile failure still stores the message; unknown account → no write; echo handling.
+
+### META-13 — Instagram send  `M`
+`instagramSendMessage.ts` (text; media only if Q-META-3 allows), server window gate, header auth, persist multipart progress and retry block per `02` §2.7; definitive failures carry a safe code and ambiguous attempts become abandoned. **Tests:** window expired → 409 before any call; partial attachment failure surfaces and blocks whole-message retry; a timeout or crash after dispatch cannot make the message retryable.
+
+### META-14 — `instagramTokenRefresh`  `S`
+Scheduled refresh before expiry with its own threshold; failure → `reauthorization_required` with reason; never send with an empty token. **Tests:** refresh success updates expiry; failure flips status; no silent reuse of an expired token.
+
+---
+
+## Phase 6 — Frontend (UI)
+
+Spec: `04`. Screens live in `@repo/inbox`; route files are thin adapters. Tests with jest-expo + RNTL under `packages/inbox/__tests__/` (mirrors `src/`).
+
+### UI-01 — `@repo/inbox` scaffold, keys, API hooks  `M`
+Package (via the repo generator, then fix its `src/` test placement), `inboxKeys` factory (`[module, resource, workspaceId, …params]`), `inboxApi`, error mapping, hooks of `04` §5.2 against contracts; fake `ApiClient` test utilities. **Tests:** key[2] is workspace for every key (TA-10); error → UI class mapping.
+
+### UI-02 — Conversation list screen  `L`
+Tabs (four only) with server counts, search (300 ms debounce, 3–100 chars), filter sheet (channel, dates), rows (avatar initials, channel glyph, bold when unread, time in workspace timezone, preview, badge "99+"), infinite keyset pages, skeleton/empty/no-results/error. **Tests:** TA-02…TA-04.
+
+### UI-03 — Thread: messages, bubbles, timeline cards  `L`
+Inverted list, grouping (60 s), date separators in workspace timezone, bubbles of `04` §2 (text, media with signed URL, template, placeholder, private note), staff-only Order Draft card, ticks by channel policy (Instagram: single tick), unread divider, "new messages" pill, mark-read triggers (`open`/`arrival`). **Tests:** TA-05, TA-06, TA-13.
+
+### UI-04 — Composer, send lifecycle, drafts  `L`
+Composer modes (Reply / Private note), attach menu, quick-reply trigger, send button states, pending/failed/"Not confirmed" handling per `04` §5.4, in-flight store, draft persistence (adapter, cleared on logout/switch), restore rules. **Tests:** TA-07.
+
+### UI-05 — Customer panel and divider handle  `M`
+Panel sections (contact rows with copy, stats, tags with add/remove, recent orders, notes), unlinked state ("Add customer details"), `DividerHandle` open/closed behaviour exactly as AGENTS §7, persisted preference. **Tests:** TA-01, TA-09.
+
+### UI-06 — Responsive modes and mobile navigation  `M`
+`pending`/`stack`/`split`/`splitDocked` layout from theme breakpoints; list+slot layout; mobile stack with floating bottom nav and full-screen profile; no navigator mounted while the breakpoint is unknown (static export safe). **Tests:** TA-01, TA-11; SP-08 results recorded.
+
+### UI-07 — States and banners  `M`
+Window banner and expired composer (WhatsApp: template action; Instagram: explanation), channel disconnected/reauth banner with Reconnect (only with `channels.manage`), offline banner, permission and error states. **Tests:** TA-08, TA-12.
+
+### UI-08 — Channel connect screens  `M`
+Empty-inbox CTAs by role; WhatsApp signup screen wiring (`META-09`), Instagram connect via auth session + return deep link; setup/health states. **Tests:** role-based rendering; ticket handling.
+
+### UI-09 — Attachments, templates, quick replies UI  `M`
+Attachment tray (uploading/failed/too large/unsupported), template picker (APPROVED only) with parameter form (React Hook Form + Zod, versions already in the repo), quick-reply sheet. **Tests:** per-state rendering; parameter validation.
+
+### UI-10 — Refetch policy (and realtime seam)  `S`
+Focus/online refetch of list page 1, open thread, counts, channels; 20 s polling while active and visible; `InboxRealtimeSource` interface with a no-op default (so `REL-04` plugs in later). **Tests:** TA-14 polling/focus parts.
+
+### UI-11 — Native E2E (Maestro)  `M`
+Replace the stale smoke flow; flows M-01…M-08 from `04` §9 against a seeded staging API. **Done when:** flows pass on at least one iOS and one Android build.
+
+---
+
+## Phase 7 — Hardening and release (REL)
+
+### REL-01 — Observability and redaction tests  `M`
+Metrics and log allowlist of `01` §5.8; log scanner test with synthetic canaries (phone, email, token, signature, raw payload); alert thresholds proposed in the PR (webhook lag, dead receipts, outbox pending age, channel status, copy failures, Graph budget exhaustion).
+
+### REL-02 — Security review pass  `M`
+Walk `03` §F and `01` §6: tenancy tests present for every route, webhook negative tests, secret handling, signed URL TTLs, attachment policy, erasure, OAuth state/ticket single-use, rate limits (including the known fail-open auth limiter: record owner and follow-up for that accepted risk), dependency audit. Output: findings fixed or ticketed.
+
+### REL-03 — Performance at scale (SP-06)  `M`
+Seed 50k conversations and large threads; `EXPLAIN (ANALYZE, BUFFERS)` the list/count/unread/search queries; contention test for the per-conversation lock under bursts; adjust indexes only with evidence. Record numbers in `02` §6.
+
+### REL-04 — Realtime push over SSE (SP-07)  `L` · Phase 2
+API-hosted SSE stream `GET …/stream` authenticated by the Better Auth session, with Redis pub/sub across replicas (`02` §3). Confirm SP-07 first: the native client can carry the `Cookie` on a streaming request and reconnect after AppState changes. Implement the publisher (after commit, coalesced, never fails a write), the membership re-check every 5 min, and the client `InboxRealtimeSource`. **Done when:** hints-only payloads proven by test; polling remains as fallback.
+
+### REL-05 — Retention, erasure, data-deletion callback  `M`
+Scheduled purge jobs per the agreed retention (Q-13); customer erasure end-to-end (`02` erasure steps, audit event); Meta data-deletion callback endpoint (`PP-4`, Q-META-11). **Tests:** erasure clears content/mirrors/search text, keeps the conversation; purge bounds.
+
+### REL-06 — Runbooks and alerts  `S`
+Short runbooks in the repo docs: webhook feed stalled, token expired/reauthorization, outbox stuck, Redis/Storage down, Meta rate limiting, key rotation, data erasure request, kill switch (`INBOX_ENABLED_WORKSPACES`).
+
+### REL-07 — Pilot rollout  `M` · needs PP-2/PP-3 outcome
+Staging soak with Meta test assets; enable pilot workspaces via `INBOX_ENABLED_WORKSPACES`; verify kill switch and rollback; switch the Meta app to live mode only after App Review; monitor the first week against the alert thresholds.
+
+---
+
+## Appendix — Task dependency summary
+
+```text
+T-001 T-002 T-003 ── SP-05 ──► FND-03
+T-004 (Meta program) ─────────► SP-01..04 ──► META-02.., META-09, META-11
+ENT-01 ─► ENT-02 ─► ENT-03 ─► ENT-05; ENT-01 ─► ENT-07; ENT-02 ─► ENT-04 ─► ENT-06
+FND-01,02,04,16 ─► ENT-01 ─► FND-05 ─► FND-19 ─► FND-06 ─► FND-07 ─► FND-17 ─► FND-18
+FND-07 ─► FND-08 ─► FND-13
+FND-05 ─► DB-01..07 ─► PRJ-01..08 ─► API-01..08
+API-01 ─► META-01 ─► META-02 ─► META-03 ─► META-04 ─► META-05 ─► META-06 ─► META-07/08
+META-09 ← SP-04, PP-5     META-10 ← META-09     META-11..14 ← SP-03, PP-3
+FND-09..12 + FND-13,14 + FND-16 ─► UI-01 ─► UI-02 ─► UI-03 ─► UI-04 ─► UI-05..09 ─► UI-10 ─► UI-11
+all ─► REL-01..03,05,06 ─► REL-07      REL-04 is Phase 2 (after pilot)
+```
