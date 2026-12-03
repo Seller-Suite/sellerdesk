@@ -67,12 +67,15 @@ export default function RootLayout() {
           <Stack.Protected
             guard={Boolean(user?.emailVerified && 'role' in user && user.role === UserRole.ADMIN)}
           >
-            <Stack.Screen name="admin" options={{ title: 'Users' }} />
+            <Stack.Screen name="admin/index" options={{ title: 'Users' }} />
           </Stack.Protected>
           <Stack.Protected guard={!user?.emailVerified}>
-            <Stack.Screen name="auth" options={{ headerLargeTitle: false, title: 'SellerDesk' }} />
+            <Stack.Screen
+              name="auth/index"
+              options={{ headerLargeTitle: false, title: 'SellerDesk' }}
+            />
           </Stack.Protected>
-          <Stack.Screen name="reset-password" options={{ title: 'Reset password' }} />
+          <Stack.Screen name="reset-password/index" options={{ title: 'Reset password' }} />
         </Stack>
         <StatusBar style="auto" />
       </ApiClientProvider>
