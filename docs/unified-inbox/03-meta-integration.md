@@ -122,17 +122,19 @@ Skeleton. The exact key set and the status enum are `[verify]`, captured in SP-0
 | `video` | media; attachment `video` | copy media |
 | `document` | media; attachment `file` | copy media; sanitised file name (section F) |
 | `location` | message `location` | latitude, longitude, name, address |
-| `contacts[]` | message `contact_card`, one per entry | name and phone numbers are PII |
+| `contacts[]` | message `contact_card`, one per entry | Use the entry's zero-based position within the original `contacts[]` array as its stable part identity; assign it before any filtering. Names and phone numbers are PII |
 | `reaction`, `ephemeral`, `request_welcome` | ignored | none |
 | message `errors[]` | warning log; no message | none |
 | `system` (identity change) | alias update (W5); no message | none |
 | anything else (for example `order`) | `unsupported` placeholder; never raise | G13 |
 
+**W6 Message dedupe.** Use `(workspace_id, channel_id, provider_message_id, provider_part_index)`. A WhatsApp card uses the original wamid and its entry index; two cards in one message are stored separately even if their content matches. Preserve array order in the receipt and commit all card rows and the receipt completion together, so replay of the same wamid and array inserts nothing. Non-card messages use part index 0.
+
 `context.id` is a reply reference. Referral data goes to message metadata.
 
 ### B3. Identity
 
-- **W5 Identity and aliases.** The primary identity is the `from` digits (equal to `wa_id`). Store them in `inbox_contacts.identity_ref` exactly as sent, with no country-specific normalisation. Set `phone_e164` only when the digits already form a valid E.164 number (`+`, then 7 to 15 digits, first digit 1 to 9). BSUID-style ids (`user_id`, `parent_user_id`) go to `inbox_contact_aliases` with `alias_kind` `bsuid` or `parent_bsuid`. Lookup order at ingest: `identity_ref` first, then alias. An alias equal to another contact's `identity_ref` holds the receipt; the two contacts are never merged. Display names never merge contacts.
+- **W5 Identity and aliases.** The primary identity is the `from` digits (equal to `wa_id`). Store them in `inbox_contacts.identity_ref` exactly as sent, with no country-specific normalisation. For `phone_e164`, prepend `+` to the unchanged `from` digits and store the result only if it matches `^\+[1-9][0-9]{6,14}$`; otherwise leave it null. BSUID-style ids (`user_id`, `parent_user_id`) go to `inbox_contact_aliases` with `alias_kind` `bsuid` or `parent_bsuid`. Lookup order at ingest: `identity_ref` first, then alias. An alias equal to another contact's `identity_ref` holds the receipt; the two contacts are never merged. Display names never merge contacts.
 - Chatwoot's sender precedence (`from_parent_user_id`, then `contact.parent_user_id`, then `from_user_id`, then `contact.user_id`, then `from`; echoes use `to_*`) `[CW app/jobs/webhooks/whatsapp_events_job.rb:103-137]` is not copied. The lookup order above applies.
 - A WhatsApp contact whose phone number equals an existing customer's phone number yields a link suggestion only. `customer_id` stays null.
 - BSUID rollout and recipient addressing for BSUID-shaped sends: G6 (SP-02).
@@ -239,7 +241,7 @@ Chatwoot's Graph versions per operation: text and template send v13.0 (earlier a
 ### C6. Send
 
 - **IG6 Send.** Endpoint: `{channel base URI}/{ig_account_id}/messages`, where the base is `graph.instagram.com/{version}` `[CW app/models/channel/instagram.rb:110-113]`. Body: `recipient: { id: IGSID }` plus `message: { text }`, or `message: { attachment: { type: image|audio|video|file, payload: { url } } }` `[CW app/services/instagram/send_on_instagram_service.rb:11-16]`. The token goes in the Bearer header, never in the query (DEF-11).
-- Attachments first, one call each, then text `[CW, earlier analysis]`. Any failed part fails the message with a safe code. Partial sends are explicit, never silent.
+- Attachments first, one call each, then text `[CW, earlier analysis]`. Stop at the first failed or unconfirmed part. Reserve budget for all parts before the first dispatch so a budget deferral cannot requeue a partially sent message. An explicit failure uses a safe code; an ambiguous call follows the unknown-outcome rules. If any part was accepted, report partial delivery when the full send does not complete. Whole-message retry is allowed only if every attempted part is confirmed unaccepted; persist and enforce the retry block in `02` §2.7, including across lease expiry or worker restart.
 - Server gate: the W10 rule applies, using provider time, before any call. An expired window returns 409 `window_expired` with an explanation. Chatwoot does not enforce the window on send (DEF-14). HUMAN_AGENT is not used (section H).
 - Supported in P0: text and attachments. Quick replies, templates, cards and reactions are not sent.
 - `payload.url` must be a public URL that Meta fetches. This conflicts with private signed URLs that expire after 300 s (section F). See G10 and Q-META-3. This is the critical unknown.
@@ -339,7 +341,7 @@ Receiver responses: §D2.
 |---|---|---|---|---|
 | Failed before the request was written (DNS, connection refused, TLS failure before write) | `failed` | `failed` | `provider_unavailable` | Explicit user retry. Nothing was sent |
 | Meta rejected the request (Graph error response) | `failed` | `failed` | Mapped: `provider_rejected`; `channel_disconnected` for auth errors (190 on Instagram; WhatsApp auth codes per G14); `rate_limited` for Meta throttling | Explicit user retry. After `channel_disconnected`, retry after reconnecting |
-| Timeout, connection reset after the request was written, or 5xx | `abandoned` | unchanged (`pending`); UI shows "Not confirmed" (02) | `unknown_outcome` | No automatic resend. The user may send again and accepts a possible duplicate (Q-META-5) |
+| Timeout, connection reset after the request was written, or 5xx | `abandoned` | unchanged (`pending`); UI shows "Not confirmed" (02) | `unknown_outcome` | No automatic resend. An explicit resend can duplicate (Q-META-5); Instagram multipart retry is blocked when a part was accepted or unconfirmed (§C6) |
 | Stale `sending` lease (worker died mid-send) | `abandoned` | unchanged (`pending`) | `unknown_outcome` | As above |
 | Deferred by budget (Graph budget exhausted, or budget store unreachable) | `pending` | `pending` | none; no request sent | Retried with backoff. Alert on pending age (Q-META-4) |
 
@@ -411,7 +413,7 @@ Evidence is the Chatwoot path and line. "Earlier analysis" rows are carried from
 | Inbound attachments | Host allowlist. Private-address block. Byte cap enforced while streaming. Timeout. Redirects re-validated. MIME type taken from sniffed bytes |
 | Attachment types | Allowlist `[proposal]`: JPEG, PNG; MP4; OGG/Opus, AAC/MP4, AMR, MPEG; PDF. Refuse SVG, HTML, executables, scripts and archives. Per-type caps: G23. Refusals: 415 `attachment_type_unsupported`, 413 `attachment_too_large` |
 | Malware scanning | Q-META-8 |
-| Attachment storage | Behind an `AttachmentStorage` interface (section H). Private bucket, public access off (no public custom domain; reads use short-lived signed GET URLs, never a stored URL). Uploads use a signed PUT whose `Content-Type` is signed, and the server confirms the object with `head` (real size and type) before the row is committed. The SDK client sets `requestChecksumCalculation: WHEN_REQUIRED` (the Ebat repo needed it to avoid an R2 CORS 403). Server-generated keys `{workspaceId}/{conversationId}/{messageId}/{attachmentId}.{ext}`. Sanitised display names. `Content-Disposition: attachment`, unless a sniffed allowlisted image is shown inline. `X-Content-Type-Options: nosniff`. `Cache-Control: private, no-store` |
+| Attachment storage | Behind an `AttachmentStorage` interface (section H). Private bucket, public access off (no public custom domain; reads use short-lived signed GET URLs, never a stored URL). Direct uploads use a signed PUT binding `Content-Type` and `Content-Length` to the declaration. Storage must reject a body whose byte length differs from signed `declared_byte_size` before accepting the object; direct PUT stays disabled on each R2 or MinIO adapter until API-08 verifies that contract. See the validation and quota rules below. The SDK client sets `requestChecksumCalculation: WHEN_REQUIRED` (the Ebat repo needed it to avoid an R2 CORS 403). Server-generated keys `{workspaceId}/{conversationId}/{messageId}/{attachmentId}.{ext}`. Sanitised display names. `Content-Disposition: attachment`, unless a sniffed allowlisted image is shown inline. `X-Content-Type-Options: nosniff`. `Cache-Control: private, no-store` |
 | Signed URLs for members | Issued only after the membership check. TTL 300 s. Never stored, logged or placed in error text. Outbound Instagram media: Q-META-3 |
 | Rate limits | Per-member and per-workspace send budgets (429 `rate_limited`). Graph budgets (M2). Per-IP limits on auth and the OAuth callback. The receiver is not limited per IP: Meta sends from shared addresses, so throttling would cause retries and loss. The signature check and body cap bound its cost |
 | Private notes | Never sent to a channel. Never in customer exports (`is_private`, 02) |
@@ -420,6 +422,10 @@ Evidence is the Chatwoot path and line. "Earlier analysis" rows are carried from
 | Workspace deletion and Meta callbacks | Disconnect channels (§H). Delete rows by workspace foreign key. Purge the storage prefix. The data-deletion callback is hosted by SellerDesk (PP-4; Q-META-11) |
 | Liquid text | Expand variables first, then escape `{{` and `{%` in the final text. Interim: reject with 422 (Q-META-12) |
 | Accepted risks | None Meta-specific yet. Each accepted risk needs an owner, a rationale, a mitigation, and a follow-up or activation condition. The ambiguous-send duplicate risk is proposed for acceptance by the product owner (Q-META-5) |
+
+**Outbound upload validation (API-08).** Reserve a slot under the workspace lock before signing. Cap each workspace at 32 outstanding reservations; count unexpired PUT grants regardless of row status, plus unconsumed objects awaiting validation or cleanup, until both the grant has expired and no unused object remains. Reject issuance at the cap with 429 `rate_limited`. A consumed final attachment does not count toward this quota; its staging key still counts until the grant expires and the staging object is removed.
+
+The upload URL writes to a staging key only. Before committing a validated attachment, use `head` to confirm that the actual size and stored declared `Content-Type` match the request. Stream the bytes server-side with the declared and per-type byte caps, inspect the format against the attachment allowlist, and reject mismatches or unknown/prohibited formats. Publish only the exact bytes inspected to a separate server-only key, so replaying the PUT cannot replace validated bytes. Mismatches leave a rejected upload, with no attachment committed. Clean up staging keys after the grant expires and include pending, validated and rejected unconsumed rows and objects in the 24 h cleanup (`02` §1.5).
 
 ## G. Unknowns and spikes
 
@@ -487,7 +493,7 @@ One line each. Each decision is final unless reopened through section I or a spi
 11. Channel identity is `inbox_channels.provider_identity_ref`, unique per channel type across the installation (02). A number or account already bound elsewhere returns `provider_rejected` with no tenant detail. Release of a disconnected identity for another workspace is not defined here; 02 owns it.
 12. Credentials: one `inbox_channel_credentials` row per channel (unique `channel_id`), with no `kind` column. Deleted on disconnect.
 13. Contacts: `inbox_contacts.identity_ref` stores the id as sent; `inbox_contact_aliases` holds BSUID-style ids (02). No country-specific normalisation. `phone_e164` is set only when the value is already valid E.164.
-14. Deduplication: `inbox_messages` partial unique key `(workspace_id, channel_id, provider_message_id)`, written in the same transaction as the receipt's `done` mark (02). Receipt keys follow W3.
+14. Deduplication: `inbox_messages` partial unique key `(workspace_id, channel_id, provider_message_id, provider_part_index)`, written in the same transaction as the receipt's `done` mark (02). Receipt keys follow W3.
 15. Status changes follow §D3, enforced in the `UPDATE ... WHERE` predicate. `failed` never overwrites `delivered` or `read`.
 16. Window: 24 h from the provider timestamp of the newest customer message, minus `INBOX_WINDOW_SAFETY_MARGIN_SECONDS` (300 s). Closing-soon state within `INBOX_WINDOW_CLOSING_SOON_SECONDS` (7200 s). Echoes and template sends never move the anchor (02).
 17. Instagram window is 24 h only. The 7-day HUMAN_AGENT extension is out of P0, and the HUMAN_AGENT tag is never sent.

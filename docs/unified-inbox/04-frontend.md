@@ -213,7 +213,7 @@ Invariant: `workspaceId` at index 2; keys are built only by `inboxKeys` (includi
 | `useCustomerSummary` | `GET …/customers/:id/summary` (customer id from `GET …/conversations/:id/customer`) | 60 s | Enabled only when a customer is linked |
 | `useAttachmentUrl` | `GET …/attachments/:id/url` | below TTL | Never reuse after expiry |
 | `useSendMessage` | `POST …/messages` | none | Mutation, no retry (§5.4) |
-| `useRetryMessage` | `POST …/messages/:messageId/retry`, or by outbox id when no projected message | none | Explicit user action only; reuses the original `clientMessageId` |
+| `useRetryMessage` | `POST …/messages/:messageId/retry` (resolve a reconciled outbox entry to its message id); replay the original `POST …/messages` if neither id is known | none | Explicit user action while the reply window is open; reuses the original `clientMessageId` |
 | `useMarkRead` | `POST …/read` `{ throughMessageId?, source }` | none | §5.5 |
 | `useMarkUnread`, `useSetStatus`, `useSetNeedsAction` | `POST …/unread`, `POST …/status`, `PUT …/needs-action` | none | Optimistic with rollback and toast. `PUT` matches the backend contract |
 | `useUploadAttachment` | `POST …/attachments/uploads`, then signed upload | none | `{ attachmentId, uploadUrl, method, expiresAt }`; progress needs XHR [VER] |
@@ -231,7 +231,9 @@ POST …/messages { clientMessageId, text | attachments | template }
   replay 200 (original or current)  -> show that outbox status; no second bubble
   pre-outbox error                  -> store.remove; restore text and attachments; inline error
   ambiguous or post-outbox error    -> entry becomes failed, text kept; server outbox row takes over after refetch
-Retry (explicit only, and only while the reply window is open): POST …/messages/:messageId/retry, or by outboxId when no projected message. Reuses the original clientMessageId; never a new key.
+Retry (explicit only, and only while the reply window is open): POST …/messages/:messageId/retry. If only outboxId is known, reconcile it to its message before retrying (01 requires every outbox row to reference a message).
+  If neither messageId nor outboxId is known, replay the original POST …/messages with the same payload and clientMessageId. Do not mint a new key.
+  For Instagram multipart, show partial delivery and hide Retry whenever the server marks the send ineligible (any part accepted or unconfirmed; 02 §2.7).
 Reconcile: server item with same clientMessageId replaces the pending entry; the timeline refetch merges by it (P0). Push upserts merge the same way in Phase 2.
 ```
 
@@ -268,7 +270,7 @@ Reconcile: server item with same clientMessageId replaces the pending entry; the
 
 | Hint | Payload | Cache action (Phase 2) |
 |---|---|---|
-| `inbox.message.upserted` | `conversationId`, `messageId`, `version`, `conversationVersion` | If the timeline is cached and its copy of the message is missing or older (compare the message version), refetch page 1 and invalidate list. The conversation version is not used for message freshness |
+| `inbox.message.upserted` | `conversationId`, `messageId`, `version`, `conversationVersion` | If the timeline is cached and its copy of the message is missing or older (compare the message version), refetch or invalidate the loaded page containing an older copy; if the message is absent from the loaded pages, refetch page 1. In either case invalidate the list. The conversation version is not used for message freshness |
 | `inbox.timeline.upserted` | `conversationId` | Refetch page 1 |
 | `inbox.conversation.upserted` | `conversationId`, `version` | Ignored unless newer than cached; then invalidate detail and list |
 | `inbox.conversation.read` | `conversationId`, `memberId`, `conversationVersion` | Debounced refetch of list and counts; no in-place patch |
@@ -332,7 +334,7 @@ Phase 2 coalesces per key over 250 ms and dedupes by id. Native push lifecycle (
 
 | Behaviour | Specification |
 |---|---|
-| Modes | Segmented control: Reply or Private note. Note mode allowed when window closed; text only in P0 (Q-FE-12) |
+| Modes | Segmented control: Reply or Private note. Note mode allowed when the channel is disconnected or the window is closed; text only in P0 (Q-FE-12) |
 | Keys | Web: Enter sends, Shift+Enter newline. Native: return inserts newline; send button sends |
 | Length and disable reasons | `maxTextLength` from channel; counter inside threshold; send disabled when empty, over limit, channel not connected, Instagram window expired, uploads or send in progress. Reason in accessibility hint |
 | Attach | One paperclip "Attach file" menu: Photo (`expo-image-picker`), Document (`expo-document-picker`). No separate image button (AGENTS §7; the mockup showed one) [P]. Pre-check mirrors `attachmentLimits`; server authoritative |
@@ -406,7 +408,7 @@ TA-nn IDs are local to this table. Cases marked "Phase 2" are not part of the P0
 | TA-04 | Row and menu | Badge hidden at 0; no mute, block or snooze; Flag hidden when status is resolved; unrelated change does not re-render row | RNTL |
 | TA-05 | Thread logic | Date labels in workspace timezone at midnight; grouping at 59 s and 61 s; unread divider; pill when scrolled up | unit |
 | TA-06 | Bubbles, ticks | Instagram `read` shows single check only; WhatsApp follows status; private note and timeline event show no ticks; failed shows alert and Retry | unit, RNTL |
-| TA-07 | Composer and send | Enter sends on web; tap clears composer and adds pending; 2xx removes it; pre-outbox error restores above new text; ambiguous keeps text in failed row; replay no second bubble; retry by outbox id reuses key; timeout never auto-resends; seller reply on resolved thread shows status open only once the send reaches `sent`; failed or abandoned reply leaves it resolved; client never flips status on send | RNTL, fake client |
+| TA-07 | Composer and send | Enter sends on web; tap clears composer and adds pending; 2xx removes it; pre-outbox error restores above new text; ambiguous keeps text in failed row; replay no second bubble; retry after outbox reconciliation reuses key; missing both ids replays the original POST and key only while the window is open; partial Instagram delivery blocks retry; timeout never auto-resends; seller reply on resolved thread shows status open only once the send reaches `sent`; failed or abandoned reply leaves it resolved; client never flips status on send | RNTL, fake client |
 | TA-08 | Window and channel | WhatsApp expired shows template action; Instagram expired has no input; `closing_soon` shows server time; refetch at `expiresAt`; clock alone never sets expired; failed send offers Retry only while the window is open (WhatsApp: template action instead) | RNTL, fake timers |
 | TA-09 | Customer panel | Sections and zero states; no balance field; tag rollback; note waits for server; copy announced | RNTL |
 | TA-10 | Data layer | Key[2] is workspace for every key; logout clears; switch removes other workspaces; errors not cached; `validation_failed` fields map to inputs | unit |

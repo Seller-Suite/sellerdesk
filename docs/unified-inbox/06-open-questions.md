@@ -58,7 +58,7 @@ Answers received in the third round:
 | **Q-24** | **Language:** English only for P0? i18n later? | English only; strings in a typed constants module. |
 | **Q-25** | **Visibility:** can every member see every conversation (no assignment in P0)? (Role permissions are now in `08` §1; see Q-43.) | All members see all; channel connect needs `channels.manage`; quick-reply writes need `quickReplies.manage`. |
 | **Q-20** | Is it acceptable that **live push updates come after launch** (P0 refreshes on focus and every ~20 s)? | Yes; push is a Phase-2 task (REL-04) once the transport is chosen. |
-| **Q-21** | Customer **email uniqueness**, **user account deletion** while they belong to a workspace, **workspace deletion**. | Email not unique (phone is, per workspace); account deletion blocked until memberships removed; workspace deletion = mark deleting, delete children in order, keep audit rows. |
+| **Q-21** | Customer **email uniqueness**, **user account deletion** while they belong to a workspace, **workspace deletion**. | Email not unique (phone is, per workspace); account deletion blocked until active memberships are removed, then retained membership rows are detached (02 Q-DB-15); workspace deletion = mark deleting, delete children in order, keep audit rows. |
 | **Q-22** | Workspace **timezone**: ask at creation, or default? | Default `Asia/Kolkata`, editable later. |
 | **Q-28** | Is **web E2E** part of the P0 gate or only native Maestro flows? | Maestro only. |
 

@@ -93,10 +93,11 @@ export const planCatalogue = {
 - The admin assigns a plan to an account by `code` (latest active version) or by explicit version; the admin can start a trial for an account when the plan has `trialDays`.
 
 **Effective plan resolution** (one function, `resolveEntitlements(accountId, workspaceId?)`):
-1. Load the account's current subscription (`trialing`, `active`, `past_due`). If none, or `current_period_end` has passed, or a `trialing` row has `trial_ends_at` in the past: use the **free default plan**. If the account is `suspended`: use "all zero". Expiry is computed at read time; no job is needed for correctness.
-2. Load `plan_entitlements` of that plan version into a map.
-3. Apply non-expired overrides (workspace-specific beats account-wide).
-4. Missing key → not entitled.
+1. If the account is `suspended`, return immediately with all limits set to 0 and flags disabled; do not apply overrides.
+2. Load the account's current subscription (`trialing`, `active`, `past_due`). If none, or `current_period_end` has passed, or a `trialing` row has `trial_ends_at` in the past: use the **free default plan**. Expiry is computed at read time; no job is needed for correctness.
+3. Load `plan_entitlements` of that plan version into a map.
+4. Apply non-expired overrides (workspace-specific beats account-wide).
+5. Missing key → not entitled.
 
 The resolved map is cached per request only (no cross-request cache in P0; the query is two indexed lookups). Do not cache in Redis until measured.
 
@@ -132,7 +133,7 @@ assertWithinLimit(tx, { accountId, workspaceId?, key })     // counts, throws pl
 | Every inbox route | `inbox.enabled` | In `requireWorkspace` (flag only; no count) |
 | Quick reply create | `quickReplies.max` | Create transaction |
 | Product create (future module) | `products.max` | Module calls the helper |
-| Order create (future module) | `orders.monthly.max` | Module calls the helper; period boundaries in workspace timezone |
+| Order create (future module) | `orders.max` | Module calls the helper; period boundaries in workspace timezone |
 
 Not limited by plan in P0: inbound messages (a customer writing to a connected seller must never be dropped), replies, and reads. Webhook ingestion never calls the helper.
 
@@ -179,7 +180,7 @@ Every admin write writes an `audit_events` row (ids and keys only). Admin routes
 9. Downgrade: existing channels keep working, new connect is refused, the plan endpoint returns `overLimit: true`.
 10. `channel.instagram` off: Instagram connect returns `feature_not_in_plan`; WhatsApp is unaffected.
 11. `inbox.enabled` off: inbox routes 403, but a webhook for that workspace is still stored.
-12. A suspended account cannot create anything; reads still work.
+12. A suspended account cannot create anything even with active account or workspace overrides granting access; reads still work.
 13. Subscription change keeps history (old row ended, new row inserted); the partial unique index prevents two current subscriptions.
 14. Non-admin cannot call admin routes (403); each admin write produces one audit row.
 15. Lock order test: concurrent workspace-create and channel-connect do not deadlock.
@@ -193,7 +194,7 @@ Every admin write writes an `audit_events` row (ids and keys only). Admin routes
 
 - **Config and database drift:** prevented by one writer (the sync script) and a startup check; a deploy that changes the config without running the sync leaves the old versions in force, and the startup check logs the pending diff.
 
-- **Counting at scale:** counts are indexed per tenant and small (limits are tens, not millions); `orders.monthly.max` counts by `(workspace_id, created_at)` index when the orders module lands.
+- **Counting at scale:** counts are indexed per tenant and small (limits are tens, not millions); `orders.max` counts by `(workspace_id, created_at)` index when the orders module lands.
 - **Lock contention:** account/workspace row locks are held only for the create transaction. Creation is rare compared with messages, and messages never take these locks.
 - **Plan drift:** retiring a version does not move subscribers; moving is an admin action.
 - **Billing later:** Razorpay webhooks will write `subscriptions` rows (`source = razorpay`, `external_ref`). Webhook design is its own task set and is out of this plan.

@@ -76,8 +76,8 @@
 - **Done when:** answer in `02` §0; `FND-03` approach chosen.
 
 ### SP-09 — Hono raw-body signature check  `S`
-- **Do:** unit-test that the receiver can verify an HMAC over the exact bytes using Hono's raw body (`c.req.arrayBuffer()` once, before any JSON parse) with a real signature vector from SP-01.
-- **Done when:** a test proving verification passes for the vector and fails after a one-byte change.
+- **Do:** unit-test that the receiver can verify an HMAC over the exact bytes using Hono's raw body (`c.req.arrayBuffer()` once, before any JSON parse) with a known synthetic signature vector until SP-01 provides a captured vector.
+- **Done when:** a test proving verification passes for the vector and fails after a one-byte change. Repeat both assertions with the captured SP-01 vector once available.
 
 ---
 
@@ -217,7 +217,7 @@ All DB tasks: spec in `02` §1; constraint names `<table>_<cols>_unique|_<rule>_
 `inbox_contacts` (unique `(workspace_id, channel_id, identity_ref)`; composite target `(workspace_id, channel_id, id)`), `inbox_contact_aliases`, `customers`, `tags`, `customer_tags`, `customer_notes`. **Tests:** same phone on two channels = two contacts; alias uniqueness; link check constraint; tag uniqueness by `name_key`.
 
 ### DB-03 — Conversations, messages, attachments, sequence  `L`
-`inbox_item_seq`; `inbox_conversations` (unique `(workspace_id, channel_id, contact_id)`, check `needs_action = …`, all list/tab indexes); `inbox_messages` (`seq` unique, text provider id, dedupe unique `(workspace_id, channel_id, provider_message_id)`, `client_message_id` unique, checks on direction/origin/private/delivery); `inbox_message_attachments`. **Tests:** every check; a contact from channel A cannot be used in a conversation on channel B (composite FK); duplicate provider id rejected.
+`inbox_item_seq`; `inbox_conversations` (unique `(workspace_id, channel_id, contact_id)`, check `needs_action = …`, all list/tab indexes); `inbox_messages` (`seq` unique, text provider id, dedupe unique `(workspace_id, channel_id, provider_message_id, provider_part_index)`, `client_message_id` unique, checks on direction/origin/private/delivery); `inbox_message_attachments`. **Tests:** every check; a contact from channel A cannot be used in a conversation on channel B (composite FK); duplicate provider id and part index rejected; multiple cards and a replay produce exactly one row per array entry.
 
 ### DB-04 — Reads, timeline events, quick replies  `S`
 `inbox_conversation_reads` (no default cursor), `conversation_timeline_events` (shares `seq`), `quick_replies`. **Tests:** unique per member/conversation; shortcut format check.
@@ -292,7 +292,12 @@ Customer for conversation (get/create/link; explicit link only; suggestions by p
 CRUD for quick replies (admin writes, member reads); `GET templates` returns APPROVED only, filterable by language.
 
 ### API-08 — Attachments: uploads, signed URLs, storage adapter  `M` · first ask the user about bucket privacy and CORS (Q-31), then add the `STORAGE_*` names to the env schema; the user supplies the values
-`AttachmentStorage` interface (`createUploadUrl`, `head`, `getDownloadUrl`, `delete`, plus a server-only `buildKey`) and one S3-compatible adapter on `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (dependency check first; the Ebat repo uses ^3.735.0). Config from `STORAGE_*` env names (`01` §5.7), endpoint optional (R2/MinIO) and `requestChecksumCalculation: WHEN_REQUIRED`. Keys are server-generated `{workspaceId}/{conversationId}/{messageId}/{attachmentId}.{ext}`; the database stores keys, never URLs. `POST attachments/uploads` (signed PUT with `Content-Type` signed; type allowlist without `image/svg+xml`; size limit enforced by `head` after upload because the PUT does not enforce size; pending → validated → consumed), `GET …/url` (membership check, short TTL, never stored or logged), `POST …/copy` retry. **Tests (in-memory fake adapter for unit tests; one contract test against a real bucket when credentials exist):** limits, cross-workspace 404, SVG rejected, size mismatch rejected at `head`, expired upload cleanup, no URL in logs. The user adds the env values later; the code must fail visibly at startup of the attachment module when required values are missing.
+`AttachmentStorage` interface (`createUploadUrl`, `head`, a server-only bounded read and write for validation, `getDownloadUrl`, `delete` and a server-only `buildKey`) and one S3-compatible adapter on `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (dependency check first; the Ebat repo uses ^3.735.0). Config from `STORAGE_*` (`01` §5.7), endpoint optional (R2/MinIO), and `requestChecksumCalculation: WHEN_REQUIRED`. Uploads use server-generated staging keys; validated attachments use server-only keys `{workspaceId}/{conversationId}/{messageId}/{attachmentId}.{ext}`. Store keys only.
+
+- `POST attachments/uploads`: reserve a slot atomically (32 outstanding per workspace per `03` §F), then presign a PUT with both `Content-Type` and exact `Content-Length` in the signed headers. Storage must reject a mismatched body before accepting the object. Then check size and declared Content-Type with `head`, inspect the bounded byte stream, and promote the inspected bytes to the server-only key before marking the upload validated. Validation failures transition to rejected; validated uploads become consumed on attach. The 24 h cleanup covers pending, validated and rejected rows and unused objects; remove staging objects after URL expiry.
+- `GET …/url`: membership check, short TTL, never stored or logged. `POST …/copy`: retry. Missing storage configuration fails visibly at attachment module startup.
+- **Unit tests (in-memory fake):** size and workspace reservation limits, cross-workspace 404, SVG bytes with an allowlisted Content-Type rejected, size mismatch rejected at `head`, replayed PUT cannot alter validated bytes, expired and rejected upload cleanup, no URL in logs.
+- **Required adapter contract tests (real R2 and MinIO):** confirm the actual SDK presigner and supported web/native clients send a signed fixed length and that an exact-size body succeeds. Test missing or altered length, short and oversized bodies, and verify a rejected request leaves no object or replacement. Keep direct upload disabled for an adapter/client combination until it passes. A fake adapter or a later `head` rejection cannot establish this guarantee.
 
 ---
 
@@ -343,7 +348,7 @@ Read quality/status per channel on a jittered cadence within budgets (Q-META-10)
 `instagramWebhookParser`/`instagramInboundMapper` (messages, echoes, reads gated by the SP-03 result, postbacks, unsend → `is_deleted`), routing by `entry.id`, identity `(channel, IGSID)`; `profileFetch` loop async/fail-soft with placeholder name and retry. **Tests:** profile failure still stores the message; unknown account → no write; echo handling.
 
 ### META-13 — Instagram send  `M`
-`instagramSendMessage.ts` (text; media only if Q-META-3 allows), server window gate, header auth, any failed part → `failed` with safe code, status `sent` only. **Tests:** window expired → 409 before any call; partial attachment failure surfaces.
+`instagramSendMessage.ts` (text; media only if Q-META-3 allows), server window gate, header auth, any failed part → `failed` with safe code, status `sent` only. **Tests:** window expired → 409 before any call; partial attachment failure surfaces and blocks whole-message retry; a timeout or crash after dispatch cannot make the message retryable.
 
 ### META-14 — `instagramTokenRefresh`  `S`
 Scheduled refresh before expiry with its own threshold; failure → `reauthorization_required` with reason; never send with an empty token. **Tests:** refresh success updates expiry; failure flips status; no silent reuse of an expired token.

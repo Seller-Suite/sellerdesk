@@ -139,13 +139,13 @@ sequenceDiagram
 Instagram only: the sender profile (name/avatar) is fetched asynchronously by `profileFetch`; the message is stored immediately with a placeholder name.
 
 ### F2 — Outbound send
-1. UI posts `…/messages { clientMessageId, text | attachments | template }`.
-2. API: authz → channel connected? → **window gate** → approved-template check (WhatsApp) → rate limits (`rate_limited` before any row is written).
+1. UI posts `…/messages { clientMessageId, text | attachments | template, isPrivate? }`.
+2. API: authorize and validate the request. For `isPrivate = true`, insert a local note with no delivery status, outbox row or provider call, even if the channel is disconnected or the window expired. For provider sends only: channel connected? → **window gate** → approved-template check (WhatsApp). Apply route rate limits before either path writes a row (`rate_limited`).
 3. One transaction: insert `inbox_messages` (`delivery_status = pending`, with `seq`) and `inbox_outbox` (unique `clientMessageId`; same id + same hash replays the original result, different hash → `idempotency_conflict`).
 4. `outboxSender` calls Graph (text/template, or upload media then send by media id; **upload failure fails the send**). Never auto-retried.
 5. Success → store the provider message id, outbox `sent`, message `sent`, `last_human_reply_seq` updated, reopen if resolved.
 6. Meta status webhooks advance `delivered/read/failed` by rank (see `02`).
-7. **Timeout/5xx after the request left → `unknown_outcome`:** outbox stays `sending` until its lease expires, then `abandoned`; a later status webhook for the id can still resolve it; the UI shows "Not confirmed"; only an explicit user retry re-sends.
+7. **Timeout/5xx after the request left → `unknown_outcome`:** outbox stays `sending` until its lease expires, then `abandoned`; a later status webhook for the id can still resolve it; the UI shows "Not confirmed"; only an eligible explicit user retry re-sends (see `02` §2.7 for Instagram).
 
 ### F3 — Open conversation and mark read
 `GET conversation` + `GET timeline` → `POST read { throughMessageId?, source: 'open'|'arrival' }` → `last_read_seq = greatest(current, target)`; `forced_unread` cleared unless `source = 'arrival'`. Per member only.
