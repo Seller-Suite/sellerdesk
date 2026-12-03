@@ -134,8 +134,8 @@ Skeleton. The exact key set and the status enum are `[verify]`, captured in SP-0
 
 ### B3. Identity
 
-- **W5 Identity and aliases.** The primary identity is the `from` digits (equal to `wa_id`). Store them in `inbox_contacts.identity_ref` exactly as sent, with no country-specific normalisation. For `phone_e164`, prepend `+` to the unchanged `from` digits and store the result only if it matches `^\+[1-9][0-9]{6,14}$`; otherwise leave it null. BSUID-style ids (`user_id`, `parent_user_id`) go to `inbox_contact_aliases` with `alias_kind` `bsuid` or `parent_bsuid`. Lookup order at ingest: `identity_ref` first, then alias. An alias equal to another contact's `identity_ref` holds the receipt; the two contacts are never merged. Display names never merge contacts.
-- Chatwoot's sender precedence (`from_parent_user_id`, then `contact.parent_user_id`, then `from_user_id`, then `contact.user_id`, then `from`; echoes use `to_*`) `[CW app/jobs/webhooks/whatsapp_events_job.rb:103-137]` is not copied. The lookup order above applies.
+- **W5 Identity and aliases.** The primary identity is the `from` digits (equal to `wa_id`). Store them in `inbox_contacts.identity_ref` exactly as sent, with no country-specific normalisation. For `phone_e164`, prepend `+` to the unchanged `from` digits and store the result only if it matches `^\+[1-9][0-9]{6,14}$`; otherwise leave it null. BSUID-style ids (`user_id`, `parent_user_id`) go to `inbox_contact_aliases` with `alias_kind` `bsuid` or `parent_bsuid`. Look up both `identity_ref` and alias before selecting a contact. If the same reference is an alias of one contact and the identity of another, hold the receipt without selecting or merging either contact. Every lookup and identity or alias mutation takes the same channel row lock so a concurrent insert cannot bypass the check (`02` §2.1). Display names never merge contacts.
+- Chatwoot's sender precedence (`from_parent_user_id`, then `contact.parent_user_id`, then `from_user_id`, then `contact.user_id`, then `from`; echoes use `to_*`) `[CW app/jobs/webhooks/whatsapp_events_job.rb:103-137]` is not copied. The collision check above applies.
 - A WhatsApp contact whose phone number equals an existing customer's phone number yields a link suggestion only. `customer_id` stays null.
 - BSUID rollout and recipient addressing for BSUID-shaped sends: G6 (SP-02).
 
@@ -309,7 +309,7 @@ otherwise (sent=1, delivered=2, read=3): accept iff rank(incoming) > rank(curren
 
 - Echoes and private notes carry no status.
 - Chatwoot lets `failed` overwrite any state `[V] [CW app/services/messages/status_update_service.rb:44]` (DEF-16). Under this rule, `failed` never overwrites `delivered` or `read`.
-- Retry is offered only when `delivery_status = failed` and the window is still open (02).
+- Retry is offered only when the server exposes `retryEligible = true` (`02` §2.7).
 
 ### D4. Error codes and HTTP mapping
 

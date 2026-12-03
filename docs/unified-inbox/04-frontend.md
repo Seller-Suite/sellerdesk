@@ -226,23 +226,25 @@ Invariant: `workspaceId` at index 2; keys are built only by `inboxKeys` (includi
 
 ```text
 Tap Send -> new clientMessageId (expo-crypto) -> pendingSendStore.add(...) -> composer clears
-POST …/messages { clientMessageId, text | attachments | template }
+POST …/messages { clientMessageId, text | attachments | template, isPrivate? }
   2xx / 202 SendMessageResult      -> store.remove; invalidate timeline page 1 and list
-  replay 200 (original or current)  -> show that outbox status; no second bubble
+  replay 200 (original or current)  -> show the existing note or current send state; no second bubble
   pre-outbox error                  -> store.remove; restore text and attachments; inline error
   ambiguous or post-outbox error    -> entry becomes failed, text kept; server outbox row takes over after refetch
 Retry (explicit only, and only while the reply window is open): POST …/messages/:messageId/retry. If only outboxId is known, reconcile it to its message before retrying (01 requires every outbox row to reference a message).
   If neither messageId nor outboxId is known, replay the original POST …/messages with the same payload and clientMessageId. Do not mint a new key.
-  For Instagram multipart, show partial delivery and hide Retry whenever the server marks the send ineligible (any part accepted or unconfirmed; 02 §2.7).
+  Reconcile the response first. A newly accepted POST, an already sent message, or any result with retryEligible = false must not call /retry.
+  For a replayed failed or abandoned send, call /retry only if the reconciled result includes a messageId and retryEligible = true, and the window is still open. Require the duplicate warning confirmation for an abandoned send, and provide its original payload when required (02 §2.7).
+  Show partial delivery when partialDelivery = true; use retryEligible from the server to offer Retry.
 Reconcile: server item with same clientMessageId replaces the pending entry; the timeline refetch merges by it (P0). Push upserts merge the same way in Phase 2.
 ```
 
 | Class | Codes (HTTP) | Client result |
 |---|---|---|
-| Pre-outbox, restore | `validation_failed` 422 (`fields` shown inline at the field); `window_expired` 409; `channel_disconnected` 409; `template_not_approved`, `template_params_invalid` 422; `attachment_too_large` 413; `attachment_type_unsupported` 415; `forbidden` 403; `conversation_not_found` 404; `rate_limited` 429 (returned before the outbox row exists) | Restore; inline error; `rate_limited` toast |
+| Pre-outbox, restore | `validation_failed` 422 (`fields` shown inline at the field); `window_expired` 409; `channel_disconnected` 409; `template_not_approved`, `template_params_invalid` 422; `attachment_too_large` 413; `attachment_type_unsupported` 415; `forbidden` or `account_suspended` 403; `conversation_not_found` 404; `rate_limited` 429 (returned before the outbox row exists) | Restore; inline error; `rate_limited` toast |
 | Pre-outbox, client bug | `idempotency_conflict` 409 (same key, different request content) | Restore; next attempt uses a new key |
 | Auth | `unauthorized` 401 | A 401 triggers a session re-check (foundation task); the existing session gate then routes to sign-in if the session is gone. Sends are never retried automatically |
-| Ambiguous, failed row (the send route normally returns 202; provider outcomes arrive later on the message as `deliveryError.code`, so the HTTP codes below only occur for network failures or synchronous routes) | network or timeout; `provider_unavailable` 502/503; `service_unavailable` 503 (refused before the outbox row, so treat as pre-outbox: restore); `provider_rejected` 422 after outbox; `internal_error` 500; `unknown_outcome` | Failed row; text kept; Retry explicit, only while the window is open; never auto-resend. Only the server outbox status `abandoned` means "not confirmed" |
+| Ambiguous, failed row (the send route normally returns 202; provider outcomes arrive later on the message as `deliveryError.code`, so the HTTP codes below only occur for network failures or synchronous routes) | network or timeout; `provider_unavailable` 502/503; `service_unavailable` 503 (refused before the outbox row, so treat as pre-outbox: restore); `provider_rejected` 422 after outbox; `internal_error` 500; `unknown_outcome` | Failed row; text kept; Retry explicit, only while the window is open; never auto-resend. Only a server abandonment outcome means "not confirmed" |
 
 `duplicate_client_message` is not a code the client handles; a replayed `clientMessageId` returns 200 (replay row). **Why an in-flight store (FE-D9):** a page-1 timeline refetch replaces cache pages and would drop pending entries; server outbox rows already appear in the timeline. **Restore rule:** restored text goes above text typed since, with a newline; restored attachments join the tray. **Resolved thread:** a seller reply is allowed while the window is open. The conversation reopens when the send reaches `sent` (Meta accepted it; DEC-D default); a failed or abandoned reply leaves it resolved. The client never changes status optimistically on send.
 
@@ -316,9 +318,9 @@ Phase 2 coalesces per key over 250 ms and dedupes by id. Native push lifecycle (
 | Empty thread | Thread | "No messages yet" |
 | Error | List, thread, panel | Inline error and Retry; existing rows kept |
 | Offline | Top of list or thread | Banner; draft kept; no auto-send |
-| Channel disconnected, reauth, error | Composer and banner | Reason; send disabled; Reconnect (`channels.manage`) or owner note (others) |
+| Channel disconnected, reauth, error | Composer and banner | Reason; replies disabled, private notes still available; Reconnect (`channels.manage`) or owner note (others) |
 | Window closing soon | Banner | Server `expiresAt` in workspace time |
-| Window expired, WhatsApp | Composer | "Send approved template" replaces body |
+| Window expired, WhatsApp | Composer | "Send approved template" replaces the reply body; note mode remains |
 | Window expired, Instagram | Composer | Explanation; free-form input absent (not disabled); note mode remains |
 | Template picker | Sheet | Loading, "No approved templates for this language", error with Retry; params errors with `role="alert"` |
 | Send pending / failed / pre-outbox | Bubble or composer | Clock; alert with safe copy and Retry (text kept); text restored with inline error |
@@ -336,7 +338,7 @@ Phase 2 coalesces per key over 250 ms and dedupes by id. Native push lifecycle (
 |---|---|
 | Modes | Segmented control: Reply or Private note. Note mode allowed when the channel is disconnected or the window is closed; text only in P0 (Q-FE-12) |
 | Keys | Web: Enter sends, Shift+Enter newline. Native: return inserts newline; send button sends |
-| Length and disable reasons | `maxTextLength` from channel; counter inside threshold; send disabled when empty, over limit, channel not connected, Instagram window expired, uploads or send in progress. Reason in accessibility hint |
+| Length and disable reasons | Both modes disable submit for empty or invalid text or a submission in progress. Reply mode uses the channel length limit and checks the channel connection, window and pending uploads. Note mode uses the local note text limit and ignores provider and reply upload state. Show the applicable reason in the accessibility hint |
 | Attach | One paperclip "Attach file" menu: Photo (`expo-image-picker`), Document (`expo-document-picker`). No separate image button (AGENTS §7; the mockup showed one) [P]. Pre-check mirrors `attachmentLimits`; server authoritative |
 | Web paste and drop | Validated like the picker; enhancement only |
 | Quick replies | Lightning "Quick replies" button and "/" at start of text open `QuickReplySheet`. Hidden in note mode. Insert, focus stays, nothing sends; variables expanded server-side; undefined variables confirm (Q-FE-5) |
@@ -345,7 +347,7 @@ Phase 2 coalesces per key over 250 ms and dedupes by id. Native push lifecycle (
 | Product share, typing | Product share hidden until products ship; no typing indicator |
 | Drafts | Restored on mount; saved debounced; cleared when text moves to pending (FE-D10); restored on pre-outbox error |
 | Focus and keyboard | Focus stays in input after send. `KeyboardAvoidingView` (native) and safe-area inset; test iOS and Android |
-| Channel unavailable | Input disabled with reason; draft kept |
+| Channel unavailable | Reply input disabled with reason; draft kept. Private note input and submit stay available |
 
 ## 8. Accessibility, i18n, performance, dependencies
 
@@ -408,7 +410,7 @@ TA-nn IDs are local to this table. Cases marked "Phase 2" are not part of the P0
 | TA-04 | Row and menu | Badge hidden at 0; no mute, block or snooze; Flag hidden when status is resolved; unrelated change does not re-render row | RNTL |
 | TA-05 | Thread logic | Date labels in workspace timezone at midnight; grouping at 59 s and 61 s; unread divider; pill when scrolled up | unit |
 | TA-06 | Bubbles, ticks | Instagram `read` shows single check only; WhatsApp follows status; private note and timeline event show no ticks; failed shows alert and Retry | unit, RNTL |
-| TA-07 | Composer and send | Enter sends on web; tap clears composer and adds pending; 2xx removes it; pre-outbox error restores above new text; ambiguous keeps text in failed row; replay no second bubble; retry after outbox reconciliation reuses key; missing both ids replays the original POST and key only while the window is open; partial Instagram delivery blocks retry; timeout never auto-resends; seller reply on resolved thread shows status open only once the send reaches `sent`; failed or abandoned reply leaves it resolved; client never flips status on send | RNTL, fake client |
+| TA-07 | Composer and send | Enter sends on web; tap clears composer and adds pending; 2xx removes it; pre-outbox error restores above new text; ambiguous keeps text in failed row; replay no second bubble; retry after reconciliation reuses the key and requires server eligibility; missing both ids replays the original POST and key only while the window is open; sent or ineligible replay does not retry; partial Instagram delivery blocks retry; disconnected or expired reply mode does not block private note submission; timeout never auto-resends; seller reply on resolved thread shows status open only once the send reaches `sent`; failed or abandoned reply leaves it resolved; client never flips status on send | RNTL, fake client |
 | TA-08 | Window and channel | WhatsApp expired shows template action; Instagram expired has no input; `closing_soon` shows server time; refetch at `expiresAt`; clock alone never sets expired; failed send offers Retry only while the window is open (WhatsApp: template action instead) | RNTL, fake timers |
 | TA-09 | Customer panel | Sections and zero states; no balance field; tag rollback; note waits for server; copy announced | RNTL |
 | TA-10 | Data layer | Key[2] is workspace for every key; logout clears; switch removes other workspaces; errors not cached; `validation_failed` fields map to inputs | unit |

@@ -56,7 +56,7 @@ Adding a key = add it to the registry and to the plans that include it. Limit se
 
 Conventions as `02` §1 (uuid ids, timestamps, RLS enabled with no client policy). Plans are global (no `workspace_id`); accounts and subscriptions are keyed by `billing_account_id`.
 
-**`billing_accounts`** (Class B). `owner_user_id uuid not null` FK → `users(id)` ON DELETE RESTRICT, `unique`. `status text not null default 'active'` check (`active`, `suspended`). Suspended accounts cannot create anything (every limit reads 0) but keep read access.
+**`billing_accounts`** (Class B). `owner_user_id uuid not null` FK → `users(id)` ON DELETE RESTRICT, `unique`. `status text not null default 'active'` check (`active`, `suspended`). Suspended accounts cannot perform member writes (creation limits read 0) but retain access to permitted reads.
 
 **`plans`** (Class I). `code text not null` (`base`, `pro`, …; lower-case slug, check). `version integer not null` check ≥ 1. `name text not null` check 1–60. `status text not null default 'active'` check (`active`, `retired`). A retired version cannot be assigned to new subscriptions. `trial_days integer null` check ≥ 1 (null = no trial). `is_default boolean not null default false` (exactly one active default; enforced by a partial unique index on `(is_default)` WHERE `is_default`; set by the sync script from `signup.initialPlan`). `sort_order integer not null default 0`. Keys: `unique (code, version)`. Retention: never deleted.
 
@@ -93,7 +93,7 @@ export const planCatalogue = {
 - The admin assigns a plan to an account by `code` (latest active version) or by explicit version; the admin can start a trial for an account when the plan has `trialDays`.
 
 **Effective plan resolution** (one function, `resolveEntitlements(accountId, workspaceId?)`):
-1. If the account is `suspended`, return immediately with all limits set to 0 and flags disabled; do not apply overrides.
+1. Read account status. For a suspended account, set `writesAllowed = false` and zero all creation limits; no override can change that. Resolve only `inbox.enabled` for reads using steps 2–5. Other write flags are off. For an active account, resolve the whole map.
 2. Load the account's current subscription (`trialing`, `active`, `past_due`). If none, or `current_period_end` has passed, or a `trialing` row has `trial_ends_at` in the past: use the **free default plan**. Expiry is computed at read time; no job is needed for correctness.
 3. Load `plan_entitlements` of that plan version into a map.
 4. Apply non-expired overrides (workspace-specific beats account-wide).
@@ -116,11 +116,11 @@ assertWithinLimit(tx, { accountId, workspaceId?, key })     // counts, throws pl
 3. Count current usage with an indexed query on the tenant keys.
 4. If `count >= limit` throw `PlanLimitReachedError { key, limit, current }`; else the caller inserts.
 
-**Lock order** (to avoid deadlocks, with `02` §2.1): `billing_accounts` → `workspaces` → `inbox_conversations`. No code takes an earlier lock while holding a later one.
+**Lock order** (to avoid deadlocks, with `02` §2.1): `billing_accounts` → `workspaces` → `inbox_channels` → `inbox_contacts` → `inbox_conversations` when those locks are needed. No code takes an earlier lock while holding a later one.
 
 ### 5.2 Error mapping
 
-`403 plan_limit_reached` with `{ error: { code, message, fields: { key, limit, current } } }` and `403 feature_not_in_plan` with `fields: { key }`. They are distinct from `forbidden` (role) so the app can show an upgrade prompt instead of "no permission".
+`403 plan_limit_reached` with `{ error: { code, message, fields: { key, limit, current } } }` and `403 feature_not_in_plan` with `fields: { key }`. Suspended-account writes use `403 account_suspended` with no upgrade prompt. Plan errors are distinct from `forbidden` (role) so the app can show an upgrade prompt instead of "no permission".
 
 ### 5.3 Enforcement points
 
@@ -135,7 +135,7 @@ assertWithinLimit(tx, { accountId, workspaceId?, key })     // counts, throws pl
 | Product create (future module) | `products.max` | Module calls the helper |
 | Order create (future module) | `orders.max` | Module calls the helper; period boundaries in workspace timezone |
 
-Not limited by plan in P0: inbound messages (a customer writing to a connected seller must never be dropped), replies, and reads. Webhook ingestion never calls the helper.
+Suspension adds a separate write guard: after auth and role checks, reject member-initiated mutations (including replies and private notes) with `403 account_suspended` before writing or enqueuing work. Keep the normal read requirements: active membership, permissions, rollout enablement and effective `inbox.enabled`. A plan or override cannot bypass the write guard. Inbound webhook ingestion and platform administration do not use this guard. Reply and read routes do not consume creation quotas.
 
 ### 5.4 Downgrade and expiry behaviour (EN-7)
 
@@ -180,7 +180,7 @@ Every admin write writes an `audit_events` row (ids and keys only). Admin routes
 9. Downgrade: existing channels keep working, new connect is refused, the plan endpoint returns `overLimit: true`.
 10. `channel.instagram` off: Instagram connect returns `feature_not_in_plan`; WhatsApp is unaffected.
 11. `inbox.enabled` off: inbox routes 403, but a webhook for that workspace is still stored.
-12. A suspended account cannot create anything even with active account or workspace overrides granting access; reads still work.
+12. With rollout and `inbox.enabled` on, a suspended member can read the inbox. Create, reply and private note requests are refused even with active account or workspace overrides; no write or enqueue occurs.
 13. Subscription change keeps history (old row ended, new row inserted); the partial unique index prevents two current subscriptions.
 14. Non-admin cannot call admin routes (403); each admin write produces one audit row.
 15. Lock order test: concurrent workspace-create and channel-connect do not deadlock.

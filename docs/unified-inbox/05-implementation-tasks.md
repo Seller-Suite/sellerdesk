@@ -145,7 +145,7 @@ Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come fr
 - **Tests:** constraint tests on real Postgres (one active membership per user per workspace; role check; timezone default).
 
 ### FND-06 — `requireAuth` and `requireWorkspace` middleware  `M`
-- **Entitlements:** after membership, `requireWorkspace` rejects with `403 feature_not_in_plan` when the workspace's `inbox.enabled` flag is off for inbox routes (`07` §5.3). Needs `ENT-02`.
+- **Entitlements:** after membership, `requireWorkspace` rejects with `403 feature_not_in_plan` when the workspace's `inbox.enabled` flag is off for inbox routes (`07` §5.3). The separate suspension write guard does not gate reads. Needs `ENT-02`.
 - **Spec:** `01` §5.1, §6 rules 1–2. `requireAuth`: Better Auth session via `auth.api.getSession` with `disableCookieCache`/`disableRefresh` and `emailVerified` required (copy the admin route behaviour; Q-DB-4). `requireWorkspace`: loads membership + role from `workspace_members` where `removed_at is null`, ignoring any client-supplied id except the path param; non-member/unknown → 404 `workspace_not_found`; `requirePermission(key)` → 403 `forbidden` (permission registry from `FND-19`; no route checks a role name). A platform admin who is not a member gets 404 like any non-member. Inbox-enabled gate via `INBOX_ENABLED_WORKSPACES`.
 - **Tests:** unauthenticated, unverified, non-member, removed member, wrong-role, disabled workspace; headers `Cache-Control: private, no-store`.
 
@@ -226,7 +226,7 @@ All DB tasks: spec in `02` §1; constraint names `<table>_<cols>_unique|_<rule>_
 `inbox_webhook_events` (unique idempotency key, partial drain indexes), `inbox_outbox` (unique `client_message_id`, one send per message), `inbox_connect_attempts` (hash only), `inbox_attachment_uploads`, `audit_events` (no FK to workspace), `inbox_erasure_requests`. **Tests:** drain index usage by `EXPLAIN` in a test; outbox checks; connect ticket single-use update affects one row.
 
 ### DB-06 — Custom migrations  `S`
-`pg_trgm` extension + GIN index on `search_text`; audit append-only trigger; **Tests:** UPDATE/DELETE on `audit_events` rejected for the table owner; trigram index present; migration applies on a clean database and is idempotent in CI.
+`pg_trgm` extension + GIN index on `search_text`; audit append-only trigger and restricted retention function (`02` §1.5); **Tests:** API role cannot update, delete or execute retention; scheduler removes only rows older than one year; trigram index present; migration applies on a clean database and is idempotent in CI.
 
 ### DB-07 — Repository conventions and cross-tenant test kit  `S`
 Establish `modules/inbox/repository/*` with `workspaceId` as the first parameter, a lint/test guard that no query omits it, and a reusable fixture that creates two workspaces and asserts a function returns nothing/404 across them. **Done when:** the kit is used by the first repository and documented in the PR.
@@ -244,14 +244,14 @@ Spec: `02` §2. Pure rules are test-first from `02` §4.
 `needsAction.ts`, `unread.ts` per `02` §2.4–2.5 (cursor comparison, baseline `greatest(joined_at, connected_at)`, markRead/markUnread cut, cap 100). **Tests:** catalogue 9–15, 40–55.
 
 ### PRJ-03 — Inbound write transaction  `L`
-Implement `02` §2.1: resolve contact by identity then alias (`ON CONFLICT DO NOTHING` then select) → insert conversation (`ON CONFLICT`) → `SELECT … FOR UPDATE` → duplicate check → `nextval` **after** the lock → insert message → apply rules (last_incoming, reopen, needs-action, preview, sort_at, search_text) → bump versions only on change → mark receipt done, all in one transaction; no network I/O inside.
-- **Tests (real Postgres):** catalogue 1–8, 11–12, duplicate inbound no-op, concurrent first messages create one contact and one conversation, rolled-back seq leaves no dedupe key.
+Implement `02` §2.1: lock the channel, check both identity and alias, hold collisions or resolve contact → insert conversation (`ON CONFLICT`) → `SELECT … FOR UPDATE` → duplicate check → `nextval` **after** the lock → insert message → apply rules (last_incoming, reopen, needs-action, preview, sort_at, search_text) → bump versions only on change → mark receipt done, all in one transaction; no network I/O inside.
+- **Tests (real Postgres):** catalogue 1–8, 11–12, duplicate inbound no-op, concurrent first messages create one contact and one conversation, a racing alias/identity collision holds the receipt, rolled-back seq leaves no dedupe key.
 
 ### PRJ-04 — Outbound write path and send gates  `M`
-`02` §2.1 outbound branch + `01` F2: gates in order (channel disconnected → window → template approved/params → rate limit), then one transaction inserting the pending message (with `seq`) and the outbox row; replay/conflict rules by `clientMessageId` + request hash. **Tests:** catalogue 29–39.
+`02` §2.1 outbound branch + `01` F2: check message replay by client id and hash; apply gates only to new writes, with connection/window/template gates for provider sends only. Insert the message and hash in one transaction, with an outbox row for provider sends only. Expire both replay records together (§1.5). **Tests:** catalogue 29–39.
 
 ### PRJ-05 — Commands: resolve, reopen, needs-action, read, unread  `M`
-`02` §2.4–2.5 tables: resolve writes `needs_action_cleared_through_seq` and clears the manual flag; reopen; needs-action 422 on resolved; markRead (`open` vs `arrival`, `throughMessageId` ownership check → `message_not_found`); markUnread cut. **Tests:** catalogue 9–15, 40–48.
+`02` §2.4–2.5 tables: resolve writes `needs_action_cleared_through_seq` and clears the manual flag; reopen; needs-action 422 on resolved; markRead (`open` vs `arrival`, `throughMessageId` ownership check → `message_not_found`); markUnread cut and concurrent-safe upsert. **Tests:** catalogue 9–15, 40–48.
 
 ### PRJ-06 — List, tabs, counts, search (keyset)  `L`
 `02` §2.9–2.10: predicates chosen in code (partial index), unread two-arm query, counts in one statement with caps, keyset on `(sort_at, id)`, filters (`channelId`, dates in workspace timezone; others 422), search validation (min 3, max 100, escaping, ORM only, no raw SQL). **Tests:** catalogue 56–63; paging without duplicates/skips; `EXPLAIN` checks for the main queries on a seeded dataset.
@@ -348,7 +348,7 @@ Read quality/status per channel on a jittered cadence within budgets (Q-META-10)
 `instagramWebhookParser`/`instagramInboundMapper` (messages, echoes, reads gated by the SP-03 result, postbacks, unsend → `is_deleted`), routing by `entry.id`, identity `(channel, IGSID)`; `profileFetch` loop async/fail-soft with placeholder name and retry. **Tests:** profile failure still stores the message; unknown account → no write; echo handling.
 
 ### META-13 — Instagram send  `M`
-`instagramSendMessage.ts` (text; media only if Q-META-3 allows), server window gate, header auth, any failed part → `failed` with safe code, status `sent` only. **Tests:** window expired → 409 before any call; partial attachment failure surfaces and blocks whole-message retry; a timeout or crash after dispatch cannot make the message retryable.
+`instagramSendMessage.ts` (text; media only if Q-META-3 allows), server window gate, header auth, persist multipart progress and retry block per `02` §2.7; definitive failures carry a safe code and ambiguous attempts become abandoned. **Tests:** window expired → 409 before any call; partial attachment failure surfaces and blocks whole-message retry; a timeout or crash after dispatch cannot make the message retryable.
 
 ### META-14 — `instagramTokenRefresh`  `S`
 Scheduled refresh before expiry with its own threshold; failure → `reauthorization_required` with reason; never send with an empty token. **Tests:** refresh success updates expiry; failure flips status; no silent reuse of an expired token.
