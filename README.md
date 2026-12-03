@@ -85,8 +85,15 @@ use `rediss://`. Set `BETTER_AUTH_URL` to the externally reachable API origin an
 Set `EXPO_PUBLIC_API_URL` in `apps/expo/.env` to the API origin, using a host the device can reach.
 The web app and API should use the same site so browsers can send session cookies.
 
-Run `pnpm db:migrate` against a fresh development database, then `pnpm dev`. Use a fresh Expo
-development build on iOS or Android to pick up SecureStore. Better Auth stores data in `users`,
+Run `pnpm db:migrate` against a fresh development database, then `pnpm dev`.
+
+If your database already applied `0000_yummy_sabra`, the current migration chain has no in-place
+upgrade: `0000_better_auth` creates the `users` table again. If the old database is disposable,
+reset it before running `pnpm db:migrate`. Otherwise, point `DATABASE_URL` at a new empty database
+and keep the old database intact. This does not transfer existing users or data.
+
+Use a fresh Expo development build on iOS or Android to pick up SecureStore.
+Better Auth stores data in `users`,
 `sessions`, `accounts`, and `verifications`. Set `NOVU_API_KEY` to enable email signup, verification sends,
 and password reset. Configure SendGrid in Novu and use workflows `account-activation`
 (`confirmationLink` payload) and `password-reset` (`resetLink` payload). Override the workflow
