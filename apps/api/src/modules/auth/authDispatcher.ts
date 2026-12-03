@@ -2,18 +2,21 @@ import { AUTH_BASE_PATH, PATHS } from './constants';
 import {
   handleEmailSignIn,
   handlePasswordChange,
-  handlePasswordReset,
-  handlePasswordResetRequest,
   handleProfileUpdate,
+  handleRecoveryCodeCheck,
+  handleRecoveryCodeRequest,
+  handleRecoveryPasswordReset,
   handleSignup,
   handleSocialAuth,
   handleUsernameSignIn,
-  handleVerificationEmail,
+  handleVerificationCodeCheck,
+  handleVerificationCodeResend,
 } from './requests/handlers';
 import type { AuthRequestHandler } from './requests/types';
 import type { AuthHandler, AuthRequestOptions } from './types';
+import { isDisabledAuthPath } from './utils';
 
-/** Dispatches known auth POSTs to their request handlers before calling Better Auth. */
+/** Refuses disabled endpoints, dispatches known auth POSTs to their request handlers, and passes everything else to Better Auth. */
 export function createAuthDispatcher(
   betterAuthHandler: AuthHandler,
   options: AuthRequestOptions
@@ -24,21 +27,29 @@ export function createAuthDispatcher(
     [PATHS.SIGN_IN_USERNAME, handleUsernameSignIn],
     [PATHS.SIGN_IN_SOCIAL, handleSocialAuth],
     [PATHS.LINK_SOCIAL, handleSocialAuth],
-    [PATHS.SEND_VERIFICATION, handleVerificationEmail],
-    [PATHS.REQUEST_PASSWORD_RESET, handlePasswordResetRequest],
-    [PATHS.RESET_PASSWORD, handlePasswordReset],
+    [PATHS.SEND_VERIFICATION_CODE, handleVerificationCodeResend],
+    [PATHS.VERIFY_EMAIL_CODE, handleVerificationCodeCheck],
+    [PATHS.REQUEST_RECOVERY_CODE, handleRecoveryCodeRequest],
+    [PATHS.CHECK_RECOVERY_CODE, handleRecoveryCodeCheck],
+    [PATHS.RESET_PASSWORD_WITH_CODE, handleRecoveryPasswordReset],
     [PATHS.CHANGE_PASSWORD, handlePasswordChange],
     [PATHS.UPDATE_USER, handleProfileUpdate],
   ]);
 
   // Pass unmatched requests through so Better Auth can handle them.
-  return (request) => {
+  return async (request) => {
     const path = new URL(request.url).pathname.replace(/\/+$/, '');
-    if (request.method !== 'POST' || !path.startsWith(`${AUTH_BASE_PATH}/`)) {
+    if (!path.startsWith(`${AUTH_BASE_PATH}/`)) {
       return betterAuthHandler(request);
     }
 
-    const handleRequest = handlers.get(path.slice(AUTH_BASE_PATH.length));
+    // Disabled endpoints are refused here, for every method, so Better Auth never answers them.
+    const endpointPath = path.slice(AUTH_BASE_PATH.length);
+    if (isDisabledAuthPath(endpointPath)) {
+      return new Response('Not Found', { status: 404 });
+    }
+
+    const handleRequest = request.method === 'POST' ? handlers.get(endpointPath) : undefined;
     return handleRequest
       ? handleRequest(request, betterAuthHandler, options)
       : betterAuthHandler(request);

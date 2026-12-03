@@ -1,9 +1,9 @@
-import type { CreateUserInput } from '@repo/contracts';
 import { useCallback } from 'react';
 
-type SignupInput = CreateUserInput & { password: string };
+type SignupInput = { name: string; email: string; password: string };
 type Signup = (input: SignupInput) => Promise<{ error?: { message?: string } | null }>;
 
+// Returns a submit handler that calls sign-up and yields an error message, or undefined on success.
 export function useCreateUser(signUp: Signup) {
   return useCallback(
     async ({ name, email, password }: SignupInput) => {

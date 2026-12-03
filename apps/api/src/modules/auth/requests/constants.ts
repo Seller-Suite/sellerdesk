@@ -1,20 +1,19 @@
 import {
+  AUTH_VALIDATION_ERROR_CODE,
   authEmailSchema,
-  createUserSchema,
+  MAX_PASSWORD_LENGTH,
   newPasswordSchema,
   socialProviders,
   usernameSchema,
 } from '@repo/contracts';
 import { z } from 'zod';
 
+import { MAX_DISPLAY_NAME_LENGTH } from '../constants';
+
 export const ERROR_CODES = {
-  EMAIL_UNAVAILABLE: 'AUTH_EMAIL_UNAVAILABLE',
-  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  VALIDATION_ERROR: AUTH_VALIDATION_ERROR_CODE,
 } as const;
 
-export const RESET_CALLBACK = '/reset-password';
-const MAX_PASSWORD_LENGTH = 128;
-const MAX_TOKEN_LENGTH = 256;
 const MAX_CALLBACK_LENGTH = 2048;
 
 const LOGIN_PASSWORD = z.string().min(1).max(MAX_PASSWORD_LENGTH);
@@ -37,15 +36,17 @@ export const SOCIAL_AUTH_SCHEMA = z.object({
   errorCallbackURL: z.string().max(MAX_CALLBACK_LENGTH).optional(),
 });
 
-export const PASSWORD_RESET_SCHEMA = z.object({
-  token: z.string().min(1).max(MAX_TOKEN_LENGTH),
-  newPassword: newPasswordSchema,
-});
-
 export const PASSWORD_CHANGE_SCHEMA = z.object({
   currentPassword: LOGIN_PASSWORD,
   newPassword: newPasswordSchema,
   revokeOtherSessions: z.boolean().optional(),
 });
 
-export const PROFILE_UPDATE_SCHEMA = createUserSchema.pick({ name: true });
+/** Profile updates accept only the display name; the username stays server-generated. */
+export const PROFILE_UPDATE_SCHEMA = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Name is required')
+    .max(MAX_DISPLAY_NAME_LENGTH, 'Name is too long'),
+});

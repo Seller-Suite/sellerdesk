@@ -1,10 +1,9 @@
-import { socialProviders } from '@repo/contracts';
 import { z } from 'zod';
 
-import { DEFAULT_WEB_ORIGIN } from '../constants';
+import { DEFAULT_WEB_ORIGIN, OAUTH_PROVIDER_IDS } from '../constants';
 
 const OPTIONAL_CREDENTIAL = z.string().trim().min(1).optional();
-export const SOCIAL_PROVIDER_PREFIXES = socialProviders.map(
+export const SOCIAL_PROVIDER_PREFIXES = OAUTH_PROVIDER_IDS.map(
   (provider) => provider.toUpperCase() as Uppercase<typeof provider>
 );
 
@@ -34,8 +33,6 @@ export const ENV_SCHEMA = z.object({
   GOOGLE_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
   FACEBOOK_CLIENT_ID: OPTIONAL_CREDENTIAL,
   FACEBOOK_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
-  LINKEDIN_CLIENT_ID: OPTIONAL_CREDENTIAL,
-  LINKEDIN_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   REDIS_RATE_LIMIT_PREFIX: z.string().trim().min(1).default('sellerdesk:rate-limit'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),

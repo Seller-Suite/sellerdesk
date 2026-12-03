@@ -1,7 +1,9 @@
 import { createDatabase } from '@repo/database';
 
 import { createApp } from '../../../src/app';
+import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import { createAuthRouter } from '../../../src/modules/auth/router';
+import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
 
 jest.mock('@repo/database', () => ({
   createDatabase: () => ({ db: { select: jest.fn() } }),
@@ -21,8 +23,9 @@ function setupApp() {
         auth: { handler: authHandler, api: { getSession: async () => null } },
         db: createDatabase('postgres://user:pass@localhost:5432/example').db,
         socialProviders: [],
-        webOrigin: origin,
         mailEnabled: false,
+        otpGuards: createOtpGuards(createMemoryRateLimiter()),
+        findEmailAccount: async () => null,
       }),
     }),
     authHandler,

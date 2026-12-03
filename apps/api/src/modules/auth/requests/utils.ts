@@ -1,35 +1,43 @@
+import { AUTH_ERROR_CODES } from '@repo/contracts';
 import type { z } from 'zod';
 
+import type { AuthHandler, AuthResponseFlow } from '../types';
+import { authErrorResponse, normalizeAuthResponse } from '../utils';
 import { ERROR_CODES } from './constants';
-import type { AuthHandler } from '../types';
 
-/** Returns the response used when the mail integration is unavailable. */
+export type ParsedAuthBody<T> = { success: true; data: T } | { success: false; response: Response };
+
+/** Returns the 503 auth error used when the mail integration is unavailable; the check runs before any account lookup. */
 export function emailUnavailable() {
-  return Response.json(
-    { code: ERROR_CODES.EMAIL_UNAVAILABLE, message: 'Account email is unavailable right now.' },
-    { status: 503 }
-  );
+  return authErrorResponse(AUTH_ERROR_CODES.AUTH_EMAIL_UNAVAILABLE);
 }
 
-/** Validates the JSON body and calls the auth handler with only the parsed fields. */
-export async function validateAndHandleAuthRequest(
+/** Parses the JSON body with the schema; input that fails the schema becomes a 400 validation response. */
+export async function parseAuthRequestBody<T>(
   request: Request,
-  authHandler: AuthHandler,
-  schema: z.ZodType<object>
-) {
-  const body = await request.json().catch(() => null);
+  schema: z.ZodType<T>
+): Promise<ParsedAuthBody<T>> {
+  const body: unknown = await request.json().catch(() => null);
   const validated = schema.safeParse(body);
 
   if (!validated.success) {
-    return Response.json(
-      {
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: validated.error.issues[0]?.message ?? 'Invalid input.',
-      },
-      { status: 400 }
-    );
+    return {
+      success: false,
+      response: Response.json(
+        {
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: validated.error.issues[0]?.message ?? 'Invalid input.',
+        },
+        { status: 400 }
+      ),
+    };
   }
 
+  return { success: true, data: validated.data };
+}
+
+/** Sends a JSON body to Better Auth on the same URL, keeping the caller's headers. */
+export function forwardAuthRequest(request: Request, authHandler: AuthHandler, body: object) {
   const headers = new Headers(request.headers);
   headers.set('Content-Type', 'application/json');
   headers.delete('Content-Length');
@@ -37,8 +45,24 @@ export async function validateAndHandleAuthRequest(
   return authHandler(
     new Request(request.url, {
       method: request.method,
-      body: JSON.stringify(validated.data),
+      body: JSON.stringify(body),
       headers,
     })
   );
+}
+
+/** Validates the JSON body, forwards only the parsed fields, and optionally normalises the upstream error. */
+export async function validateAndHandleAuthRequest<T extends object>(
+  request: Request,
+  authHandler: AuthHandler,
+  schema: z.ZodType<T>,
+  flow?: AuthResponseFlow
+) {
+  const parsed = await parseAuthRequestBody(request, schema);
+  if (!parsed.success) {
+    return parsed.response;
+  }
+
+  const response = await forwardAuthRequest(request, authHandler, parsed.data);
+  return flow ? normalizeAuthResponse(response, flow) : response;
 }

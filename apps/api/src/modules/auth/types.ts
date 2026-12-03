@@ -2,19 +2,32 @@ import type { BetterAuthOptions } from 'better-auth';
 import type { SocialProvider } from '@repo/contracts';
 import type { Database } from '@repo/database';
 
+import type { OAuthProviderId } from '../../constants';
 import type { Env } from '../../env/types';
 import type { RateLimiter } from '../../rateLimit/types';
+import type { AuthMailKind } from '../mail/types';
+import type { OtpGuards } from './otp/guards';
 
+/** Sends a one-time code email to a recipient. */
 export type AuthMailer = (
-  kind: 'verification' | 'passwordReset',
-  user: { id: string; email: string },
-  url: string
+  kind: AuthMailKind,
+  recipient: { id: string; email: string },
+  code: string
 ) => Promise<void>;
+
 export type AuthHandler = (request: Request) => Promise<Response>;
 
+/** Which kind of auth call produced a response; decides how throttling and error codes are reported. */
+export type AuthResponseFlow = 'sign-up' | 'sign-in' | 'send-code' | 'verify-code';
+
+/** The part of an account that the code handlers need: whether its email has been verified. */
+export type EmailAccount = { emailVerified: boolean };
+
 export type AuthRequestOptions = {
-  webOrigin: string;
   mailEnabled: boolean;
+  otpGuards: OtpGuards;
+  /** Finds the account that uses an address, or null when none does; sign-up and code resends read it. */
+  findEmailAccount: (email: string) => Promise<EmailAccount | null>;
 };
 
 export type AuthSessionReader = (options: {
@@ -28,6 +41,7 @@ export type AuthRouterOptions = AuthRequestOptions & {
   socialProviders: SocialProvider[];
 };
 
+/** Environment values read by the auth module; OAuth credentials cover only the configurable providers. */
 export type AuthEnv = Pick<
   Env,
   | 'BETTER_AUTH_URL'
@@ -35,8 +49,8 @@ export type AuthEnv = Pick<
   | 'APP_SCHEME'
   | 'NOVU_VERIFICATION_WORKFLOW'
   | 'NOVU_PASSWORD_RESET_WORKFLOW'
-  | `${Uppercase<SocialProvider>}_CLIENT_ID`
-  | `${Uppercase<SocialProvider>}_CLIENT_SECRET`
+  | `${Uppercase<OAuthProviderId>}_CLIENT_ID`
+  | `${Uppercase<OAuthProviderId>}_CLIENT_SECRET`
 >;
 
 export type AuthHandlerOptions = {
@@ -50,8 +64,7 @@ export type AuthServiceOptions = {
   baseURL: string;
   secret: string;
   trustedOrigins: string[];
-  webOrigin: string;
-  sendMail?: AuthMailer;
   rateLimiter: RateLimiter;
+  sendMail?: AuthMailer;
   socialProviders?: BetterAuthOptions['socialProviders'];
 };
