@@ -1,8 +1,9 @@
 /** @type {import('react-native-unistyles/plugin').UnistylesPluginOptions} */
+// @repo/ui uses NativeWind className, so it is no longer auto-processed by Unistyles.
 const unistylesOptions = {
   root: 'src',
-  autoProcessImports: ['@repo/ui'],
-  autoProcessPaths: ['@repo/ui'],
+  autoProcessImports: [],
+  autoProcessPaths: [],
 };
 
 module.exports = function babelConfig(api) {

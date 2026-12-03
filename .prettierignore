@@ -6,3 +6,4 @@ dist
 node_modules
 pnpm-lock.yaml
 expo-env.d.ts
+nativewind-env.d.ts

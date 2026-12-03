@@ -1,8 +1,11 @@
 import type { PropsWithChildren } from 'react';
+import { useId } from 'react';
 import { View } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
 
 import { Text } from '../text';
+
+import { FORM_FIELD_CLASSES, FORM_FIELD_ERROR_CLASSES, FORM_FIELD_HINT_CLASSES } from './constants';
+import { FormFieldContext } from './formFieldContext';
 
 export type FormFieldProps = PropsWithChildren<{
   error?: string;
@@ -10,27 +13,32 @@ export type FormFieldProps = PropsWithChildren<{
   label: string;
 }>;
 
+// Groups a visible label, an input and an error or hint, linking the label to the input via context.
 export function FormField({ children, error, hint, label }: FormFieldProps) {
-  const { theme } = useUnistyles();
+  const labelId = useId();
 
   return (
-    <View style={{ gap: theme.space.sm }}>
-      <Text variant="label">{label}</Text>
-      {children}
-      {error ? (
-        <Text
-          accessibilityRole="alert"
-          selectable
-          style={{ color: theme.colors.danger }}
-          variant="caption"
-        >
-          {error}
+    <FormFieldContext.Provider value={{ label, labelId, error, hint }}>
+      <View className={FORM_FIELD_CLASSES}>
+        <Text nativeID={labelId} variant="label">
+          {label}
         </Text>
-      ) : hint ? (
-        <Text selectable style={{ color: theme.colors.mutedText }} variant="caption">
-          {hint}
-        </Text>
-      ) : null}
-    </View>
+        {children}
+        {error ? (
+          <Text
+            accessibilityRole="alert"
+            className={FORM_FIELD_ERROR_CLASSES}
+            selectable
+            variant="caption"
+          >
+            {error}
+          </Text>
+        ) : hint ? (
+          <Text className={FORM_FIELD_HINT_CLASSES} selectable variant="caption">
+            {hint}
+          </Text>
+        ) : null}
+      </View>
+    </FormFieldContext.Provider>
   );
 }

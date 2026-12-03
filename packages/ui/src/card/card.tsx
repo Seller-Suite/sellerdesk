@@ -1,29 +1,23 @@
 import type { ComponentProps } from 'react';
 import { View } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
+
+import { joinClassNames } from '../utils';
+
+import { CARD_BASE_CLASSES, CARD_SHADOW_CLASSES } from './constants';
 
 export type CardProps = ComponentProps<typeof View> & {
   elevated?: boolean;
 };
 
-export function Card({ elevated = false, style, ...props }: CardProps) {
-  const { theme } = useUnistyles();
-
+// Renders a bordered surface container; elevated switches to the larger shadow.
+export function Card({ className, elevated = false, ...props }: CardProps) {
   return (
     <View
-      style={[
-        {
-          backgroundColor: theme.colors.surface,
-          borderColor: theme.colors.border,
-          borderCurve: 'continuous',
-          borderRadius: theme.radius.lg,
-          borderWidth: 1,
-          boxShadow: elevated ? theme.shadows.md : theme.shadows.sm,
-          gap: theme.space.md,
-          padding: theme.space.lg,
-        },
-        style,
-      ]}
+      className={joinClassNames(
+        CARD_BASE_CLASSES,
+        elevated ? CARD_SHADOW_CLASSES.elevated : CARD_SHADOW_CLASSES.flat,
+        className
+      )}
       {...props}
     />
   );

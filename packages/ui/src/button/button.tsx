@@ -1,11 +1,21 @@
 import { ActivityIndicator } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
 
+import { joinClassNames } from '../utils';
 import { Pressable, type PressableProps } from '../pressable';
 import { Text } from '../text';
+import { useThemeColor } from '../themeColor';
 
-export type ButtonVariant = 'primary' | 'secondary';
-export type ButtonSize = 'sm' | 'md' | 'lg';
+import {
+  BUTTON_BASE_CLASSES,
+  BUTTON_LABEL_CLASSES,
+  BUTTON_LABEL_SIZE_CLASSES,
+  BUTTON_SIZE_CLASSES,
+  BUTTON_SPINNER_TOKEN,
+  BUTTON_VARIANT_CLASSES,
+} from './constants';
+import type { ButtonSize, ButtonVariant } from './types';
+
+export type { ButtonSize, ButtonVariant } from './types';
 
 export type ButtonProps = Omit<PressableProps, 'accessibilityState' | 'children'> & {
   label: string;
@@ -14,52 +24,38 @@ export type ButtonProps = Omit<PressableProps, 'accessibilityState' | 'children'
   variant?: ButtonVariant;
 };
 
-const buttonHeights: Record<ButtonSize, number> = {
-  sm: 40,
-  md: 48,
-  lg: 56,
-};
-
+// Renders a labelled button; loading shows a spinner and blocks presses while the request runs.
 export function Button({
   accessibilityLabel,
+  className,
   disabled = false,
   label,
   loading = false,
   size = 'md',
-  style,
   variant = 'primary',
   ...props
 }: ButtonProps) {
-  const { theme } = useUnistyles();
-  const finalDisabled = disabled || loading;
-  const isPrimary = variant === 'primary';
-  const foregroundColor = isPrimary ? theme.colors.onPrimary : theme.colors.text;
+  const isInteractionBlocked = disabled || loading;
+  const spinnerColor = useThemeColor(BUTTON_SPINNER_TOKEN[variant]);
 
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ busy: loading, disabled: finalDisabled }}
-      disabled={finalDisabled}
-      style={(state) => [
-        {
-          alignItems: 'center',
-          backgroundColor: isPrimary ? theme.colors.primary : theme.colors.surface,
-          borderColor: isPrimary ? theme.colors.primary : theme.colors.border,
-          borderCurve: 'continuous',
-          borderRadius: theme.radius.md,
-          borderWidth: 1,
-          flexDirection: 'row',
-          gap: theme.space.sm,
-          height: buttonHeights[size],
-          justifyContent: 'center',
-          paddingHorizontal: theme.space.md,
-        },
-        typeof style === 'function' ? style(state) : style,
-      ]}
+      accessibilityState={{ busy: loading, disabled: isInteractionBlocked }}
+      className={joinClassNames(
+        BUTTON_BASE_CLASSES,
+        BUTTON_VARIANT_CLASSES[variant],
+        BUTTON_SIZE_CLASSES[size],
+        className
+      )}
+      disabled={isInteractionBlocked}
       {...props}
     >
-      {loading ? <ActivityIndicator color={foregroundColor} /> : null}
-      <Text style={{ color: foregroundColor }} variant="label">
+      {loading ? <ActivityIndicator color={spinnerColor} /> : null}
+      <Text
+        className={joinClassNames(BUTTON_LABEL_SIZE_CLASSES, BUTTON_LABEL_CLASSES[variant])}
+        variant="label"
+      >
         {label}
       </Text>
     </Pressable>

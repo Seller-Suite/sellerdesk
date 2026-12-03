@@ -1,29 +1,24 @@
 import type { ComponentProps } from 'react';
 import { Pressable as NativePressable } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
+
+import { joinClassNames } from '../utils';
+
+import { PRESSABLE_STATE_CLASSES } from './constants';
 
 export type PressableProps = ComponentProps<typeof NativePressable>;
 
+// Wraps a native Pressable with default button role and shared pressed and disabled classes.
 export function Pressable({
   accessibilityRole = 'button',
+  className,
   disabled = false,
-  style,
   ...props
 }: PressableProps) {
-  const { theme } = useUnistyles();
-
   return (
     <NativePressable
       accessibilityRole={accessibilityRole}
+      className={joinClassNames(PRESSABLE_STATE_CLASSES, className)}
       disabled={disabled}
-      style={(state) => [
-        {
-          opacity: disabled ? 0.5 : state.pressed ? 0.72 : 1,
-          borderCurve: 'continuous',
-        },
-        state.pressed && !disabled ? { backgroundColor: theme.colors.surfaceMuted } : undefined,
-        typeof style === 'function' ? style(state) : style,
-      ]}
       {...props}
     />
   );

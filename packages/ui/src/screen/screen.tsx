@@ -1,32 +1,40 @@
 import type { ComponentProps } from 'react';
-import { ScrollView } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
+import { KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 
-export type ScreenProps = ComponentProps<typeof ScrollView>;
+import { joinClassNames } from '../utils';
 
+import { SCREEN_CONTENT_CLASSES, SCREEN_ROOT_CLASSES } from './constants';
+import { resolveKeyboardBehavior } from './utils';
+
+export type ScreenProps = ComponentProps<typeof ScrollView> & {
+  contentContainerClassName?: string;
+};
+
+// Scrollable page with keyboard avoidance on iOS; the iOS safe-area inset comes from automatic content insets.
 export function Screen({
+  className,
+  contentContainerClassName,
   contentContainerStyle,
   contentInsetAdjustmentBehavior = 'automatic',
   keyboardShouldPersistTaps = 'handled',
-  style,
   ...props
 }: ScreenProps) {
-  const { theme } = useUnistyles();
-
   return (
-    <ScrollView
-      contentContainerStyle={[
-        {
-          flexGrow: 1,
-          gap: theme.space.lg,
-          padding: theme.space.lg,
-        },
-        contentContainerStyle,
-      ]}
-      contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
-      keyboardShouldPersistTaps={keyboardShouldPersistTaps}
-      style={[{ backgroundColor: theme.colors.background }, style]}
-      {...props}
-    />
+    <KeyboardAvoidingView
+      behavior={resolveKeyboardBehavior(Platform.OS)}
+      className={SCREEN_ROOT_CLASSES}
+    >
+      <ScrollView
+        className={joinClassNames('flex-1', className)}
+        contentContainerClassName={joinClassNames(
+          SCREEN_CONTENT_CLASSES,
+          contentContainerClassName
+        )}
+        contentContainerStyle={contentContainerStyle}
+        contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
+        keyboardShouldPersistTaps={keyboardShouldPersistTaps}
+        {...props}
+      />
+    </KeyboardAvoidingView>
   );
 }

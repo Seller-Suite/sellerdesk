@@ -1,7 +1,4 @@
 import { render, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
-
-import { darkTheme } from '@repo/theme';
 
 import { Text } from '../../src/text';
 import { Card } from '../../src/card/card';
@@ -18,12 +15,28 @@ describe('Card', () => {
     expect(screen.getByText('Current plan')).toBeOnTheScreen();
   });
 
-  it('renders against the registered dark theme contract', async () => {
-    await render(<Card accessibilityLabel="Dark card" />);
+  it('uses the surface, border and flat shadow classes by default', async () => {
+    await render(<Card accessibilityLabel="Flat card" />);
 
-    const style = StyleSheet.flatten(screen.getByLabelText('Dark card').props.style);
+    const className: string = screen.getByLabelText('Flat card').props.className;
 
-    expect(style.backgroundColor).toBe(darkTheme.colors.surface);
-    expect(style.borderColor).toBe(darkTheme.colors.border);
+    expect(className).toContain('rounded-lg border border-border bg-surface p-6');
+    expect(className).toContain('shadow-sm');
+    expect(className).not.toContain('shadow-md');
+  });
+
+  it('switches to the larger shadow when elevated', async () => {
+    await render(<Card accessibilityLabel="Raised card" elevated />);
+
+    const className: string = screen.getByLabelText('Raised card').props.className;
+
+    expect(className).toContain('shadow-md');
+    expect(className).not.toContain('shadow-sm');
+  });
+
+  it('appends caller className after the base classes', async () => {
+    await render(<Card accessibilityLabel="Custom card" className="mx-4" />);
+
+    expect(screen.getByLabelText('Custom card').props.className).toMatch(/ mx-4$/);
   });
 });

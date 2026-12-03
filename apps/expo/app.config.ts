@@ -82,6 +82,7 @@ const config: ExpoConfig = {
   plugins: [
     'expo-router',
     'expo-dev-client',
+    'expo-font',
     'expo-secure-store',
     [
       'expo-splash-screen',
