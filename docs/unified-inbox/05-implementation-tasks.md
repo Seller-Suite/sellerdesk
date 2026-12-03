@@ -244,8 +244,8 @@ Spec: `02` §2. Pure rules are test-first from `02` §4.
 `needsAction.ts`, `unread.ts` per `02` §2.4–2.5 (cursor comparison, baseline `greatest(joined_at, connected_at)`, markRead/markUnread cut, cap 100). **Tests:** catalogue 9–15, 40–55.
 
 ### PRJ-03 — Inbound write transaction  `L`
-Implement `02` §2.1: lock the channel, check both identity and alias, hold collisions or resolve contact → insert conversation (`ON CONFLICT`) → `SELECT … FOR UPDATE` → duplicate check → `nextval` **after** the lock → insert message → apply rules (last_incoming, reopen, needs-action, preview, sort_at, search_text) → bump versions only on change → mark receipt done, all in one transaction; no network I/O inside.
-- **Tests (real Postgres):** catalogue 1–8, 11–12, duplicate inbound no-op, concurrent first messages create one contact and one conversation, a racing alias/identity collision holds the receipt, rolled-back seq leaves no dedupe key.
+Implement `02` §2.1: lock the channel; check all supplied sender references across both identity and alias namespaces; hold collisions or resolve contact → insert conversation (`ON CONFLICT`) → `SELECT … FOR UPDATE` → duplicate check → `nextval` **after** the lock → insert message → apply rules (last_incoming, reopen, needs-action, preview, sort_at, search_text) → bump versions only on change → mark receipt done, all in one transaction; no network I/O inside.
+- **Tests (real Postgres):** catalogue 1–8, 11–12, duplicate inbound no-op, concurrent first messages create one contact and one conversation, racing alias/identity writes and conflicts across `from`, `user_id` and `parent_user_id` hold the receipt without selecting a contact; multiple references to the same contact resolve once; rolled-back seq leaves no dedupe key.
 
 ### PRJ-04 — Outbound write path and send gates  `M`
 `02` §2.1 outbound branch + `01` F2: check message replay by client id and hash; apply gates only to new writes, with connection/window/template gates for provider sends only. Insert the message and hash in one transaction, with an outbox row for provider sends only. Expire both replay records together (§1.5). **Tests:** catalogue 29–39.
@@ -257,7 +257,7 @@ Implement `02` §2.1: lock the channel, check both identity and alias, hold coll
 `02` §2.9–2.10: predicates chosen in code (partial index), unread two-arm query, counts in one statement with caps, keyset on `(sort_at, id)`, filters (`channelId`, dates in workspace timezone; others 422), search validation (min 3, max 100, escaping, ORM only, no raw SQL). **Tests:** catalogue 56–63; paging without duplicates/skips; `EXPLAIN` checks for the main queries on a seeded dataset.
 
 ### PRJ-07 — Timeline query  `S`
-`02` §2.11: two indexed arms ordered by `seq`, keyset `{ s: seq }`, outbox status join for `abandoned`. **Tests:** catalogue 7; page boundaries.
+`02` §2.11: two indexed arms ordered by `seq`, keyset `{ s: seq }`, hydrate the retained `sendAbandoned` message projection for “Not confirmed”, independent of the outbox. **Tests:** catalogue 7 and 36; page boundaries; after the 90-day outbox purge, a fresh page still shows “Not confirmed” and does not offer Retry.
 
 ### PRJ-08 — Concurrency and invariants suite  `M`
 Dedicated tests for the lock-before-`nextval` rule (two concurrent writers; reader never sees higher seq without lower within a conversation), U1/U2 invariants, idempotent replay, and "no hint before commit" hook point. **Done when:** a failure of the lock order demonstrably fails a test.
