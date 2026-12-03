@@ -22,25 +22,25 @@
 
 ### 1.1 States
 
-| Status (`ConversationStatus`) | P0 meaning | Who sets it | Included in tabs |
-|---|---|---|---|
-| `open` | Active thread. Default on create (D21 pins no bot and no auto-assign). | Chatwoot on create; reopen (§1.2) | All, Unread, Needs Action |
-| `pending` | Waiting for a bot or a human. No P0 producer: no bots, no auto-assign. | Chatwoot only; SellerDesk never sets it in P0 | All, Unread, Needs Action (D9) |
-| `snoozed` | Parked. SellerDesk creates no snoozes in P0. | Chatwoot only; P1 SellerDesk-owned (§1.4) | All, Unread (never Needs Action) |
-| `resolved` | Closed. | Seller resolve; Chatwoot creates a conversation as resolved for a blocked contact [V-note research 02 §1.1] | All, Unread, Resolved |
+| Status (`ConversationStatus`) | P0 meaning                                                             | Who sets it                                                                                                 | Included in tabs                 |
+| ----------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `open`                        | Active thread. Default on create (D21 pins no bot and no auto-assign). | Chatwoot on create; reopen (§1.2)                                                                           | All, Unread, Needs Action        |
+| `pending`                     | Waiting for a bot or a human. No P0 producer: no bots, no auto-assign. | Chatwoot only; SellerDesk never sets it in P0                                                               | All, Unread, Needs Action (D9)   |
+| `snoozed`                     | Parked. SellerDesk creates no snoozes in P0.                           | Chatwoot only; P1 SellerDesk-owned (§1.4)                                                                   | All, Unread (never Needs Action) |
+| `resolved`                    | Closed.                                                                | Seller resolve; Chatwoot creates a conversation as resolved for a blocked contact [V-note research 02 §1.1] | All, Unread, Resolved            |
 
 ### 1.2 Who may transition
 
-| # | From → to | Actor and trigger | Chatwoot effect and handling |
-|---|---|---|---|
-| T1 | open, pending, snoozed → resolved | Seller presses Resolve → `POST …/status {status:"resolved"}` | Adapter `setConversationStatus` sends an explicit status, never the toggle. Write-through records `last_resolved_at` from the response and clears `needs_action_manual` (§4.4). Idempotent: resolving a resolved conversation returns current state with no provider call. |
-| T2 | resolved → open | Seller presses Reopen | Same adapter path. Side effect: Chatwoot's human open assigns the caller's agent identity [V-note research 02 §1.2; `conversations_controller.rb:181-187`]. Accepted for P0 and documented (Q12). |
-| T3 | resolved → open | Customer message (Chatwoot-driven) | With `lock_to_single_conversation` (D21) the message reuses the contact inbox's latest conversation whatever its status [V `app/builders/conversation_builder.rb:11-13`]; `reopen_resolved_conversation` then calls `open!` [V `app/models/message.rb:481-491`]. |
-| T4 | snoozed → open | Customer message (Chatwoot-driven) | `reopen_conversation` calls `open!` on a snoozed conversation [V `app/models/message.rb:460-467`]. |
-| T5 | snoozed → open | Chatwoot wake job, every 5 min | Only rows with `snoozed_until` in the last 3 days [V `app/jobs/conversations/reopen_snoozed_conversations_job.rb:5`]. The 3 days is a lookback: older snoozes never wake [V-note 12 claim 14]. Dormant in P0. |
-| T6 | open → resolved | Chatwoot auto-resolve | Disabled by D21 (`auto_resolve_after` unset). A `resolved` with no matching SellerDesk command is recorded as `drift_found{kind="unexpected_resolve"}`. Status is mirrored from Chatwoot, not reverted (D4). |
-| T7 | any → resolved | Chatwoot mute or contact block | SellerDesk never mutes (D21). Chatwoot mute = resolve + block contact [V `app/models/concerns/conversation_mute_helpers.rb:5-12`]. Inbound from a blocked contact is dropped before SellerDesk sees it [V-note research 03 §K.14]. |
-| T8 | pending → open | Human assignment | P1 only. |
+| #   | From → to                         | Actor and trigger                                            | Chatwoot effect and handling                                                                                                                                                                                                                                               |
+| --- | --------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1  | open, pending, snoozed → resolved | Seller presses Resolve → `POST …/status {status:"resolved"}` | Adapter `setConversationStatus` sends an explicit status, never the toggle. Write-through records `last_resolved_at` from the response and clears `needs_action_manual` (§4.4). Idempotent: resolving a resolved conversation returns current state with no provider call. |
+| T2  | resolved → open                   | Seller presses Reopen                                        | Same adapter path. Side effect: Chatwoot's human open assigns the caller's agent identity [V-note research 02 §1.2; `conversations_controller.rb:181-187`]. Accepted for P0 and documented (Q12).                                                                          |
+| T3  | resolved → open                   | Customer message (Chatwoot-driven)                           | With `lock_to_single_conversation` (D21) the message reuses the contact inbox's latest conversation whatever its status [V `app/builders/conversation_builder.rb:11-13`]; `reopen_resolved_conversation` then calls `open!` [V `app/models/message.rb:481-491`].           |
+| T4  | snoozed → open                    | Customer message (Chatwoot-driven)                           | `reopen_conversation` calls `open!` on a snoozed conversation [V `app/models/message.rb:460-467`].                                                                                                                                                                         |
+| T5  | snoozed → open                    | Chatwoot wake job, every 5 min                               | Only rows with `snoozed_until` in the last 3 days [V `app/jobs/conversations/reopen_snoozed_conversations_job.rb:5`]. The 3 days is a lookback: older snoozes never wake [V-note 12 claim 14]. Dormant in P0.                                                              |
+| T6  | open → resolved                   | Chatwoot auto-resolve                                        | Disabled by D21 (`auto_resolve_after` unset). A `resolved` with no matching SellerDesk command is recorded as `drift_found{kind="unexpected_resolve"}`. Status is mirrored from Chatwoot, not reverted (D4).                                                               |
+| T7  | any → resolved                    | Chatwoot mute or contact block                               | SellerDesk never mutes (D21). Chatwoot mute = resolve + block contact [V `app/models/concerns/conversation_mute_helpers.rb:5-12`]. Inbound from a blocked contact is dropped before SellerDesk sees it [V-note research 03 §K.14].                                         |
+| T8  | pending → open                    | Human assignment                                             | P1 only.                                                                                                                                                                                                                                                                   |
 
 ### 1.3 State machine
 
@@ -81,19 +81,20 @@ stateDiagram-v2
 - **Unset timestamps.** Chatwoot's conversation JSON encodes unset `waiting_since`, `first_reply_created_at`, `agent_last_seen_at` and `contact_last_seen_at` as `0` [V-note 12 claim 9]. Every timestamp mapper converts `0` to `null`.
 - **Encodings.** Webhook payloads and conversation JSON use string labels (`message_type`, `status`, `content_type`) [V-note 12 claim 5c]. The REST message-create response uses an integer `message_type` [V-note 12 claim 6]. Each mapper accepts only the encoding of the endpoint it reads and rejects any other value. A rejected event goes to the dead-letter state (`inbox_webhook_events.status = dead`).
 - **Placeholder names.** Chatwoot names an unresolved Instagram profile `Unknown (IG: <id>)` [V-note research 04 §3d]. A WhatsApp name equal to the phone number is the phone fallback. The mapper stores both as `null` (§7.5).
+
 ## 2. Message model
 
 ### 2.1 Mapping (Chatwoot → projection)
 
-| Chatwoot signal | direction | kind | origin | is_private | Notes |
-|---|---|---|---|---|---|
-| `incoming`, not private | incoming | by content (§2.2) | customer | false | Only public incoming counts as a customer message. |
-| `outgoing`, sender is a member `User` | outgoing | by content | seller | false | `sender_member_id` via the agent-identity map (D3). An unmapped human sender is still `seller`, as in Chatwoot's `human_response?` [V `app/models/message.rb:417-428`]. |
-| `outgoing`, `content_attributes.external_echo = true` | outgoing | by content | native_echo | false | No sender. No delivery ticks (§2.6). Chatwoot stores echoes as `delivered` by default [V-note research 04 §3c]. |
-| `outgoing`, sender is `AgentBot` or Captain, or `automation_rule_id` present | outgoing | by content | automation | false | Cannot occur in P0. Policy Q1 (§4.2). Bot sender types [V `app/models/message.rb:430-433`]. |
-| `outgoing`, `private = true` | outgoing | by content | seller | true | Never customer-facing. Excluded from previews, unread, needs-action, window and customer-facing search. |
-| `template` (message_type 3) | outgoing | template | seller | false | Template name and language from `additional_attributes.template_params` [V-note analysis 03 §0.2 C4]. |
-| `activity` (message_type 2) | system | activity | system | false | Reconciliation only; never sent by webhook [V-note 12 claim 5]. |
+| Chatwoot signal                                                              | direction | kind              | origin      | is_private | Notes                                                                                                                                                                   |
+| ---------------------------------------------------------------------------- | --------- | ----------------- | ----------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `incoming`, not private                                                      | incoming  | by content (§2.2) | customer    | false      | Only public incoming counts as a customer message.                                                                                                                      |
+| `outgoing`, sender is a member `User`                                        | outgoing  | by content        | seller      | false      | `sender_member_id` via the agent-identity map (D3). An unmapped human sender is still `seller`, as in Chatwoot's `human_response?` [V `app/models/message.rb:417-428`]. |
+| `outgoing`, `content_attributes.external_echo = true`                        | outgoing  | by content        | native_echo | false      | No sender. No delivery ticks (§2.6). Chatwoot stores echoes as `delivered` by default [V-note research 04 §3c].                                                         |
+| `outgoing`, sender is `AgentBot` or Captain, or `automation_rule_id` present | outgoing  | by content        | automation  | false      | Cannot occur in P0. Policy Q1 (§4.2). Bot sender types [V `app/models/message.rb:430-433`].                                                                             |
+| `outgoing`, `private = true`                                                 | outgoing  | by content        | seller      | true       | Never customer-facing. Excluded from previews, unread, needs-action, window and customer-facing search.                                                                 |
+| `template` (message_type 3)                                                  | outgoing  | template          | seller      | false      | Template name and language from `additional_attributes.template_params` [V-note analysis 03 §0.2 C4].                                                                   |
+| `activity` (message_type 2)                                                  | system    | activity          | system      | false      | Reconciliation only; never sent by webhook [V-note 12 claim 5].                                                                                                         |
 
 ### 2.2 Kind from content
 
@@ -111,18 +112,18 @@ stateDiagram-v2
 
 Applies to `lastMessage` in list items. Normalisation: newlines and runs of whitespace become one space, the result is trimmed, and at most `PREVIEW_MAX_CHARS = 120` characters are stored. The UI adds the ellipsis (§9.5).
 
-| Message | Preview |
-|---|---|
-| text | normalised text |
-| media with caption | caption |
-| media without caption | image → "Photo"; video → "Video"; file → "Document"; audio → "Audio" (Q10) |
-| location | "Location" |
-| contact_card | "Contact" |
-| unsupported | "Unsupported message" |
-| template (seller) | rendered body if stored, else "Template: \<template name\>" |
-| deleted | "Message deleted" |
-| story / share | "Story" / "Shared post" |
-| activity or private note | never a preview |
+| Message                  | Preview                                                                    |
+| ------------------------ | -------------------------------------------------------------------------- |
+| text                     | normalised text                                                            |
+| media with caption       | caption                                                                    |
+| media without caption    | image → "Photo"; video → "Video"; file → "Document"; audio → "Audio" (Q10) |
+| location                 | "Location"                                                                 |
+| contact_card             | "Contact"                                                                  |
+| unsupported              | "Unsupported message"                                                      |
+| template (seller)        | rendered body if stored, else "Template: \<template name\>"                |
+| deleted                  | "Message deleted"                                                          |
+| story / share            | "Story" / "Shared post"                                                    |
+| activity or private note | never a preview                                                            |
 
 ### 2.5 Last message and sort time
 
@@ -139,14 +140,14 @@ Applies to `lastMessage` in list items. Normalisation: newlines and runs of whit
 - The stricter variant in research 03 §J.6 (failed only from sent or delivered) is not used. D4 makes Chatwoot authoritative, and a stricter SellerDesk guard would leave the two stores apart permanently, reported as drift forever. Consequence: a message can show `failed` after it was `delivered`. Retry is therefore offered only when no `delivered` or `read` was ever observed for that message (CR-7 adds `delivered_observed`). Otherwise the UI shows Failed with no Retry and the copy "Delivery report conflicts; not resent".
 - Tick display (D23):
 
-| Stored state | WhatsApp | Instagram |
-|---|---|---|
-| no provider status yet (outbox `pending` or `sending`) | clock | clock |
-| `sent` | single grey tick | single grey tick |
-| `delivered` | double grey tick | single grey tick (D23: sent only until verified) |
-| `read` | double blue tick | single grey tick (D23) |
-| `failed` | failed mark and Retry if allowed | failed mark and Retry if allowed |
-| echo, private note, activity | no tick | no tick |
+| Stored state                                           | WhatsApp                         | Instagram                                        |
+| ------------------------------------------------------ | -------------------------------- | ------------------------------------------------ |
+| no provider status yet (outbox `pending` or `sending`) | clock                            | clock                                            |
+| `sent`                                                 | single grey tick                 | single grey tick                                 |
+| `delivered`                                            | double grey tick                 | single grey tick (D23: sent only until verified) |
+| `read`                                                 | double blue tick                 | single grey tick (D23)                           |
+| `failed`                                               | failed mark and Retry if allowed | failed mark and Retry if allowed                 |
+| echo, private note, activity                           | no tick                          | no tick                                          |
 
 ### 2.7 Outbox states and client mapping
 
@@ -168,29 +169,29 @@ stateDiagram-v2
 - **Stale.** A `sending` row older than `INBOX_OUTBOX_STALE_AFTER_SECONDS` (default 120; CR-6) becomes `abandoned` in the outbox loop. A later read that finds the key moves `abandoned` → `sent`.
 - **Retry** (seller, explicit): allowed from `failed` and `abandoned` (Q9), subject to §2.6. If a provider message ref exists, the adapter calls Chatwoot's retry endpoint, which resets the same message to `sent` and re-enqueues the send [V-note research 03 §E-extra]. If none exists, the row creates a new message with the same `clientMessageId`. Nothing was created, so this cannot duplicate.
 
-| Server state | Client label | Action |
-|---|---|---|
-| no row yet (optimistic) | Sending | none |
-| `pending` or `sending` | Sending | none |
-| `sent` with delivery status `sent`, `delivered` or `read` | tick per §2.6 | none |
-| `sent` with delivery status `failed`, or `failed` | Failed | Retry if §2.6 allows |
-| `abandoned` | Not confirmed | Retry (Q9) |
+| Server state                                              | Client label  | Action               |
+| --------------------------------------------------------- | ------------- | -------------------- |
+| no row yet (optimistic)                                   | Sending       | none                 |
+| `pending` or `sending`                                    | Sending       | none                 |
+| `sent` with delivery status `sent`, `delivered` or `read` | tick per §2.6 | none                 |
+| `sent` with delivery status `failed`, or `failed`         | Failed        | Retry if §2.6 allows |
+| `abandoned`                                               | Not confirmed | Retry (Q9)           |
 
 The client never computes staleness. The server's `abandoned` is the only "not confirmed" source.
 
 ### 2.8 Duplicates and out-of-order arrival
 
-| Situation | Rule | Result |
-|---|---|---|
-| Same `message_created` delivered twice | Unique key (`workspace_id, provider, provider_message_ref`) | One row; second write is a no-op. |
-| `message_updated` before `message_created` | Upsert a stub with the provider ref | Completed when `created` arrives; no regression. |
-| Status report lower than stored | §2.6 transition rule | Ignored; stored status unchanged. |
-| Conversation snapshot older than stored | Apply only if `updated_at ≥ stored` (D5 step 7) | Older snapshot ignored. |
-| Webhook before the send response | Correlation key match (§2.7) | Same row linked; outbox `sending` → `sent`. |
-| Chatwoot message echoed back to the same provider id | One row per provider ref | No second bubble. |
-| `message_created` for an unknown conversation | Fetch the conversation by REST under the per-conversation lock (D5 step 7) | Parent created first. |
-| Equal timestamps | Incoming vs answer: answer wins (§4.2). Timeline: id breaks the tie (§8.2). | Deterministic. |
-| `message_updated` with `deleted` | §2.3 | Placeholder; timestamps unchanged. |
+| Situation                                            | Rule                                                                        | Result                                           |
+| ---------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------ |
+| Same `message_created` delivered twice               | Unique key (`workspace_id, provider, provider_message_ref`)                 | One row; second write is a no-op.                |
+| `message_updated` before `message_created`           | Upsert a stub with the provider ref                                         | Completed when `created` arrives; no regression. |
+| Status report lower than stored                      | §2.6 transition rule                                                        | Ignored; stored status unchanged.                |
+| Conversation snapshot older than stored              | Apply only if `updated_at ≥ stored` (D5 step 7)                             | Older snapshot ignored.                          |
+| Webhook before the send response                     | Correlation key match (§2.7)                                                | Same row linked; outbox `sending` → `sent`.      |
+| Chatwoot message echoed back to the same provider id | One row per provider ref                                                    | No second bubble.                                |
+| `message_created` for an unknown conversation        | Fetch the conversation by REST under the per-conversation lock (D5 step 7)  | Parent created first.                            |
+| Equal timestamps                                     | Incoming vs answer: answer wins (§4.2). Timeline: id breaks the tie (§8.2). | Deterministic.                                   |
+| `message_updated` with `deleted`                     | §2.3                                                                        | Placeholder; timestamps unchanged.               |
 
 ### 2.9 Reply-to (P1)
 
@@ -219,7 +220,10 @@ export function hasUnread(input: {
   memberJoinedAt: Date;
 }): boolean;
 
-export function unreadBadgeCount(input: { incomingSinceCursor: number; forcedUnread: boolean }): number;
+export function unreadBadgeCount(input: {
+  incomingSinceCursor: number;
+  forcedUnread: boolean;
+}): number;
 ```
 
 Inputs come from `inbox_conversation_reads` (`last_read_at`, `forced_unread`), `workspace_members.joined_at` and the conversation's `last_incoming_at`. These are **not** inputs: Chatwoot's `agent_last_seen_at`, `assignee_last_seen_at` and `unread_count` (shared, silent, throttled, capped at 10, and `unread` moves them backwards) [V-note research 02 §2.1–§2.4]. This is D8.
@@ -267,17 +271,17 @@ The trigger does not fire on list refresh, counts refresh, outgoing messages, or
 
 ### 3.8 Examples (`J` = Jan 10 09:00; illustrative 2026 dates)
 
-| # | Case | `lastIncomingAt` | `lastReadAt` | forced | cursor | hasUnread | unreadCount |
-|---|---|---|---|---|---|---|---|
-| 1 | Never opened, customer message after `J` | Jan 12 09:56 | none | no | `J` | yes | 1 |
-| 2 | Never opened, customer message before `J` | Jan 8 09:00 | none | no | `J` | no | 0 |
-| 3 | Read after the last message | Jan 12 10:24 | Jan 12 10:25 | no | Jan 12 10:25 | no | 0 |
-| 4 | New message after the read | Jan 12 15:00 | Jan 12 10:25 | no | Jan 12 10:25 | yes | 1 |
-| 5 | Forced unread, nothing new | Jan 8 10:00 | Jan 11 10:00 | yes | Jan 11 10:00 | yes | 1 |
-| 6 | Forced unread, 150 new messages | Jan 12 15:00 | Jan 11 10:00 | yes | Jan 11 10:00 | yes | 99 ("99+") |
-| 7 | Read at the same instant as the message | Jan 12 10:24 | Jan 12 10:24 | no | Jan 12 10:24 | no | 0 (strict `>`) |
-| 8 | Seller-initiated, no incoming | none | none | no | `J` | no | 0 |
-| 9 | Deleted incoming after the read | Jan 12 11:00 (deleted) | Jan 12 10:25 | no | Jan 12 10:25 | yes | 1 |
+| #   | Case                                      | `lastIncomingAt`       | `lastReadAt` | forced | cursor       | hasUnread | unreadCount    |
+| --- | ----------------------------------------- | ---------------------- | ------------ | ------ | ------------ | --------- | -------------- |
+| 1   | Never opened, customer message after `J`  | Jan 12 09:56           | none         | no     | `J`          | yes       | 1              |
+| 2   | Never opened, customer message before `J` | Jan 8 09:00            | none         | no     | `J`          | no        | 0              |
+| 3   | Read after the last message               | Jan 12 10:24           | Jan 12 10:25 | no     | Jan 12 10:25 | no        | 0              |
+| 4   | New message after the read                | Jan 12 15:00           | Jan 12 10:25 | no     | Jan 12 10:25 | yes       | 1              |
+| 5   | Forced unread, nothing new                | Jan 8 10:00            | Jan 11 10:00 | yes    | Jan 11 10:00 | yes       | 1              |
+| 6   | Forced unread, 150 new messages           | Jan 12 15:00           | Jan 11 10:00 | yes    | Jan 11 10:00 | yes       | 99 ("99+")     |
+| 7   | Read at the same instant as the message   | Jan 12 10:24           | Jan 12 10:24 | no     | Jan 12 10:24 | no        | 0 (strict `>`) |
+| 8   | Seller-initiated, no incoming             | none                   | none         | no     | `J`          | no        | 0              |
+| 9   | Deleted incoming after the read           | Jan 12 11:00 (deleted) | Jan 12 10:25 | no     | Jan 12 10:25 | yes       | 1              |
 
 ## 4. Needs Action (D9)
 
@@ -322,20 +326,20 @@ Policy switches Q1 (bot replies) and Q2 (seller templates) decide which outbound
 
 ### 4.3 Events and effects
 
-| Event | Time columns | Manual flag | Status effect |
-|---|---|---|---|
-| `message_created`, public customer message | `last_incoming_at` = max | unchanged | none (any reopen is a separate event) |
-| `message_created`, outgoing answer: seller, template (Q2), echo, automation (Q1) | `last_answered_at` = max | unchanged | none |
-| `message_created`, private note or activity (reconcile only) | none | unchanged | none |
-| `message_updated`, deleted | none | unchanged | none (content only) |
-| `conversation_status_changed` to `resolved` | `last_resolved_at` = event time (only if the event is not stale) | cleared | excluded |
-| status to `open` (reopen by seller or customer) | none | unchanged | included if auto or manual |
-| status to `snoozed` | none | unchanged | excluded |
-| snoozed to open (wake) | none | unchanged | included if auto or manual; bounded window read (§4.6) |
-| `PUT …/needs-action {value:true}` | — | set | rejected for resolved (422, `fields.status`) |
-| `PUT …/needs-action {value:false}` | — | cleared | — |
-| Seller resolve (T1) | `last_resolved_at` from the adapter response | cleared | excluded |
-| Reconcile window read | recompute from times; read older pages (bounded) when the window has no incoming message | unchanged | none |
+| Event                                                                            | Time columns                                                                             | Manual flag | Status effect                                          |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------ |
+| `message_created`, public customer message                                       | `last_incoming_at` = max                                                                 | unchanged   | none (any reopen is a separate event)                  |
+| `message_created`, outgoing answer: seller, template (Q2), echo, automation (Q1) | `last_answered_at` = max                                                                 | unchanged   | none                                                   |
+| `message_created`, private note or activity (reconcile only)                     | none                                                                                     | unchanged   | none                                                   |
+| `message_updated`, deleted                                                       | none                                                                                     | unchanged   | none (content only)                                    |
+| `conversation_status_changed` to `resolved`                                      | `last_resolved_at` = event time (only if the event is not stale)                         | cleared     | excluded                                               |
+| status to `open` (reopen by seller or customer)                                  | none                                                                                     | unchanged   | included if auto or manual                             |
+| status to `snoozed`                                                              | none                                                                                     | unchanged   | excluded                                               |
+| snoozed to open (wake)                                                           | none                                                                                     | unchanged   | included if auto or manual; bounded window read (§4.6) |
+| `PUT …/needs-action {value:true}`                                                | —                                                                                        | set         | rejected for resolved (422, `fields.status`)           |
+| `PUT …/needs-action {value:false}`                                               | —                                                                                        | cleared     | —                                                      |
+| Seller resolve (T1)                                                              | `last_resolved_at` from the adapter response                                             | cleared     | excluded                                               |
+| Reconcile window read                                                            | recompute from times; read older pages (bounded) when the window has no incoming message | unchanged   | none                                                   |
 
 ### 4.4 Manual flag
 
@@ -347,26 +351,26 @@ Policy switches Q1 (bot replies) and Q2 (seller templates) decide which outbound
 
 Adapted from research 02 §8.1a and analysis 02 §3.10. Customer = C, seller = S. "in" means the conversation is in Needs Action (default policies Q1 and Q2 applied). Column A is the Chatwoot `waiting_since` cross-check, shown only to explain divergence.
 
-| # | Sequence | A (`waiting_since`) | SellerDesk | Rule |
-|---|---|---|---|---|
-| 1 | C message on a new conversation | in | in | Incoming, no later answer. |
-| 2 | C message, then S text reply | out | out | Answer after incoming. |
-| 3 | C message, then bot reply | out | out (Q1 default) | Automation counts as an answer (⚑). Under the alternative policy it is in. |
-| 4 | Agent-created conversation, S private note only | in (false positive) | out | No public incoming; notes are not answers and not inputs. |
-| 5 | Agent-created conversation, S text, no inbound | out | out | No incoming. |
-| 6 | Agent-created conversation, S template only | in (false positive) | out | No incoming. |
-| 7 | C message, then S template | in | out (Q2 default) | Sent template is a seller answer (⚑). Under the alternative policy it is in. |
-| 8 | C message, then S snoozes | out | out | Snoozed status gates it; wake re-evaluates (§4.6). |
-| 9 | C message, then resolve (manual or auto) | out (silent clear) | out | Resolve time is after the incoming. |
-| 10 | Resolved; C writes again (not blocked) | in | in | Reopen (T3); incoming is after `last_resolved_at`. |
-| 11 | Resolved; C writes again; contact blocked | out | out | Blocked contacts produce no inbound; if one is still recorded, status stays resolved (§1.6). |
-| 12 | C message, then S replies from the native app (echo) | out | out | Echo is an answer (origin `native_echo`). |
-| 13 | Two C messages, no reply | in | in | `last_incoming_at` is the second message's time. |
-| 14 | Pending; C waiting; human assigns and opens | in | in | Assignment is not an answer; pending is in scope (D9). |
-| 15 | C message, then S private note only | in | in | Private notes are never answers. |
-| 16 | C message; S resolves; S reopens without replying | out (silent clear) | out | Resolve is after the incoming; reopen does not revive it. |
-| 17 | Manual flag on open conversation; S replies afterwards | not represented | in (manual) | The flag is sticky; replies do not clear it. |
-| 18 | C message; S template; C writes again | in | in | New incoming after the template answer. |
+| #   | Sequence                                               | A (`waiting_since`) | SellerDesk       | Rule                                                                                         |
+| --- | ------------------------------------------------------ | ------------------- | ---------------- | -------------------------------------------------------------------------------------------- |
+| 1   | C message on a new conversation                        | in                  | in               | Incoming, no later answer.                                                                   |
+| 2   | C message, then S text reply                           | out                 | out              | Answer after incoming.                                                                       |
+| 3   | C message, then bot reply                              | out                 | out (Q1 default) | Automation counts as an answer (⚑). Under the alternative policy it is in.                   |
+| 4   | Agent-created conversation, S private note only        | in (false positive) | out              | No public incoming; notes are not answers and not inputs.                                    |
+| 5   | Agent-created conversation, S text, no inbound         | out                 | out              | No incoming.                                                                                 |
+| 6   | Agent-created conversation, S template only            | in (false positive) | out              | No incoming.                                                                                 |
+| 7   | C message, then S template                             | in                  | out (Q2 default) | Sent template is a seller answer (⚑). Under the alternative policy it is in.                 |
+| 8   | C message, then S snoozes                              | out                 | out              | Snoozed status gates it; wake re-evaluates (§4.6).                                           |
+| 9   | C message, then resolve (manual or auto)               | out (silent clear)  | out              | Resolve time is after the incoming.                                                          |
+| 10  | Resolved; C writes again (not blocked)                 | in                  | in               | Reopen (T3); incoming is after `last_resolved_at`.                                           |
+| 11  | Resolved; C writes again; contact blocked              | out                 | out              | Blocked contacts produce no inbound; if one is still recorded, status stays resolved (§1.6). |
+| 12  | C message, then S replies from the native app (echo)   | out                 | out              | Echo is an answer (origin `native_echo`).                                                    |
+| 13  | Two C messages, no reply                               | in                  | in               | `last_incoming_at` is the second message's time.                                             |
+| 14  | Pending; C waiting; human assigns and opens            | in                  | in               | Assignment is not an answer; pending is in scope (D9).                                       |
+| 15  | C message, then S private note only                    | in                  | in               | Private notes are never answers.                                                             |
+| 16  | C message; S resolves; S reopens without replying      | out (silent clear)  | out              | Resolve is after the incoming; reopen does not revive it.                                    |
+| 17  | Manual flag on open conversation; S replies afterwards | not represented     | in (manual)      | The flag is sticky; replies do not clear it.                                                 |
+| 18  | C message; S template; C writes again                  | in                  | in               | New incoming after the template answer.                                                      |
 
 Rows 3 and 7 flip under the alternative policies (Q1, Q2). Row 9 depends on the silent resolve clear in Chatwoot.
 
@@ -393,19 +397,19 @@ export type ConversationFacts = {
   needsActionAuto: boolean;
   needsActionManual: boolean;
   lastIncomingAt: Date | null;
-  lastReadAt: Date | null;      // this member
-  forcedUnread: boolean;        // this member
+  lastReadAt: Date | null; // this member
+  forcedUnread: boolean; // this member
 };
 
 export function matchesTab(facts: ConversationFacts, tab: InboxTab, memberJoinedAt: Date): boolean;
 ```
 
-| Tab | Predicate | Notes |
-|---|---|---|
-| All | true | Every status, including `resolved` and `snoozed` (D10). |
-| Unread | `hasUnread(member)` | Any status. |
-| Needs Action | `status ∈ {open, pending} AND (auto OR manual)` | §4.1. |
-| Resolved | `status = resolved` | |
+| Tab          | Predicate                                       | Notes                                                   |
+| ------------ | ----------------------------------------------- | ------------------------------------------------------- |
+| All          | true                                            | Every status, including `resolved` and `snoozed` (D10). |
+| Unread       | `hasUnread(member)`                             | Any status.                                             |
+| Needs Action | `status ∈ {open, pending} AND (auto OR manual)` | §4.1.                                                   |
+| Resolved     | `status = resolved`                             |                                                         |
 
 SQL is built with the ORM and must match `matchesTab` on the §5.3 fixture (SEM-051 to SEM-053). Counts (§5.3) use the same predicates.
 
@@ -413,58 +417,58 @@ SQL is built with the ORM and must match `matchesTab` on the §5.3 fixture (SEM-
 
 Tabs are views, not a partition (D10). Examples:
 
-| Conversation | All | Unread | Needs Action | Resolved |
-|---|---|---|---|---|
-| Open, customer waiting, unread | yes | yes | yes | no |
-| Open, read, seller replied last | yes | no | no | no |
-| Resolved, customer wrote after resolve, Chatwoot reopened it | yes | yes | yes | no |
-| Snoozed, unread from before the snooze | yes | yes | no | no |
-| Open, manual flag, seller replied last | yes | no | yes | no |
+| Conversation                                                 | All | Unread | Needs Action | Resolved |
+| ------------------------------------------------------------ | --- | ------ | ------------ | -------- |
+| Open, customer waiting, unread                               | yes | yes    | yes          | no       |
+| Open, read, seller replied last                              | yes | no     | no           | no       |
+| Resolved, customer wrote after resolve, Chatwoot reopened it | yes | yes    | yes          | no       |
+| Snoozed, unread from before the snooze                       | yes | yes    | no           | no       |
+| Open, manual flag, seller replied last                       | yes | no     | yes          | no       |
 
 ### 5.3 Fixture and expected results
 
 Member M joined at `J` = Jan 10 09:00. All dates are 2026 and illustrative. Public message times are shown; private notes are called out where they matter.
 
-| ID | Customer · channel · status | `lastIncomingAt` | `lastAnsweredAt` | `lastResolvedAt` | manual | M `lastReadAt` | M forced | Notes |
-|---|---|---|---|---|---|---|---|---|
-| C01 | Priya Sharma · IG · open | Jan 12 10:24 | Jan 12 10:26 | none | no | Jan 12 10:25 | no | Seller replied after the message; read before the reply |
-| C02 | Rohit Verma · WA · open | Jan 12 09:56 | none | none | no | Jan 11 18:00 | no | Unanswered; one message since the read |
-| C03 | Neha Gupta · IG · open | Jan 12 09:21 | none | none | no | Jan 12 09:30 | no | Seller private note at 09:45 is not an answer |
-| C04 | Arjun Mehta · WA · open | Jan 11 16:00 | Jan 11 16:30 (template) | none | no | Jan 11 17:00 | no | Template clears (Q2) |
-| C05 | Sneha Iyer · IG · open | Jan 11 12:00 | none | none | no | Jan 11 13:00 | no | Read but unanswered |
-| C06 | Karan Desai · WA · resolved | Jan 11 11:00 | none | Jan 11 11:30 | no | Jan 10 12:00 | no | Resolved; customer message after the last read |
-| C07 | Meera Nair · IG · snoozed | Jan 12 08:00 | none | none | no | Jan 9 10:00 | no | Snoozed after the message |
-| C08 | Vikram Rao · WA · pending | Jan 12 15:00 | none | none | no | Jan 12 15:05 | no | Pending, read, unanswered |
-| C09 | Lakshmi Rao · IG · open | Jan 8 10:00 | Jan 8 10:05 | none | no | Jan 11 10:00 | yes | Forced unread; nothing new since the read |
-| C10 | Dev Kumar · WA · open | Jan 8 09:00 | none | none | no | none | no | Message before `J`; new-member baseline |
-| C11 | Anita Das · WA · open | none | Jan 12 18:00 | none | no | none | no | Seller-initiated; no incoming message |
-| C12 | Ravi Menon · IG · open | Jan 12 12:00 | Jan 12 12:30 | none | yes | Jan 12 12:30 | no | Flag set Jan 12 12:40; sticky after the reply |
+| ID  | Customer · channel · status | `lastIncomingAt` | `lastAnsweredAt`        | `lastResolvedAt` | manual | M `lastReadAt` | M forced | Notes                                                   |
+| --- | --------------------------- | ---------------- | ----------------------- | ---------------- | ------ | -------------- | -------- | ------------------------------------------------------- |
+| C01 | Priya Sharma · IG · open    | Jan 12 10:24     | Jan 12 10:26            | none             | no     | Jan 12 10:25   | no       | Seller replied after the message; read before the reply |
+| C02 | Rohit Verma · WA · open     | Jan 12 09:56     | none                    | none             | no     | Jan 11 18:00   | no       | Unanswered; one message since the read                  |
+| C03 | Neha Gupta · IG · open      | Jan 12 09:21     | none                    | none             | no     | Jan 12 09:30   | no       | Seller private note at 09:45 is not an answer           |
+| C04 | Arjun Mehta · WA · open     | Jan 11 16:00     | Jan 11 16:30 (template) | none             | no     | Jan 11 17:00   | no       | Template clears (Q2)                                    |
+| C05 | Sneha Iyer · IG · open      | Jan 11 12:00     | none                    | none             | no     | Jan 11 13:00   | no       | Read but unanswered                                     |
+| C06 | Karan Desai · WA · resolved | Jan 11 11:00     | none                    | Jan 11 11:30     | no     | Jan 10 12:00   | no       | Resolved; customer message after the last read          |
+| C07 | Meera Nair · IG · snoozed   | Jan 12 08:00     | none                    | none             | no     | Jan 9 10:00    | no       | Snoozed after the message                               |
+| C08 | Vikram Rao · WA · pending   | Jan 12 15:00     | none                    | none             | no     | Jan 12 15:05   | no       | Pending, read, unanswered                               |
+| C09 | Lakshmi Rao · IG · open     | Jan 8 10:00      | Jan 8 10:05             | none             | no     | Jan 11 10:00   | yes      | Forced unread; nothing new since the read               |
+| C10 | Dev Kumar · WA · open       | Jan 8 09:00      | none                    | none             | no     | none           | no       | Message before `J`; new-member baseline                 |
+| C11 | Anita Das · WA · open       | none             | Jan 12 18:00            | none             | no     | none           | no       | Seller-initiated; no incoming message                   |
+| C12 | Ravi Menon · IG · open      | Jan 12 12:00     | Jan 12 12:30            | none             | yes    | Jan 12 12:30   | no       | Flag set Jan 12 12:40; sticky after the reply           |
 
 Derived outputs for M:
 
-| ID | auto | manual | status gate | needsAction | hasUnread | unreadCount | Tabs | Sort key (`lastMessageAt`) |
-|---|---|---|---|---|---|---|---|---|
-| C01 | no | no | open | no | no | 0 | All | Jan 12 10:26 |
-| C02 | yes | no | open | yes | yes | 1 | All, Unread, Needs Action | Jan 12 09:56 |
-| C03 | yes | no | open | yes | no | 0 | All, Needs Action | Jan 12 09:21 |
-| C04 | no | no | open | no | no | 0 | All | Jan 11 16:30 |
-| C05 | yes | no | open | yes | no | 0 | All, Needs Action | Jan 11 12:00 |
-| C06 | no | no | resolved | no | yes | 1 | All, Unread, Resolved | Jan 11 11:00 |
-| C07 | yes | no | snoozed | no | yes | 1 | All, Unread | Jan 12 08:00 |
-| C08 | yes | no | pending | yes | no | 0 | All, Needs Action | Jan 12 15:00 |
-| C09 | no | no | open | no | yes | 1 | All, Unread | Jan 8 10:05 |
-| C10 | yes | no | open | yes | no | 0 | All, Needs Action | Jan 8 09:00 |
-| C11 | no | no | open | no | no | 0 | All | Jan 12 18:00 |
-| C12 | no | yes | open | yes | no | 0 | All, Needs Action | Jan 12 12:30 |
+| ID  | auto | manual | status gate | needsAction | hasUnread | unreadCount | Tabs                      | Sort key (`lastMessageAt`) |
+| --- | ---- | ------ | ----------- | ----------- | --------- | ----------- | ------------------------- | -------------------------- |
+| C01 | no   | no     | open        | no          | no        | 0           | All                       | Jan 12 10:26               |
+| C02 | yes  | no     | open        | yes         | yes       | 1           | All, Unread, Needs Action | Jan 12 09:56               |
+| C03 | yes  | no     | open        | yes         | no        | 0           | All, Needs Action         | Jan 12 09:21               |
+| C04 | no   | no     | open        | no          | no        | 0           | All                       | Jan 11 16:30               |
+| C05 | yes  | no     | open        | yes         | no        | 0           | All, Needs Action         | Jan 11 12:00               |
+| C06 | no   | no     | resolved    | no          | yes       | 1           | All, Unread, Resolved     | Jan 11 11:00               |
+| C07 | yes  | no     | snoozed     | no          | yes       | 1           | All, Unread               | Jan 12 08:00               |
+| C08 | yes  | no     | pending     | yes         | no        | 0           | All, Needs Action         | Jan 12 15:00               |
+| C09 | no   | no     | open        | no          | yes       | 1           | All, Unread               | Jan 8 10:05                |
+| C10 | yes  | no     | open        | yes         | no        | 0           | All, Needs Action         | Jan 8 09:00                |
+| C11 | no   | no     | open        | no          | no        | 0           | All                       | Jan 12 18:00               |
+| C12 | no   | yes    | open        | yes         | no        | 0           | All, Needs Action         | Jan 12 12:30               |
 
 Expected lists (default sort) and counts:
 
-| Tab | Count | Conversations in order |
-|---|---|---|
-| All | 12 | C11, C08, C12, C01, C02, C03, C07, C04, C05, C06, C09, C10 |
-| Unread | 4 | C02, C07, C06, C09 |
-| Needs Action | 6 | C08, C12, C02, C03, C05, C10 |
-| Resolved | 1 | C06 |
+| Tab          | Count | Conversations in order                                     |
+| ------------ | ----- | ---------------------------------------------------------- |
+| All          | 12    | C11, C08, C12, C01, C02, C03, C07, C04, C05, C06, C09, C10 |
+| Unread       | 4     | C02, C07, C06, C09                                         |
+| Needs Action | 6     | C08, C12, C02, C03, C05, C10                               |
+| Resolved     | 1     | C06                                                        |
 
 `GET …/counts` returns `{ all: 12, unread: 4, needsAction: 6, resolved: 1 }`. The Unread badge is 4. C07 is in All and Unread, not Needs Action (snoozed). C06 is in All, Unread and Resolved.
 
@@ -474,13 +478,13 @@ Expected lists (default sort) and counts:
 
 ### 5.5 Secondary filters
 
-| Filter (contract §6.4) | Semantics | Phase | Server behaviour in P0 |
-|---|---|---|---|
-| `channelId` | conversation's channel | P0 | filter |
-| `from` / `to` | `lastMessageAt` within the workspace-timezone day range, inclusive (§9.1) | P0 | filter |
-| `assigneeId`, `teamId` | assignment | P1 | `422 validation_failed` until implemented |
-| `label` | conversation labels, distinct from customer tags | P1 | `422 validation_failed` |
-| `priority` | priority | P1 | `422 validation_failed` |
+| Filter (contract §6.4) | Semantics                                                                 | Phase | Server behaviour in P0                    |
+| ---------------------- | ------------------------------------------------------------------------- | ----- | ----------------------------------------- |
+| `channelId`            | conversation's channel                                                    | P0    | filter                                    |
+| `from` / `to`          | `lastMessageAt` within the workspace-timezone day range, inclusive (§9.1) | P0    | filter                                    |
+| `assigneeId`, `teamId` | assignment                                                                | P1    | `422 validation_failed` until implemented |
+| `label`                | conversation labels, distinct from customer tags                          | P1    | `422 validation_failed`                   |
+| `priority`             | priority                                                                  | P1    | `422 validation_failed`                   |
 
 Filters compose with the tab and with search by AND. There is no OR. An unknown or not-yet-implemented filter is rejected, never silently ignored. Counts ignore filters and search (the contract's counts endpoint takes no filter parameters).
 
@@ -496,23 +500,23 @@ Filters compose with the tab and with search by AND. There is no OR. An unknown 
 
 ### 5.7 Empty and no-result states
 
-| Condition | State | Copy and action |
-|---|---|---|
-| No channel connected | Connect empty state | "Connect WhatsApp or Instagram", with CTA |
-| Channels connected, zero conversations in the workspace | "No conversations yet" | none |
-| Tab empty, no search or filter | Tab empty state | Unread: "Nothing unread". Needs Action: "Nothing needs action". Resolved: "No resolved conversations". |
-| Search or filter applied, zero results | No results | "No conversations match" with Clear search and filters; the tab stays |
-| No conversation selected (desktop) | Placeholder pane | none |
+| Condition                                               | State                  | Copy and action                                                                                        |
+| ------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| No channel connected                                    | Connect empty state    | "Connect WhatsApp or Instagram", with CTA                                                              |
+| Channels connected, zero conversations in the workspace | "No conversations yet" | none                                                                                                   |
+| Tab empty, no search or filter                          | Tab empty state        | Unread: "Nothing unread". Needs Action: "Nothing needs action". Resolved: "No resolved conversations". |
+| Search or filter applied, zero results                  | No results             | "No conversations match" with Clear search and filters; the tab stays                                  |
+| No conversation selected (desktop)                      | Placeholder pane       | none                                                                                                   |
 
 ## 6. Reply window (D11)
 
 ### 6.1 Channel table
 
-| Channel | Window basis | P0 length | Free-form when open | Expired | Server check |
-|---|---|---|---|---|---|
-| WhatsApp (Cloud) | Newest public customer message in the conversation (echoes and templates excluded) [V-note research 03 §F; analysis 03 §0.2 C12] | 24 h (Chatwoot constant [V `app/services/conversations/message_window_service.rb:27-28`]); verify with current Meta developer documentation | text, media | Approved templates only (§6.5) | Before any Chatwoot call: `409 window_expired` |
-| Instagram | Same | 24 h [V `message_window_service.rb:64`]; verify with current Meta developer documentation; the 7-day human-agent tag is out of MVP (D11, D23) | text, image, video, audio, file (D23) | Blocked with explanation (§6.6); no template in P0 | Same |
-| Any channel with no incoming message | none | none | none | WhatsApp: templates only. Instagram: blocked. | Same |
+| Channel                              | Window basis                                                                                                                     | P0 length                                                                                                                                     | Free-form when open                   | Expired                                            | Server check                                   |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------- | ---------------------------------------------- |
+| WhatsApp (Cloud)                     | Newest public customer message in the conversation (echoes and templates excluded) [V-note research 03 §F; analysis 03 §0.2 C12] | 24 h (Chatwoot constant [V `app/services/conversations/message_window_service.rb:27-28`]); verify with current Meta developer documentation   | text, media                           | Approved templates only (§6.5)                     | Before any Chatwoot call: `409 window_expired` |
+| Instagram                            | Same                                                                                                                             | 24 h [V `message_window_service.rb:64`]; verify with current Meta developer documentation; the 7-day human-agent tag is out of MVP (D11, D23) | text, image, video, audio, file (D23) | Blocked with explanation (§6.6); no template in P0 | Same                                           |
+| Any channel with no incoming message | none                                                                                                                             | none                                                                                                                                          | none                                  | WhatsApp: templates only. Instagram: blocked.      | Same                                           |
 
 The anchor is the conversation, not the contact [V `app/services/conversations/message_window_service.rb:67-68`]. With D21 there is one conversation per contact inbox, so the two coincide in practice. Enterprise overrides `can_reply?` [ENT — do not copy]; SellerDesk does not read `can_reply`.
 
@@ -575,14 +579,14 @@ A template send is allowed in any window state and does not move `basisAt`. Only
 
 Basis `B` = Jan 12 10:00:00 (UTC, illustrative). Margin 300 s. Closing band 7200 s. Effective end `E` = `B + 23:55:00` = Jan 13 09:55:00.
 
-| Now | State | Free-form allowed | Why |
-|---|---|---|---|
-| `B + 21:54:59` | open | yes | `E − now = 7201 s`, outside the band |
-| `B + 21:55:00` | closing_soon | yes | `E − now = 7200 s`; band is inclusive |
-| `B + 23:54:59` | closing_soon | yes | One second before `E` |
-| `B + 23:55:00` | expired | no | `now = E`; margin reached |
-| `B + 23:59:59` | expired | no | Raw window still open for one more second; margin already applied |
-| `B + 24:00:00` | expired | no | Raw end |
+| Now            | State        | Free-form allowed | Why                                                               |
+| -------------- | ------------ | ----------------- | ----------------------------------------------------------------- |
+| `B + 21:54:59` | open         | yes               | `E − now = 7201 s`, outside the band                              |
+| `B + 21:55:00` | closing_soon | yes               | `E − now = 7200 s`; band is inclusive                             |
+| `B + 23:54:59` | closing_soon | yes               | One second before `E`                                             |
+| `B + 23:55:00` | expired      | no                | `now = E`; margin reached                                         |
+| `B + 23:59:59` | expired      | no                | Raw window still open for one more second; margin already applied |
+| `B + 24:00:00` | expired      | no                | Raw end                                                           |
 
 Skew and lag:
 
@@ -601,14 +605,14 @@ Skew and lag:
 
 ### 7.1 Identity model
 
-| Field | WhatsApp | Instagram | Rule |
-|---|---|---|---|
-| Identity key | `provider_contact_inbox_ref` (Chatwoot contact-inbox id) | same | One identity per contact inbox. Never keyed by `source_id` (D16). |
-| Reply address | `source_id` (phone digits or a BSUID) | `source_id` (IGSID) | Used only to send. Mutable; never an identifier. |
-| Phone | `wa_id` or `from` digits, stored as E.164 with `+` | none | Provider-supplied. Never taken from Instagram. |
-| Aliases | BSUID `user_id` and `parent_user_id` [V-note research 03 §G] | none | Secondary identifiers on the same identity; never a second identity. |
-| Display name | profile name | profile name [V-note research 04 §3d] | Display only. The seller's name wins (R7). |
-| Handle | none | `@username` | Display only; mutable; never a link key. |
+| Field         | WhatsApp                                                     | Instagram                             | Rule                                                                 |
+| ------------- | ------------------------------------------------------------ | ------------------------------------- | -------------------------------------------------------------------- |
+| Identity key  | `provider_contact_inbox_ref` (Chatwoot contact-inbox id)     | same                                  | One identity per contact inbox. Never keyed by `source_id` (D16).    |
+| Reply address | `source_id` (phone digits or a BSUID)                        | `source_id` (IGSID)                   | Used only to send. Mutable; never an identifier.                     |
+| Phone         | `wa_id` or `from` digits, stored as E.164 with `+`           | none                                  | Provider-supplied. Never taken from Instagram.                       |
+| Aliases       | BSUID `user_id` and `parent_user_id` [V-note research 03 §G] | none                                  | Secondary identifiers on the same identity; never a second identity. |
+| Display name  | profile name                                                 | profile name [V-note research 04 §3d] | Display only. The seller's name wins (R7).                           |
+| Handle        | none                                                         | `@username`                           | Display only; mutable; never a link key.                             |
 
 ### 7.2 Rules
 
@@ -627,11 +631,11 @@ Skew and lag:
 
 ### 7.4 Actions
 
-| Action | Effect | Error |
-|---|---|---|
-| Create customer from identity | Creates a `customers` row with a seller-entered name (defaulted from the identity) and links the identity | `validation_failed` (422) when the name is missing |
-| Link to existing customer | Sets `customer_id` on the identity | `validation_failed` (422, `fields.customerId`) when the identity is already linked |
-| Unlink | Sets `customer_id = null`. Keeps the identity, conversations and history. | none |
+| Action                        | Effect                                                                                                    | Error                                                                              |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Create customer from identity | Creates a `customers` row with a seller-entered name (defaulted from the identity) and links the identity | `validation_failed` (422) when the name is missing                                 |
+| Link to existing customer     | Sets `customer_id` on the identity                                                                        | `validation_failed` (422, `fields.customerId`) when the identity is already linked |
+| Unlink                        | Sets `customer_id = null`. Keeps the identity, conversations and history.                                 | none                                                                               |
 
 Customer edits follow the same role gate as other customer edits (role matrix, doc 19). Merging two customers is out of P0.
 
@@ -682,11 +686,11 @@ Chatwoot activity messages arrive only through reconciliation (§1.5). They rend
 
 ### 9.2 Relative labels
 
-| Context | Same day | Yesterday | Same year | Other year |
-|---|---|---|---|---|
-| List row time | `h:mm AM/PM` | "Yesterday" | `MMM d` | `MMM d, yyyy` |
-| Thread day separator | "Today" | "Yesterday" | `MMM d` | `MMM d, yyyy` |
-| Customer since | `MMM yyyy` in every case | | | |
+| Context              | Same day                 | Yesterday   | Same year | Other year    |
+| -------------------- | ------------------------ | ----------- | --------- | ------------- |
+| List row time        | `h:mm AM/PM`             | "Yesterday" | `MMM d`   | `MMM d, yyyy` |
+| Thread day separator | "Today"                  | "Yesterday" | `MMM d`   | `MMM d, yyyy` |
+| Customer since       | `MMM yyyy` in every case |             |           |               |
 
 ### 9.3 Money (INR)
 
@@ -712,144 +716,144 @@ Each case is a GIVEN / WHEN / THEN row with an ID (`SEM-nnn`) that tasks referen
 
 ### 10.1 Status (SEM-001 to SEM-009)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-001 | open conversation | seller resolves | status `resolved`; `last_resolved_at` = adapter response time; manual flag `false`; explicit status sent, not the toggle |
-| SEM-002 | resolved conversation | resolve sent again | HTTP 200 with the same state; no provider call; no event |
-| SEM-003 | resolved conversation | seller reopens | status `open`; Chatwoot assignee is the caller's agent identity (Q12 documented) |
-| SEM-004 | resolved conversation; lock on | customer message arrives | same conversation id; status `open`; `last_incoming_at` = message time; no new conversation |
-| SEM-005 | snoozed conversation | customer message arrives | status `open` |
-| SEM-006 | reopen whose three webhooks arrive in any order | all applied | final status, `needs_action_auto` and `last_incoming_at` equal the in-order result |
-| SEM-007 | stored snapshot with `updated_at = T` | snapshot with `updated_at < T` arrives | ignored; stored row unchanged |
-| SEM-008 | resolved conversation with no SellerDesk command | reconcile observes it | `drift_found{kind="unexpected_resolve"}` recorded; status stays as Chatwoot reports |
-| SEM-009 | blocked Chatwoot contact | inbound dropped | no inbound row; conversation stays `resolved`; no muted state; excluded from Needs Action |
+| ID      | GIVEN                                            | WHEN                                   | THEN                                                                                                                     |
+| ------- | ------------------------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| SEM-001 | open conversation                                | seller resolves                        | status `resolved`; `last_resolved_at` = adapter response time; manual flag `false`; explicit status sent, not the toggle |
+| SEM-002 | resolved conversation                            | resolve sent again                     | HTTP 200 with the same state; no provider call; no event                                                                 |
+| SEM-003 | resolved conversation                            | seller reopens                         | status `open`; Chatwoot assignee is the caller's agent identity (Q12 documented)                                         |
+| SEM-004 | resolved conversation; lock on                   | customer message arrives               | same conversation id; status `open`; `last_incoming_at` = message time; no new conversation                              |
+| SEM-005 | snoozed conversation                             | customer message arrives               | status `open`                                                                                                            |
+| SEM-006 | reopen whose three webhooks arrive in any order  | all applied                            | final status, `needs_action_auto` and `last_incoming_at` equal the in-order result                                       |
+| SEM-007 | stored snapshot with `updated_at = T`            | snapshot with `updated_at < T` arrives | ignored; stored row unchanged                                                                                            |
+| SEM-008 | resolved conversation with no SellerDesk command | reconcile observes it                  | `drift_found{kind="unexpected_resolve"}` recorded; status stays as Chatwoot reports                                      |
+| SEM-009 | blocked Chatwoot contact                         | inbound dropped                        | no inbound row; conversation stays `resolved`; no muted state; excluded from Needs Action                                |
 
 ### 10.2 Messages (SEM-010 to SEM-026)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-010 | Chatwoot incoming public message | mapped | direction `incoming`; origin `customer`; counts as a customer message |
-| SEM-011 | private seller note is the latest outgoing message | list built | preview, `last_message_at`, unread and needs-action ignore it |
-| SEM-012 | outgoing message with `external_echo` | mapped | origin `native_echo`; no sender; no tick; counts as an answer |
-| SEM-013 | activity row from reconcile | rendered | centred system row; never a preview |
-| SEM-014 | `is_unsupported` message | previewed | kind `unsupported`; preview "Unsupported message" |
-| SEM-015 | deleted incoming message after the last read | thread renders | "Message deleted" placeholder; attachments hidden; conversation still unread |
-| SEM-016 | WhatsApp image with a caption; image without one | previewed | caption; "Photo" |
-| SEM-017 | status `failed`, then `read` | applied | `read` |
-| SEM-018 | status `delivered`, then a late `sent` | applied | `delivered` |
-| SEM-019 | status `sent`, then `failed` with an error code | applied | `failed`; code stored; Retry offered only if no `delivered` or `read` was observed |
-| SEM-020 | Instagram seller message `delivered`, then `read` | ticks render | single grey tick both times; WhatsApp `delivered` shows double grey and `read` shows double blue |
-| SEM-021 | outbox `sending`; webhook carrying the correlation key arrives first | applied | one message row; provider ref linked; outbox `sent` |
-| SEM-022 | outbox `sending` older than the stale threshold | outbox loop runs | `abandoned` (client "Not confirmed"); a later read finding the key sets `sent` |
-| SEM-023 | provider 5xx on send | API responds | HTTP 202 with `status: sending`; no `failed`; no second provider call |
-| SEM-024 | provider 4xx refusal | recorded | `failed` with a safe code; Retry reuses the row; with no provider ref, Retry creates one message with the same `clientMessageId` |
-| SEM-025 | `message_updated` before `message_created` | both applied | one row; created fields filled; no regression |
-| SEM-026 | same `message_created` delivered twice | applied | one row |
+| ID      | GIVEN                                                                | WHEN             | THEN                                                                                                                             |
+| ------- | -------------------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| SEM-010 | Chatwoot incoming public message                                     | mapped           | direction `incoming`; origin `customer`; counts as a customer message                                                            |
+| SEM-011 | private seller note is the latest outgoing message                   | list built       | preview, `last_message_at`, unread and needs-action ignore it                                                                    |
+| SEM-012 | outgoing message with `external_echo`                                | mapped           | origin `native_echo`; no sender; no tick; counts as an answer                                                                    |
+| SEM-013 | activity row from reconcile                                          | rendered         | centred system row; never a preview                                                                                              |
+| SEM-014 | `is_unsupported` message                                             | previewed        | kind `unsupported`; preview "Unsupported message"                                                                                |
+| SEM-015 | deleted incoming message after the last read                         | thread renders   | "Message deleted" placeholder; attachments hidden; conversation still unread                                                     |
+| SEM-016 | WhatsApp image with a caption; image without one                     | previewed        | caption; "Photo"                                                                                                                 |
+| SEM-017 | status `failed`, then `read`                                         | applied          | `read`                                                                                                                           |
+| SEM-018 | status `delivered`, then a late `sent`                               | applied          | `delivered`                                                                                                                      |
+| SEM-019 | status `sent`, then `failed` with an error code                      | applied          | `failed`; code stored; Retry offered only if no `delivered` or `read` was observed                                               |
+| SEM-020 | Instagram seller message `delivered`, then `read`                    | ticks render     | single grey tick both times; WhatsApp `delivered` shows double grey and `read` shows double blue                                 |
+| SEM-021 | outbox `sending`; webhook carrying the correlation key arrives first | applied          | one message row; provider ref linked; outbox `sent`                                                                              |
+| SEM-022 | outbox `sending` older than the stale threshold                      | outbox loop runs | `abandoned` (client "Not confirmed"); a later read finding the key sets `sent`                                                   |
+| SEM-023 | provider 5xx on send                                                 | API responds     | HTTP 202 with `status: sending`; no `failed`; no second provider call                                                            |
+| SEM-024 | provider 4xx refusal                                                 | recorded         | `failed` with a safe code; Retry reuses the row; with no provider ref, Retry creates one message with the same `clientMessageId` |
+| SEM-025 | `message_updated` before `message_created`                           | both applied     | one row; created fields filled; no regression                                                                                    |
+| SEM-026 | same `message_created` delivered twice                               | applied          | one row                                                                                                                          |
 
 ### 10.3 Unread (SEM-027 to SEM-035)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-027 | member joined `J`; customer message before `J`; never opened | computed | `hasUnread = false`; `unreadCount = 0` |
-| SEM-028 | customer message after `J`; never opened | computed | `hasUnread = true`; count of messages since `J` |
-| SEM-029 | `last_read_at` equals `last_incoming_at` | computed | `hasUnread = false` (strict comparison) |
-| SEM-030 | visible selected conversation; `throughMessageId = m` | read posted | `last_read_at = m.createdAt`; `forced_unread = false` |
-| SEM-031 | no `throughMessageId`; `last_incoming_at` ahead of the server clock | read posted | `last_read_at = last_incoming_at`; not unread |
-| SEM-032 | thread deselected 500 ms after opening | debounce fires | no read request |
-| SEM-033 | seller marks unread on the open thread | thread stays selected | no auto-read until the selection changes |
-| SEM-034 | forced unread; no incoming after the cursor | computed | `hasUnread = true`; `unreadCount = 1` |
-| SEM-035 | 150 customer messages since the cursor | badge computed | `unreadCount = 99`, displayed "99+" |
+| ID      | GIVEN                                                               | WHEN                  | THEN                                                  |
+| ------- | ------------------------------------------------------------------- | --------------------- | ----------------------------------------------------- |
+| SEM-027 | member joined `J`; customer message before `J`; never opened        | computed              | `hasUnread = false`; `unreadCount = 0`                |
+| SEM-028 | customer message after `J`; never opened                            | computed              | `hasUnread = true`; count of messages since `J`       |
+| SEM-029 | `last_read_at` equals `last_incoming_at`                            | computed              | `hasUnread = false` (strict comparison)               |
+| SEM-030 | visible selected conversation; `throughMessageId = m`               | read posted           | `last_read_at = m.createdAt`; `forced_unread = false` |
+| SEM-031 | no `throughMessageId`; `last_incoming_at` ahead of the server clock | read posted           | `last_read_at = last_incoming_at`; not unread         |
+| SEM-032 | thread deselected 500 ms after opening                              | debounce fires        | no read request                                       |
+| SEM-033 | seller marks unread on the open thread                              | thread stays selected | no auto-read until the selection changes              |
+| SEM-034 | forced unread; no incoming after the cursor                         | computed              | `hasUnread = true`; `unreadCount = 1`                 |
+| SEM-035 | 150 customer messages since the cursor                              | badge computed        | `unreadCount = 99`, displayed "99+"                   |
 
 ### 10.4 Needs Action (SEM-036 to SEM-050)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-036 | customer message, then seller text reply | computed | `needs_action_auto = false` |
-| SEM-037 | customer message, then echo | computed | `needs_action_auto = false` |
-| SEM-038 | customer message, then seller template | computed | `needs_action_auto = false` (Q2) |
-| SEM-039 | customer message, then bot reply | computed | `needs_action_auto = false` (Q1) |
-| SEM-040 | customer message, then private note only | computed | `needs_action_auto = true` |
-| SEM-041 | agent-created conversation with only a private note or template | computed | `needs_action_auto = false`; no `waiting_since_mismatch` drift (§4.5 rows 4 and 6 are expected divergences) |
-| SEM-042 | customer message, then resolve | computed | `needs_action_auto = false`; manual flag cleared |
-| SEM-043 | customer message, then resolve, then reopen with no reply | computed | `needs_action_auto = false` (§4.5 row 16) |
-| SEM-044 | resolved conversation; customer writes | applied | status `open`; `needs_action_auto = true` |
-| SEM-045 | snoozed conversation with a waiting customer | listed | not in Needs Action; in it after wake |
-| SEM-046 | manual flag on an open conversation; seller replies later | computed | in Needs Action; reason `manual`; flag still set |
-| SEM-047 | `PUT needs-action {value:true}` on a resolved conversation | received | 422 `validation_failed`, `fields.status` |
-| SEM-048 | two customer messages, no reply | computed | `needs_action_auto = true`; `last_incoming_at` = second message |
-| SEM-049 | customer message and answer with equal provider times | computed | `needs_action_auto = false` (tie answered) |
-| SEM-050 | answer event applied before its incoming event | both applied | `needs_action_auto = false`; same as in-order |
+| ID      | GIVEN                                                           | WHEN         | THEN                                                                                                        |
+| ------- | --------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
+| SEM-036 | customer message, then seller text reply                        | computed     | `needs_action_auto = false`                                                                                 |
+| SEM-037 | customer message, then echo                                     | computed     | `needs_action_auto = false`                                                                                 |
+| SEM-038 | customer message, then seller template                          | computed     | `needs_action_auto = false` (Q2)                                                                            |
+| SEM-039 | customer message, then bot reply                                | computed     | `needs_action_auto = false` (Q1)                                                                            |
+| SEM-040 | customer message, then private note only                        | computed     | `needs_action_auto = true`                                                                                  |
+| SEM-041 | agent-created conversation with only a private note or template | computed     | `needs_action_auto = false`; no `waiting_since_mismatch` drift (§4.5 rows 4 and 6 are expected divergences) |
+| SEM-042 | customer message, then resolve                                  | computed     | `needs_action_auto = false`; manual flag cleared                                                            |
+| SEM-043 | customer message, then resolve, then reopen with no reply       | computed     | `needs_action_auto = false` (§4.5 row 16)                                                                   |
+| SEM-044 | resolved conversation; customer writes                          | applied      | status `open`; `needs_action_auto = true`                                                                   |
+| SEM-045 | snoozed conversation with a waiting customer                    | listed       | not in Needs Action; in it after wake                                                                       |
+| SEM-046 | manual flag on an open conversation; seller replies later       | computed     | in Needs Action; reason `manual`; flag still set                                                            |
+| SEM-047 | `PUT needs-action {value:true}` on a resolved conversation      | received     | 422 `validation_failed`, `fields.status`                                                                    |
+| SEM-048 | two customer messages, no reply                                 | computed     | `needs_action_auto = true`; `last_incoming_at` = second message                                             |
+| SEM-049 | customer message and answer with equal provider times           | computed     | `needs_action_auto = false` (tie answered)                                                                  |
+| SEM-050 | answer event applied before its incoming event                  | both applied | `needs_action_auto = false`; same as in-order                                                               |
 
 ### 10.5 Tabs, counts and filters (SEM-051 to SEM-061)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-051 | §5.3 fixture | counts read for M | `{all: 12, unread: 4, needsAction: 6, resolved: 1}` |
-| SEM-052 | §5.3 fixture | Unread listed | C02, C07, C06, C09, in that order |
-| SEM-053 | §5.3 fixture | Needs Action listed | C08, C12, C02, C03, C05, C10, in that order |
-| SEM-054 | §5.3 fixture | All listed | includes C06 (resolved) and C07 (snoozed) |
-| SEM-055 | search "sharma" on the Unread tab | listed | no results; no-results state (C01 is not unread) |
-| SEM-056 | channel = WhatsApp; tab Needs Action | listed | C08, C02, C10, in that order |
-| SEM-057 | search query applied | counts read | counts equal the unfiltered values |
-| SEM-058 | `assigneeId` in P0 | requested | 422 `validation_failed` |
-| SEM-059 | `lastMessageAt` Jan 12 23:30 IST; `to = Jan 12` | filtered | included (workspace timezone) |
-| SEM-060 | two conversations with equal `lastMessageAt` | sorted | higher id first |
-| SEM-061 | workspace with channels and zero conversations | All shown | "No conversations yet", not a no-results state |
+| ID      | GIVEN                                           | WHEN                | THEN                                                |
+| ------- | ----------------------------------------------- | ------------------- | --------------------------------------------------- |
+| SEM-051 | §5.3 fixture                                    | counts read for M   | `{all: 12, unread: 4, needsAction: 6, resolved: 1}` |
+| SEM-052 | §5.3 fixture                                    | Unread listed       | C02, C07, C06, C09, in that order                   |
+| SEM-053 | §5.3 fixture                                    | Needs Action listed | C08, C12, C02, C03, C05, C10, in that order         |
+| SEM-054 | §5.3 fixture                                    | All listed          | includes C06 (resolved) and C07 (snoozed)           |
+| SEM-055 | search "sharma" on the Unread tab               | listed              | no results; no-results state (C01 is not unread)    |
+| SEM-056 | channel = WhatsApp; tab Needs Action            | listed              | C08, C02, C10, in that order                        |
+| SEM-057 | search query applied                            | counts read         | counts equal the unfiltered values                  |
+| SEM-058 | `assigneeId` in P0                              | requested           | 422 `validation_failed`                             |
+| SEM-059 | `lastMessageAt` Jan 12 23:30 IST; `to = Jan 12` | filtered            | included (workspace timezone)                       |
+| SEM-060 | two conversations with equal `lastMessageAt`    | sorted              | higher id first                                     |
+| SEM-061 | workspace with channels and zero conversations  | All shown           | "No conversations yet", not a no-results state      |
 
 ### 10.6 Search (SEM-062 to SEM-067)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-062 | customer "Priyá Sharmá" | q = "priya" | match (diacritics folded) |
-| SEM-063 | phone digits 919876543210 | q = "+91 98765" | match on digits |
-| SEM-064 | q = "a" | submitted | 422 `validation_failed`, `fields.q` |
-| SEM-065 | customers "50% Off Store" and "Priya" | q = "%" | only "50% Off Store" matches; `%` is not a wildcard |
-| SEM-066 | private note contains "refund" | q = "refund" | no match |
-| SEM-067 | "refund" appears only in an older public message | q = "refund" | no match in P0 |
+| ID      | GIVEN                                            | WHEN            | THEN                                                |
+| ------- | ------------------------------------------------ | --------------- | --------------------------------------------------- |
+| SEM-062 | customer "Priyá Sharmá"                          | q = "priya"     | match (diacritics folded)                           |
+| SEM-063 | phone digits 919876543210                        | q = "+91 98765" | match on digits                                     |
+| SEM-064 | q = "a"                                          | submitted       | 422 `validation_failed`, `fields.q`                 |
+| SEM-065 | customers "50% Off Store" and "Priya"            | q = "%"         | only "50% Off Store" matches; `%` is not a wildcard |
+| SEM-066 | private note contains "refund"                   | q = "refund"    | no match                                            |
+| SEM-067 | "refund" appears only in an older public message | q = "refund"    | no match in P0                                      |
 
 ### 10.7 Reply window (SEM-068 to SEM-081)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-068 | WhatsApp basis `B` | now = `B + 21:54:59` | `open`; free-form allowed |
-| SEM-069 | basis `B` | now = `B + 21:55:00` | `closing_soon`; free-form allowed |
-| SEM-070 | basis `B` | now = `B + 23:55:00` | `expired`; free-form returns 409 `window_expired`; no outbox row; no Chatwoot call |
-| SEM-071 | basis `B` | now = `B + 23:59:59` | `expired` |
-| SEM-072 | WhatsApp conversation with no incoming message | listed | `expired`; `expiresAt = null`; template picker offered |
-| SEM-073 | Instagram conversation, expired | free-form or attachment sent | 409 `window_expired`; no Chatwoot call |
-| SEM-074 | WhatsApp, expired; APPROVED template with matching name and language | sent | accepted; basis unchanged |
-| SEM-075 | template status "approved" (lower case) | validated | accepted |
-| SEM-076 | template status PENDING | sent | 422 `template_not_approved` |
-| SEM-077 | echo at `B + 5 h` | computed | basis and expiry unchanged |
-| SEM-078 | expired conversation; customer message at `B + 25 h` | applied | basis moves; state `open` |
-| SEM-079 | disconnected channel; expired window | sent | `channel_disconnected` (409), checked before the window |
-| SEM-080 | HUMAN_AGENT enabled in configuration | window computed | the 7-day state is never returned |
-| SEM-081 | measured ingest lag `L = 330 s`; margin 300 s | spike check (S19) | fails: margin must be at least `L` plus skew |
+| ID      | GIVEN                                                                | WHEN                         | THEN                                                                               |
+| ------- | -------------------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
+| SEM-068 | WhatsApp basis `B`                                                   | now = `B + 21:54:59`         | `open`; free-form allowed                                                          |
+| SEM-069 | basis `B`                                                            | now = `B + 21:55:00`         | `closing_soon`; free-form allowed                                                  |
+| SEM-070 | basis `B`                                                            | now = `B + 23:55:00`         | `expired`; free-form returns 409 `window_expired`; no outbox row; no Chatwoot call |
+| SEM-071 | basis `B`                                                            | now = `B + 23:59:59`         | `expired`                                                                          |
+| SEM-072 | WhatsApp conversation with no incoming message                       | listed                       | `expired`; `expiresAt = null`; template picker offered                             |
+| SEM-073 | Instagram conversation, expired                                      | free-form or attachment sent | 409 `window_expired`; no Chatwoot call                                             |
+| SEM-074 | WhatsApp, expired; APPROVED template with matching name and language | sent                         | accepted; basis unchanged                                                          |
+| SEM-075 | template status "approved" (lower case)                              | validated                    | accepted                                                                           |
+| SEM-076 | template status PENDING                                              | sent                         | 422 `template_not_approved`                                                        |
+| SEM-077 | echo at `B + 5 h`                                                    | computed                     | basis and expiry unchanged                                                         |
+| SEM-078 | expired conversation; customer message at `B + 25 h`                 | applied                      | basis moves; state `open`                                                          |
+| SEM-079 | disconnected channel; expired window                                 | sent                         | `channel_disconnected` (409), checked before the window                            |
+| SEM-080 | HUMAN_AGENT enabled in configuration                                 | window computed              | the 7-day state is never returned                                                  |
+| SEM-081 | measured ingest lag `L = 330 s`; margin 300 s                        | spike check (S19)            | fails: margin must be at least `L` plus skew                                       |
 
 ### 10.8 Customer linking (SEM-082 to SEM-090)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-082 | two identities named "Priya" | ingested | no automatic link |
-| SEM-083 | WhatsApp identity whose phone equals one customer's phone | ingested | suggestion only; `customer_id` null (Q8) |
-| SEM-084 | Instagram handle equal to a customer's handle | ingested | no link |
-| SEM-085 | Chatwoot name "Unknown (IG: 1784…)"; handle "@priya.s" | displayed | "@priya.s"; the raw id never appears |
-| SEM-086 | seller-entered customer name; different provider profile name | profile refresh | seller's name unchanged |
-| SEM-087 | identity linked to customer A | linked to customer B | 422 `validation_failed`; unlink first |
-| SEM-088 | identity unlinked | done | identity, conversations and history kept; `customer_id = null` |
-| SEM-089 | WhatsApp BSUID alias on an existing contact inbox | ingested | same identity; alias recorded; no second identity |
-| SEM-090 | Instagram identity without a linked customer | panel loads | "Not linked"; no phone or email shown |
+| ID      | GIVEN                                                         | WHEN                 | THEN                                                           |
+| ------- | ------------------------------------------------------------- | -------------------- | -------------------------------------------------------------- |
+| SEM-082 | two identities named "Priya"                                  | ingested             | no automatic link                                              |
+| SEM-083 | WhatsApp identity whose phone equals one customer's phone     | ingested             | suggestion only; `customer_id` null (Q8)                       |
+| SEM-084 | Instagram handle equal to a customer's handle                 | ingested             | no link                                                        |
+| SEM-085 | Chatwoot name "Unknown (IG: 1784…)"; handle "@priya.s"        | displayed            | "@priya.s"; the raw id never appears                           |
+| SEM-086 | seller-entered customer name; different provider profile name | profile refresh      | seller's name unchanged                                        |
+| SEM-087 | identity linked to customer A                                 | linked to customer B | 422 `validation_failed`; unlink first                          |
+| SEM-088 | identity unlinked                                             | done                 | identity, conversations and history kept; `customer_id = null` |
+| SEM-089 | WhatsApp BSUID alias on an existing contact inbox             | ingested             | same identity; alias recorded; no second identity              |
+| SEM-090 | Instagram identity without a linked customer                  | panel loads          | "Not linked"; no phone or email shown                          |
 
 ### 10.9 Formatting and timeline (SEM-091 to SEM-096)
 
-| ID | GIVEN | WHEN | THEN |
-|---|---|---|---|
-| SEM-091 | message at 23:30 IST yesterday | list labelled | "Yesterday" |
-| SEM-092 | message from last year | labelled | `MMM d, yyyy` |
-| SEM-093 | paise 149900, 149950 and 10000000 | formatted | "₹1,499", "₹1,499.50", "₹1,00,000" |
-| SEM-094 | 200-character preview with newlines | stored | at most 120 characters; whitespace collapsed |
-| SEM-095 | `order_draft_created` event | thread renders | staff-only label; no tick; not in `last_message_at` |
-| SEM-096 | message and event with equal `occurredAt` | ordered | deterministic by id |
+| ID      | GIVEN                                     | WHEN           | THEN                                                |
+| ------- | ----------------------------------------- | -------------- | --------------------------------------------------- |
+| SEM-091 | message at 23:30 IST yesterday            | list labelled  | "Yesterday"                                         |
+| SEM-092 | message from last year                    | labelled       | `MMM d, yyyy`                                       |
+| SEM-093 | paise 149900, 149950 and 10000000         | formatted      | "₹1,499", "₹1,499.50", "₹1,00,000"                  |
+| SEM-094 | 200-character preview with newlines       | stored         | at most 120 characters; whitespace collapsed        |
+| SEM-095 | `order_draft_created` event               | thread renders | staff-only label; no tick; not in `last_message_at` |
+| SEM-096 | message and event with equal `occurredAt` | ordered        | deterministic by id                                 |
 
 ## 11. Open questions and contract change requests
 
@@ -857,24 +861,24 @@ Each case is a GIVEN / WHEN / THEN row with an ID (`SEM-nnn`) that tasks referen
 
 ⚑ marks a policy choice that needs product sign-off. Each has a default that this spec applies until it is decided.
 
-| Q | Question | Default in this spec | Why this default |
-|---|---|---|---|
-| Q1 ⚑ | Does a bot reply count as answered (clears needs action)? | Yes | Bots are not in MVP. A bot-only reply should not keep a conversation in the seller's queue. Revisit when automations land. |
-| Q2 ⚑ | Does a seller-sent template clear needs action? | Yes | Chatwoot's `waiting_since` does not clear on templates (§4.5 row 7). The seller did respond, and a template is the only way to answer once the window closes. |
-| Q3 ⚑ | `closing_soon` threshold | 2 hours before the effective end (7200 s) | Long enough to act in one working session, short enough not to fire all day. |
-| Q4 ⚑ | Snooze semantics | P0: no snooze UI. P1: a customer message wakes a snooze (mirrors T4) and the wake time is SellerDesk-owned (§1.4). | Matches the provider's behaviour and avoids a silent wait. |
-| Q5 ⚑ | Are tabs overlapping views or a partition of All? | Overlapping views (D10). The mockup's 24 + 16 + 84 = 124 is illustrative. | Unread is status-independent (AGENTS §7). |
-| Q6 | Does All include resolved and snoozed? | Yes (D10) | Chatwoot's `status=all` does the same [V-note 12 claim 12]. |
-| Q7 | Do counts follow filters and search? | No. Tab badges are workspace-wide. | The counts endpoint takes no filters, and badges stay stable. |
-| Q8 ⚑ | Auto-link an identity whose phone exactly equals one customer's phone? | No; suggestion only (R3) | D16 permits linking by a reliable identifier, so this is the stricter choice. A wrong link is costly to undo. |
-| Q9 ⚑ | Retry an `abandoned` send, which may already have reached the customer? | Allowed behind a confirmation whose copy says it may already have been sent | The customer may never have received it. The seller decides. |
-| Q10 | Preview word for audio: "Audio" or "Voice message"? | "Audio" (no voice flag is available) | The mockup copy (18a §3) implies voice notes. A flag needs provider confirmation. |
-| Q11 | May all members see all conversations in P0? | Yes | There is no assignment or team until P1. |
-| Q12 | Accept Chatwoot's assignee side effect on reopen (T2)? | Accepted and documented. P1 assignment must reconcile it. | Avoids a second provider call and the race it would create. |
-| Q13 | Does a mark-unread with no new messages show a count of 1? | Yes | Keeps the badge truthful for an explicit mark-unread. |
-| Q14 | Does the template picker filter by conversation language (D17)? | No; show all APPROVED variants | The projection has no conversation-language field. |
-| Q15 | Phone validation: a library, or the 8–15-digit heuristic (R5)? | Heuristic | A new dependency needs an explicit architecture decision first (AGENTS §2). |
-| Q16 | Avatars: copy to storage, or initials only? | Initials only | Meta CDN URLs expire [V-note research 04 §3h]. Copying is a D13-style decision. |
+| Q    | Question                                                                | Default in this spec                                                                                               | Why this default                                                                                                                                              |
+| ---- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1 ⚑ | Does a bot reply count as answered (clears needs action)?               | Yes                                                                                                                | Bots are not in MVP. A bot-only reply should not keep a conversation in the seller's queue. Revisit when automations land.                                    |
+| Q2 ⚑ | Does a seller-sent template clear needs action?                         | Yes                                                                                                                | Chatwoot's `waiting_since` does not clear on templates (§4.5 row 7). The seller did respond, and a template is the only way to answer once the window closes. |
+| Q3 ⚑ | `closing_soon` threshold                                                | 2 hours before the effective end (7200 s)                                                                          | Long enough to act in one working session, short enough not to fire all day.                                                                                  |
+| Q4 ⚑ | Snooze semantics                                                        | P0: no snooze UI. P1: a customer message wakes a snooze (mirrors T4) and the wake time is SellerDesk-owned (§1.4). | Matches the provider's behaviour and avoids a silent wait.                                                                                                    |
+| Q5 ⚑ | Are tabs overlapping views or a partition of All?                       | Overlapping views (D10). The mockup's 24 + 16 + 84 = 124 is illustrative.                                          | Unread is status-independent (AGENTS §7).                                                                                                                     |
+| Q6   | Does All include resolved and snoozed?                                  | Yes (D10)                                                                                                          | Chatwoot's `status=all` does the same [V-note 12 claim 12].                                                                                                   |
+| Q7   | Do counts follow filters and search?                                    | No. Tab badges are workspace-wide.                                                                                 | The counts endpoint takes no filters, and badges stay stable.                                                                                                 |
+| Q8 ⚑ | Auto-link an identity whose phone exactly equals one customer's phone?  | No; suggestion only (R3)                                                                                           | D16 permits linking by a reliable identifier, so this is the stricter choice. A wrong link is costly to undo.                                                 |
+| Q9 ⚑ | Retry an `abandoned` send, which may already have reached the customer? | Allowed behind a confirmation whose copy says it may already have been sent                                        | The customer may never have received it. The seller decides.                                                                                                  |
+| Q10  | Preview word for audio: "Audio" or "Voice message"?                     | "Audio" (no voice flag is available)                                                                               | The mockup copy (18a §3) implies voice notes. A flag needs provider confirmation.                                                                             |
+| Q11  | May all members see all conversations in P0?                            | Yes                                                                                                                | There is no assignment or team until P1.                                                                                                                      |
+| Q12  | Accept Chatwoot's assignee side effect on reopen (T2)?                  | Accepted and documented. P1 assignment must reconcile it.                                                          | Avoids a second provider call and the race it would create.                                                                                                   |
+| Q13  | Does a mark-unread with no new messages show a count of 1?              | Yes                                                                                                                | Keeps the badge truthful for an explicit mark-unread.                                                                                                         |
+| Q14  | Does the template picker filter by conversation language (D17)?         | No; show all APPROVED variants                                                                                     | The projection has no conversation-language field.                                                                                                            |
+| Q15  | Phone validation: a library, or the 8–15-digit heuristic (R5)?          | Heuristic                                                                                                          | A new dependency needs an explicit architecture decision first (AGENTS §2).                                                                                   |
+| Q16  | Avatars: copy to storage, or initials only?                             | Initials only                                                                                                      | Meta CDN URLs expire [V-note research 04 §3h]. Copying is a D13-style decision.                                                                               |
 
 Spikes that gate this spec: **S19** (measure ingest lag `L` and set the margin, §6.2, SEM-081; CR-12), **S7** (past `snoozed_until` through the API, T5, §1.4), **S4** (arrival order versus commit order, §1.5 and SEM-006), **S15** (correlation key round-trip, §2.7 and SEM-021), **S16** (Liquid escaping, doc 10 D14), and **S10** (flood guard, §2.7).
 
@@ -882,17 +886,17 @@ Spikes that gate this spec: **S19** (measure ingest lag `L` and set the margin, 
 
 Each request is a proposal. None renames an existing contract name. Until a request is accepted, this spec uses the proposed name.
 
-| ID | Proposal | Reason | Affected docs |
-|---|---|---|---|
-| CR-1 | `POST …/conversations/:id/read` accepts an optional body `{ throughMessageId }`. The server sets `last_read_at` to that message's `createdAt`. Without it, the server uses `max(serverNow, lastIncomingAt)`. The value never moves backwards. | Avoids SellerDesk-vs-Chatwoot clock skew and the race with messages that arrive after the render (§3.2–§3.4). Changes doc 11 F3. | 11 (F3, §6.4); 14 (contract); 16 (mark-read trigger) |
-| CR-2 | Name the Needs Action time columns on `inbox_conversations`: `last_incoming_at`, `last_answered_at`, `last_resolved_at`. The flags `needs_action_auto` and `needs_action_manual` keep their D9 names. | Makes the rule order-independent and recomputable without scanning messages (§4.2). | 11 (§6.2); 13 (DDL) |
-| CR-3 | Add `origin` to `inbox_messages` and `InboxMessage`: `customer · seller · native_echo · automation · system`. | `direction` cannot separate seller messages from echoes. Needed for needs-action, ticks and labels (§2.1). | 11 (§6.3); 13; 14 |
-| CR-4 | Add `needsActionReason: NeedsActionReason \| null` to `InboxConversationListItem`. | The enum exists in §6.3 but no DTO field carries it (§4.1). | 11 (§6.6); 14; 18 |
-| CR-5 | Add `workspaces.timezone` (IANA name, default `Asia/Kolkata`). | Labels, day separators and date filters need a workspace zone (§9.1). | 11 (§6.2); 13; 14 |
-| CR-6 | Add config names `INBOX_WINDOW_CLOSING_SOON_SECONDS` (default 7200) and `INBOX_OUTBOX_STALE_AFTER_SECONDS` (default 120). | Both are behavioural thresholds used in this spec and absent from §6.10 (§2.7, §6.3). | 11 (§6.10); 14; 17; 18 |
-| CR-7 | Send semantics: an ambiguous outcome returns `202` with `status: sending` rather than an error; `abandoned` means stale and unconfirmed and can return to `sent`; add `delivered_observed` to the message projection; retry rules as in §2.6–§2.7. | Matches D14 (never re-create on timeout). The contract names the states but not their rules. | 11 (§6.3, §6.5, §8); 14; 16 |
-| CR-8 | Timeline: name the event types (`order_draft_created` in P0; `invoice_shared` and `payment_recorded` in P1). Order `TimelineItem` by `(occurredAt, id)`. Optional: add a message-before-event rank to the cursor if product needs it. | `conversation_timeline_events` kinds are not enumerated in the contract (§8.1, §8.2). | 11 (§6.2, §6.6); 13; 14 |
-| CR-9 | Add `projection/unread.ts` and `projection/tabs.ts` to the layout in §5. | These pure functions are missing from the contract's file list. They are shared with client parity tests. | 11 (§5); 14 |
-| CR-10 | State that `WindowInfo.expiresAt` is the effective deadline (basis + 24 h − margin), and that it is `null` when there is no basis. | D11 gives the raw formula, and the margin is applied at decision time. The returned value must equal the enforced value. | 10 (D11 wording); 11 (§6.6); 14 |
-| CR-11 | Clarify `unreadCount` (§6.6): the API returns `min(99, count)`, and 99 means "99 or more". | The contract comment says "capped 99" without the display rule (§3.1). | 11 (§6.6); 14; 18 |
-| CR-12 | Record spike S19 in doc 10 §5. Set `INBOX_WINDOW_SAFETY_MARGIN_SECONDS` (contract §6.10, default 300) only after S19 measures the ingest lag `L`. The margin must be at least `L` plus clock skew (§6.2, SEM-081). | The default is a guess until the lag is measured. A margin below `L` lets SellerDesk allow sends that the provider has already closed (§6.7). | 10 (§5); 11 (§6.10) |
+| ID    | Proposal                                                                                                                                                                                                                                           | Reason                                                                                                                                        | Affected docs                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| CR-1  | `POST …/conversations/:id/read` accepts an optional body `{ throughMessageId }`. The server sets `last_read_at` to that message's `createdAt`. Without it, the server uses `max(serverNow, lastIncomingAt)`. The value never moves backwards.      | Avoids SellerDesk-vs-Chatwoot clock skew and the race with messages that arrive after the render (§3.2–§3.4). Changes doc 11 F3.              | 11 (F3, §6.4); 14 (contract); 16 (mark-read trigger) |
+| CR-2  | Name the Needs Action time columns on `inbox_conversations`: `last_incoming_at`, `last_answered_at`, `last_resolved_at`. The flags `needs_action_auto` and `needs_action_manual` keep their D9 names.                                              | Makes the rule order-independent and recomputable without scanning messages (§4.2).                                                           | 11 (§6.2); 13 (DDL)                                  |
+| CR-3  | Add `origin` to `inbox_messages` and `InboxMessage`: `customer · seller · native_echo · automation · system`.                                                                                                                                      | `direction` cannot separate seller messages from echoes. Needed for needs-action, ticks and labels (§2.1).                                    | 11 (§6.3); 13; 14                                    |
+| CR-4  | Add `needsActionReason: NeedsActionReason \| null` to `InboxConversationListItem`.                                                                                                                                                                 | The enum exists in §6.3 but no DTO field carries it (§4.1).                                                                                   | 11 (§6.6); 14; 18                                    |
+| CR-5  | Add `workspaces.timezone` (IANA name, default `Asia/Kolkata`).                                                                                                                                                                                     | Labels, day separators and date filters need a workspace zone (§9.1).                                                                         | 11 (§6.2); 13; 14                                    |
+| CR-6  | Add config names `INBOX_WINDOW_CLOSING_SOON_SECONDS` (default 7200) and `INBOX_OUTBOX_STALE_AFTER_SECONDS` (default 120).                                                                                                                          | Both are behavioural thresholds used in this spec and absent from §6.10 (§2.7, §6.3).                                                         | 11 (§6.10); 14; 17; 18                               |
+| CR-7  | Send semantics: an ambiguous outcome returns `202` with `status: sending` rather than an error; `abandoned` means stale and unconfirmed and can return to `sent`; add `delivered_observed` to the message projection; retry rules as in §2.6–§2.7. | Matches D14 (never re-create on timeout). The contract names the states but not their rules.                                                  | 11 (§6.3, §6.5, §8); 14; 16                          |
+| CR-8  | Timeline: name the event types (`order_draft_created` in P0; `invoice_shared` and `payment_recorded` in P1). Order `TimelineItem` by `(occurredAt, id)`. Optional: add a message-before-event rank to the cursor if product needs it.              | `conversation_timeline_events` kinds are not enumerated in the contract (§8.1, §8.2).                                                         | 11 (§6.2, §6.6); 13; 14                              |
+| CR-9  | Add `projection/unread.ts` and `projection/tabs.ts` to the layout in §5.                                                                                                                                                                           | These pure functions are missing from the contract's file list. They are shared with client parity tests.                                     | 11 (§5); 14                                          |
+| CR-10 | State that `WindowInfo.expiresAt` is the effective deadline (basis + 24 h − margin), and that it is `null` when there is no basis.                                                                                                                 | D11 gives the raw formula, and the margin is applied at decision time. The returned value must equal the enforced value.                      | 10 (D11 wording); 11 (§6.6); 14                      |
+| CR-11 | Clarify `unreadCount` (§6.6): the API returns `min(99, count)`, and 99 means "99 or more".                                                                                                                                                         | The contract comment says "capped 99" without the display rule (§3.1).                                                                        | 11 (§6.6); 14; 18                                    |
+| CR-12 | Record spike S19 in doc 10 §5. Set `INBOX_WINDOW_SAFETY_MARGIN_SECONDS` (contract §6.10, default 300) only after S19 measures the ingest lag `L`. The margin must be at least `L` plus clock skew (§6.2, SEM-081).                                 | The default is a guess until the lag is measured. A margin below `L` lets SellerDesk allow sends that the provider has already closed (§6.7). | 10 (§5); 11 (§6.10)                                  |

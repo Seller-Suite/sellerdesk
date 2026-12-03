@@ -63,3 +63,59 @@ describe('AuthScreen', () => {
     expect(screen.getByLabelText('Email or username').props.value).toBe(' Asha@Example.COM ');
   });
 });
+
+it('opens recovery, submits a username from the keyboard, and handles a network failure', async () => {
+  const signIn = jest.fn().mockRejectedValue(new Error('offline'));
+  const onForgotPassword = jest.fn();
+  const onResendVerification = jest.fn();
+  await render(
+    <AuthScreen
+      signIn={signIn}
+      signUp={jest.fn()}
+      initialNotice="Email verified."
+      onForgotPassword={onForgotPassword}
+      onResendVerification={onResendVerification}
+    />
+  );
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Forgot or set password?' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Resend verification' }));
+  expect(onForgotPassword).toHaveBeenCalledTimes(1);
+  expect(onResendVerification).toHaveBeenCalledTimes(1);
+
+  await fireEvent.changeText(screen.getByLabelText('Email or username'), 'asha_rao');
+  await fireEvent.changeText(screen.getByLabelText('Password'), 'password');
+  await fireEvent(screen.getByLabelText('Password'), 'submitEditing');
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Could not reach SellerDesk/);
+  expect(signIn).toHaveBeenCalledWith({ email: 'asha_rao', password: 'password' });
+});
+
+it('reports social sign-in failures', async () => {
+  const signInSocial = jest.fn().mockRejectedValue(new Error('offline'));
+  await render(
+    <AuthScreen
+      signIn={jest.fn()}
+      signUp={jest.fn()}
+      providers={['google']}
+      signInSocial={signInSocial}
+    />
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Continue with Google' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Could not start social sign-in/);
+  expect(signInSocial).toHaveBeenCalledWith('google');
+});
+
+it('resends verification to the registered address and returns to sign-in', async () => {
+  const onResendVerification = jest.fn();
+  await render(
+    <AuthScreen signIn={jest.fn()} signUp={jest.fn()} onResendVerification={onResendVerification} />
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Create an account' }));
+  await fireEvent.changeText(screen.getByLabelText('Display name'), 'Asha Rao');
+  await enterCredentials('Abcdef1!', 'Email');
+  await fireEvent.press(screen.getByRole('button', { name: 'Create account' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Resend verification' }));
+  expect(onResendVerification).toHaveBeenCalledWith('asha@example.com');
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to sign in' }));
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeOnTheScreen();
+});

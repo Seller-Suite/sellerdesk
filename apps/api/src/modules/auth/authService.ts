@@ -5,7 +5,7 @@ import {
   passwordRequirements,
   UserRole,
 } from '@repo/contracts';
-import { accounts, sessions, users, verifications, type Database } from '@repo/database';
+import * as database from '@repo/database';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
@@ -28,7 +28,7 @@ import { generateUsername } from './utils';
 
 /** Configures Better Auth with SellerDesk's data adapter and security policies. */
 export function createAuthService(
-  db: Database,
+  db: database.Database,
   { webOrigin, sendMail, rateLimiter, ...options }: AuthServiceOptions
 ) {
   return betterAuth({
@@ -39,10 +39,10 @@ export function createAuthService(
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
-        user: users,
-        session: sessions,
-        account: accounts,
-        verification: verifications,
+        user: database.users,
+        session: database.sessions,
+        account: database.accounts,
+        verification: database.verifications,
       },
       transaction: true,
     }),

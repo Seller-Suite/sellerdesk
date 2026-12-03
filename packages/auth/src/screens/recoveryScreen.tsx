@@ -1,4 +1,4 @@
-import { emailAddressSchema, newPasswordSchema, passwordRequirements } from '@repo/contracts';
+import * as contracts from '@repo/contracts';
 import { Button, FormField, Screen, Text, TextInput } from '@repo/ui';
 import { useState } from 'react';
 
@@ -43,7 +43,9 @@ export function RecoveryScreen({
   const label = resetting ? 'New password' : 'Email';
 
   async function handleSubmit() {
-    const result = (resetting ? newPasswordSchema : emailAddressSchema).safeParse(value);
+    const result = (
+      resetting ? contracts.newPasswordSchema : contracts.emailAddressSchema
+    ).safeParse(value);
     if (!result.success) {
       setError(result.error.issues[0]?.message ?? 'Enter a valid value.');
       return;
@@ -79,7 +81,7 @@ export function RecoveryScreen({
           <FormField
             label={label}
             error={error}
-            hint={resetting ? passwordRequirements : undefined}
+            hint={resetting ? contracts.passwordRequirements : undefined}
           >
             <TextInput
               accessibilityLabel={label}

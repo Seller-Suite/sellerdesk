@@ -30,15 +30,15 @@
 
 **Scope.** How workspace-level changes reach clients (Supabase Realtime hints), and how the client keeps its cache correct across gaps. Out of scope: receiver internals (docs 14, 21), Needs Action rules (doc 15), the role matrix (doc 19), Meta onboarding (doc 17).
 
-| ID | Invariant |
-|----|-----------|
-| I-1 | **Hints are not history.** Payloads carry ids and versions only (§6.7). No content, phone, handle, token, signature or raw payload (§6.11). |
-| I-2 | A client never renders content from a hint. It refetches, or patches only from a server response (§4.2). |
-| I-3 | Hints may be lost, duplicated, reordered or delayed. Convergence comes from refetch on reconnect, focus and online (client) and from sweeps (server) (D6, D7). |
-| I-4 | Publish happens after commit and is best-effort. A publish failure never changes the outcome of a write. |
+| ID  | Invariant                                                                                                                                                                    |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I-1 | **Hints are not history.** Payloads carry ids and versions only (§6.7). No content, phone, handle, token, signature or raw payload (§6.11).                                  |
+| I-2 | A client never renders content from a hint. It refetches, or patches only from a server response (§4.2).                                                                     |
+| I-3 | Hints may be lost, duplicated, reordered or delayed. Convergence comes from refetch on reconnect, focus and online (client) and from sweeps (server) (D6, D7).               |
+| I-4 | Publish happens after commit and is best-effort. A publish failure never changes the outcome of a write.                                                                     |
 | I-5 | Channel authorization is enforced by Realtime RLS on the topic. Data authorization is enforced by the API on every request. The subscription is never the security boundary. |
-| I-6 | `version` for a projection row never decreases, including across rebuilds and restores (§8.4). |
-| I-7 | No user read path calls Chatwoot (D4). Reads come from the projection. Only commands and bounded background work call Chatwoot. |
+| I-6 | `version` for a projection row never decreases, including across rebuilds and restores (§8.4).                                                                               |
+| I-7 | No user read path calls Chatwoot (D4). Reads come from the projection. Only commands and bounded background work call Chatwoot.                                              |
 
 ---
 
@@ -53,15 +53,15 @@
 
 ### 2.2 Assumptions
 
-| ID | Assumption | Design that depends on it | Verify |
-|----|-----------|---------------------------|--------|
-| A-RT-1 | Realtime Authorization for private channels is enabled; policies on `realtime.messages` are evaluated. | §2.3 | Supabase Realtime Authorization docs |
-| A-RT-2 | The API can broadcast by REST with the server-only key, several messages per request. Assumed body `{ messages: [{ topic, event, payload, private }] }`. | §3.3, §3.5 batch size | Broadcast REST reference: path, body, batch limit |
-| A-RT-3 | Policies are evaluated when a client **joins**; a joined subscription is not re-checked per message. Whether a token refresh re-authorizes a joined channel is **unknown**. | §2.4 revocation (critical) | Realtime authorization on token change |
-| A-RT-4 | Access-token lifetime is the Supabase Auth default (assumed 1 h) and configurable. | §2.4 exposure window | Auth JWT expiry settings |
-| A-RT-5 | supabase-js forwards refreshed tokens to Realtime. On React Native, auto-refresh must be started and stopped with `AppState`. | §2.5 | supabase-js React Native guide |
-| A-RT-6 | Plan limits (connections, messages per second, quota) cover the average column in §3.7 with headroom. | §3.7 | Realtime limits and pricing |
-| A-RT-7 | Transaction-mode connection poolers do not support session-level advisory locks. | §7.1 (transaction-scoped lock chosen) | Supavisor pooling modes |
+| ID     | Assumption                                                                                                                                                                  | Design that depends on it             | Verify                                            |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------- |
+| A-RT-1 | Realtime Authorization for private channels is enabled; policies on `realtime.messages` are evaluated.                                                                      | §2.3                                  | Supabase Realtime Authorization docs              |
+| A-RT-2 | The API can broadcast by REST with the server-only key, several messages per request. Assumed body `{ messages: [{ topic, event, payload, private }] }`.                    | §3.3, §3.5 batch size                 | Broadcast REST reference: path, body, batch limit |
+| A-RT-3 | Policies are evaluated when a client **joins**; a joined subscription is not re-checked per message. Whether a token refresh re-authorizes a joined channel is **unknown**. | §2.4 revocation (critical)            | Realtime authorization on token change            |
+| A-RT-4 | Access-token lifetime is the Supabase Auth default (assumed 1 h) and configurable.                                                                                          | §2.4 exposure window                  | Auth JWT expiry settings                          |
+| A-RT-5 | supabase-js forwards refreshed tokens to Realtime. On React Native, auto-refresh must be started and stopped with `AppState`.                                               | §2.5                                  | supabase-js React Native guide                    |
+| A-RT-6 | Plan limits (connections, messages per second, quota) cover the average column in §3.7 with headroom.                                                                       | §3.7                                  | Realtime limits and pricing                       |
+| A-RT-7 | Transaction-mode connection poolers do not support session-level advisory locks.                                                                                            | §7.1 (transaction-scoped lock chosen) | Supavisor pooling modes                           |
 
 ### 2.3 RLS sketch on `realtime.messages`
 
@@ -98,11 +98,11 @@ using (
 
 ### 2.4 Membership, caching and revocation
 
-| Layer | Membership source | Cache | When a removal takes effect |
-|-------|------------------|-------|-----------------------------|
-| Hono API (`requireWorkspace`, doc 11 §7.2) | `workspace_members`, per request | None in P0 | Next request (403 or 404) |
-| Realtime join (RLS) | `workspace_members`, at join | No application cache; Realtime's own caching unknown (A-RT-3) | Next join, or re-authorization if A-RT-3 holds |
-| Client | None; learns from 403 or 404 | QueryClient cache until cleared | Next refetch, which leads to leaving the workspace (§2.6) |
+| Layer                                      | Membership source                | Cache                                                         | When a removal takes effect                               |
+| ------------------------------------------ | -------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
+| Hono API (`requireWorkspace`, doc 11 §7.2) | `workspace_members`, per request | None in P0                                                    | Next request (403 or 404)                                 |
+| Realtime join (RLS)                        | `workspace_members`, at join     | No application cache; Realtime's own caching unknown (A-RT-3) | Next join, or re-authorization if A-RT-3 holds            |
+| Client                                     | None; learns from 403 or 404     | QueryClient cache until cleared                               | Next refetch, which leads to leaving the workspace (§2.6) |
 
 - A removed member with an open socket learns **only ids, versions and counts**. Content is served only by the API, which denies from T0.
 - **Exposure window:** until the earliest of the client's next hint-triggered refetch (immediate for any client that reacts to hints), a rejoin, or token expiry (A-RT-4). Worst case, for a client that ignores hints, is the token lifetime. Accepted risk **R-RT-1** (§5.2).
@@ -111,9 +111,9 @@ using (
 
 ### 2.5 JWT usage and refresh
 
-| Platform | Session storage | Refresh | Realtime token |
-|----------|-----------------|---------|----------------|
-| Web | supabase-js default browser storage (verify) | Auto-refresh while the app runs; tabs coordinate refresh (verify) | The session token, through the same client |
+| Platform        | Session storage                                                | Refresh                                                                                             | Realtime token                             |
+| --------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Web             | supabase-js default browser storage (verify)                   | Auto-refresh while the app runs; tabs coordinate refresh (verify)                                   | The session token, through the same client |
 | iOS and Android | Secure-storage adapter behind `@repo/supabase` (library: OQ-8) | Auto-refresh only while `AppState` is `active`: start on active, stop otherwise (pattern to verify) | The session token, through the same client |
 
 - `@repo/api-client` reads the **current** session access token per request (AGENTS.md §5) and sets `Authorization: Bearer`. Today it injects no header (FND-6, D18).
@@ -154,8 +154,8 @@ type ProjectionChangeSet = {
   workspaceId: string;
   conversations: { conversationId: string; version: number }[];
   messages: { conversationId: string; messageId: string; version: number }[];
-  countsChanged: boolean;                                        // a count input changed
-  readReceipts: { conversationId: string; memberId: string }[];  // F3 mark read or unread only
+  countsChanged: boolean; // a count input changed
+  readReceipts: { conversationId: string; memberId: string }[]; // F3 mark read or unread only
   channels: { channelId: string; status: ChannelStatus }[];
 };
 
@@ -175,38 +175,38 @@ realtimePublisher.enqueue(changes); // synchronous, bounded, never throws, never
 
 ### 3.3 Publish mechanism options
 
-| Option | How | Advantages | Disadvantages | Verdict |
-|--------|-----|-----------|---------------|---------|
-| **A.** In-process after-commit broadcast over Realtime REST, service key, batched | API posts coalesced `messages[]` batches (A-RT-2) | After commit; batching in app code; no database write amplification; failure isolated from writes; same deployable as producers | Extra outbound dependency; best-effort delivery; server key held by the API (already in §6.10) | **Recommended** |
-| **B.** `realtime.send` inside the write transaction | SQL function called from projection code [verify timing] | No HTTP hop | Hint can precede commit or be lost on rollback; a publish error rolls back the write unless wrapped in a savepoint (breaks I-4); hard to coalesce | Rejected |
-| **C.** Trigger-based `realtime.broadcast_changes` | Row triggers emit row-shaped messages | No application code | Fires on no-op writes and sweeps; leaks row shape into the topic; cannot coalesce or redact | Rejected |
-| **D.** Client `postgres_changes` on inbox tables | Clients subscribe to table changes | No server code | Row payloads reach clients; table RLS per change per subscriber; contradicts I-1 | Rejected |
-| **E.** Durable realtime outbox table | Same-transaction outbox rows, drained and published | Replayable attempts | Extra write per change; hints are advisory and refetch-recoverable | Not in P0. Revisit if P1 push needs durability (doc 10 §4). |
+| Option                                                                            | How                                                      | Advantages                                                                                                                      | Disadvantages                                                                                                                                     | Verdict                                                     |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **A.** In-process after-commit broadcast over Realtime REST, service key, batched | API posts coalesced `messages[]` batches (A-RT-2)        | After commit; batching in app code; no database write amplification; failure isolated from writes; same deployable as producers | Extra outbound dependency; best-effort delivery; server key held by the API (already in §6.10)                                                    | **Recommended**                                             |
+| **B.** `realtime.send` inside the write transaction                               | SQL function called from projection code [verify timing] | No HTTP hop                                                                                                                     | Hint can precede commit or be lost on rollback; a publish error rolls back the write unless wrapped in a savepoint (breaks I-4); hard to coalesce | Rejected                                                    |
+| **C.** Trigger-based `realtime.broadcast_changes`                                 | Row triggers emit row-shaped messages                    | No application code                                                                                                             | Fires on no-op writes and sweeps; leaks row shape into the topic; cannot coalesce or redact                                                       | Rejected                                                    |
+| **D.** Client `postgres_changes` on inbox tables                                  | Clients subscribe to table changes                       | No server code                                                                                                                  | Row payloads reach clients; table RLS per change per subscriber; contradicts I-1                                                                  | Rejected                                                    |
+| **E.** Durable realtime outbox table                                              | Same-transaction outbox rows, drained and published      | Replayable attempts                                                                                                             | Extra write per change; hints are advisory and refetch-recoverable                                                                                | Not in P0. Revisit if P1 push needs durability (doc 10 §4). |
 
 ### 3.4 Payloads (exact §6.7 keys)
 
-| Event | Payload keys | Version source | Produced when | Client action (§4.2) |
-|-------|-------------|----------------|---------------|----------------------|
-| `inbox.message.upserted` | `conversationId`, `messageId`, `version` | `inbox_messages.version` after commit | A message row changed (new, status, attachment copy state) | Debounced thread refetch (no patch: `InboxMessage` has no version yet, CR-04) |
-| `inbox.conversation.upserted` | `conversationId`, `version` | `inbox_conversations.version` after commit | A conversation row changed (last message, status, assignee, labels, needs-action, window, count inputs) | Version-guarded detail invalidation; debounced list refetch |
-| `inbox.conversation.read` | `conversationId`, `memberId` | None (CR-02) | A member marked read or unread (F3) | Debounced counts and list refetch; detail invalidation |
-| `inbox.counts.changed` | `{}` | None | A count input changed (after coalescing) | Debounced counts refetch |
-| `inbox.channel.status_changed` | `channelId`, `status` | None (CR-03) | `inbox_channels.status` changed | Debounced channel refetch; templates when `connected` |
+| Event                          | Payload keys                             | Version source                             | Produced when                                                                                           | Client action (§4.2)                                                          |
+| ------------------------------ | ---------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `inbox.message.upserted`       | `conversationId`, `messageId`, `version` | `inbox_messages.version` after commit      | A message row changed (new, status, attachment copy state)                                              | Debounced thread refetch (no patch: `InboxMessage` has no version yet, CR-04) |
+| `inbox.conversation.upserted`  | `conversationId`, `version`              | `inbox_conversations.version` after commit | A conversation row changed (last message, status, assignee, labels, needs-action, window, count inputs) | Version-guarded detail invalidation; debounced list refetch                   |
+| `inbox.conversation.read`      | `conversationId`, `memberId`             | None (CR-02)                               | A member marked read or unread (F3)                                                                     | Debounced counts and list refetch; detail invalidation                        |
+| `inbox.counts.changed`         | `{}`                                     | None                                       | A count input changed (after coalescing)                                                                | Debounced counts refetch                                                      |
+| `inbox.channel.status_changed` | `channelId`, `status`                    | None (CR-03)                               | `inbox_channels.status` changed                                                                         | Debounced channel refetch; templates when `connected`                         |
 
 ### 3.5 Coalescing, batching and bounds
 
-| Constant (code, not env) | Value | Rule |
-|--------------------------|------:|------|
-| `INBOX_RT_COALESCE_CONVERSATION_MS` | 250 | Per (workspace, conversation), trailing. Keep the **highest** version; emit once per window. Skipped versions are harmless because clients refetch. |
-| `INBOX_RT_COALESCE_COUNTS_MS` | 1000 | Per workspace, trailing. `countsChanged` is boolean, so one hint covers the window. |
-| Read hints | none | Rare (user action); immediate. |
-| `INBOX_RT_PUBLISH_BATCH_MAX` | 50 | Messages per REST request (A-RT-2). |
-| `INBOX_RT_PUBLISH_FLUSH_MS` | 100 | Flush cadence for a non-empty batch. |
-| `INBOX_RT_PUBLISH_QUEUE_MAX` | 5000 | Per process. On overflow, drop the oldest hint and count it. |
-| `INBOX_RT_PUBLISH_TIMEOUT_MS` | 2000 | Per request (`AbortSignal.timeout`). |
-| `INBOX_RT_PUBLISH_CONCURRENCY` | 2 | In-flight requests per process. |
-| Retry | 1 after 300 ms | Then drop, log, count `inbox.realtime.published{result=error}`. |
-| Circuit | Open 30 s after 5 consecutive failures | Hints are dropped and counted while open; a half-open probe decides. |
+| Constant (code, not env)            |                                  Value | Rule                                                                                                                                                |
+| ----------------------------------- | -------------------------------------: | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INBOX_RT_COALESCE_CONVERSATION_MS` |                                    250 | Per (workspace, conversation), trailing. Keep the **highest** version; emit once per window. Skipped versions are harmless because clients refetch. |
+| `INBOX_RT_COALESCE_COUNTS_MS`       |                                   1000 | Per workspace, trailing. `countsChanged` is boolean, so one hint covers the window.                                                                 |
+| Read hints                          |                                   none | Rare (user action); immediate.                                                                                                                      |
+| `INBOX_RT_PUBLISH_BATCH_MAX`        |                                     50 | Messages per REST request (A-RT-2).                                                                                                                 |
+| `INBOX_RT_PUBLISH_FLUSH_MS`         |                                    100 | Flush cadence for a non-empty batch.                                                                                                                |
+| `INBOX_RT_PUBLISH_QUEUE_MAX`        |                                   5000 | Per process. On overflow, drop the oldest hint and count it.                                                                                        |
+| `INBOX_RT_PUBLISH_TIMEOUT_MS`       |                                   2000 | Per request (`AbortSignal.timeout`).                                                                                                                |
+| `INBOX_RT_PUBLISH_CONCURRENCY`      |                                      2 | In-flight requests per process.                                                                                                                     |
+| Retry                               |                         1 after 300 ms | Then drop, log, count `inbox.realtime.published{result=error}`.                                                                                     |
+| Circuit                             | Open 30 s after 5 consecutive failures | Hints are dropped and counted while open; a half-open probe decides.                                                                                |
 
 ### 3.6 Failure tolerance
 
@@ -220,10 +220,10 @@ Assumptions [I]: 500 public messages per workspace per day (0.35 per minute); 50
 Hints per workspace per minute: 0.35 × 3 + (50 × 2 ÷ 1440 ≈ 0.07) ≈ **1.1**.
 
 | Workspaces | Hints per minute (average) | Hints per second (average) | Deliveries per second (× 3 members) | Deliveries per second at ×10 burst (bound, not forecast) |
-|-----------:|---------------------------:|---------------------------:|-------------------------------------:|--------------------------------------------------------:|
-| 100 | 110 | 1.8 | 5.5 | 55 |
-| 500 | 555 | 9.3 | 28 | 280 |
-| 2,000 | 2,220 | 37 | 111 | 1,110 |
+| ---------: | -------------------------: | -------------------------: | ----------------------------------: | -------------------------------------------------------: |
+|        100 |                        110 |                        1.8 |                                 5.5 |                                                       55 |
+|        500 |                        555 |                        9.3 |                                  28 |                                                      280 |
+|      2,000 |                      2,220 |                         37 |                                 111 |                                                    1,110 |
 
 - Publish requests: 2,000 workspaces need about 1 to 2 requests per second on average across the fleet (50 messages per request, 100 ms flush).
 - Client API load (derived; none reaches Chatwoot, I-7): assume 600 concurrently active clients (10% of 6,000 members). Each refetches about 2.5 times per minute (list ≈ 1.1, counts ≈ 1.1, thread ≈ 0.3), about 1,500 requests per minute.
@@ -250,9 +250,9 @@ export function useInboxRealtime(workspaceId: string) {
     lifecycle.start();
 
     return () => {
-      lifecycle.stop();                      // clears reconnect, fallback and safety timers and listeners
-      scheduler.cancelAll();                 // clears debounce timers
-      void supabase.removeChannel(channel);  // verify API name
+      lifecycle.stop(); // clears reconnect, fallback and safety timers and listeners
+      scheduler.cancelAll(); // clears debounce timers
+      void supabase.removeChannel(channel); // verify API name
     };
   }, [queryClient, workspaceId]);
 }
@@ -264,13 +264,13 @@ export function useInboxRealtime(workspaceId: string) {
 
 Keys are exactly §6.8. A **prefix** means array-prefix matching, so `['inbox','conversations', ws]` covers every tab and filter.
 
-| Hint | Target keys | Guard | Action | Reason |
-|------|-------------|-------|--------|--------|
-| `inbox.message.upserted` | `['inbox','timeline', ws, conversationId]` if cached | None until CR-04 | Debounced refetch of active timeline pages (`exact`), capped at `INBOX_RT_TIMELINE_MAX_PAGES` | The message body is not in the hint |
-| `inbox.conversation.upserted` | `['inbox','conversation', ws, conversationId]`; prefix `['inbox','conversations', ws]` | `hint.version > cached.version` (detail must carry `version`, CR-04) | Invalidate the detail if newer; debounced list refetch (1500 ms) | Tab membership (D9, D10) is decided by the server, never recomputed |
-| `inbox.conversation.read` | `['inbox','counts', ws]`; prefix `['inbox','conversations', ws]`; the detail | None (no version; CR-02) | Debounced refetch only | A stale read hint must not clear unread after a newer message |
-| `inbox.counts.changed` | `['inbox','counts', ws]` | None | Debounced refetch (2000 ms) | Aggregate; the payload is empty |
-| `inbox.channel.status_changed` | `['inbox','channels', ws]`; `['inbox','templates', ws, channelId]` when `connected` | None (no version; CR-03) | Debounced channel refetch; invalidate templates | No ordering field yet |
+| Hint                           | Target keys                                                                            | Guard                                                                | Action                                                                                        | Reason                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `inbox.message.upserted`       | `['inbox','timeline', ws, conversationId]` if cached                                   | None until CR-04                                                     | Debounced refetch of active timeline pages (`exact`), capped at `INBOX_RT_TIMELINE_MAX_PAGES` | The message body is not in the hint                                 |
+| `inbox.conversation.upserted`  | `['inbox','conversation', ws, conversationId]`; prefix `['inbox','conversations', ws]` | `hint.version > cached.version` (detail must carry `version`, CR-04) | Invalidate the detail if newer; debounced list refetch (1500 ms)                              | Tab membership (D9, D10) is decided by the server, never recomputed |
+| `inbox.conversation.read`      | `['inbox','counts', ws]`; prefix `['inbox','conversations', ws]`; the detail           | None (no version; CR-02)                                             | Debounced refetch only                                                                        | A stale read hint must not clear unread after a newer message       |
+| `inbox.counts.changed`         | `['inbox','counts', ws]`                                                               | None                                                                 | Debounced refetch (2000 ms)                                                                   | Aggregate; the payload is empty                                     |
+| `inbox.channel.status_changed` | `['inbox','channels', ws]`; `['inbox','templates', ws, channelId]` when `connected`    | None (no version; CR-03)                                             | Debounced channel refetch; invalidate templates                                               | No ordering field yet                                               |
 
 **Patch policy.** `setQueryData` is used only for (a) optimistic writes with rollback (send, mark read) and (b) merging a server page into the same key, deduplicated by id. Everything else invalidates or refetches.
 
@@ -278,7 +278,10 @@ Keys are exactly §6.8. A **prefix** means array-prefix matching, so `['inbox','
 
 ```ts
 // sketch
-export function isHintNewerThanCache(cachedVersion: number | undefined, hintVersion: number): boolean {
+export function isHintNewerThanCache(
+  cachedVersion: number | undefined,
+  hintVersion: number
+): boolean {
   return hintVersion > (cachedVersion ?? 0); // duplicates and stale hints fail; invalidating a missing key is a no-op
 }
 ```
@@ -322,26 +325,26 @@ Constants: `INBOX_RT_SEND_PENDING_WARN_MS` = 15000 ("still sending"); `INBOX_RT_
 
 ### 4.6 Lifecycle triggers
 
-| Trigger | Signal | Action | Rate limit |
-|---------|--------|--------|------------|
-| Foreground | `AppState` `active`; web `visibilitychange` visible; NetInfo or `online` regained; web `focus` | Rejoin if not `joined`; refetch list page 1, counts and thread head; start session auto-refresh (native). Web `focus` runs TanStack `focusManager` for stale active queries instead. | `INBOX_RT_FOREGROUND_MIN_INTERVAL_MS` = 10000 |
-| Background | `AppState` `background` or `inactive` | Stop fallback polling and safety refresh; stop session auto-refresh; let the OS close the socket | None |
-| Channel reconnect | `SUBSCRIBED` after `CLOSED` or `CHANNEL_ERROR` | Refetch as foreground (a gap is assumed) | Debounce only |
-| Open conversation | Route change | Detail and thread head, plus `on_open` refresh (§7.10) | One in-flight request per conversation |
+| Trigger           | Signal                                                                                         | Action                                                                                                                                                                               | Rate limit                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| Foreground        | `AppState` `active`; web `visibilitychange` visible; NetInfo or `online` regained; web `focus` | Rejoin if not `joined`; refetch list page 1, counts and thread head; start session auto-refresh (native). Web `focus` runs TanStack `focusManager` for stale active queries instead. | `INBOX_RT_FOREGROUND_MIN_INTERVAL_MS` = 10000 |
+| Background        | `AppState` `background` or `inactive`                                                          | Stop fallback polling and safety refresh; stop session auto-refresh; let the OS close the socket                                                                                     | None                                          |
+| Channel reconnect | `SUBSCRIBED` after `CLOSED` or `CHANNEL_ERROR`                                                 | Refetch as foreground (a gap is assumed)                                                                                                                                             | Debounce only                                 |
+| Open conversation | Route change                                                                                   | Detail and thread head, plus `on_open` refresh (§7.10)                                                                                                                               | One in-flight request per conversation        |
 
 TanStack Query v5 provides `focusManager.setEventListener` and `onlineManager.setEventListener`. Wire them to AppState, NetInfo and the web events (verify against 5.108.4 [NR]).
 
 ### 4.7 Backoff, fallback polling and safety refresh
 
-| Constant (code, not env) | Value | Use |
-|--------------------------|------:|-----|
-| `INBOX_RT_RECONNECT_BASE_MS` | 1000 | First reconnect delay |
-| `INBOX_RT_RECONNECT_MAX_MS` | 30000 | Cap |
-| `INBOX_RT_RECONNECT_JITTER` | 0.5 | Equal jitter: `min(BASE × 2^attempt, MAX) × (1 − JITTER × random())` |
-| `INBOX_RT_FALLBACK_AFTER_MS` | 10000 | Not `joined` for this long while visible: fallback polling starts |
-| `INBOX_RT_FALLBACK_POLL_MS` | 20000 | Fallback cadence (doc 11 §8 range is 15–30 s) |
-| `INBOX_RT_SAFETY_REFRESH_MS` | 300000 | While `joined` and visible: refetch the thread head and counts. Catches a silently dead socket and publisher drops. |
-| `INBOX_RT_TIMELINE_MAX_PAGES` | 5 | Memory bound per open thread. Drop the oldest-loaded pages beyond the cap; never the newest. Verify TanStack page retention ([NR]). |
+| Constant (code, not env)      |  Value | Use                                                                                                                                 |
+| ----------------------------- | -----: | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `INBOX_RT_RECONNECT_BASE_MS`  |   1000 | First reconnect delay                                                                                                               |
+| `INBOX_RT_RECONNECT_MAX_MS`   |  30000 | Cap                                                                                                                                 |
+| `INBOX_RT_RECONNECT_JITTER`   |    0.5 | Equal jitter: `min(BASE × 2^attempt, MAX) × (1 − JITTER × random())`                                                                |
+| `INBOX_RT_FALLBACK_AFTER_MS`  |  10000 | Not `joined` for this long while visible: fallback polling starts                                                                   |
+| `INBOX_RT_FALLBACK_POLL_MS`   |  20000 | Fallback cadence (doc 11 §8 range is 15–30 s)                                                                                       |
+| `INBOX_RT_SAFETY_REFRESH_MS`  | 300000 | While `joined` and visible: refetch the thread head and counts. Catches a silently dead socket and publisher drops.                 |
+| `INBOX_RT_TIMELINE_MAX_PAGES` |      5 | Memory bound per open thread. Drop the oldest-loaded pages beyond the cap; never the newest. Verify TanStack page retention ([NR]). |
 
 - Fallback starts when the channel has not been `joined` for `INBOX_RT_FALLBACK_AFTER_MS` while visible or foregrounded, and stops at the first `joined`. It polls the foreground keys (list page 1, counts, thread head).
 - Fallback is **per client**. If all 600 active clients were in fallback at once, polling every 20 s with three keys would add about 5,400 requests per minute to the API. That is why fallback is gated on not-joined and not backgrounded. None of it reaches Chatwoot. Safety refresh runs only while `joined`; fallback covers the not-joined case.
@@ -359,49 +362,50 @@ TanStack Query v5 provides `focusManager.setEventListener` and `onlineManager.se
 
 ### 5.1 Acceptance criteria
 
-| ID | Criterion | Verified by |
-|----|-----------|-------------|
-| AC-RT-01 | A member can subscribe to `workspace:{id}:inbox`; a non-member is denied. | Integration test, two users, two workspaces |
-| AC-RT-02 | A removed member is denied on the next join; every inbox route returns 403 or 404 on the next request. | Integration test with removal |
-| AC-RT-03 | A publish failure (500, timeout, open circuit) never fails the write; the transaction commits and the row is correct. | Fault injection in the publisher |
-| AC-RT-04 | No hint is published for a rolled-back transaction. | Rollback test |
-| AC-RT-05 | Payload keys match §6.7 exactly; no content, phone, handle, token or signature. | Schema test, log scan |
-| AC-RT-06 | Replayed, duplicated and permuted hints leave the client cache equal to a fresh refetch. | Property test (§11 test 6) |
-| AC-RT-07 | After a 2-minute disconnect with at least 5 messages, list, counts and thread show the new messages within 2 s p95 of reconnect on a staging device (threshold confirmed in soak). | Device test |
-| AC-RT-08 | Background 30 minutes, then foreground: convergence, and no duplicate messages in the timeline. | Device test |
-| AC-RT-09 | Workspace switch and logout leave no cached data from the previous workspace or session. | Cache inspection |
-| AC-RT-10 | After 100 mount and unmount cycles: zero channels, timers and listeners remain. | Leak test |
-| AC-RT-11 | Fallback starts within `INBOX_RT_FALLBACK_AFTER_MS` (+1 s) while visible and not joined; stops within one poll after `joined`. | Timer-controlled test |
-| AC-RT-12 | An optimistic send goes pending to sent or failed. A lost response, replayed with the same `clientMessageId`, produces exactly one Chatwoot message. | Integration test, fake provider and staging |
-| AC-RT-13 | 100 messages to one conversation within 1 s produce at most 4 conversation hints and at most 2 counts hints; the final hinted version is the latest. | Publisher unit test |
-| AC-RT-14 | A token refresh during a live subscription keeps the channel joined (short-lifetime staging project). | Staging test (A-RT-3, A-RT-5) |
+| ID       | Criterion                                                                                                                                                                          | Verified by                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| AC-RT-01 | A member can subscribe to `workspace:{id}:inbox`; a non-member is denied.                                                                                                          | Integration test, two users, two workspaces |
+| AC-RT-02 | A removed member is denied on the next join; every inbox route returns 403 or 404 on the next request.                                                                             | Integration test with removal               |
+| AC-RT-03 | A publish failure (500, timeout, open circuit) never fails the write; the transaction commits and the row is correct.                                                              | Fault injection in the publisher            |
+| AC-RT-04 | No hint is published for a rolled-back transaction.                                                                                                                                | Rollback test                               |
+| AC-RT-05 | Payload keys match §6.7 exactly; no content, phone, handle, token or signature.                                                                                                    | Schema test, log scan                       |
+| AC-RT-06 | Replayed, duplicated and permuted hints leave the client cache equal to a fresh refetch.                                                                                           | Property test (§11 test 6)                  |
+| AC-RT-07 | After a 2-minute disconnect with at least 5 messages, list, counts and thread show the new messages within 2 s p95 of reconnect on a staging device (threshold confirmed in soak). | Device test                                 |
+| AC-RT-08 | Background 30 minutes, then foreground: convergence, and no duplicate messages in the timeline.                                                                                    | Device test                                 |
+| AC-RT-09 | Workspace switch and logout leave no cached data from the previous workspace or session.                                                                                           | Cache inspection                            |
+| AC-RT-10 | After 100 mount and unmount cycles: zero channels, timers and listeners remain.                                                                                                    | Leak test                                   |
+| AC-RT-11 | Fallback starts within `INBOX_RT_FALLBACK_AFTER_MS` (+1 s) while visible and not joined; stops within one poll after `joined`.                                                     | Timer-controlled test                       |
+| AC-RT-12 | An optimistic send goes pending to sent or failed. A lost response, replayed with the same `clientMessageId`, produces exactly one Chatwoot message.                               | Integration test, fake provider and staging |
+| AC-RT-13 | 100 messages to one conversation within 1 s produce at most 4 conversation hints and at most 2 counts hints; the final hinted version is the latest.                               | Publisher unit test                         |
+| AC-RT-14 | A token refresh during a live subscription keeps the channel joined (short-lifetime staging project).                                                                              | Staging test (A-RT-3, A-RT-5)               |
 
 ### 5.2 Failure matrix (realtime)
 
-| # | Failure | Detection | Client behaviour | Server behaviour | Bound and recovery |
-|--:|---------|-----------|------------------|------------------|--------------------|
-| R1 | Socket drops | `CLOSED` or `CHANNEL_ERROR` | Backoff reconnect; refetch on `joined` | None | Backoff max (30 s) plus refetch |
-| R2 | Join denied (RLS) | `denied` state | Stop joining; refetch membership-scoped data; leave | None | Immediate |
-| R3 | Token expired while backgrounded | 401 on refetch | Refresh once; retry the idempotent read; sign out if refresh fails | None | One refresh attempt |
-| R4 | Hint lost (publisher error; crash between commit and enqueue) | Counter `result=error` | None needed | Counted | Next event, next foreground, or safety refresh (5 min while joined) |
-| R5 | Hint storm (1000 per minute) | Coalescing | One debounced refetch per key per window | Coalesced to 250 ms and 1 s windows | Bounded by debounce |
-| R6 | Duplicate or out-of-order hints | Version compare | Ignored (`version ≤ cached`) | None | None |
-| R7 | Hint for an uncached conversation | Cache miss | Only the list refetch is scheduled | None | None |
-| R8 | Publisher queue full | Queue length | Converges at the next refetch | Oldest hint dropped and counted | Safety refresh |
-| R9 | Realtime unavailable | Repeated `CHANNEL_ERROR` | Fallback polling every 20 s while visible; refetch on focus | None | Fallback |
-| R10 | Membership revoked, socket open | Next hint triggers a refetch that returns 403 or 404 | Leave the workspace; clear its cache | API denies from T0 | Accepted risk R-RT-1 |
-| R11 | Send response lost | Pending past `INBOX_RT_SEND_TIMEOUT_MS` | `unconfirmed`; resend with the same `clientMessageId` | Returns the original result | One Chatwoot message (AC-RT-12) |
-| R12 | App killed during a send | Next launch | Draft and pending bubble gone; the thread refetch shows any message that did send | None | "May have been sent" wording is OQ-15 |
-| R13 | Workspace switch with a fetch in flight | Workspace id mismatch | Late responses discarded; old keys cancelled | None | Immediate |
-| R14 | Client clock wrong | None | None: ordering uses server versions and server times | Windows use server clocks (doc 11 §7.4) | None |
-| **R15** | **Missed events recovered by refetch** | Reconnect, foreground or safety refresh | Refetch list page 1, counts and thread head; dedupe by id | None | Converges after the first refetch (AC-RT-07) |
+|       # | Failure                                                       | Detection                                            | Client behaviour                                                                  | Server behaviour                        | Bound and recovery                                                  |
+| ------: | ------------------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+|      R1 | Socket drops                                                  | `CLOSED` or `CHANNEL_ERROR`                          | Backoff reconnect; refetch on `joined`                                            | None                                    | Backoff max (30 s) plus refetch                                     |
+|      R2 | Join denied (RLS)                                             | `denied` state                                       | Stop joining; refetch membership-scoped data; leave                               | None                                    | Immediate                                                           |
+|      R3 | Token expired while backgrounded                              | 401 on refetch                                       | Refresh once; retry the idempotent read; sign out if refresh fails                | None                                    | One refresh attempt                                                 |
+|      R4 | Hint lost (publisher error; crash between commit and enqueue) | Counter `result=error`                               | None needed                                                                       | Counted                                 | Next event, next foreground, or safety refresh (5 min while joined) |
+|      R5 | Hint storm (1000 per minute)                                  | Coalescing                                           | One debounced refetch per key per window                                          | Coalesced to 250 ms and 1 s windows     | Bounded by debounce                                                 |
+|      R6 | Duplicate or out-of-order hints                               | Version compare                                      | Ignored (`version ≤ cached`)                                                      | None                                    | None                                                                |
+|      R7 | Hint for an uncached conversation                             | Cache miss                                           | Only the list refetch is scheduled                                                | None                                    | None                                                                |
+|      R8 | Publisher queue full                                          | Queue length                                         | Converges at the next refetch                                                     | Oldest hint dropped and counted         | Safety refresh                                                      |
+|      R9 | Realtime unavailable                                          | Repeated `CHANNEL_ERROR`                             | Fallback polling every 20 s while visible; refetch on focus                       | None                                    | Fallback                                                            |
+|     R10 | Membership revoked, socket open                               | Next hint triggers a refetch that returns 403 or 404 | Leave the workspace; clear its cache                                              | API denies from T0                      | Accepted risk R-RT-1                                                |
+|     R11 | Send response lost                                            | Pending past `INBOX_RT_SEND_TIMEOUT_MS`              | `unconfirmed`; resend with the same `clientMessageId`                             | Returns the original result             | One Chatwoot message (AC-RT-12)                                     |
+|     R12 | App killed during a send                                      | Next launch                                          | Draft and pending bubble gone; the thread refetch shows any message that did send | None                                    | "May have been sent" wording is OQ-15                               |
+|     R13 | Workspace switch with a fetch in flight                       | Workspace id mismatch                                | Late responses discarded; old keys cancelled                                      | None                                    | Immediate                                                           |
+|     R14 | Client clock wrong                                            | None                                                 | None: ordering uses server versions and server times                              | Windows use server clocks (doc 11 §7.4) | None                                                                |
+| **R15** | **Missed events recovered by refetch**                        | Reconnect, foreground or safety refresh              | Refetch list page 1, counts and thread head; dedupe by id                         | None                                    | Converges after the first refetch (AC-RT-07)                        |
 
 **Accepted risk R-RT-1 (membership revoked, socket open).**
-- *Scenario and impact:* a removed member's socket keeps delivering hints (ids, versions, counts) until a refetch, a rejoin or token expiry in the worst case (R10). The member learns activity metadata, never content.
-- *Rationale:* content is API-only and denied from T0; the hint path is metadata-only by design (I-1).
-- *Mitigation:* no content in hints; the first hint triggers a refetch that returns 403; no roles in JWT claims.
-- *Follow-up:* confirm A-RT-3. If Realtime does not re-check joined subscriptions, evaluate shorter token lifetimes for inbox sessions or per-member topics. Re-review when P1 visibility scoping lands.
-- *Owner:* TBD (product and security).
+
+- _Scenario and impact:_ a removed member's socket keeps delivering hints (ids, versions, counts) until a refetch, a rejoin or token expiry in the worst case (R10). The member learns activity metadata, never content.
+- _Rationale:_ content is API-only and denied from T0; the hint path is metadata-only by design (I-1).
+- _Mitigation:_ no content in hints; the first hint triggers a refetch that returns 403; no roles in JWT claims.
+- _Follow-up:_ confirm A-RT-3. If Realtime does not re-check joined subscriptions, evaluate shorter token lifetimes for inbox sessions or per-member topics. Re-review when P1 visibility scoping lands.
+- _Owner:_ TBD (product and security).
 
 ---
 
@@ -411,31 +415,31 @@ TanStack Query v5 provides `focusManager.setEventListener` and `onlineManager.se
 
 Chatwoot gives no delivery guarantee for account webhooks. Each verified limit below has evidence and a design response.
 
-| # | Verified limit | Evidence | Design response |
-|--:|----------------|----------|-----------------|
-| 1 | Webhook POST has a 5 s timeout; a non-2xx or exception is logged; no retry; no dead letter | `lib/webhooks/trigger.rb:24-40,116-123`; `app/jobs/webhook_job.rb:1-8` (no `retry_on`); doc 04 §7.6 | Durable receipt and 2xx in under 5 s (D5), plus sweeps (§7) |
-| 2 | No delivery log, no replay, no changed-since for messages or contacts | Doc 02 §10 (absent in every searched path) | Only REST re-reads recover a gap (§7) |
-| 3 | No ordering; enqueue order is not delivery order | Doc 02 §7.7 [I]; S4 | Monotonic guards (§8) |
-| 4 | Delivery IDs are minted per enqueue and per endpoint; a retried `EventDispatcherJob` mints new ids | `app/listeners/webhook_listener.rb:134-144`; research note 12 claim 4 | Dedupe is an optimisation; handlers are idempotent |
-| 5 | Payload is rebuilt at job time; `X-Chatwoot-Timestamp` is send time; no state version in the payload | `lib/webhooks/trigger.rb:52-63`; research note 12 claim 4 | Timestamp is a replay guard only; ties need verify-after-conflict (§8.2) |
-| 6 | A job whose record was deleted before it runs is discarded | `app/jobs/application_job.rb:3-7` | Deletions vanish silently; deep reads detect them (§8.5) |
-| 7 | `conversation_updated` fires only on a fixed key list; not for `last_activity_at`, `unread_count` or last-seen | `app/models/conversation.rb:355-372`; doc 02 §7.8 | Activity needs message events; attribute changes need deep reads |
-| 8 | No message `show` route; `message_updated` has no changed attributes; `after=` cannot see status changes | `config/routes.rb:212`; doc 02 §6.8, §10 | Status sweep re-reads windows (§7.4) |
-| 9 | Message reads: `after` filters by id but orders by `created_at`, limit 100; the `after`+`before` window is inclusive at its lower bound, limit 1000; with no cursor, the latest 20 | `app/finders/message_finder.rb:39-58` | Page-full rule (§7.6); commit-order overlap (§7.7); S4 |
-| 10 | Conversation list: default `status=open`; 25 per page; offset-based; sorted by `last_activity_at` (no `updated_at` sort key); `updated_within` is unpaginated | `app/services/conversations/sort_service.rb:3-22`; `app/finders/conversation_finder.rb:194-197`; doc 04 §7.3 | Tail follows activity; deep covers the rest; never use `updated_within` |
-| 11 | `last_activity_at` and `updated_at` are written together with `update_columns` on message creation, with no callbacks and no webhook | `app/models/concerns/conversation_message_activity.rb:21-36` | `updated_at` moves without an event: a usable tuple component, not a sort key |
-| 12 | Counts: `conversations/meta` is a full aggregate per call, 30 per minute per token | Doc 02 §10; doc 04 CV3 (`rack_attack.rb:391`) | Counts come from the projection; the reconciler never calls meta |
-| 13 | Rate limit: `req/ip` default 3000 per minute, production only, keyed by IP; per-token conversation list 1000 per minute | `config/initializers/rack_attack.rb:144,455` (`RACK_ATTACK_LIMIT`); doc 04 §7.1 | Configurable in our Chatwoot deployment (D15). The real ceiling is Chatwoot capacity (§10.6). |
-| 14 | Message flood guard: 200 per conversation per minute | Doc 04 §7.2 | Backfill pacing (§7.10) |
-| 15 | Contact merge and delete, and conversation deletion, are not webhook events | D5 step 10; doc 02 §9 (`remove_orphan_conversations_job`) | Deep reads detect them (§8.5) |
-| 16 | Snoozes older than 3 days never wake | Research note 12 claim 14 | Mirror Chatwoot; do not invent wake-ups |
-| 17 | Chatwoot's own ActionCable client recovers at most 100 missed messages | Doc 05 §3.5 | Confirms the refetch design (§4) |
-| 18 | **Silent Chatwoot drops.** Inbound is acknowledged then dropped (a stuck dedupe key for a day; a reauthorization flag that drops all inbound). An outbound "Meta error without message" leaves status unchanged. | Doc 03 §3.4, §5.5 | **Not recoverable by REST**: the message never exists in Chatwoot. Covered by channel health, the canary (§9) and explicit UI states. Accepted risk R-SY-1. |
-| 19 | Channel health is not in the API; `GET …/health` is a live Meta call | Doc 03 §8.2 | Health poll is budgeted and infrequent (§10.2) |
+|   # | Verified limit                                                                                                                                                                                                   | Evidence                                                                                                     | Design response                                                                                                                                             |
+| --: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|   1 | Webhook POST has a 5 s timeout; a non-2xx or exception is logged; no retry; no dead letter                                                                                                                       | `lib/webhooks/trigger.rb:24-40,116-123`; `app/jobs/webhook_job.rb:1-8` (no `retry_on`); doc 04 §7.6          | Durable receipt and 2xx in under 5 s (D5), plus sweeps (§7)                                                                                                 |
+|   2 | No delivery log, no replay, no changed-since for messages or contacts                                                                                                                                            | Doc 02 §10 (absent in every searched path)                                                                   | Only REST re-reads recover a gap (§7)                                                                                                                       |
+|   3 | No ordering; enqueue order is not delivery order                                                                                                                                                                 | Doc 02 §7.7 [I]; S4                                                                                          | Monotonic guards (§8)                                                                                                                                       |
+|   4 | Delivery IDs are minted per enqueue and per endpoint; a retried `EventDispatcherJob` mints new ids                                                                                                               | `app/listeners/webhook_listener.rb:134-144`; research note 12 claim 4                                        | Dedupe is an optimisation; handlers are idempotent                                                                                                          |
+|   5 | Payload is rebuilt at job time; `X-Chatwoot-Timestamp` is send time; no state version in the payload                                                                                                             | `lib/webhooks/trigger.rb:52-63`; research note 12 claim 4                                                    | Timestamp is a replay guard only; ties need verify-after-conflict (§8.2)                                                                                    |
+|   6 | A job whose record was deleted before it runs is discarded                                                                                                                                                       | `app/jobs/application_job.rb:3-7`                                                                            | Deletions vanish silently; deep reads detect them (§8.5)                                                                                                    |
+|   7 | `conversation_updated` fires only on a fixed key list; not for `last_activity_at`, `unread_count` or last-seen                                                                                                   | `app/models/conversation.rb:355-372`; doc 02 §7.8                                                            | Activity needs message events; attribute changes need deep reads                                                                                            |
+|   8 | No message `show` route; `message_updated` has no changed attributes; `after=` cannot see status changes                                                                                                         | `config/routes.rb:212`; doc 02 §6.8, §10                                                                     | Status sweep re-reads windows (§7.4)                                                                                                                        |
+|   9 | Message reads: `after` filters by id but orders by `created_at`, limit 100; the `after`+`before` window is inclusive at its lower bound, limit 1000; with no cursor, the latest 20                               | `app/finders/message_finder.rb:39-58`                                                                        | Page-full rule (§7.6); commit-order overlap (§7.7); S4                                                                                                      |
+|  10 | Conversation list: default `status=open`; 25 per page; offset-based; sorted by `last_activity_at` (no `updated_at` sort key); `updated_within` is unpaginated                                                    | `app/services/conversations/sort_service.rb:3-22`; `app/finders/conversation_finder.rb:194-197`; doc 04 §7.3 | Tail follows activity; deep covers the rest; never use `updated_within`                                                                                     |
+|  11 | `last_activity_at` and `updated_at` are written together with `update_columns` on message creation, with no callbacks and no webhook                                                                             | `app/models/concerns/conversation_message_activity.rb:21-36`                                                 | `updated_at` moves without an event: a usable tuple component, not a sort key                                                                               |
+|  12 | Counts: `conversations/meta` is a full aggregate per call, 30 per minute per token                                                                                                                               | Doc 02 §10; doc 04 CV3 (`rack_attack.rb:391`)                                                                | Counts come from the projection; the reconciler never calls meta                                                                                            |
+|  13 | Rate limit: `req/ip` default 3000 per minute, production only, keyed by IP; per-token conversation list 1000 per minute                                                                                          | `config/initializers/rack_attack.rb:144,455` (`RACK_ATTACK_LIMIT`); doc 04 §7.1                              | Configurable in our Chatwoot deployment (D15). The real ceiling is Chatwoot capacity (§10.6).                                                               |
+|  14 | Message flood guard: 200 per conversation per minute                                                                                                                                                             | Doc 04 §7.2                                                                                                  | Backfill pacing (§7.10)                                                                                                                                     |
+|  15 | Contact merge and delete, and conversation deletion, are not webhook events                                                                                                                                      | D5 step 10; doc 02 §9 (`remove_orphan_conversations_job`)                                                    | Deep reads detect them (§8.5)                                                                                                                               |
+|  16 | Snoozes older than 3 days never wake                                                                                                                                                                             | Research note 12 claim 14                                                                                    | Mirror Chatwoot; do not invent wake-ups                                                                                                                     |
+|  17 | Chatwoot's own ActionCable client recovers at most 100 missed messages                                                                                                                                           | Doc 05 §3.5                                                                                                  | Confirms the refetch design (§4)                                                                                                                            |
+|  18 | **Silent Chatwoot drops.** Inbound is acknowledged then dropped (a stuck dedupe key for a day; a reauthorization flag that drops all inbound). An outbound "Meta error without message" leaves status unchanged. | Doc 03 §3.4, §5.5                                                                                            | **Not recoverable by REST**: the message never exists in Chatwoot. Covered by channel health, the canary (§9) and explicit UI states. Accepted risk R-SY-1. |
+|  19 | Channel health is not in the API; `GET …/health` is a live Meta call                                                                                                                                             | Doc 03 §8.2                                                                                                  | Health poll is budgeted and infrequent (§10.2)                                                                                                              |
 
 **Conclusion.** Reconciliation is mandatory for rows 1 to 17 and for the health mirror in row 19. It cannot recover row 18, which is why channel health, send-state honesty and the canary are separate requirements.
 
-**Accepted risk R-SY-1 (silent Chatwoot drops).** *Scenario:* Chatwoot drops a message (doc 03 §3.4) and never stores it. *Impact:* the seller never sees it. *Rationale:* REST cannot recover what Chatwoot never stored. *Mitigation:* channel health mirror, canary, reauthorization UI, and the "unconfirmed" send state (§4.5). *Follow-up:* per-channel S-checks at G0. *Owner:* TBD.
+**Accepted risk R-SY-1 (silent Chatwoot drops).** _Scenario:_ Chatwoot drops a message (doc 03 §3.4) and never stores it. _Impact:_ the seller never sees it. _Rationale:_ REST cannot recover what Chatwoot never stored. _Mitigation:_ channel health mirror, canary, reauthorization UI, and the "unconfirmed" send state (§4.5). _Follow-up:_ per-channel S-checks at G0. _Owner:_ TBD.
 
 ---
 
@@ -472,10 +476,10 @@ async function claimReconcilerLease(db: Db, replicaId: string): Promise<boolean>
 
 ### 7.3 Budget and priorities
 
-| Bucket | Capacity | Owner | Used by |
-|--------|----------|-------|---------|
-| **Reconciler bucket** | `INBOX_RECONCILE_BUDGET_PER_MIN`: proposed default **450 calls per minute** [I] | Leader only, so global by construction | tail, status, deep, recovery, backfill, channel health |
-| **User path** | Not bucketed. Each user action is already limited (on-open cooldown; explicit sends). A per-process safety bucket of 300 per minute guards against client loops and never delays normal use. | Each process | Sends and retries, resync, on-open refresh, missing-parent fetch during ingest |
+| Bucket                | Capacity                                                                                                                                                                                     | Owner                                  | Used by                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------ |
+| **Reconciler bucket** | `INBOX_RECONCILE_BUDGET_PER_MIN`: proposed default **450 calls per minute** [I]                                                                                                              | Leader only, so global by construction | tail, status, deep, recovery, backfill, channel health                         |
+| **User path**         | Not bucketed. Each user action is already limited (on-open cooldown; explicit sends). A per-process safety bucket of 300 per minute guards against client loops and never delays normal use. | Each process                           | Sends and retries, resync, on-open refresh, missing-parent fetch during ingest |
 
 - **Budget conflict (OQ-11).** D6 targets ≤ 600 calls per minute aggregate, which is `450 + user traffic`. User traffic averages about 17 per minute at 100 workspaces, 85 at 500 and 340 at 2,000 (§10.3). At 2,000 workspaces the aggregate is about 790 per minute, above the D6 target. The target is **not** changed silently.
 - **Priority** when the bucket is contended (highest first): recovery; status (degraded tier); tail; status (healthy tier); deep; channel health; backfill. A unit that cannot obtain tokens waits and keeps its due time. It is never dropped.
@@ -486,14 +490,14 @@ async function claimReconcilerLease(db: Db, replicaId: string): Promise<boolean>
 
 "Healthy" means the feed for the workspace is healthy. "Degraded" means §9 has moved it to `suspect`, `degraded` or `recovering`.
 
-| Mode (`ReconcileMode`, CR-09) | Trigger and cadence | Unit | Chatwoot calls per unit | Cursor or watermark | Stop rule |
-|-------------------------------|---------------------|------|------------------------:|---------------------|-----------|
-| `tail` | Healthy: probe every 15 min. Degraded: every 3 min. | One page of `conversations?sort_by=last_activity_at_desc&status=all`, then one catch-up per changed conversation | 1 per page; 1 per catch-up | Tail watermark (§7.7); page cursor | Row older than watermark − 10 min |
-| `status` | Healthy: 15 min for outbound sent ≤ 2 h ago; 60 min for 2–48 h. Degraded: 5 min and 30 min. | One conversation's window from `oldest non-terminal id − 1`, with `filter_internal_messages` | 1 (≤ 100 messages) | `status_observed_at` (CR-07) | No non-terminal message left, or 48 h passed |
-| `deep` | Daily per workspace, staggered by hash over 24 h, paced over up to 2 h. Deferred during a fleet-wide outage (§9.5). | One list page, then per conversation: `show` and a window | 1 per page + 2 per conversation; ≤ 300 conversations per run | Page cursor and run id | Run complete, or 2 h of budget used; resumes next day |
-| `recovery` | On a trigger (§7.9) | As `tail` and `status`, lookback from gap start − overlap | As above | Checkpoint per page | Watermark reaches gap start − overlap |
-| `on_open` | Conversation opened and `last_synced_at` older than 60 s | One conversation: window from last known id − 50 | 1 | `last_synced_at` | Completes or fails; no retry loop |
-| `backfill` | Channel connected to an inbox that already holds conversations | Per conversation, newest first, ≤ 200 messages | ≤ 3 | Backfill cursor (conversation page) | 30-day lookback (OQ-4); ≤ 500 conversations per channel |
+| Mode (`ReconcileMode`, CR-09) | Trigger and cadence                                                                                                 | Unit                                                                                                             |                                      Chatwoot calls per unit | Cursor or watermark                 | Stop rule                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | -----------------------------------------------------------: | ----------------------------------- | ------------------------------------------------------- |
+| `tail`                        | Healthy: probe every 15 min. Degraded: every 3 min.                                                                 | One page of `conversations?sort_by=last_activity_at_desc&status=all`, then one catch-up per changed conversation |                                   1 per page; 1 per catch-up | Tail watermark (§7.7); page cursor  | Row older than watermark − 10 min                       |
+| `status`                      | Healthy: 15 min for outbound sent ≤ 2 h ago; 60 min for 2–48 h. Degraded: 5 min and 30 min.                         | One conversation's window from `oldest non-terminal id − 1`, with `filter_internal_messages`                     |                                           1 (≤ 100 messages) | `status_observed_at` (CR-07)        | No non-terminal message left, or 48 h passed            |
+| `deep`                        | Daily per workspace, staggered by hash over 24 h, paced over up to 2 h. Deferred during a fleet-wide outage (§9.5). | One list page, then per conversation: `show` and a window                                                        | 1 per page + 2 per conversation; ≤ 300 conversations per run | Page cursor and run id              | Run complete, or 2 h of budget used; resumes next day   |
+| `recovery`                    | On a trigger (§7.9)                                                                                                 | As `tail` and `status`, lookback from gap start − overlap                                                        |                                                     As above | Checkpoint per page                 | Watermark reaches gap start − overlap                   |
+| `on_open`                     | Conversation opened and `last_synced_at` older than 60 s                                                            | One conversation: window from last known id − 50                                                                 |                                                            1 | `last_synced_at`                    | Completes or fails; no retry loop                       |
+| `backfill`                    | Channel connected to an inbox that already holds conversations                                                      | Per conversation, newest first, ≤ 200 messages                                                                   |                                                          ≤ 3 | Backfill cursor (conversation page) | 30-day lookback (OQ-4); ≤ 500 conversations per channel |
 
 `on_open` uses the **user path** (§7.3). Channel health is the `channelHealth` loop, not a mode.
 
@@ -513,13 +517,13 @@ async function claimReconcilerLease(db: Db, replicaId: string): Promise<boolean>
 
 ### 7.7 Watermarks, overlap and cursors
 
-| Cursor | Stored as | Advances when | Overlap | On failure |
-|--------|-----------|---------------|---------|-----------|
-| Tail watermark (per workspace) | Highest `lastActivityAt` in the last complete tail pass | Only when the pass reaches a row older than `watermark − TAIL_OVERLAP_MS` and every unit succeeded | `TAIL_OVERLAP_MS` = 10 min | Not advanced; page cursor persisted |
-| Message cursor (per conversation) | `lastMessageRef`: highest provider id applied | After each applied page | `MESSAGE_OVERLAP_IDS` = 50 ids (global id space) | Re-read from cursor − 50 (idempotent) |
-| Status cursor (per outbound message) | `status_observed_at` (CR-07) | After each applied window | Window starts at oldest non-terminal id − 1 | Retried at tier cadence |
-| Deep cursor (per workspace) | Page number, run id, run start | After each page | None (offset paging) | Resume if the run is under 24 h old; otherwise start a new run |
-| Feed receipt (per workspace) | `last_receipt_at` (CR-08) | Each verified receipt, written at most every 30 s | — | — |
+| Cursor                               | Stored as                                               | Advances when                                                                                      | Overlap                                          | On failure                                                     |
+| ------------------------------------ | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
+| Tail watermark (per workspace)       | Highest `lastActivityAt` in the last complete tail pass | Only when the pass reaches a row older than `watermark − TAIL_OVERLAP_MS` and every unit succeeded | `TAIL_OVERLAP_MS` = 10 min                       | Not advanced; page cursor persisted                            |
+| Message cursor (per conversation)    | `lastMessageRef`: highest provider id applied           | After each applied page                                                                            | `MESSAGE_OVERLAP_IDS` = 50 ids (global id space) | Re-read from cursor − 50 (idempotent)                          |
+| Status cursor (per outbound message) | `status_observed_at` (CR-07)                            | After each applied window                                                                          | Window starts at oldest non-terminal id − 1      | Retried at tier cadence                                        |
+| Deep cursor (per workspace)          | Page number, run id, run start                          | After each page                                                                                    | None (offset paging)                             | Resume if the run is under 24 h old; otherwise start a new run |
+| Feed receipt (per workspace)         | `last_receipt_at` (CR-08)                               | Each verified receipt, written at most every 30 s                                                  | —                                                | —                                                              |
 
 - **Watermarks use Chatwoot's clock** (`last_activity_at`), so SellerDesk clock skew cannot move the window.
 - **Time overlap** exists because `last_activity_at` is set from the message's `created_at` inside the insert transaction (`record_message_activity!`). A long transaction can commit with an earlier timestamp than a pass has already read. The overlap must exceed the longest expected transaction [I].
@@ -528,29 +532,29 @@ async function claimReconcilerLease(db: Db, replicaId: string): Promise<boolean>
 
 ### 7.8 Fields that do not move `last_activity_at`
 
-| Field | Chatwoot signal (doc 02 §7.8) | Coverage |
-|-------|-------------------------------|----------|
-| Status (resolve, reopen, snooze) | Status event. The resolve path uses `update_column`, which skips callbacks; Rails `update_column` also skips `updated_at` [I; verify in S-check]. | Webhook; verify-after-conflict (§8.2); daily deep; on-open |
-| Assignee, team, labels, priority | `conversation_updated` | Webhook; deep |
-| `snoozed_until` and wake-up | Wake-up goes through `open!`, which emits events (doc 02 §9) | Webhook; deep |
-| `waiting_since` | `conversation_updated`; resolve clears it silently | Cross-check only (D9) |
-| `unread_count`, last-seen | No event | Not used (D8) |
-| Contact fields | `contact_updated` on every save (doc 02 §7.10) | Deep `show` per linked contact in scope, coalesced |
-| Message status | `message_updated`, no delta | Status sweep (§7.4) |
-| Private notes | `message_created` with `private: true` | Webhook only; reads with `filter_internal_messages` exclude them (OQ-3) |
-| Activity messages | Not sent | Not reconciled by design; the activity they cause is covered by tail |
+| Field                            | Chatwoot signal (doc 02 §7.8)                                                                                                                     | Coverage                                                                |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Status (resolve, reopen, snooze) | Status event. The resolve path uses `update_column`, which skips callbacks; Rails `update_column` also skips `updated_at` [I; verify in S-check]. | Webhook; verify-after-conflict (§8.2); daily deep; on-open              |
+| Assignee, team, labels, priority | `conversation_updated`                                                                                                                            | Webhook; deep                                                           |
+| `snoozed_until` and wake-up      | Wake-up goes through `open!`, which emits events (doc 02 §9)                                                                                      | Webhook; deep                                                           |
+| `waiting_since`                  | `conversation_updated`; resolve clears it silently                                                                                                | Cross-check only (D9)                                                   |
+| `unread_count`, last-seen        | No event                                                                                                                                          | Not used (D8)                                                           |
+| Contact fields                   | `contact_updated` on every save (doc 02 §7.10)                                                                                                    | Deep `show` per linked contact in scope, coalesced                      |
+| Message status                   | `message_updated`, no delta                                                                                                                       | Status sweep (§7.4)                                                     |
+| Private notes                    | `message_created` with `private: true`                                                                                                            | Webhook only; reads with `filter_internal_messages` exclude them (OQ-3) |
+| Activity messages                | Not sent                                                                                                                                          | Not reconciled by design; the activity they cause is covered by tail    |
 
 Attribute-only changes missed by webhook surface at the next deep run (up to 24 h), or sooner through on-open. **Accepted risk R-SY-2**: sellers may see a stale assignee, label, priority or status for up to 24 h after a missed webhook, because attribute changes have no sort key or delta read (§6 rows 7 and 10). Mitigations: on-open refresh and verify-after-conflict. Product tolerance is OQ-17. Owner TBD.
 
 ### 7.9 Post-outage recovery
 
-| Trigger | Detector | Recovery scope | Bound |
-|---------|----------|----------------|-------|
-| **T-R1** Deploy or restart gap | First tick after boot: `now − last_receipt_at` exceeds `FEED_GAP_MIN_MS` (2 min) for the workspace | `recovery` tail from gap start − overlap; then `status` | Lookback ≤ `RECOVERY_MAX_LOOKBACK_MS` (72 h) |
-| **T-R2** Receiver down or erroring | Feed silence detector enters `suspect` (§9) | As T-R1 | As T-R1 |
-| **T-R3** Event gap | Public message older than the grace period with no receipt row | Window re-read for the conversation; feed to `degraded` (§9.2) | Per conversation, plus workspace tail |
-| **T-R4** Subscription or config change | Webhook secret rotated (delete and recreate, doc 02 §7.6), subscriptions edited, `ENABLE_INBOX_EVENTS` toggled, Chatwoot upgraded | Recovery from the change time | As T-R1 |
-| **T-R5** Manual | Admin workspace resync (§8.7) | Deep for the workspace | Once per 6 h |
+| Trigger                                | Detector                                                                                                                          | Recovery scope                                                 | Bound                                        |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------- |
+| **T-R1** Deploy or restart gap         | First tick after boot: `now − last_receipt_at` exceeds `FEED_GAP_MIN_MS` (2 min) for the workspace                                | `recovery` tail from gap start − overlap; then `status`        | Lookback ≤ `RECOVERY_MAX_LOOKBACK_MS` (72 h) |
+| **T-R2** Receiver down or erroring     | Feed silence detector enters `suspect` (§9)                                                                                       | As T-R1                                                        | As T-R1                                      |
+| **T-R3** Event gap                     | Public message older than the grace period with no receipt row                                                                    | Window re-read for the conversation; feed to `degraded` (§9.2) | Per conversation, plus workspace tail        |
+| **T-R4** Subscription or config change | Webhook secret rotated (delete and recreate, doc 02 §7.6), subscriptions edited, `ENABLE_INBOX_EVENTS` toggled, Chatwoot upgraded | Recovery from the change time                                  | As T-R1                                      |
+| **T-R5** Manual                        | Admin workspace resync (§8.7)                                                                                                     | Deep for the workspace                                         | Once per 6 h                                 |
 
 - **Gap start** is SellerDesk's own last verified receipt, not Chatwoot's clock. **Fleet-wide outage.** Recovery runs in priority order: active workspaces first (open conversations with activity in the gap), then the rest. **Deep sweeps are deferred while a fleet-wide outage is active.** After it ends, recovery runs tail and status first; deep then resumes on its daily schedule, limited to the active set when the outage lasted more than 1 h (§10.4).
 - **Coverage bound (production-reliability §7).** Recovery lookback is capped at `RECOVERY_MAX_LOOKBACK_MS` = 72 h. Beyond that, recovery covers the active set (open, pending, snoozed) and outbound messages from the last 48 h, and the workspace shows `syncing` (CR-12) until done. This cap is the coverage limit the rollout must state.
@@ -566,29 +570,29 @@ Attribute-only changes missed by webhook surface at the next deep run (up to 24 
 
 ### 8.1 Ownership
 
-| Field group | Owner | Writers | Rule |
-|-------------|-------|---------|------|
-| Conversation status, assignee, team, priority, labels, `snoozed_until`, provider timestamps | Chatwoot | Webhook, sweep, command response | Tuple rule (§8.2) |
-| `last_activity_at`, `last_message_at` | Chatwoot | Same | `greatest(stored, incoming)`, mirroring `record_message_activity!` |
-| Message content, direction, kind, `is_private`, `provider_message_ref`, `created_at` | Chatwoot | Webhook, sweep | Insert or keep; content from the latest read |
-| Message `delivery_status` | Chatwoot | Webhook, sweep, command | Rank rule with non-absorbing `failed` (§8.3) |
-| Attachment `copy_status`, `storage_path` | SellerDesk | Attachment copier | Never overwritten by provider writes |
-| `needs_action_manual`, `forced_unread`, `inbox_conversation_reads` | SellerDesk | API | Never written by sync |
-| Customer link, identities, tags, notes, timeline events | SellerDesk | API, commerce modules | Never written by sync; contact changes set `needs_review` (§8.5) |
-| `needs_action` (auto), `has_unread`, `window_expires_at`, counts | Derived | Recomputed after each applied change | Never copied from the provider |
-| `version`, `last_synced_at`, `provider_observed_at` | SellerDesk | Projection writer | Set by the writer |
+| Field group                                                                                 | Owner      | Writers                              | Rule                                                               |
+| ------------------------------------------------------------------------------------------- | ---------- | ------------------------------------ | ------------------------------------------------------------------ |
+| Conversation status, assignee, team, priority, labels, `snoozed_until`, provider timestamps | Chatwoot   | Webhook, sweep, command response     | Tuple rule (§8.2)                                                  |
+| `last_activity_at`, `last_message_at`                                                       | Chatwoot   | Same                                 | `greatest(stored, incoming)`, mirroring `record_message_activity!` |
+| Message content, direction, kind, `is_private`, `provider_message_ref`, `created_at`        | Chatwoot   | Webhook, sweep                       | Insert or keep; content from the latest read                       |
+| Message `delivery_status`                                                                   | Chatwoot   | Webhook, sweep, command              | Rank rule with non-absorbing `failed` (§8.3)                       |
+| Attachment `copy_status`, `storage_path`                                                    | SellerDesk | Attachment copier                    | Never overwritten by provider writes                               |
+| `needs_action_manual`, `forced_unread`, `inbox_conversation_reads`                          | SellerDesk | API                                  | Never written by sync                                              |
+| Customer link, identities, tags, notes, timeline events                                     | SellerDesk | API, commerce modules                | Never written by sync; contact changes set `needs_review` (§8.5)   |
+| `needs_action` (auto), `has_unread`, `window_expires_at`, counts                            | Derived    | Recomputed after each applied change | Never copied from the provider                                     |
+| `version`, `last_synced_at`, `provider_observed_at`                                         | SellerDesk | Projection writer                    | Set by the writer                                                  |
 
 ### 8.2 Provider-owned conversation fields: tuple rule and verify-after-conflict
 
 The tuple is `(provider_updated_at, provider_observed_at)`. For a webhook, `provider_observed_at` is the receipt time. For a REST read, it is the **request start** (conservative).
 
-| Case | Action |
-|------|--------|
-| Incoming `provider_updated_at` greater than stored | Apply; bump `version` |
-| Equal timestamps, identical values | No write; no version bump; no hint |
-| Equal timestamps, different values | Apply if the incoming `provider_observed_at` is later, then queue **one verify read** at priority P2 on the reconciler bucket, starting after the write |
-| Incoming `provider_updated_at` older | Discard for provider fields; count `stale_discarded` (not drift) |
-| REST read older than stored tuple | Discard |
+| Case                                               | Action                                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Incoming `provider_updated_at` greater than stored | Apply; bump `version`                                                                                                                                   |
+| Equal timestamps, identical values                 | No write; no version bump; no hint                                                                                                                      |
+| Equal timestamps, different values                 | Apply if the incoming `provider_observed_at` is later, then queue **one verify read** at priority P2 on the reconciler bucket, starting after the write |
+| Incoming `provider_updated_at` older               | Discard for provider fields; count `stale_discarded` (not drift)                                                                                        |
+| REST read older than stored tuple                  | Discard                                                                                                                                                 |
 
 Timestamps alone are not enough: payloads carry no state version and are built at job time (§6 row 5), and some update paths do not move `updated_at` (§7.8). Ties are real. The **verify read** is the convergence mechanism: a read that starts after the last known event reflects it.
 
@@ -616,27 +620,27 @@ Timestamps alone are not enough: payloads carry no state version and are built a
 - Counter `inbox.reconcile.drift_found{kind}` with `DriftKind` (CR-09): `conversation_status`, `conversation_assignee`, `conversation_labels`, `conversation_priority`, `conversation_missing`, `contact_link`, `message_missing`, `message_status`.
 - Logs carry `workspaceId`, `conversationId`, `loop: 'reconciler'`, `errorCode`, never values.
 
-| Signal | Warn | Page |
-|--------|------|------|
-| `drift_found{kind=message_missing}` | More than 5 per hour per 1,000 messages swept | Any in a workspace with no receipt for 15 min, or more than 50 per hour fleet-wide |
-| `drift_found{kind=conversation_*}` | More than 10 per 1,000 conversations per day | More than 50 per 1,000 |
-| `drift_found{kind=conversation_missing}` | Any | 1% or more of a workspace's conversations |
-| `inbox.webhook.lag_ms` (p95) | Above 60 s for 10 min | Above 300 s for 10 min |
-| `inbox.webhook.dead` | Above 0 | Rising over 3 consecutive windows |
-| `inbox.outbox.pending_age_s` (p95) | Above 60 s | Above 300 s |
-| `inbox.reconcile.runs{mode=tail}` absent | 3 × cadence | 6 × cadence (no leader) |
-| `inbox.provider.calls{status=429}` share | Above 1% for 5 min | Above 5% for 5 min |
-| Canary (§9.3) | One miss | Two consecutive misses |
+| Signal                                   | Warn                                          | Page                                                                               |
+| ---------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `drift_found{kind=message_missing}`      | More than 5 per hour per 1,000 messages swept | Any in a workspace with no receipt for 15 min, or more than 50 per hour fleet-wide |
+| `drift_found{kind=conversation_*}`       | More than 10 per 1,000 conversations per day  | More than 50 per 1,000                                                             |
+| `drift_found{kind=conversation_missing}` | Any                                           | 1% or more of a workspace's conversations                                          |
+| `inbox.webhook.lag_ms` (p95)             | Above 60 s for 10 min                         | Above 300 s for 10 min                                                             |
+| `inbox.webhook.dead`                     | Above 0                                       | Rising over 3 consecutive windows                                                  |
+| `inbox.outbox.pending_age_s` (p95)       | Above 60 s                                    | Above 300 s                                                                        |
+| `inbox.reconcile.runs{mode=tail}` absent | 3 × cadence                                   | 6 × cadence (no leader)                                                            |
+| `inbox.provider.calls{status=429}` share | Above 1% for 5 min                            | Above 5% for 5 min                                                                 |
+| Canary (§9.3)                            | One miss                                      | Two consecutive misses                                                             |
 
 Thresholds are proposals to validate in the S18 soak.
 
 ### 8.7 Admin actions and authorization
 
-| Action | Route (proposed; CR-12) | Who | Behaviour | Limit |
-|--------|------------------------|-----|-----------|-------|
+| Action              | Route (proposed; CR-12)                                                    | Who                                                            | Behaviour                                                                  | Limit                                                    |
+| ------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------- |
 | Resync conversation | `POST /workspaces/:workspaceId/inbox/conversations/:conversationId/resync` | Owner, admin, agent (any member who can read the conversation) | `202`; enqueues `on_open` on the user path under the per-conversation lock | One per conversation per 60 s, else `rate_limited` (429) |
-| Resync workspace | `POST /workspaces/:workspaceId/inbox/resync` | Owner, admin | `202`; schedules `deep` now | Once per 6 h, else `rate_limited` |
-| Sync status | `GET /workspaces/:workspaceId/inbox/sync` | Any member | `{ feedState, lastSyncedAt, recovering }`; no provider data | None |
+| Resync workspace    | `POST /workspaces/:workspaceId/inbox/resync`                               | Owner, admin                                                   | `202`; schedules `deep` now                                                | Once per 6 h, else `rate_limited`                        |
+| Sync status         | `GET /workspaces/:workspaceId/inbox/sync`                                  | Any member                                                     | `{ feedState, lastSyncedAt, recovering }`; no provider data                | None                                                     |
 
 - Cross-workspace ids return 404 (`*_not_found`, §6.5). Role rules must match doc 19 (OQ-7).
 - Resync accepts SellerDesk ids only and resolves provider refs server-side.
@@ -652,13 +656,13 @@ Thresholds are proposals to validate in the S18 soak.
 
 ### 9.1 Signals
 
-| Signal | Source | Detects | Limit |
-|--------|--------|---------|-------|
-| Receipt recency | `last_receipt_at` per workspace and fleet-wide | Silence, where traffic should exist | A quiet workspace is not silent |
-| **Gap detector** | Tail, status and deep reads: a public message older than `FEED_GAP_GRACE_MS` (3 min) with **no** `inbox_webhook_events` row (pending, done or dead) for its `provider_message_ref` | Dropped deliveries, verification failures, receiver 5xx | 15-minute window per workspace |
-| Receiver rejections | `inbox.webhook.rejected{reason}` | Secret, clock or payload problems | A spike without gaps points to a secret or clock problem |
-| Canary (§9.3) | End-to-end probe through the real edge, receiver and Sidekiq | Whole-path failure | Canary account only |
-| Boot marker | First tick after boot | Deploy or restart gaps (T-R1) | Coarse |
+| Signal              | Source                                                                                                                                                                             | Detects                                                 | Limit                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------- |
+| Receipt recency     | `last_receipt_at` per workspace and fleet-wide                                                                                                                                     | Silence, where traffic should exist                     | A quiet workspace is not silent                          |
+| **Gap detector**    | Tail, status and deep reads: a public message older than `FEED_GAP_GRACE_MS` (3 min) with **no** `inbox_webhook_events` row (pending, done or dead) for its `provider_message_ref` | Dropped deliveries, verification failures, receiver 5xx | 15-minute window per workspace                           |
+| Receiver rejections | `inbox.webhook.rejected{reason}`                                                                                                                                                   | Secret, clock or payload problems                       | A spike without gaps points to a secret or clock problem |
+| Canary (§9.3)       | End-to-end probe through the real edge, receiver and Sidekiq                                                                                                                       | Whole-path failure                                      | Canary account only                                      |
+| Boot marker         | First tick after boot                                                                                                                                                              | Deploy or restart gaps (T-R1)                           | Coarse                                                   |
 
 The gap detector checks **receipt rows**, not only the projection, which avoids false gaps for receipts pending in the drain. A receiver that returns 5xx records no row, so the gap detector is the only evidence of that failure.
 
@@ -687,15 +691,15 @@ stateDiagram-v2
 
 ### 9.4 Runbook triggers
 
-| Trigger | Automatic action | Human action |
-|---------|------------------|--------------|
-| Canary missed twice | Feed `degraded` for all workspaces; recovery by priority | Page on-call. Check edge rules, receiver, Sidekiq queue and subscriptions (`GET webhooks`, doc 04 §6.8). |
-| Gaps in 2 or more workspaces within 15 min | `degraded` for those workspaces | Check Chatwoot job failures; confirm the stored secret matches (`inbox_provider_accounts`) |
-| `inbox.webhook.rejected{reason=signature}` spike | Reject (no state change) | Check for a secret rotation (doc 02 §7.6) or redaction change |
-| `inbox.webhook.dead` above 0 | None | Inspect redacted receipts; fix the mapper; replay through the drain |
-| Deploy with gap above 2 min | T-R1 | None unless recovery exceeds the lookback |
-| Chatwoot upgrade, subscription or `ENABLE_INBOX_EVENTS` change | T-R4 | Contract tests (doc 20) pass before traffic |
-| 429 share above 5% | Pause bucket for `retry-after`; halve it | Review budget and `RACK_ATTACK_LIMIT` (D15) |
+| Trigger                                                        | Automatic action                                         | Human action                                                                                             |
+| -------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Canary missed twice                                            | Feed `degraded` for all workspaces; recovery by priority | Page on-call. Check edge rules, receiver, Sidekiq queue and subscriptions (`GET webhooks`, doc 04 §6.8). |
+| Gaps in 2 or more workspaces within 15 min                     | `degraded` for those workspaces                          | Check Chatwoot job failures; confirm the stored secret matches (`inbox_provider_accounts`)               |
+| `inbox.webhook.rejected{reason=signature}` spike               | Reject (no state change)                                 | Check for a secret rotation (doc 02 §7.6) or redaction change                                            |
+| `inbox.webhook.dead` above 0                                   | None                                                     | Inspect redacted receipts; fix the mapper; replay through the drain                                      |
+| Deploy with gap above 2 min                                    | T-R1                                                     | None unless recovery exceeds the lookback                                                                |
+| Chatwoot upgrade, subscription or `ENABLE_INBOX_EVENTS` change | T-R4                                                     | Contract tests (doc 20) pass before traffic                                                              |
+| 429 share above 5%                                             | Pause bucket for `retry-after`; halve it                 | Review budget and `RACK_ATTACK_LIMIT` (D15)                                                              |
 
 ### 9.5 Fleet-wide outage behaviour
 
@@ -709,35 +713,35 @@ In a fleet-wide outage every workspace moves to `degraded` at once. At degraded 
 
 All values are **[I]** until replaced by S13 and S18 measurements.
 
-| ID | Assumption |
-|----|-----------|
-| A1 | Active conversations per workspace (open, pending, snoozed): 200 |
-| A2 | Non-terminal outbound conversations: 15 with a send in the last 2 h; 45 with a send 2–48 h ago |
-| A3 | Public messages per workspace per day: 500 on average; 10× burst for peaks |
-| A4 | Outbound per day: 50, each with two status transitions. Members per workspace: 3. Channels per workspace: 2. |
-| A5 | Per workspace per day: 200 conversation opens and 50 sends |
-| A6 | Deep run: 300 conversations (one `show` and one window each) plus 12 list pages per day |
-| A7 | Degraded tail run (every 3 min): 2 list pages and about 1.5 message reads |
-| A8 | Recovery: touched conversations carry 1.3 messages each on average |
+| ID  | Assumption                                                                                                   |
+| --- | ------------------------------------------------------------------------------------------------------------ |
+| A1  | Active conversations per workspace (open, pending, snoozed): 200                                             |
+| A2  | Non-terminal outbound conversations: 15 with a send in the last 2 h; 45 with a send 2–48 h ago               |
+| A3  | Public messages per workspace per day: 500 on average; 10× burst for peaks                                   |
+| A4  | Outbound per day: 50, each with two status transitions. Members per workspace: 3. Channels per workspace: 2. |
+| A5  | Per workspace per day: 200 conversation opens and 50 sends                                                   |
+| A6  | Deep run: 300 conversations (one `show` and one window each) plus 12 list pages per day                      |
+| A7  | Degraded tail run (every 3 min): 2 list pages and about 1.5 message reads                                    |
+| A8  | Recovery: touched conversations carry 1.3 messages each on average                                           |
 
 ### 10.2 Reconciler calls per workspace per minute
 
-| Mode | Healthy cadence | Calls/min (healthy) | Degraded cadence | Calls/min (degraded) |
-|------|-----------------|--------------------:|------------------|---------------------:|
-| `tail` | 1 page per 15 min | 1 ÷ 15 = **0.07** | (2 pages + 1.5 reads) per 3 min = 3.5 ÷ 3 | **1.17** |
-| `status` | 15 per 15 min + 45 per 60 min = 1.00 + 0.75 | **1.75** | 15 per 5 min + 45 per 30 min = 3.0 + 1.5 | **4.50** |
-| `deep` | (300 × 2 + 12) ÷ 1440 = 612 ÷ 1440 | **0.43** | Same | **0.43** |
-| `channelHealth` | 2 channels per 60 min | **0.03** | Same | **0.03** |
-| **Reconciler subtotal** | | **2.28** | | **6.13** |
-| User path (separate bucket) | (200 opens + 50 sends) ÷ 1440 | 0.17 | Same | 0.17 |
+| Mode                        | Healthy cadence                             | Calls/min (healthy) | Degraded cadence                          | Calls/min (degraded) |
+| --------------------------- | ------------------------------------------- | ------------------: | ----------------------------------------- | -------------------: |
+| `tail`                      | 1 page per 15 min                           |   1 ÷ 15 = **0.07** | (2 pages + 1.5 reads) per 3 min = 3.5 ÷ 3 |             **1.17** |
+| `status`                    | 15 per 15 min + 45 per 60 min = 1.00 + 0.75 |            **1.75** | 15 per 5 min + 45 per 30 min = 3.0 + 1.5  |             **4.50** |
+| `deep`                      | (300 × 2 + 12) ÷ 1440 = 612 ÷ 1440          |            **0.43** | Same                                      |             **0.43** |
+| `channelHealth`             | 2 channels per 60 min                       |            **0.03** | Same                                      |             **0.03** |
+| **Reconciler subtotal**     |                                             |            **2.28** |                                           |             **6.13** |
+| User path (separate bucket) | (200 opens + 50 sends) ÷ 1440               |                0.17 | Same                                      |                 0.17 |
 
 ### 10.3 Scale against the budget
 
 | Workspaces | Reconciler calls/min, all healthy | Reconciler calls/min, all degraded | User-path calls/min (average) |
-|-----------:|----------------------------------:|-----------------------------------:|------------------------------:|
-| 100 | 228 | 613 | 17 |
-| 500 | 1,140 | 3,065 | 85 |
-| 2,000 | 4,560 | 12,260 | 340 |
+| ---------: | --------------------------------: | ---------------------------------: | ----------------------------: |
+|        100 |                               228 |                                613 |                            17 |
+|        500 |                             1,140 |                              3,065 |                            85 |
+|      2,000 |                             4,560 |                             12,260 |                           340 |
 
 - The 450 per minute bucket supports about **197 healthy workspaces** (450 ÷ 2.28) or about **73 degraded** (450 ÷ 6.13).
 - The default Rack::Attack limit (3,000 per minute per IP) is exceeded by the all-degraded column at 500 workspaces, and by the all-healthy column plus user traffic at 2,000 (4,560 + 340 = 4,900).
@@ -747,11 +751,11 @@ All values are **[I]** until replaced by S13 and S18 measurements.
 
 Calls per workspace at average activity, with no burst factor. Minutes at 450 per minute in brackets.
 
-| Outage | Work per workspace | Calls per workspace | 100 workspaces | 500 workspaces | 2,000 workspaces |
-|--------|--------------------|--------------------:|---------------:|---------------:|-----------------:|
-| 30 min (no deep) | Tail: 8 touched conversations plus 2 pages = 10. Status: 15 re-reads. | 25 | 2,500 (5.6) | 12,500 (28) | 50,000 (111) |
-| 6 h (tail, status, then deep on active set) | Tail: 96 touched plus 4 pages = 100. Status: 30. Deep: 200 × 2 + 8 pages = 408. | 538 | 53,800 (120) | 269,000 (598) | 1,076,000 (2,391) |
-| 72 h, capped to active set | Status: 30. Deep-equivalent on active set: 408. | 438 | 43,800 (97) | 219,000 (487) | 876,000 (1,947) |
+| Outage                                      | Work per workspace                                                              | Calls per workspace | 100 workspaces | 500 workspaces |  2,000 workspaces |
+| ------------------------------------------- | ------------------------------------------------------------------------------- | ------------------: | -------------: | -------------: | ----------------: |
+| 30 min (no deep)                            | Tail: 8 touched conversations plus 2 pages = 10. Status: 15 re-reads.           |                  25 |    2,500 (5.6) |    12,500 (28) |      50,000 (111) |
+| 6 h (tail, status, then deep on active set) | Tail: 96 touched plus 4 pages = 100. Status: 30. Deep: 200 × 2 + 8 pages = 408. |                 538 |   53,800 (120) |  269,000 (598) | 1,076,000 (2,391) |
+| 72 h, capped to active set                  | Status: 30. Deep-equivalent on active set: 408.                                 |                 438 |    43,800 (97) |  219,000 (487) |   876,000 (1,947) |
 
 - The 30-minute case fits the bucket for about 100 workspaces in roughly 6 minutes, and in about 28 minutes at 500.
 - A 6-hour fleet-wide outage at 2,000 workspaces needs about 40 hours at 450 per minute. **Large fleets need more budget or a different recovery design, not a longer timeout** (OQ-11). Fleet-wide recovery is dominated by status re-reads (about 15 per workspace) and touched-conversation reads (about 8).
@@ -776,23 +780,23 @@ Calls per workspace at average activity, with no burst factor. Minutes at 450 pe
 
 ## 11. Test plan
 
-| # | Test | Scope | Setup | Pass criteria |
-|--:|------|-------|-------|---------------|
-| 1 | Simulated receiver outage | Sync, staging | Stop the receiver for 5 min, 30 min, 2 h and 6 h. Generate messages, status transitions, attribute edits, resolves and snoozes. Restart. | Projection equals a REST truth snapshot (messages, status, assignee, labels, priority) within the §12.2 bound. Bucket never exceeded. No deep run while the fleet-wide outage is active. |
-| 2 | Duplicate storm | Sync, integration | Replay each receipt 1 to 5 times; interleave command responses | Final state equals the single-delivery oracle; zero version increments from duplicates |
-| 3 | Out-of-order storm | Sync, property | Random permutation within 10-minute windows of one conversation's events | Converges to the in-order result after a verify read |
-| 4 | Stale-read regression | Sync, integration | Sweep reads `failed` after the webhook applied `delivered` | Corrected within one re-read (AC-SY-06) |
-| 5 | Projection properties | Sync, property | Generated event sequences per conversation and message | Idempotent; sync never changes SellerDesk-owned fields; `version` never decreases; a no-op write changes no version |
-| 6 | Client cache properties | Realtime, property | Random hint permutations and duplicates against a fake server | After refetch the cache equals the oracle; at most one request per key per debounce window |
-| 7 | Leader chaos | Sync | Three replicas; kill the leader at random points (before the lease write, mid-unit, after writes but before the cursor) | At most one leader at any instant; failover within 45 s; at most one unit of progress lost; no duplicate final writes |
-| 8 | Fault injection | Sync | Chatwoot 5xx, timeout or 429 at each call index of each unit type | Watermark unchanged; resume correct; `retry-after` honoured; no unbounded retry |
-| 9 | Budget | Sync | 500 simulated workspaces, controlled clock | Any 60 s window at or below the bucket; deferred units not lost |
-| 10 | Realtime on devices | Realtime | Expo build on iOS, Android and web: background 30 min; airplane mode; short-lifetime token; workspace switch; logout | AC-RT-07 to AC-RT-14 pass; channels and timers inspected |
-| 11 | Tenant isolation | Both | Two workspaces, two users; cross-subscribe, cross-read, cross-resync | All denied; hints for A never reach B. Release-blocking (D15). |
-| 12 | Revocation | Realtime and API | Remove a member with an open socket | API denies at once; hints (ids only) until a refetch leaves; no content |
-| 13 | Soak | Sync and realtime | 72 h, 500 synthetic workspaces at average load, daily deep runs, clients with safety refresh | No growth in queue, memory or open handles; drift steady; bucket never exceeded; canary above 99% green |
-| 14 | Query plans | Sync | S13 on a production-sized replica | Index use; no sequential scan on list or window queries; timings recorded |
-| 15 | Contract fixtures | Sync, API | Fixtures per pinned Chatwoot version (conversation, message, status, contact, inbox) | Mappers accept the pinned version; unknown fields ignored; `pubsub_token` and channel secrets removed (doc 20) |
+|   # | Test                      | Scope              | Setup                                                                                                                                    | Pass criteria                                                                                                                                                                            |
+| --: | ------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|   1 | Simulated receiver outage | Sync, staging      | Stop the receiver for 5 min, 30 min, 2 h and 6 h. Generate messages, status transitions, attribute edits, resolves and snoozes. Restart. | Projection equals a REST truth snapshot (messages, status, assignee, labels, priority) within the §12.2 bound. Bucket never exceeded. No deep run while the fleet-wide outage is active. |
+|   2 | Duplicate storm           | Sync, integration  | Replay each receipt 1 to 5 times; interleave command responses                                                                           | Final state equals the single-delivery oracle; zero version increments from duplicates                                                                                                   |
+|   3 | Out-of-order storm        | Sync, property     | Random permutation within 10-minute windows of one conversation's events                                                                 | Converges to the in-order result after a verify read                                                                                                                                     |
+|   4 | Stale-read regression     | Sync, integration  | Sweep reads `failed` after the webhook applied `delivered`                                                                               | Corrected within one re-read (AC-SY-06)                                                                                                                                                  |
+|   5 | Projection properties     | Sync, property     | Generated event sequences per conversation and message                                                                                   | Idempotent; sync never changes SellerDesk-owned fields; `version` never decreases; a no-op write changes no version                                                                      |
+|   6 | Client cache properties   | Realtime, property | Random hint permutations and duplicates against a fake server                                                                            | After refetch the cache equals the oracle; at most one request per key per debounce window                                                                                               |
+|   7 | Leader chaos              | Sync               | Three replicas; kill the leader at random points (before the lease write, mid-unit, after writes but before the cursor)                  | At most one leader at any instant; failover within 45 s; at most one unit of progress lost; no duplicate final writes                                                                    |
+|   8 | Fault injection           | Sync               | Chatwoot 5xx, timeout or 429 at each call index of each unit type                                                                        | Watermark unchanged; resume correct; `retry-after` honoured; no unbounded retry                                                                                                          |
+|   9 | Budget                    | Sync               | 500 simulated workspaces, controlled clock                                                                                               | Any 60 s window at or below the bucket; deferred units not lost                                                                                                                          |
+|  10 | Realtime on devices       | Realtime           | Expo build on iOS, Android and web: background 30 min; airplane mode; short-lifetime token; workspace switch; logout                     | AC-RT-07 to AC-RT-14 pass; channels and timers inspected                                                                                                                                 |
+|  11 | Tenant isolation          | Both               | Two workspaces, two users; cross-subscribe, cross-read, cross-resync                                                                     | All denied; hints for A never reach B. Release-blocking (D15).                                                                                                                           |
+|  12 | Revocation                | Realtime and API   | Remove a member with an open socket                                                                                                      | API denies at once; hints (ids only) until a refetch leaves; no content                                                                                                                  |
+|  13 | Soak                      | Sync and realtime  | 72 h, 500 synthetic workspaces at average load, daily deep runs, clients with safety refresh                                             | No growth in queue, memory or open handles; drift steady; bucket never exceeded; canary above 99% green                                                                                  |
+|  14 | Query plans               | Sync               | S13 on a production-sized replica                                                                                                        | Index use; no sequential scan on list or window queries; timings recorded                                                                                                                |
+|  15 | Contract fixtures         | Sync, API          | Fixtures per pinned Chatwoot version (conversation, message, status, contact, inbox)                                                     | Mappers accept the pinned version; unknown fields ignored; `pubsub_token` and channel secrets removed (doc 20)                                                                           |
 
 ---
 
@@ -800,23 +804,23 @@ Calls per workspace at average activity, with no burst factor. Minutes at 450 pe
 
 ### 12.1 Acceptance criteria
 
-| ID | Criterion | Verified by |
-|----|-----------|-------------|
-| AC-SY-01 | Exactly one active reconciler across three replicas; failover within 45 s of a kill | Test 7 |
-| AC-SY-02 | Each unit makes at most 25 Chatwoot calls and processes at most its row limit; the bucket is never exceeded in any 60 s window | Tests 8, 9 |
-| AC-SY-03 | The watermark advances only on a complete pass | Test 8 |
-| AC-SY-04 | Replaying a receipt N times and re-running sweeps gives identical state; no-op writes change no version | Test 5 |
-| AC-SY-05 | Permuted event sequences for one conversation converge to the in-order result after a verify read | Test 3 |
-| AC-SY-06 | `failed` → `delivered` → `failed` converges to Chatwoot's final status within one status window | Test 4 |
-| AC-SY-07 | A 30-minute receiver outage recovers to REST truth within the §12.2 bound, with calls inside the bucket (S18) | Test 1 |
-| AC-SY-08 | A deploy gap above 2 min triggers recovery automatically | Test 1, restart variant |
-| AC-SY-09 | A conversation returning 404 on two deep runs at least 6 h apart is marked `provider_missing_at`; nothing is hard-deleted; the timeline is retained | Integration test |
-| AC-SY-10 | An agent cannot trigger a workspace resync (403); a conversation from another workspace returns 404 on resync | API tests |
-| AC-SY-11 | Drift emits `drift_found{kind}`; logs contain no message content, phone, handle or token | Log scan, metric test |
-| AC-SY-12 | Cursors persist; a restart resumes from the cursor, not from scratch | Test 7 |
-| AC-SY-13 | Canary missed twice moves the feed to `degraded` and pages; two clean probes after recovery return it to `healthy` | Fault-injection test |
-| AC-SY-14 | S13 plans show index use for list and window queries on a production-sized replica | S13 gate |
-| AC-SY-15 | A gap within the lookback cap recovers fully; a longer outage shows `syncing` until complete | Test 1, 6 h variant |
+| ID       | Criterion                                                                                                                                           | Verified by             |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| AC-SY-01 | Exactly one active reconciler across three replicas; failover within 45 s of a kill                                                                 | Test 7                  |
+| AC-SY-02 | Each unit makes at most 25 Chatwoot calls and processes at most its row limit; the bucket is never exceeded in any 60 s window                      | Tests 8, 9              |
+| AC-SY-03 | The watermark advances only on a complete pass                                                                                                      | Test 8                  |
+| AC-SY-04 | Replaying a receipt N times and re-running sweeps gives identical state; no-op writes change no version                                             | Test 5                  |
+| AC-SY-05 | Permuted event sequences for one conversation converge to the in-order result after a verify read                                                   | Test 3                  |
+| AC-SY-06 | `failed` → `delivered` → `failed` converges to Chatwoot's final status within one status window                                                     | Test 4                  |
+| AC-SY-07 | A 30-minute receiver outage recovers to REST truth within the §12.2 bound, with calls inside the bucket (S18)                                       | Test 1                  |
+| AC-SY-08 | A deploy gap above 2 min triggers recovery automatically                                                                                            | Test 1, restart variant |
+| AC-SY-09 | A conversation returning 404 on two deep runs at least 6 h apart is marked `provider_missing_at`; nothing is hard-deleted; the timeline is retained | Integration test        |
+| AC-SY-10 | An agent cannot trigger a workspace resync (403); a conversation from another workspace returns 404 on resync                                       | API tests               |
+| AC-SY-11 | Drift emits `drift_found{kind}`; logs contain no message content, phone, handle or token                                                            | Log scan, metric test   |
+| AC-SY-12 | Cursors persist; a restart resumes from the cursor, not from scratch                                                                                | Test 7                  |
+| AC-SY-13 | Canary missed twice moves the feed to `degraded` and pages; two clean probes after recovery return it to `healthy`                                  | Fault-injection test    |
+| AC-SY-14 | S13 plans show index use for list and window queries on a production-sized replica                                                                  | S13 gate                |
+| AC-SY-15 | A gap within the lookback cap recovers fully; a longer outage shows `syncing` until complete                                                        | Test 1, 6 h variant     |
 
 ### 12.2 Recovery bound (used by AC-SY-07)
 
@@ -824,46 +828,46 @@ A 30-minute outage converges within 15 minutes of receiver restart at the pilot'
 
 ### 12.3 Failure matrix (sync)
 
-| # | Failure | Detection | Behaviour | Bound and recovery |
-|--:|---------|-----------|-----------|--------------------|
-| S1 | Chatwoot down, slow or returning 429 | Call errors, timeouts, `status=429` | Projection reads still work. Workspace backs off; 429 pauses the bucket for `retry-after`. Watermark and cursors unchanged. Sends fail fast with `provider_unavailable`. | Backoff to 10-minute cap; resume from cursor |
-| S2 | Identity invalid or revoked | 401 on a workspace | Pause that workspace's sweeps; mark the identity invalid (D3); alert | Admin action |
-| S3 | Lease lost mid-run, or leader crash | Failed fencing check or lease expiry | Stop at next call boundary, no cursor advance; a follower takes over | ≤ 45 s |
-| S4 | Webhook storm while sweeping | Pending receipts above threshold | Reconciler yields to the drain (§7.2) | Drain first |
-| S5 | Deploy during recovery | Boot marker | Checkpoints persisted per page; recovery resumes | Next tick |
-| S6 | Outage beyond the lookback cap | Gap start older than 72 h | Active-set recovery; `syncing` shown | Workspace resync (§8.7) for full coverage |
-| S7 | Projection mapping error | Drift, `errorCode` in logs | Unit fails; cursor unchanged; alert | Fix mapper; re-run unit |
-| S8 | Stale `failed` overwrites `delivered` | Re-read after 5 s (§8.3) | Converges | Within one status window |
-| S9 | Concurrent resync and sweep for one conversation | Per-conversation advisory lock | Serialised | Bounded by write-transaction time |
-| S10 | Outbox row stuck in `sending` | `inbox.outbox.pending_age_s` | Window search; `sent` or `abandoned` (§8.8) | Two windows, 2 min apart |
-| S11 | Projection rebuilt or restored | Client version compare | `version = max(stored, incoming) + 1` on writes (§8.4) | Clients refetch on the next hint |
-| S12 | Offset shift on list pages | Duplicates or skips | Duplicates idempotent; skips caught by deep | Daily deep |
-| S13 | Message page full (100) | Result length | Continue from highest id; status and deep windows repair | Next run |
-| S14 | Canary path broken | Deadline miss | Feed `degraded`; page | §9.4 runbook |
+|   # | Failure                                          | Detection                            | Behaviour                                                                                                                                                                | Bound and recovery                           |
+| --: | ------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+|  S1 | Chatwoot down, slow or returning 429             | Call errors, timeouts, `status=429`  | Projection reads still work. Workspace backs off; 429 pauses the bucket for `retry-after`. Watermark and cursors unchanged. Sends fail fast with `provider_unavailable`. | Backoff to 10-minute cap; resume from cursor |
+|  S2 | Identity invalid or revoked                      | 401 on a workspace                   | Pause that workspace's sweeps; mark the identity invalid (D3); alert                                                                                                     | Admin action                                 |
+|  S3 | Lease lost mid-run, or leader crash              | Failed fencing check or lease expiry | Stop at next call boundary, no cursor advance; a follower takes over                                                                                                     | ≤ 45 s                                       |
+|  S4 | Webhook storm while sweeping                     | Pending receipts above threshold     | Reconciler yields to the drain (§7.2)                                                                                                                                    | Drain first                                  |
+|  S5 | Deploy during recovery                           | Boot marker                          | Checkpoints persisted per page; recovery resumes                                                                                                                         | Next tick                                    |
+|  S6 | Outage beyond the lookback cap                   | Gap start older than 72 h            | Active-set recovery; `syncing` shown                                                                                                                                     | Workspace resync (§8.7) for full coverage    |
+|  S7 | Projection mapping error                         | Drift, `errorCode` in logs           | Unit fails; cursor unchanged; alert                                                                                                                                      | Fix mapper; re-run unit                      |
+|  S8 | Stale `failed` overwrites `delivered`            | Re-read after 5 s (§8.3)             | Converges                                                                                                                                                                | Within one status window                     |
+|  S9 | Concurrent resync and sweep for one conversation | Per-conversation advisory lock       | Serialised                                                                                                                                                               | Bounded by write-transaction time            |
+| S10 | Outbox row stuck in `sending`                    | `inbox.outbox.pending_age_s`         | Window search; `sent` or `abandoned` (§8.8)                                                                                                                              | Two windows, 2 min apart                     |
+| S11 | Projection rebuilt or restored                   | Client version compare               | `version = max(stored, incoming) + 1` on writes (§8.4)                                                                                                                   | Clients refetch on the next hint             |
+| S12 | Offset shift on list pages                       | Duplicates or skips                  | Duplicates idempotent; skips caught by deep                                                                                                                              | Daily deep                                   |
+| S13 | Message page full (100)                          | Result length                        | Continue from highest id; status and deep windows repair                                                                                                                 | Next run                                     |
+| S14 | Canary path broken                               | Deadline miss                        | Feed `degraded`; page                                                                                                                                                    | §9.4 runbook                                 |
 
 ---
 
 ## 13. Open questions
 
-| ID | Question | Why it matters | Route | Interim assumption in this document |
-|----|----------|----------------|-------|-------------------------------------|
-| OQ-1 | Supabase facts: broadcast REST path, body and batch limit; RLS re-check on join and token refresh; JWT lifetime; token propagation; plan quotas; pooler support for session locks | Revocation window (R-RT-1), publish path, lock design | Supabase docs (A-RT-1 to A-RT-7) | As §2.2 |
-| OQ-2 | Product rule for silent outbound failures (doc 03 §5.5) and silent inbound drops (§6 row 18): what does the seller see when a status never moves? | Honest UI; no fake ticks | Product, with S-checks | Status shown as last known; "unconfirmed" only for client timeouts |
-| OQ-3 | Should the reconciler read private notes? Doc 02 recommends always passing `filter_internal_messages`, which excludes private notes. This conflicts with the goal of reconciling everything we display. | Private notes missed by webhook would never be repaired | Product and architecture (doc 02 §11 row 15) | Excluded: private notes are webhook-only |
-| OQ-4 | Backfill window and caps (30 days, 500 conversations, 200 messages per conversation) | Cost and history expectations | Product | §7.10 |
-| OQ-5 | Is an operations-owned canary account acceptable (a separate Chatwoot account, one API inbox, one reused conversation)? | The canary is the main whole-path signal (§9.3) | Ops and security | Yes, assumed |
-| OQ-6 | Instagram status sweep: is `sent` final after about 1 h? Doc 03 notes Instagram stays `sent` until verified. | Capacity (status tier) | S-check (SP-5); product | Instagram `sent` watched 60 min, then stops |
-| OQ-7 | Resync role matrix | Authorization | Doc 19 | Conversation resync: owner, admin, agent. Workspace resync: owner, admin. |
-| OQ-8 | Device storage for session, pending sends and drafts (secure storage or another library) | Survival across app kill; dependency policy | Engineering. Verify maintenance and advisories before adding a dependency. | In memory only |
-| OQ-9 | Network-status library: `@react-native-community/netinfo` or `expo-network` | Native connectivity events (§4.6) | Engineering. Verify maintenance first. | Not yet chosen |
-| OQ-10 | Membership cache policy in the API | Revocation latency | Engineering | None in P0 |
-| OQ-11 | D6 aggregate target (600 per minute) versus reconciler share plus user traffic at 500 and 2,000 workspaces (§7.3, §10.3). Default 450 per minute. | Scale plan and budget | Architecture decision; validate in S18 | 450 default, tagged [I]; D6 target not changed |
-| OQ-12 | Response to a replayed `clientMessageId` while the original is in flight | Client retry decisions | Doc 14 | `200` with the current outbox status (CR-14) |
-| OQ-13 | Realtime or badges outside the inbox (for example a tab-bar unread count) | Channel lifetime and cost | Product (P1) | Not in P0 |
-| OQ-14 | Does the conversation list payload include `updated_at` and contact identifiers? | Tuple guard and deep cost | S13 or staging call [NR] | Assumes `show` is needed for provider fields |
-| OQ-15 | Copy and behaviour for `unconfirmed` sends and for "may have been sent" after an app kill | Honest seller UI; duplicate risk | Product and UX | "Not confirmed. Resend?" |
-| OQ-16 | Owner for accepted risks R-RT-1, R-SY-1 and R-SY-2 | Accountability | Product and security | TBD |
-| OQ-17 | Acceptable staleness for attribute-only changes when a webhook is missed: up to 24 h by deep sweep, sooner through on-open | Deep cadence and cost | Product | Daily deep; on-open refresh |
+| ID    | Question                                                                                                                                                                                                | Why it matters                                          | Route                                                                      | Interim assumption in this document                                       |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| OQ-1  | Supabase facts: broadcast REST path, body and batch limit; RLS re-check on join and token refresh; JWT lifetime; token propagation; plan quotas; pooler support for session locks                       | Revocation window (R-RT-1), publish path, lock design   | Supabase docs (A-RT-1 to A-RT-7)                                           | As §2.2                                                                   |
+| OQ-2  | Product rule for silent outbound failures (doc 03 §5.5) and silent inbound drops (§6 row 18): what does the seller see when a status never moves?                                                       | Honest UI; no fake ticks                                | Product, with S-checks                                                     | Status shown as last known; "unconfirmed" only for client timeouts        |
+| OQ-3  | Should the reconciler read private notes? Doc 02 recommends always passing `filter_internal_messages`, which excludes private notes. This conflicts with the goal of reconciling everything we display. | Private notes missed by webhook would never be repaired | Product and architecture (doc 02 §11 row 15)                               | Excluded: private notes are webhook-only                                  |
+| OQ-4  | Backfill window and caps (30 days, 500 conversations, 200 messages per conversation)                                                                                                                    | Cost and history expectations                           | Product                                                                    | §7.10                                                                     |
+| OQ-5  | Is an operations-owned canary account acceptable (a separate Chatwoot account, one API inbox, one reused conversation)?                                                                                 | The canary is the main whole-path signal (§9.3)         | Ops and security                                                           | Yes, assumed                                                              |
+| OQ-6  | Instagram status sweep: is `sent` final after about 1 h? Doc 03 notes Instagram stays `sent` until verified.                                                                                            | Capacity (status tier)                                  | S-check (SP-5); product                                                    | Instagram `sent` watched 60 min, then stops                               |
+| OQ-7  | Resync role matrix                                                                                                                                                                                      | Authorization                                           | Doc 19                                                                     | Conversation resync: owner, admin, agent. Workspace resync: owner, admin. |
+| OQ-8  | Device storage for session, pending sends and drafts (secure storage or another library)                                                                                                                | Survival across app kill; dependency policy             | Engineering. Verify maintenance and advisories before adding a dependency. | In memory only                                                            |
+| OQ-9  | Network-status library: `@react-native-community/netinfo` or `expo-network`                                                                                                                             | Native connectivity events (§4.6)                       | Engineering. Verify maintenance first.                                     | Not yet chosen                                                            |
+| OQ-10 | Membership cache policy in the API                                                                                                                                                                      | Revocation latency                                      | Engineering                                                                | None in P0                                                                |
+| OQ-11 | D6 aggregate target (600 per minute) versus reconciler share plus user traffic at 500 and 2,000 workspaces (§7.3, §10.3). Default 450 per minute.                                                       | Scale plan and budget                                   | Architecture decision; validate in S18                                     | 450 default, tagged [I]; D6 target not changed                            |
+| OQ-12 | Response to a replayed `clientMessageId` while the original is in flight                                                                                                                                | Client retry decisions                                  | Doc 14                                                                     | `200` with the current outbox status (CR-14)                              |
+| OQ-13 | Realtime or badges outside the inbox (for example a tab-bar unread count)                                                                                                                               | Channel lifetime and cost                               | Product (P1)                                                               | Not in P0                                                                 |
+| OQ-14 | Does the conversation list payload include `updated_at` and contact identifiers?                                                                                                                        | Tuple guard and deep cost                               | S13 or staging call [NR]                                                   | Assumes `show` is needed for provider fields                              |
+| OQ-15 | Copy and behaviour for `unconfirmed` sends and for "may have been sent" after an app kill                                                                                                               | Honest seller UI; duplicate risk                        | Product and UX                                                             | "Not confirmed. Resend?"                                                  |
+| OQ-16 | Owner for accepted risks R-RT-1, R-SY-1 and R-SY-2                                                                                                                                                      | Accountability                                          | Product and security                                                       | TBD                                                                       |
+| OQ-17 | Acceptable staleness for attribute-only changes when a webhook is missed: up to 24 h by deep sweep, sooner through on-open                                                                              | Deep cadence and cost                                   | Product                                                                    | Daily deep; on-open refresh                                               |
 
 ---
 
@@ -871,23 +875,23 @@ A 30-minute outage converges within 15 minutes of receiver restart at the pilot'
 
 Each request asks doc 11 (and its dependents) to add or clarify a name. Until accepted, this document follows doc 11 as written and states the interim behaviour. Accepting a request is a PR to doc 11 (its §7, item 10).
 
-| ID | Proposal | Reason | Affected docs |
-|----|----------|--------|---------------|
-| **CR-01** | Add `newerThan` (message id) to `GET …/conversations/:conversationId/timeline`: at most 100 items, newest first. | Hint-driven and reconnect gap fill otherwise refetch whole pages. Interim: refetch active pages (§4.2). | 11 §6.4, 14, 13 (index), 16 |
-| **CR-02** | Add `conversationVersion` to `inbox.conversation.read`. | Lets a read hint be applied as a patch without clearing unread after a newer message. Interim: refetch only. | 11 §6.7, 14, 16 |
-| **CR-03** | Add `version` to `inbox_channels` and `inbox.channel.status_changed`. | Ordering of channel status. Interim: refetch only. | 11 §6.2 and §6.7, 13, 14 |
-| **CR-04** | Add `version` to `InboxMessage` and `InboxConversationDetail`; add `clientMessageId: string \| null` to `InboxMessage`. | Message hints need a comparable version (§4.2). Lost-response reconciliation needs the key (§4.5). | 11 §6.6, 14, UI doc (18) |
-| **CR-05** | Expose `currentMemberId` on `InboxCounts`, or on a membership payload. | The client must tell its own reads from other members' reads (§4.4). | 11 §6.6, 14 |
-| **CR-06** | Clarify §6.1: `version` increments only on an UPDATE that changes a stored value. A no-op re-read is not a write. | Prevents sweep-driven hint storms (§8.4) | 11 §6.1, 13, 16, 20 |
-| **CR-07** | Add projection columns: `inbox_conversations.provider_updated_at`, `provider_observed_at`, `last_synced_at`, `provider_missing_at`; `inbox_messages.status_observed_at`. | Tuple guard, deletes, status cursor (§8.2, §8.5, §7.7) | 11 §6.2, 13 |
-| **CR-08** | Define logical fields and scopes for `inbox_sync_state`: `scope` (`reconciler:leader`, `tail`, `status`, `deep`, `backfill`, `feed`), `workspace_id`, `cursor`, `watermark_at`, `holder`, `lease_expires_at` (database time), `next_due_at`, `backoff_until`, `last_full_sweep_at`, `gap_started_at`, `last_receipt_at`, `feed_state`, `backfill_state`. | Lease, cursors, feed state (§7, §9) | 11 §6.2, 13, 20 |
-| **CR-09** | Add enumerations to §6.3: `ReconcileMode` (`tail`, `status`, `deep`, `recovery`, `on_open`, `backfill`); `DriftKind` (§8.6); `FeedState` (`healthy`, `suspect`, `degraded`, `recovering`). | Stable metric labels and state values | 11 §6.3, 14, 20 |
-| **CR-10** | Add loop names to §6.9: `realtimePublisher`, `feedCanary`. Clarify that the leader lock is a transaction-scoped advisory lock with a lease row (name unchanged). | Loop metrics and lock semantics (§3, §7.1) | 11 §6.9, 20, 21 |
-| **CR-11** | Metrics (§6.11): add the label `result` (`ok`, `error`, `dropped`) to `inbox.realtime.published`; add `inbox.reconcile.lease_lost`, `inbox.reconcile.stale_discarded`, `inbox.reconcile.calls_deferred`, `inbox.sync.feed_state` (gauge, label `state`), `inbox.canary.lag_ms`. No workspace id as a label (cardinality); logs only. | Observability for §3, §7, §8, §9. New names are added by PR (doc 11 §7, item 10). | 11 §6.11, 20, 21 |
-| **CR-12** | New routes: `GET /workspaces/:workspaceId/inbox/sync`, `POST …/inbox/resync`, `POST …/conversations/:conversationId/resync`; query key `['inbox','sync', workspaceId]` in §6.8. | Sync status and admin actions (§8.7, §7.9) | 11 §6.4 and §6.8, 14, 19 |
-| **CR-13** | If the canary is adopted, add `INBOX_CANARY_*` names to §6.10 (account, key, workspace mapping). Bucket and cadence constants stay in code. | Canary configuration (§9.3) | 11 §6.10, 21 |
-| **CR-14** | Define an idempotent replay of `clientMessageId` while the original is in flight: `200` with the current outbox status. | Client retry decisions (OQ-12, §4.5) | 11 §6.5, 14 |
-| **CR-15** | §6.8 heading says "workspace first", but the keys place the workspace third (after the domain). Restate as: domain first, workspace second. | Prefix invalidation and removal depend on this order (§4.8) | 11 §6.8 |
-| **CR-16** | Name the membership user column (`workspace_members.user_id`), the realtime helper (`public.inbox_topic_member()`) and its policy in doc 13. | Consistent RLS names (§2.3) | 11 §6.2, 13, 19 |
+| ID        | Proposal                                                                                                                                                                                                                                                                                                                                                 | Reason                                                                                                       | Affected docs               |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------- |
+| **CR-01** | Add `newerThan` (message id) to `GET …/conversations/:conversationId/timeline`: at most 100 items, newest first.                                                                                                                                                                                                                                         | Hint-driven and reconnect gap fill otherwise refetch whole pages. Interim: refetch active pages (§4.2).      | 11 §6.4, 14, 13 (index), 16 |
+| **CR-02** | Add `conversationVersion` to `inbox.conversation.read`.                                                                                                                                                                                                                                                                                                  | Lets a read hint be applied as a patch without clearing unread after a newer message. Interim: refetch only. | 11 §6.7, 14, 16             |
+| **CR-03** | Add `version` to `inbox_channels` and `inbox.channel.status_changed`.                                                                                                                                                                                                                                                                                    | Ordering of channel status. Interim: refetch only.                                                           | 11 §6.2 and §6.7, 13, 14    |
+| **CR-04** | Add `version` to `InboxMessage` and `InboxConversationDetail`; add `clientMessageId: string \| null` to `InboxMessage`.                                                                                                                                                                                                                                  | Message hints need a comparable version (§4.2). Lost-response reconciliation needs the key (§4.5).           | 11 §6.6, 14, UI doc (18)    |
+| **CR-05** | Expose `currentMemberId` on `InboxCounts`, or on a membership payload.                                                                                                                                                                                                                                                                                   | The client must tell its own reads from other members' reads (§4.4).                                         | 11 §6.6, 14                 |
+| **CR-06** | Clarify §6.1: `version` increments only on an UPDATE that changes a stored value. A no-op re-read is not a write.                                                                                                                                                                                                                                        | Prevents sweep-driven hint storms (§8.4)                                                                     | 11 §6.1, 13, 16, 20         |
+| **CR-07** | Add projection columns: `inbox_conversations.provider_updated_at`, `provider_observed_at`, `last_synced_at`, `provider_missing_at`; `inbox_messages.status_observed_at`.                                                                                                                                                                                 | Tuple guard, deletes, status cursor (§8.2, §8.5, §7.7)                                                       | 11 §6.2, 13                 |
+| **CR-08** | Define logical fields and scopes for `inbox_sync_state`: `scope` (`reconciler:leader`, `tail`, `status`, `deep`, `backfill`, `feed`), `workspace_id`, `cursor`, `watermark_at`, `holder`, `lease_expires_at` (database time), `next_due_at`, `backoff_until`, `last_full_sweep_at`, `gap_started_at`, `last_receipt_at`, `feed_state`, `backfill_state`. | Lease, cursors, feed state (§7, §9)                                                                          | 11 §6.2, 13, 20             |
+| **CR-09** | Add enumerations to §6.3: `ReconcileMode` (`tail`, `status`, `deep`, `recovery`, `on_open`, `backfill`); `DriftKind` (§8.6); `FeedState` (`healthy`, `suspect`, `degraded`, `recovering`).                                                                                                                                                               | Stable metric labels and state values                                                                        | 11 §6.3, 14, 20             |
+| **CR-10** | Add loop names to §6.9: `realtimePublisher`, `feedCanary`. Clarify that the leader lock is a transaction-scoped advisory lock with a lease row (name unchanged).                                                                                                                                                                                         | Loop metrics and lock semantics (§3, §7.1)                                                                   | 11 §6.9, 20, 21             |
+| **CR-11** | Metrics (§6.11): add the label `result` (`ok`, `error`, `dropped`) to `inbox.realtime.published`; add `inbox.reconcile.lease_lost`, `inbox.reconcile.stale_discarded`, `inbox.reconcile.calls_deferred`, `inbox.sync.feed_state` (gauge, label `state`), `inbox.canary.lag_ms`. No workspace id as a label (cardinality); logs only.                     | Observability for §3, §7, §8, §9. New names are added by PR (doc 11 §7, item 10).                            | 11 §6.11, 20, 21            |
+| **CR-12** | New routes: `GET /workspaces/:workspaceId/inbox/sync`, `POST …/inbox/resync`, `POST …/conversations/:conversationId/resync`; query key `['inbox','sync', workspaceId]` in §6.8.                                                                                                                                                                          | Sync status and admin actions (§8.7, §7.9)                                                                   | 11 §6.4 and §6.8, 14, 19    |
+| **CR-13** | If the canary is adopted, add `INBOX_CANARY_*` names to §6.10 (account, key, workspace mapping). Bucket and cadence constants stay in code.                                                                                                                                                                                                              | Canary configuration (§9.3)                                                                                  | 11 §6.10, 21                |
+| **CR-14** | Define an idempotent replay of `clientMessageId` while the original is in flight: `200` with the current outbox status.                                                                                                                                                                                                                                  | Client retry decisions (OQ-12, §4.5)                                                                         | 11 §6.5, 14                 |
+| **CR-15** | §6.8 heading says "workspace first", but the keys place the workspace third (after the domain). Restate as: domain first, workspace second.                                                                                                                                                                                                              | Prefix invalidation and removal depend on this order (§4.8)                                                  | 11 §6.8                     |
+| **CR-16** | Name the membership user column (`workspace_members.user_id`), the realtime helper (`public.inbox_topic_member()`) and its policy in doc 13.                                                                                                                                                                                                             | Consistent RLS names (§2.3)                                                                                  | 11 §6.2, 13, 19             |
 
 **Budget note (not a name change).** OQ-11 concerns the D6 aggregate target. It is raised here, not changed.

@@ -94,3 +94,28 @@ it('forwards only provider and callback fields for redirect-based social sign-in
   });
   expect(await response.json()).toEqual({ provider: 'google', callbackURL: '/' });
 });
+
+it.each([
+  ['/sign-in/email', { email: 'Asha@Example.com', password: 'Abcdef1!' }],
+  ['/sign-in/username', { username: 'asha', password: 'Abcdef1!' }],
+  ['/change-password', { currentPassword: 'Abcdef1!', newPassword: 'ExamplePass1!' }],
+  ['/send-verification-email', { email: 'Asha@Example.com' }],
+])('validates and forwards %s', async (path, body) => {
+  const { handler, post } = setup();
+  expect((await post(path, body)).status).toBe(200);
+  expect(handler).toHaveBeenCalledTimes(1);
+});
+
+it('rejects malformed JSON before forwarding credentials', async () => {
+  const { handler } = setup();
+  const dispatch = createAuthDispatcher(handler, { webOrigin, mailEnabled: true });
+  const response = await dispatch(
+    new Request('https://api.example.com/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{',
+    })
+  );
+  expect(response.status).toBe(400);
+  expect(handler).not.toHaveBeenCalled();
+});

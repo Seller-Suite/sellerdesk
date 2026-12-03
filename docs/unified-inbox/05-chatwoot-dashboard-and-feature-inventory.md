@@ -16,6 +16,7 @@ This document records what Chatwoot's dashboard conversation experience (Part A)
 5. Summary table
 6. What AGENTS.md requires that Chatwoot does not provide
 7. Implications for SellerDesk
+
 - Evidence index (appendix)
 
 ---
@@ -24,12 +25,12 @@ This document records what Chatwoot's dashboard conversation experience (Part A)
 
 **Evidence tags**
 
-| Tag | Meaning |
-|---|---|
-| [V] | Checked in source during this pass; `path:line` given. Absence checks ("searched, not found in the cited scope") are also [V]. |
-| [I] | Inferred from code, or carried from research notes 09, 11 or 12 without being re-read in this pass. Not executed. Where a claim comes from a note or claim number, the text names it (for example "note 12 claim 8"). |
-| [S#] | Needs a runtime spike. S1–S18 are the register's spikes. [S] without a number marks a check the register does not yet list, such as a browser run of the dashboard against a seeded account or the live-report probe; the register owner assigns any ID. |
-| [ENT — do not copy] | Code under `enterprise/`, or a feature that is enterprise-only. Commercially licensed. |
+| Tag                 | Meaning                                                                                                                                                                                                                                                  |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [V]                 | Checked in source during this pass; `path:line` given. Absence checks ("searched, not found in the cited scope") are also [V].                                                                                                                           |
+| [I]                 | Inferred from code, or carried from research notes 09, 11 or 12 without being re-read in this pass. Not executed. Where a claim comes from a note or claim number, the text names it (for example "note 12 claim 8").                                    |
+| [S#]                | Needs a runtime spike. S1–S18 are the register's spikes. [S] without a number marks a check the register does not yet list, such as a browser run of the dashboard against a seeded account or the live-report probe; the register owner assigns any ID. |
+| [ENT — do not copy] | Code under `enterprise/`, or a feature that is enterprise-only. Commercially licensed.                                                                                                                                                                   |
 
 **Edition labels.** OSS means present in `app/` and `lib/` without enterprise code. **[ENT — do not copy]** marks anything under `enterprise/`, which is commercially licensed. Some OSS classes are changed by `prepend_mod_with` overlays when `enterprise/` exists (`lib/chatwoot_app.rb:14-17`). That is noted where it applies.
 
@@ -44,21 +45,21 @@ This document records what Chatwoot's dashboard conversation experience (Part A)
 
 Re-checking the notes against source changed the findings below. Where a correction conflicts with a note, this table wins.
 
-| # | Note claim | Verified finding | Evidence |
-|---|---|---|---|
-| C1 | Reply-to preview may not resolve for targets "more than about 100 messages away" (note 09 §3.4, §11 item 13) | The fetch is keyed on message id, not on position. The client requests `before = id+100` and `after = id-100`. The backend returns `id >= after AND id < before`. The target's own id always falls inside that range, so the distance concern does not hold. A null result is still possible for a target in another conversation, since the endpoint is conversation-scoped [I]. | `components-next/message/MessageList.vue:96-98`; `app/finders/message_finder.rb:50-53` |
-| C2 | Messages are "marked read after a 4000 ms timer" (note 09 §2.3, §10 item 8) | The mark-read API call is immediate. Only the local unread-count commit waits 4,000 ms. | `store/modules/conversations/actions/messageReadActions.js:6-14` |
-| C3 | Files over 40 MB are rejected (note 09 §4.4, §10 item 24) | 40 MB is the default of the installation setting `MAXIMUM_FILE_UPLOAD_SIZE`. The effective limit is the smaller of that setting and the channel limit. Private notes use the installation value. | `config/installation_config.yml:92-93`; `shared/helpers/FileHelper.js:4`; `dashboard/mixins/fileUploadMixin.js` (`maxSizeFor`) |
-| C4 | Unread badge caps at "9+" on the conversation card (note 09 §10 item 7) | The card preview shows the raw `unreadCount` with no cap. The `9+` cap is in the thread header. The legacy `widgets/conversation/ConversationCard.vue` has no unread logic at all. | `components-next/Conversation/ConversationCard/CardMessagePreview.vue:52-56`; `components/widgets/conversation/MessagesView.vue:339-346` |
-| C5 | `assignPriority` error handling not verified (note 09 §5.1, §12 item 8) | Verified: empty catch. | `store/modules/conversations/actions.js:703-716` |
-| C6 | Live report `pending` count is "always 0" (note 11 §7a, "likely defect") | **Not confirmed.** The code chains `.open` and then `.pending` on one relation, which reads as an AND on status. But the existing spec expects `pending` to equal 1 for the same request shape. Static reading and the spec conflict. Do not file this as a defect until a probe runs [S]. | `app/builders/v2/report_builder.rb:128-137`; `spec/controllers/api/v2/accounts/live_reports_controller_spec.rb:31,48` |
-| C7 | Component paths in note 09 | `ChatTypeTabs.vue` is at `dashboard/components/widgets/ChatTypeTabs.vue`, not `components/`. `faviconHelper.js` and `WindowVisibilityHelper.js` are under `dashboard/helper/AudioAlerts/`. `audioConversionUtils.js` and `webmOpusToOgg.js` (464 lines) are under `dashboard/components/widgets/WootWriter/utils/`. `components-next/message/constants.js` is under `dashboard/`. `INBOX_TYPES` is in `dashboard/helper/inbox.js` (252 lines). | file system, re-checked this pass |
-| C8 | "lamejs" (note 09 §4.3, §8.4) | The package is `@breezystack/lamejs` `^1.2.7`. | `package.json:37`; `WootWriter/utils/audioConversionUtils.js:1` |
-| C9 | Dependency versions omitted (note 09 §8) | `@rails/actioncable` is pinned at `6.1.3` (relevant to native compatibility). Also `dompurify` `3.4.16` (`:77`), `wavesurfer.js` `7.8.6` (`:115`), `markdown-it` `^14.3.2` (`:88`), `json-logic-js` `^2.0.5` (`:85`), `virtua` `^0.48.6` (`:103`). | `package.json` |
-| C10 | Date separators not mentioned | None exist. Searches for date, today, startOf, isSameDay and separator components in the message components and `MessagesView.vue` found none. | [V] |
-| C11 | Composer window behaviour summarised as "expired state" only | `isWithinMessagingWindow` is hard-true for WhatsApp and API inboxes. WhatsApp expiry is expressed by locking the editor. Other channels fall back to note mode when `can_reply` is false. See §3.7. | `ReplyBox.vue:243-249,536-541,566-574` |
-| C12 | Route-guard claims (note 11 §0, §8b) | Verified structurally. `sla_policies`, `custom_roles` and `agent_capacity_policies` ([ENT — do not copy] features) sit directly in the unguarded `accounts` scope. Campaigns and monitors are guarded. `enterprise?` is true when `enterprise/` exists unless `DISABLE_ENTERPRISE` is set. | `config/routes.rb:59,185-187,211`; `lib/chatwoot_app.rb:14-17` |
-| C13 | External-error key | The store reads the snake-case `content_attributes.external_error`; the component reads camel-case `externalError`. Consistent as far as checked, because message objects are camel-cased before rendering (`useCamelCase` in `MessageList.vue`) [I]. | `actions.js:69`; `Message.vue:468,653`; `MessageList.vue` |
+| #   | Note claim                                                                                                   | Verified finding                                                                                                                                                                                                                                                                                                                                                                                                                               | Evidence                                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| C1  | Reply-to preview may not resolve for targets "more than about 100 messages away" (note 09 §3.4, §11 item 13) | The fetch is keyed on message id, not on position. The client requests `before = id+100` and `after = id-100`. The backend returns `id >= after AND id < before`. The target's own id always falls inside that range, so the distance concern does not hold. A null result is still possible for a target in another conversation, since the endpoint is conversation-scoped [I].                                                              | `components-next/message/MessageList.vue:96-98`; `app/finders/message_finder.rb:50-53`                                                   |
+| C2  | Messages are "marked read after a 4000 ms timer" (note 09 §2.3, §10 item 8)                                  | The mark-read API call is immediate. Only the local unread-count commit waits 4,000 ms.                                                                                                                                                                                                                                                                                                                                                        | `store/modules/conversations/actions/messageReadActions.js:6-14`                                                                         |
+| C3  | Files over 40 MB are rejected (note 09 §4.4, §10 item 24)                                                    | 40 MB is the default of the installation setting `MAXIMUM_FILE_UPLOAD_SIZE`. The effective limit is the smaller of that setting and the channel limit. Private notes use the installation value.                                                                                                                                                                                                                                               | `config/installation_config.yml:92-93`; `shared/helpers/FileHelper.js:4`; `dashboard/mixins/fileUploadMixin.js` (`maxSizeFor`)           |
+| C4  | Unread badge caps at "9+" on the conversation card (note 09 §10 item 7)                                      | The card preview shows the raw `unreadCount` with no cap. The `9+` cap is in the thread header. The legacy `widgets/conversation/ConversationCard.vue` has no unread logic at all.                                                                                                                                                                                                                                                             | `components-next/Conversation/ConversationCard/CardMessagePreview.vue:52-56`; `components/widgets/conversation/MessagesView.vue:339-346` |
+| C5  | `assignPriority` error handling not verified (note 09 §5.1, §12 item 8)                                      | Verified: empty catch.                                                                                                                                                                                                                                                                                                                                                                                                                         | `store/modules/conversations/actions.js:703-716`                                                                                         |
+| C6  | Live report `pending` count is "always 0" (note 11 §7a, "likely defect")                                     | **Not confirmed.** The code chains `.open` and then `.pending` on one relation, which reads as an AND on status. But the existing spec expects `pending` to equal 1 for the same request shape. Static reading and the spec conflict. Do not file this as a defect until a probe runs [S].                                                                                                                                                     | `app/builders/v2/report_builder.rb:128-137`; `spec/controllers/api/v2/accounts/live_reports_controller_spec.rb:31,48`                    |
+| C7  | Component paths in note 09                                                                                   | `ChatTypeTabs.vue` is at `dashboard/components/widgets/ChatTypeTabs.vue`, not `components/`. `faviconHelper.js` and `WindowVisibilityHelper.js` are under `dashboard/helper/AudioAlerts/`. `audioConversionUtils.js` and `webmOpusToOgg.js` (464 lines) are under `dashboard/components/widgets/WootWriter/utils/`. `components-next/message/constants.js` is under `dashboard/`. `INBOX_TYPES` is in `dashboard/helper/inbox.js` (252 lines). | file system, re-checked this pass                                                                                                        |
+| C8  | "lamejs" (note 09 §4.3, §8.4)                                                                                | The package is `@breezystack/lamejs` `^1.2.7`.                                                                                                                                                                                                                                                                                                                                                                                                 | `package.json:37`; `WootWriter/utils/audioConversionUtils.js:1`                                                                          |
+| C9  | Dependency versions omitted (note 09 §8)                                                                     | `@rails/actioncable` is pinned at `6.1.3` (relevant to native compatibility). Also `dompurify` `3.4.16` (`:77`), `wavesurfer.js` `7.8.6` (`:115`), `markdown-it` `^14.3.2` (`:88`), `json-logic-js` `^2.0.5` (`:85`), `virtua` `^0.48.6` (`:103`).                                                                                                                                                                                             | `package.json`                                                                                                                           |
+| C10 | Date separators not mentioned                                                                                | None exist. Searches for date, today, startOf, isSameDay and separator components in the message components and `MessagesView.vue` found none.                                                                                                                                                                                                                                                                                                 | [V]                                                                                                                                      |
+| C11 | Composer window behaviour summarised as "expired state" only                                                 | `isWithinMessagingWindow` is hard-true for WhatsApp and API inboxes. WhatsApp expiry is expressed by locking the editor. Other channels fall back to note mode when `can_reply` is false. See §3.7.                                                                                                                                                                                                                                            | `ReplyBox.vue:243-249,536-541,566-574`                                                                                                   |
+| C12 | Route-guard claims (note 11 §0, §8b)                                                                         | Verified structurally. `sla_policies`, `custom_roles` and `agent_capacity_policies` ([ENT — do not copy] features) sit directly in the unguarded `accounts` scope. Campaigns and monitors are guarded. `enterprise?` is true when `enterprise/` exists unless `DISABLE_ENTERPRISE` is set.                                                                                                                                                     | `config/routes.rb:59,185-187,211`; `lib/chatwoot_app.rb:14-17`                                                                           |
+| C13 | External-error key                                                                                           | The store reads the snake-case `content_attributes.external_error`; the component reads camel-case `externalError`. Consistent as far as checked, because message objects are camel-cased before rendering (`useCamelCase` in `MessageList.vue`) [I].                                                                                                                                                                                          | `actions.js:69`; `Message.vue:468,653`; `MessageList.vue`                                                                                |
 
 ---
 
@@ -127,19 +128,19 @@ Store modules are in §3.4; realtime is in §3.5.
 
 **Modules** (sizes from note 09 unless re-counted):
 
-| Module | File | Role |
-|---|---|---|
-| conversations | `store/modules/conversations/index.js` (454) | list, selection, applied filters, sync cursors |
-| conversations actions | `store/modules/conversations/actions.js` (740) | fetch, send, sync, status, assign |
-| getters | `store/modules/conversations/getters.js` (290) | tab lists, filtered list, unread count |
-| helpers | `store/modules/conversations/helpers.js` (223); `helpers/filterHelpers.js` (529); `helpers/actionHelpers.js` (79) | tab predicates, sort, filter matcher, list building |
-| conversationPage | `store/modules/conversationPage.js` (84) | page offset per tab; `hasEndReached`; reset |
-| conversationStats | `store/modules/conversationStats.js` (132) | `/meta` counts; debounce tiers; request guard |
-| conversationUnreadCounts | `store/modules/conversationUnreadCounts.js` (103) | sidebar badge counts; errors ignored |
-| draftMessages | `store/modules/draftMessages.js` (55) | drafts persisted to LocalStorage on every set and remove |
-| conversationTypingStatus | `store/modules/conversationTypingStatus.js` (72) | typing on and off through the API |
-| customViews | `store/modules/customViews.js` (205) | folders; active folder; unread refresh |
-| bulkActions | `store/modules/bulkActions.js` (74) | selected ids (Set-deduped); `process()` |
+| Module                   | File                                                                                                              | Role                                                     |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| conversations            | `store/modules/conversations/index.js` (454)                                                                      | list, selection, applied filters, sync cursors           |
+| conversations actions    | `store/modules/conversations/actions.js` (740)                                                                    | fetch, send, sync, status, assign                        |
+| getters                  | `store/modules/conversations/getters.js` (290)                                                                    | tab lists, filtered list, unread count                   |
+| helpers                  | `store/modules/conversations/helpers.js` (223); `helpers/filterHelpers.js` (529); `helpers/actionHelpers.js` (79) | tab predicates, sort, filter matcher, list building      |
+| conversationPage         | `store/modules/conversationPage.js` (84)                                                                          | page offset per tab; `hasEndReached`; reset              |
+| conversationStats        | `store/modules/conversationStats.js` (132)                                                                        | `/meta` counts; debounce tiers; request guard            |
+| conversationUnreadCounts | `store/modules/conversationUnreadCounts.js` (103)                                                                 | sidebar badge counts; errors ignored                     |
+| draftMessages            | `store/modules/draftMessages.js` (55)                                                                             | drafts persisted to LocalStorage on every set and remove |
+| conversationTypingStatus | `store/modules/conversationTypingStatus.js` (72)                                                                  | typing on and off through the API                        |
+| customViews              | `store/modules/customViews.js` (205)                                                                              | folders; active folder; unread refresh                   |
+| bulkActions              | `store/modules/bulkActions.js` (74)                                                                               | selected ids (Set-deduped); `process()`                  |
 
 **Rules that matter for a port**
 
@@ -158,19 +159,20 @@ Store modules are in §3.4; realtime is in §3.5.
 
 **Event map.** `helper/actionCable.js:42-76` maps 33 event names to handlers [V]:
 
-| Group | Events |
-|---|---|
-| Messages | `message.created`, `message.updated` |
-| Conversations | `conversation.created`, `conversation.updated`, `conversation.status_changed`, `conversation.read`, `conversation.unread_count_changed`, `conversation.bot_handoff`, `conversation.contact_changed`, `conversation.mentioned`, `assignee.changed` |
-| Typing | `conversation.typing_on`, `conversation.typing_off` |
-| Contacts | `contact.updated`, `contact.deleted` |
-| Notifications | `notification.created`, `notification.updated`, `notification.deleted` |
-| Presence and session | `presence.update`, `user:logout`, `page:reload`, `monitor.updated` |
-| Account | `account.cache_invalidated`, `account.enrichment_completed`, `account.billing_updated` |
-| Copilot and Captain [ENT — do not copy] | `copilot.message.created`, `copilot.message.updated`, `captain.playground.response` |
-| Voice calls | `voice_call.incoming`, `voice_call.accepted`, `voice_call.outbound_connected`, `voice_call.outbound_accepted`, `voice_call.ended` ([ENT — do not copy] feature events [I]) |
+| Group                                   | Events                                                                                                                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Messages                                | `message.created`, `message.updated`                                                                                                                                                                                                              |
+| Conversations                           | `conversation.created`, `conversation.updated`, `conversation.status_changed`, `conversation.read`, `conversation.unread_count_changed`, `conversation.bot_handoff`, `conversation.contact_changed`, `conversation.mentioned`, `assignee.changed` |
+| Typing                                  | `conversation.typing_on`, `conversation.typing_off`                                                                                                                                                                                               |
+| Contacts                                | `contact.updated`, `contact.deleted`                                                                                                                                                                                                              |
+| Notifications                           | `notification.created`, `notification.updated`, `notification.deleted`                                                                                                                                                                            |
+| Presence and session                    | `presence.update`, `user:logout`, `page:reload`, `monitor.updated`                                                                                                                                                                                |
+| Account                                 | `account.cache_invalidated`, `account.enrichment_completed`, `account.billing_updated`                                                                                                                                                            |
+| Copilot and Captain [ENT — do not copy] | `copilot.message.created`, `copilot.message.updated`, `captain.playground.response`                                                                                                                                                               |
+| Voice calls                             | `voice_call.incoming`, `voice_call.accepted`, `voice_call.outbound_connected`, `voice_call.outbound_accepted`, `voice_call.ended` ([ENT — do not copy] feature events [I])                                                                        |
 
 **Key handler behaviour** [I unless tagged]:
+
 - `message.created`: appends to the conversation, plays an audio alert, and updates last activity.
 - `conversation.created`: inserts only if the conversation passes the current filters, folder and inbox guard (`addConversation`).
 - Status, updated, read and assignee handlers update the in-memory conversation; updates with an older `updated_at` are ignored [I].
@@ -179,6 +181,7 @@ Store modules are in §3.4; realtime is in §3.5.
 - Remote typing clears after 30 s [V `actionCable.js:376`].
 
 **Reconnect** (`helper/ReconnectService.js`):
+
 - `MAX_DISCONNECT_SECONDS = 10800` (`:9`) [V]. When the browser's `online` event fires after at least 3 hours offline, the page reloads (`:39-44`) [V].
 - Conversation route: refetch page 1 with `replaceExisting: true` for the current filters (`:46-70`) [V]. The replacement discards pages beyond 1 [I]. How later pages return is not traced [I].
 - Active conversation: `getConversation` and `syncActiveConversationMessages` [I].
@@ -197,24 +200,25 @@ Store modules are in §3.4; realtime is in §3.5.
 
 Per-channel rules [V `MessageMeta.vue:56-128`]:
 
-| Channel (predicate) | Sent | Delivered | Read |
-|---|---|---|---|
-| Email | `source_id` present | never | never |
-| WhatsApp | `source_id` and status SENT | `source_id` and DELIVERED | `source_id` and READ |
-| Twilio | `source_id` and SENT | `source_id` and DELIVERED | `source_id` and READ |
-| SMS | `source_id` and SENT | `source_id` and DELIVERED | never |
-| Facebook, Instagram, TikTok | `source_id` and SENT | `source_id` and DELIVERED | `source_id` and READ |
-| Telegram | `source_id` and SENT | never | never |
-| LINE | always | status DELIVERED | never |
-| API inbox | status SENT | status DELIVERED | status READ (no `source_id` gate) |
-| Web widget | never | status SENT | status READ |
-| Any other channel | never | never | never (spinner) |
+| Channel (predicate)         | Sent                        | Delivered                 | Read                              |
+| --------------------------- | --------------------------- | ------------------------- | --------------------------------- |
+| Email                       | `source_id` present         | never                     | never                             |
+| WhatsApp                    | `source_id` and status SENT | `source_id` and DELIVERED | `source_id` and READ              |
+| Twilio                      | `source_id` and SENT        | `source_id` and DELIVERED | `source_id` and READ              |
+| SMS                         | `source_id` and SENT        | `source_id` and DELIVERED | never                             |
+| Facebook, Instagram, TikTok | `source_id` and SENT        | `source_id` and DELIVERED | `source_id` and READ              |
+| Telegram                    | `source_id` and SENT        | never                     | never                             |
+| LINE                        | always                      | status DELIVERED          | never                             |
+| API inbox                   | status SENT                 | status DELIVERED          | status READ (no `source_id` gate) |
+| Web widget                  | never                       | status SENT               | status READ                       |
+| Any other channel           | never                       | never                     | never (spinner)                   |
 
 Consequences [V]: a WhatsApp message in status SENT with no `source_id` spins indefinitely. A web-widget message in SENT shows the delivered icon. Chatwoot writes `source_id` after a successful WhatsApp send (`app/services/whatsapp/send_on_whatsapp_service.rb:50,55`), so the WhatsApp sent tick reflects provider acceptance. Writing `source_id` on the request suppresses the provider send (Part B §4.1 and [I; note 12 claim 7]), so the gate cannot be reproduced by writing the field (D14).
 
 Icons and timing [I]: sent is a check; delivered and read are a double check; progress is a 12-frame clock. The clock uses a 500 ms interval, and whether it starts at mount is unverified (note 09 §3.5, INFERRED). Read colour `#7EB6FF`.
 
 **Failed messages and retry.**
+
 - `MessageError.vue:20-23`: `canRetry = !hasOneDayPassed(createdAt) && (hasContent || hasAttachments)`. The button renders only when `canRetry` (`:50`) [V]. The one-day window is the only time limit [V].
 - Store: a retry goes to `MessageApi.retry` only when status is FAILED and `content_attributes.external_error` is non-empty (`actions.js:61-70`, `:413-415`) [V]. Otherwise the message is posted again with `MessageApi.create` [V].
 - The error bubble renders only when `contentAttributes.externalError` is set (`Message.vue:653-656`) [V]. A UI-side failure (no external error) therefore shows no error bubble and no Retry button, and its ticks are hidden because status is FAILED (`MessageMeta.vue:47`) [I]. Chatwoot gives the user no explanation in that case [I].
@@ -232,6 +236,7 @@ Icons and timing [I]: sent is a check; delivered and read are a double check; pr
 ### 3.7 Composer
 
 **Window and reply mode** [V `ReplyBox.vue:243-256,536-541,566-574`]:
+
 - `isWithinMessagingWindow = can_reply || isAWhatsAppChannel || isAPIInbox`. For WhatsApp and API inboxes it is true regardless of `can_reply`.
 - `isEditorDisabled` is true for WhatsApp and API inboxes when not in note mode and `!can_reply`. This is how the WhatsApp expired state is shown: the editor locks, and the template path is offered [I for the template path].
 - `canSendPublicReply` requires the window, no AI-owned pending conversation, and no Instagram reply restriction [V].
@@ -251,12 +256,14 @@ Icons and timing [I]: sent is a check; delivered and read are a double check; pr
 **WhatsApp templates.** Picker: `WhatsappTemplates/TemplatesPicker.vue` (228 lines) [I]. Variable form: `components-next/whatsapp/WhatsAppTemplateParser.vue` (355 lines) [V]. Template sends carry `template_params` and skip Chatwoot's 24-hour check [I; note 11 §1c]. The approved-only rule is D17.
 
 **Send path and error visibility** [V]:
+
 - `ReplyBox.sendMessage` awaits `createPendingMessageAndSend` (`ReplyBox.vue:1010-1016`).
 - `createPendingMessageAndSend` calls `dispatch('sendMessageWithData', ...)` without `await` or `return` (`actions.js:401-404`).
 - `sendMessageWithData` marks the message FAILED and rethrows (`actions.js:406-436`). The caller does not await the dispatch, so `ReplyBox` never sees the error. Failures appear only as FAILED pending messages in the thread. The rethrow surfaces as an unhandled promise rejection [I].
 - `MESSAGE_SENT` is emitted and `removeFromDraft()` runs once the pending message exists, before the server responds (`ReplyBox.vue:1011-1016`) [V].
 
 **Confirmations** [V]:
+
 - Undefined template or canned variables: confirm before sending (`ReplyBox.vue:980-1001`, using `getUndefinedVariablesInMessage` from `@chatwoot/utils`).
 - WhatsApp, Instagram and TikTok multi-message sends: confirm (`ReplyBox.vue:884-899`). Instagram and TikTok always send text and attachments as separate messages, per the comment at `:893-897`.
 
@@ -285,16 +292,16 @@ Icons and timing [I]: sent is a check; delivered and read are a double check; pr
 
 ### 3.10 Keyboard, accessibility and responsive behaviour
 
-| Shortcut | Action | Source |
-|---|---|---|
-| Alt+J, Alt+K | previous and next conversation | `composables/chatlist/useChatListKeyboardEvents.js:49,53` [V] |
-| Alt+N | cycle assignee tabs | `components/widgets/ChatTypeTabs.vue:33` [V] |
-| Cmd+/, Cmd+Esc | open shortcut modal | `components-next/sidebar/useSidebarKeyboardShortcuts.js:18,21` [V] |
-| Alt+C, Alt+V, Alt+R, Alt+S | sidebar sections | same file, `:24,27,30,33` [V keys; section mapping I] |
-| Alt+P, Alt+L | reveal the folded reply bar | `MessagesView.vue:146-147` [V] |
-| Alt+M, Alt+E, Cmd+Alt+E | resolve and reopen actions | `components/buttons/ResolveAction.vue:142,146,156` [V] |
-| Enter, Cmd/Ctrl+Enter, Cmd+K, Cmd+Z | composer send, newline, link, undo | `ReplyBox.vue` [I] |
-| Cmd+Alt+A | attach | `ReplyBottomPanel.vue` [I] |
+| Shortcut                            | Action                             | Source                                                             |
+| ----------------------------------- | ---------------------------------- | ------------------------------------------------------------------ |
+| Alt+J, Alt+K                        | previous and next conversation     | `composables/chatlist/useChatListKeyboardEvents.js:49,53` [V]      |
+| Alt+N                               | cycle assignee tabs                | `components/widgets/ChatTypeTabs.vue:33` [V]                       |
+| Cmd+/, Cmd+Esc                      | open shortcut modal                | `components-next/sidebar/useSidebarKeyboardShortcuts.js:18,21` [V] |
+| Alt+C, Alt+V, Alt+R, Alt+S          | sidebar sections                   | same file, `:24,27,30,33` [V keys; section mapping I]              |
+| Alt+P, Alt+L                        | reveal the folded reply bar        | `MessagesView.vue:146-147` [V]                                     |
+| Alt+M, Alt+E, Cmd+Alt+E             | resolve and reopen actions         | `components/buttons/ResolveAction.vue:142,146,156` [V]             |
+| Enter, Cmd/Ctrl+Enter, Cmd+K, Cmd+Z | composer send, newline, link, undo | `ReplyBox.vue` [I]                                                 |
+| Cmd+Alt+A                           | attach                             | `ReplyBottomPanel.vue` [I]                                         |
 
 Bindings use `tinykeys` through `composables/useKeyboardEvents.js` (90 lines), with a QWERTZ remap [I].
 
@@ -306,69 +313,70 @@ Bindings use `tinykeys` through `composables/useKeyboardEvents.js` (90 lines), w
 
 **Decision key.** **PORT** copies logic (MIT code; root notice kept). **REIMPLEMENT** rebuilds the behaviour in SellerDesk. **SKIP** is web-only or out of scope. Line counts marked [V] were re-counted; others come from note 09.
 
-| # | Area | Chatwoot file (lines) | Matching spec (lines) | Deps | Decision | Notes |
-|---|---|---|---|---|---|---|
-| 1 | Advanced filter matcher | `dashboard/store/modules/conversations/helpers/filterHelpers.js` (529 [V]) | `…/helpers/specs/filterHelpers.spec.js` (1,991 [V]) | json-logic-js, date-fns-tz, date-fns | PORT | Largest reusable piece. Check date-fns version (2.21.1) on native. |
-| 2 | Tab, sort and page helpers | `…/conversations/helpers.js` (223 [V]) | `…/conversations/specs/helpers.spec.js` (276 [V]); `…/store/modules/specs/conversations/helpers.spec.js` (194 [V]) | none | PORT | Two specs cover this module. |
-| 3 | Route list builders | `…/conversations/helpers/actionHelpers.js` (79) | `…/helpers/specs/actionHelpers.spec.js` (46 [V]) | routing | PORT list building; REIMPLEMENT route predicates | |
-| 4 | Conversation helper | `dashboard/helper/conversationHelper.js` (94) | `dashboard/helper/specs/conversationHelper.spec.js` (101 [V]) | none | PORT | Last message, WhatsApp source-id dedupe, unread from Chatwoot cursor (not used by D8). |
-| 5 | Server filter payload | `dashboard/helper/filterQueryGenerator.js` (45 [V]) | `…/specs/filterQueryGenerator.spec.js` (157) | none | PORT | |
-| 6 | Filter validation | `dashboard/helper/validations.js` (231 [V]) | `…/specs/validations.spec.js` (190) | none | PORT `validateSingleFilter`, `parseRouteFilters` | Automation validators not read. |
-| 7 | Time helpers | `shared/helpers/timeHelper.js` (159 [V]) | `…/specs/timeHelper.spec.js` (268) | date-fns | PORT | Includes the one-day check. Check locale and timezone on native. |
-| 8 | File limits and types | `shared/helpers/FileHelper.js` (87 [V]) | `…/specs/FileHelper.spec.js` (248) | `@chatwoot/utils` (NOT VERIFIED); `dashboard/helper/inbox.js` (252 [V]) | PORT with reimplemented subset | Limits are installation-driven (C3). |
-| 9 | Channel max length | `shared/helpers/MessageTypeHelper.js` (25 [V]) | `…/specs/MessageTypeHelper.spec.js` (24) | none | PORT | Values in §3.13. |
-| 10 | Shared constants | `shared/constants/messages.js` (170) | none | none | PORT | CSAT entries carry i18n keys. |
-| 11 | Dashboard constants | `dashboard/constants/globals.js` (84) | none | none | PORT selectively | Breakpoints are web layout values. |
-| 12 | Component constants | `dashboard/components-next/message/constants.js` (114 [V]) | none | none | PORT | Enums for variant, orientation, status, types. |
-| 13 | Pending message builder | `dashboard/helper/commons.js` (122 [V]) | `…/specs/commons.spec.js` (205) | uuid | PORT `createPendingMessage` | |
-| 14 | Stats debounce and race guard | `dashboard/store/modules/conversationStats.js` (132) | `…/specs/conversationStats/races.spec.js` (315 [V]) | Vuex | PORT as plain functions | Pair meaning unresolved. |
-| 15 | Latest-request guard | `dashboard/composables/useAbortableRequest.js` (62) | `…/composables/spec/useAbortableRequest.spec.js` (120) | Vue ref | REIMPLEMENT | Keep "abort the previous run" behaviour. |
-| 16 | Markdown renderer | `shared/helpers/MessageFormatter.js` (156 [V]) | `…/specs/MessageFormatter.spec.js` (341); `shared/composables/specs/useMessageFormatter.spec.js` | markdown-it `^14.3.2`, markdown-it-link-attributes `^4.0.1` | PORT options and plugins | DOM-dependent parts per §3.12. Verify the package licence before copying it. |
-| 17 | Markdown plugins | `shared/helpers/markdownIt/link.js` (70), `linkifyHardBreak.js` (12) | covered by #16 | markdown-it | PORT with #16 | |
-| 18 | HTML sanitiser | `shared/helpers/HTMLSanitizer.js` (34) | `shared/helpers/specs/HTMLSanitizer.spec.js` (32 [V]) | dompurify 3.4.16 | SKIP on native | Web only. Do not render HTML strings on native. |
-| 19 | Event-to-store mapping | `dashboard/helper/actionCable.js` (551 [V]) | `dashboard/helper/specs/actionCable.spec.js` (457) | @rails/actioncable 6.1.3 | REIMPLEMENT | Throttles and alert windows from §3.5. Not consumed by SellerDesk (D7). |
-| 20 | Connector | `shared/helpers/BaseActionCableConnector.js` (96) | covered by #19 | @rails/actioncable | REIMPLEMENT timers | Do not mark PORT; the package source is absent. |
-| 21 | Reconnect recovery | `dashboard/helper/ReconnectService.js` (146 [V]) | `…/specs/ReconnectService.spec.js` (333) | `window` online and reload | REIMPLEMENT | Web-specific reload rule. |
-| 22 | Handoff alert timing | in `actionCable.js` | `dashboard/helper/specs/handoffAlertWindow.spec.js` (399 [V]) | none | REIMPLEMENT timing rules | |
-| 23 | Mark-read timing | `dashboard/store/modules/conversations/actions/messageReadActions.js` (35) | none | none | REIMPLEMENT | Server write is immediate; local commit delayed (C2). |
-| 24 | Drafts | `dashboard/store/modules/draftMessages.js` (55) | none | LocalStorage | REIMPLEMENT | AsyncStorage or in-memory on native. |
-| 25 | Message list scroll | `dashboard/components/widgets/conversation/MessagesView.vue` (702 [V]) | none | DOM scroll APIs | REIMPLEMENT logic | First-unread scroll, older-page load, position keep. |
-| 26 | Audio alerts | `dashboard/helper/AudioAlerts/DashboardAudioNotificationHelper.js` (224 [V]); `AudioNotificationStore.js` (47) | none | Web Audio | REIMPLEMENT | |
-| 27 | Visibility and favicon | `dashboard/helper/AudioAlerts/WindowVisibilityHelper.js` (21 [V]); `faviconHelper.js` (21 [V]) | `…/AudioAlerts/specs/WindowVisibilityHelper.spec.js` (114 [V]) | DOM | REIMPLEMENT visibility with AppState; SKIP favicon | |
-| 28 | Audio recording | `dashboard/components/widgets/WootWriter/AudioRecorder.vue` (160 [V]); `WootWriter/utils/audioConversionUtils.js` (162 [V]); `WootWriter/utils/webmOpusToOgg.js` (464 [V]) | none | `@breezystack/lamejs`, wavesurfer.js 7.8.6, MediaRecorder | SKIP first version | Decide the format on native (note 09 §8.2). |
-| 29 | Keyboard | `dashboard/composables/useKeyboardEvents.js` (90) | none | tinykeys `^3.0.0` | SKIP native; REIMPLEMENT only for web hardware keys | |
-| 30 | Contact history navigation | `dashboard/composables/useContactConversationNavigation.js` (154) | none | none | REIMPLEMENT behaviour | Candidate only. |
-| 31 | Bulk selection | `dashboard/composables/chatlist/useBulkActions.js` (273 [V]); `store/modules/bulkActions.js` (74) | none | none | REIMPLEMENT | Select-all covers only the loaded list. |
-| 32 | Folders | `dashboard/store/modules/customViews.js` (205 [V]) | none | none | REIMPLEMENT | |
-| 33 | Sidebar unread counts | `dashboard/store/modules/conversationUnreadCounts.js` (103) | none | none | REIMPLEMENT | D8 supersedes Chatwoot counts. |
-| 34 | Chatwoot billing client | `dashboard/api/enterprise/account.js` | none | `/enterprise/api/v1/*` | SKIP | MIT code bound to Chatwoot's billing backend (note 09 §0). Do not port. |
-| 35 | Vue components | all `.vue` files in §3.1 | none | Tailwind and the Chatwoot design system | REIMPLEMENT | Use as behaviour spec only; do not copy templates or styles. |
+| #   | Area                          | Chatwoot file (lines)                                                                                                                                                      | Matching spec (lines)                                                                                              | Deps                                                                    | Decision                                            | Notes                                                                                  |
+| --- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1   | Advanced filter matcher       | `dashboard/store/modules/conversations/helpers/filterHelpers.js` (529 [V])                                                                                                 | `…/helpers/specs/filterHelpers.spec.js` (1,991 [V])                                                                | json-logic-js, date-fns-tz, date-fns                                    | PORT                                                | Largest reusable piece. Check date-fns version (2.21.1) on native.                     |
+| 2   | Tab, sort and page helpers    | `…/conversations/helpers.js` (223 [V])                                                                                                                                     | `…/conversations/specs/helpers.spec.js` (276 [V]); `…/store/modules/specs/conversations/helpers.spec.js` (194 [V]) | none                                                                    | PORT                                                | Two specs cover this module.                                                           |
+| 3   | Route list builders           | `…/conversations/helpers/actionHelpers.js` (79)                                                                                                                            | `…/helpers/specs/actionHelpers.spec.js` (46 [V])                                                                   | routing                                                                 | PORT list building; REIMPLEMENT route predicates    |                                                                                        |
+| 4   | Conversation helper           | `dashboard/helper/conversationHelper.js` (94)                                                                                                                              | `dashboard/helper/specs/conversationHelper.spec.js` (101 [V])                                                      | none                                                                    | PORT                                                | Last message, WhatsApp source-id dedupe, unread from Chatwoot cursor (not used by D8). |
+| 5   | Server filter payload         | `dashboard/helper/filterQueryGenerator.js` (45 [V])                                                                                                                        | `…/specs/filterQueryGenerator.spec.js` (157)                                                                       | none                                                                    | PORT                                                |                                                                                        |
+| 6   | Filter validation             | `dashboard/helper/validations.js` (231 [V])                                                                                                                                | `…/specs/validations.spec.js` (190)                                                                                | none                                                                    | PORT `validateSingleFilter`, `parseRouteFilters`    | Automation validators not read.                                                        |
+| 7   | Time helpers                  | `shared/helpers/timeHelper.js` (159 [V])                                                                                                                                   | `…/specs/timeHelper.spec.js` (268)                                                                                 | date-fns                                                                | PORT                                                | Includes the one-day check. Check locale and timezone on native.                       |
+| 8   | File limits and types         | `shared/helpers/FileHelper.js` (87 [V])                                                                                                                                    | `…/specs/FileHelper.spec.js` (248)                                                                                 | `@chatwoot/utils` (NOT VERIFIED); `dashboard/helper/inbox.js` (252 [V]) | PORT with reimplemented subset                      | Limits are installation-driven (C3).                                                   |
+| 9   | Channel max length            | `shared/helpers/MessageTypeHelper.js` (25 [V])                                                                                                                             | `…/specs/MessageTypeHelper.spec.js` (24)                                                                           | none                                                                    | PORT                                                | Values in §3.13.                                                                       |
+| 10  | Shared constants              | `shared/constants/messages.js` (170)                                                                                                                                       | none                                                                                                               | none                                                                    | PORT                                                | CSAT entries carry i18n keys.                                                          |
+| 11  | Dashboard constants           | `dashboard/constants/globals.js` (84)                                                                                                                                      | none                                                                                                               | none                                                                    | PORT selectively                                    | Breakpoints are web layout values.                                                     |
+| 12  | Component constants           | `dashboard/components-next/message/constants.js` (114 [V])                                                                                                                 | none                                                                                                               | none                                                                    | PORT                                                | Enums for variant, orientation, status, types.                                         |
+| 13  | Pending message builder       | `dashboard/helper/commons.js` (122 [V])                                                                                                                                    | `…/specs/commons.spec.js` (205)                                                                                    | uuid                                                                    | PORT `createPendingMessage`                         |                                                                                        |
+| 14  | Stats debounce and race guard | `dashboard/store/modules/conversationStats.js` (132)                                                                                                                       | `…/specs/conversationStats/races.spec.js` (315 [V])                                                                | Vuex                                                                    | PORT as plain functions                             | Pair meaning unresolved.                                                               |
+| 15  | Latest-request guard          | `dashboard/composables/useAbortableRequest.js` (62)                                                                                                                        | `…/composables/spec/useAbortableRequest.spec.js` (120)                                                             | Vue ref                                                                 | REIMPLEMENT                                         | Keep "abort the previous run" behaviour.                                               |
+| 16  | Markdown renderer             | `shared/helpers/MessageFormatter.js` (156 [V])                                                                                                                             | `…/specs/MessageFormatter.spec.js` (341); `shared/composables/specs/useMessageFormatter.spec.js`                   | markdown-it `^14.3.2`, markdown-it-link-attributes `^4.0.1`             | PORT options and plugins                            | DOM-dependent parts per §3.12. Verify the package licence before copying it.           |
+| 17  | Markdown plugins              | `shared/helpers/markdownIt/link.js` (70), `linkifyHardBreak.js` (12)                                                                                                       | covered by #16                                                                                                     | markdown-it                                                             | PORT with #16                                       |                                                                                        |
+| 18  | HTML sanitiser                | `shared/helpers/HTMLSanitizer.js` (34)                                                                                                                                     | `shared/helpers/specs/HTMLSanitizer.spec.js` (32 [V])                                                              | dompurify 3.4.16                                                        | SKIP on native                                      | Web only. Do not render HTML strings on native.                                        |
+| 19  | Event-to-store mapping        | `dashboard/helper/actionCable.js` (551 [V])                                                                                                                                | `dashboard/helper/specs/actionCable.spec.js` (457)                                                                 | @rails/actioncable 6.1.3                                                | REIMPLEMENT                                         | Throttles and alert windows from §3.5. Not consumed by SellerDesk (D7).                |
+| 20  | Connector                     | `shared/helpers/BaseActionCableConnector.js` (96)                                                                                                                          | covered by #19                                                                                                     | @rails/actioncable                                                      | REIMPLEMENT timers                                  | Do not mark PORT; the package source is absent.                                        |
+| 21  | Reconnect recovery            | `dashboard/helper/ReconnectService.js` (146 [V])                                                                                                                           | `…/specs/ReconnectService.spec.js` (333)                                                                           | `window` online and reload                                              | REIMPLEMENT                                         | Web-specific reload rule.                                                              |
+| 22  | Handoff alert timing          | in `actionCable.js`                                                                                                                                                        | `dashboard/helper/specs/handoffAlertWindow.spec.js` (399 [V])                                                      | none                                                                    | REIMPLEMENT timing rules                            |                                                                                        |
+| 23  | Mark-read timing              | `dashboard/store/modules/conversations/actions/messageReadActions.js` (35)                                                                                                 | none                                                                                                               | none                                                                    | REIMPLEMENT                                         | Server write is immediate; local commit delayed (C2).                                  |
+| 24  | Drafts                        | `dashboard/store/modules/draftMessages.js` (55)                                                                                                                            | none                                                                                                               | LocalStorage                                                            | REIMPLEMENT                                         | AsyncStorage or in-memory on native.                                                   |
+| 25  | Message list scroll           | `dashboard/components/widgets/conversation/MessagesView.vue` (702 [V])                                                                                                     | none                                                                                                               | DOM scroll APIs                                                         | REIMPLEMENT logic                                   | First-unread scroll, older-page load, position keep.                                   |
+| 26  | Audio alerts                  | `dashboard/helper/AudioAlerts/DashboardAudioNotificationHelper.js` (224 [V]); `AudioNotificationStore.js` (47)                                                             | none                                                                                                               | Web Audio                                                               | REIMPLEMENT                                         |                                                                                        |
+| 27  | Visibility and favicon        | `dashboard/helper/AudioAlerts/WindowVisibilityHelper.js` (21 [V]); `faviconHelper.js` (21 [V])                                                                             | `…/AudioAlerts/specs/WindowVisibilityHelper.spec.js` (114 [V])                                                     | DOM                                                                     | REIMPLEMENT visibility with AppState; SKIP favicon  |                                                                                        |
+| 28  | Audio recording               | `dashboard/components/widgets/WootWriter/AudioRecorder.vue` (160 [V]); `WootWriter/utils/audioConversionUtils.js` (162 [V]); `WootWriter/utils/webmOpusToOgg.js` (464 [V]) | none                                                                                                               | `@breezystack/lamejs`, wavesurfer.js 7.8.6, MediaRecorder               | SKIP first version                                  | Decide the format on native (note 09 §8.2).                                            |
+| 29  | Keyboard                      | `dashboard/composables/useKeyboardEvents.js` (90)                                                                                                                          | none                                                                                                               | tinykeys `^3.0.0`                                                       | SKIP native; REIMPLEMENT only for web hardware keys |                                                                                        |
+| 30  | Contact history navigation    | `dashboard/composables/useContactConversationNavigation.js` (154)                                                                                                          | none                                                                                                               | none                                                                    | REIMPLEMENT behaviour                               | Candidate only.                                                                        |
+| 31  | Bulk selection                | `dashboard/composables/chatlist/useBulkActions.js` (273 [V]); `store/modules/bulkActions.js` (74)                                                                          | none                                                                                                               | none                                                                    | REIMPLEMENT                                         | Select-all covers only the loaded list.                                                |
+| 32  | Folders                       | `dashboard/store/modules/customViews.js` (205 [V])                                                                                                                         | none                                                                                                               | none                                                                    | REIMPLEMENT                                         |                                                                                        |
+| 33  | Sidebar unread counts         | `dashboard/store/modules/conversationUnreadCounts.js` (103)                                                                                                                | none                                                                                                               | none                                                                    | REIMPLEMENT                                         | D8 supersedes Chatwoot counts.                                                         |
+| 34  | Chatwoot billing client       | `dashboard/api/enterprise/account.js`                                                                                                                                      | none                                                                                                               | `/enterprise/api/v1/*`                                                  | SKIP                                                | MIT code bound to Chatwoot's billing backend (note 09 §0). Do not port.                |
+| 35  | Vue components                | all `.vue` files in §3.1                                                                                                                                                   | none                                                                                                               | Tailwind and the Chatwoot design system                                 | REIMPLEMENT                                         | Use as behaviour spec only; do not copy templates or styles.                           |
 
 ### 3.12 Web-only pieces needing native replacements
 
 Native choices are for implementation time. Any new package needs justification under AGENTS.md §10.
 
-| Web mechanism (Chatwoot) | Where | Native replacement |
-|---|---|---|
-| `v-dompurify-html` and HTML strings | `bubbles/Base.vue`, reply preview | RN text components built from markdown tokens |
-| `DOMParser` in `plainText` | `MessageFormatter.js` | Strip text from markdown-it tokens |
-| DOMPurify | `HTMLSanitizer.js` | None; do not render HTML |
-| `tinykeys` shortcuts | `useKeyboardEvents.js` and components | Hardware-keyboard handling, web only |
-| Favicon and document title | `faviconHelper.js` | None (see gotcha 12, §3.15) |
-| `document.visibilityState` and window focus | `WindowVisibilityHelper.js` | `AppState` |
-| Web Audio notification sounds | `DashboardAudioNotificationHelper.js` | Native audio playback |
-| `MediaRecorder`, `@breezystack/lamejs`, WaveSurfer | recorder utilities | Native audio recording; format decided on native |
-| `LocalStorage` and `sessionStorage` | drafts, reply-to, collapse state | AsyncStorage or in-memory |
-| `IntersectionObserver` load-more | `ConversationList.vue` | End-reached list callback |
-| `window` `online` event and `location.reload()` | `ReconnectService.js` | Network status, AppState and query refetch (AGENTS.md §5) |
-| `window.innerWidth` breakpoints | `ConversationSidebar.vue`, `globals.js` | Responsive hooks (Unistyles, D19) |
-| `vuedraggable` | `ContactPanel.vue` | Native reorder pattern if needed |
-| `virtua` list | `ConversationList.vue` | Native virtualised list |
-| `@vueuse/core` (`useIntervalFn`, breakpoints, storage) | several composables | Native equivalents |
+| Web mechanism (Chatwoot)                               | Where                                   | Native replacement                                        |
+| ------------------------------------------------------ | --------------------------------------- | --------------------------------------------------------- |
+| `v-dompurify-html` and HTML strings                    | `bubbles/Base.vue`, reply preview       | RN text components built from markdown tokens             |
+| `DOMParser` in `plainText`                             | `MessageFormatter.js`                   | Strip text from markdown-it tokens                        |
+| DOMPurify                                              | `HTMLSanitizer.js`                      | None; do not render HTML                                  |
+| `tinykeys` shortcuts                                   | `useKeyboardEvents.js` and components   | Hardware-keyboard handling, web only                      |
+| Favicon and document title                             | `faviconHelper.js`                      | None (see gotcha 12, §3.15)                               |
+| `document.visibilityState` and window focus            | `WindowVisibilityHelper.js`             | `AppState`                                                |
+| Web Audio notification sounds                          | `DashboardAudioNotificationHelper.js`   | Native audio playback                                     |
+| `MediaRecorder`, `@breezystack/lamejs`, WaveSurfer     | recorder utilities                      | Native audio recording; format decided on native          |
+| `LocalStorage` and `sessionStorage`                    | drafts, reply-to, collapse state        | AsyncStorage or in-memory                                 |
+| `IntersectionObserver` load-more                       | `ConversationList.vue`                  | End-reached list callback                                 |
+| `window` `online` event and `location.reload()`        | `ReconnectService.js`                   | Network status, AppState and query refetch (AGENTS.md §5) |
+| `window.innerWidth` breakpoints                        | `ConversationSidebar.vue`, `globals.js` | Responsive hooks (Unistyles, D19)                         |
+| `vuedraggable`                                         | `ContactPanel.vue`                      | Native reorder pattern if needed                          |
+| `virtua` list                                          | `ConversationList.vue`                  | Native virtualised list                                   |
+| `@vueuse/core` (`useIntervalFn`, breakpoints, storage) | several composables                     | Native equivalents                                        |
 
 ### 3.13 Constants, thresholds and i18n groups
 
 **Enumerations** [V `shared/constants/messages.js` for names; values from note 09]:
+
 - `MESSAGE_STATUS`: failed, sent, delivered, read, progress.
 - `MESSAGE_TYPE`: INCOMING 0, OUTGOING 1, ACTIVITY 2, TEMPLATE 3.
 - `CONVERSATION_STATUS`: open, resolved, pending, snoozed. The filter adds `all`.
@@ -381,34 +389,35 @@ Native choices are for implementation time. Any new package needs justification 
 
 **Timing and count thresholds:**
 
-| Name | Value | Source |
-|---|---|---|
-| Messages per page | 20 | `actions.js:32` [V] |
-| Conversations per page | 25 | `ChatList.vue:240` [V] |
-| Backend message `after` limit | 100 | `app/finders/message_finder.rb:39-40` [V] |
-| Backend message `before` limit | 20 | `message_finder.rb:43-47` [V] |
-| Backend message between limit | 1,000 | `message_finder.rb:50-53` [V] |
-| Presence update | 20,000 ms | `BaseActionCableConnector.js:3` [V] |
-| Reconnect check | 1,000 ms | `BaseActionCableConnector.js:4` [V] |
-| Reconnect reload threshold | 10,800 s | `ReconnectService.js:9` [V] |
-| Unread refetch throttle | 5,000 ms | `actionCable.js:20` [V] |
-| Filtered unread retry | 30,000 ms + up to 15,000 ms | `actionCable.js:22-28`; `customViews.js:10-14` [V] |
-| Handoff alert window | 2,500 ms | `actionCable.js:21` [V] |
-| Remote typing clear | 30 s | `actionCable.js:376` [V] |
-| Typing idle (send) | 4,000 ms | `Editor.vue:127` [V] |
-| Mark-read local commit | 4,000 ms | `messageReadActions.js:11-14` [V] |
-| Message highlight | 1,000 ms | `Message.vue:575` [V] |
-| Status clock frame | 500 ms | `MessageStatus.vue` [I] |
-| Older-page threshold | `scrollTop < 100` | `MessagesView.vue` [I] |
-| List load-more margin | 100 px | `ConversationList.vue:44` [V] |
-| Reply-to window | id minus 100 to id plus 100 | `MessageList.vue:97-98` [V] |
-| Retry window | one day | `MessageError.vue:23` [V] |
-| Stats debounce tiers | 1 s/5 s; 7.5 s/20 s; 15 s/30 s | `conversationStats.js` [I] |
-| Sidebar width | 320 px; 360 px at `2xl` | `ConversationSidebar.vue:54` [V] |
-| Breakpoints | 768 px; 1,024 px | `dashboard/constants/globals.js:50-51` [V] |
-| Default upload limit | 40 MB (installation setting) | `config/installation_config.yml:92-93` [V] |
+| Name                           | Value                          | Source                                             |
+| ------------------------------ | ------------------------------ | -------------------------------------------------- |
+| Messages per page              | 20                             | `actions.js:32` [V]                                |
+| Conversations per page         | 25                             | `ChatList.vue:240` [V]                             |
+| Backend message `after` limit  | 100                            | `app/finders/message_finder.rb:39-40` [V]          |
+| Backend message `before` limit | 20                             | `message_finder.rb:43-47` [V]                      |
+| Backend message between limit  | 1,000                          | `message_finder.rb:50-53` [V]                      |
+| Presence update                | 20,000 ms                      | `BaseActionCableConnector.js:3` [V]                |
+| Reconnect check                | 1,000 ms                       | `BaseActionCableConnector.js:4` [V]                |
+| Reconnect reload threshold     | 10,800 s                       | `ReconnectService.js:9` [V]                        |
+| Unread refetch throttle        | 5,000 ms                       | `actionCable.js:20` [V]                            |
+| Filtered unread retry          | 30,000 ms + up to 15,000 ms    | `actionCable.js:22-28`; `customViews.js:10-14` [V] |
+| Handoff alert window           | 2,500 ms                       | `actionCable.js:21` [V]                            |
+| Remote typing clear            | 30 s                           | `actionCable.js:376` [V]                           |
+| Typing idle (send)             | 4,000 ms                       | `Editor.vue:127` [V]                               |
+| Mark-read local commit         | 4,000 ms                       | `messageReadActions.js:11-14` [V]                  |
+| Message highlight              | 1,000 ms                       | `Message.vue:575` [V]                              |
+| Status clock frame             | 500 ms                         | `MessageStatus.vue` [I]                            |
+| Older-page threshold           | `scrollTop < 100`              | `MessagesView.vue` [I]                             |
+| List load-more margin          | 100 px                         | `ConversationList.vue:44` [V]                      |
+| Reply-to window                | id minus 100 to id plus 100    | `MessageList.vue:97-98` [V]                        |
+| Retry window                   | one day                        | `MessageError.vue:23` [V]                          |
+| Stats debounce tiers           | 1 s/5 s; 7.5 s/20 s; 15 s/30 s | `conversationStats.js` [I]                         |
+| Sidebar width                  | 320 px; 360 px at `2xl`        | `ConversationSidebar.vue:54` [V]                   |
+| Breakpoints                    | 768 px; 1,024 px               | `dashboard/constants/globals.js:50-51` [V]         |
+| Default upload limit           | 40 MB (installation setting)   | `config/installation_config.yml:92-93` [V]         |
 
 **i18n key groups** (`dashboard/i18n/locale/en/`) [I for key names]:
+
 - `chatlist.json` under `CHAT_LIST`: list states (`LOADING`, `LOAD_MORE_CONVERSATIONS`, `EOF`, `FAILED_TO_SEND`, `FETCH_ERROR`); tabs (`TAB_HEADING`, `MENTION_HEADING`, `UNATTENDED_HEADING`); filters and sort (`CHAT_STATUS_FILTER_ITEMS`, `SORT_ORDER_ITEMS`, `CHAT_SORT`); message states (`SENT`, `DELIVERED`, `MESSAGE_READ`, `SENDING`); `UNREAD_COUNT_OVERFLOW`.
 - `conversation.json` under `CONVERSATION`: `REPLYBOX` (includes `UNDEFINED_VARIABLES`), `RESOLVE_DROPDOWN`, `FILE_SIZE_LIMIT` (interpolated; [V `fileUploadMixin.js`]), `CONVERSATION_SIDEBAR`, `TRANSLATE_MODAL`, `TYPING`, `ONBOARDING`.
 - `CSAT.RATINGS.*`.
@@ -419,36 +428,36 @@ Native choices are for implementation time. Any new package needs justification 
 
 Status key: **V** verified in this pass; **N** from note 09; **C** corrected in §2.
 
-| # | Behaviour | Chatwoot evidence | Status | Note for SellerDesk |
-|---|---|---|---|---|
-| 1 | Tabs filter the loaded list client-side | `store/modules/conversations/helpers.js:68` (`applyPageFilters`) | V | Do not apply predicates to a partial list; counts must come from the server (D10). |
-| 2 | Status filter defaults to open; options open, resolved, pending, snoozed, all | `ConversationBasicFilter.vue:41,52-68` | V | Status is not a main tab (AGENTS.md §7). |
-| 3 | 12 sort options limited to account sort options; choice persisted | `ConversationBasicFilter.vue` (`SORT_ORDER_ITEMS`) | V (persistence I) | Default order `last_message_at desc, id desc` (D10). |
-| 4 | Pages of 25; next page loads within 100 px | `ChatList.vue:240`; `ConversationList.vue:44` | V | Keyset pagination (D10). |
-| 5 | Applying an advanced filter replaces the list and resets to page 1 | `actions.js:670-678` | V | |
-| 6 | Folders saved, edited, deleted; leaving resets the list | `ChatListHeader.vue`; `customViews.js` | I | Saved views are native (AGENTS.md §7). |
-| 7 | Unread: bold text and badge | `components-next/…/CardMessagePreview.vue:52-56` (uncapped) | V, **C4** | The 9+ cap is in `MessagesView.vue:339-346`. D8 defines unread. |
-| 8 | Messages marked read after 4,000 ms | `messageReadActions.js:6-14` | V, **C2** | The write is immediate; only the local count waits. |
-| 9 | Opening scrolls to first unread, else bottom | `MessagesView.vue:454-455` | V | |
-| 10 | Top scroll loads older messages and keeps position | `MessagesView.vue` (threshold I; shrink guard V at `:149-160`) | V/I | |
-| 11 | Sent message appears at once with a clock, then sent or failed | `actions.js:406-436`; `helper/commons.js:46-60` | V | Optimistic send with rollback (AGENTS.md §5). |
-| 12 | Failed message: Retry only for external errors and within one day | `MessageError.vue:20-23,50`; `actions.js:61-70` | V | UI-side failures have no Retry (§3.6). D14 limits retries to explicit user action. |
-| 13 | Ticks depend on channel; email and Telegram never double; web widget double when sent | `MessageMeta.vue:56-128` | V | Do not port Instagram delivered and read branches before D23 verification. |
-| 14 | Same sender, same minute: grouped; across a minute boundary: not | `MessageList.vue:125-144` | V | |
-| 15 | Avatar only on agent, bot or no-sender messages | `Message.vue` near 629 | I | |
-| 16 | Private notes: lock icon, no tick, broader file types, different send colour | `MessageMeta.vue:152`; `ReplyBottomPanel.vue` | V (colour I) | Keep distinct from customer notes (AGENTS.md §7; D16). |
-| 17 | Reply preview click scrolls to original; highlight 1,000 ms | `Message.vue:570-575` | V | |
-| 18 | Typing sent while typing; stops after 4,000 ms idle; remote typing clears after 30 s | `Editor.vue:127`; `actionCable.js:376` | V | Typing not exposed (D23). |
-| 19 | Drafts saved per conversation through LocalStorage | `draftMessages.js:37,42` | V | Drafts are local (AGENTS.md §5). |
-| 20 | Undefined variables trigger a confirmation | `ReplyBox.vue:980-1001` | V | |
-| 21 | WhatsApp, Instagram and TikTok multi-message sends confirm | `ReplyBox.vue:884-899` | V | |
-| 22 | Enter sends or inserts a newline per user setting | `useUISettings` | I | |
-| 23 | Pasted files attach only when the channel allows the type | `ReplyBox.vue` paste; `FileHelper.js` | I | |
-| 24 | Over-limit files rejected | `fileUploadMixin.js` (`maxSizeFor`); `installation_config.yml:92-93` | V, **C3** | 40 MB is a setting, capped by channel limits. |
-| 25 | Bot handoff banner; 2,500 ms alert window | `ReplyBoxBanner.vue` (I); `actionCable.js:21,153` (V) | V/I | Bot-owned pending interacts with D9 (§7 item 10). |
-| 26 | Contact history walk; reading mode hides reply until reveal | `composables/useContactConversationNavigation.js` | I | Candidate only. |
-| 27 | Sidebar static from 768 px (320 px; 360 px at `2xl`); overlay below | `ConversationSidebar.vue:29,54` | V | The divider-handle design in AGENTS.md §7 differs. |
-| 28 | Contact panel sections drag-reorder and remember open or closed | `ContactPanel.vue` (I); `package.json:112` (V) | V/I | |
+| #   | Behaviour                                                                             | Chatwoot evidence                                                    | Status            | Note for SellerDesk                                                                |
+| --- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------- |
+| 1   | Tabs filter the loaded list client-side                                               | `store/modules/conversations/helpers.js:68` (`applyPageFilters`)     | V                 | Do not apply predicates to a partial list; counts must come from the server (D10). |
+| 2   | Status filter defaults to open; options open, resolved, pending, snoozed, all         | `ConversationBasicFilter.vue:41,52-68`                               | V                 | Status is not a main tab (AGENTS.md §7).                                           |
+| 3   | 12 sort options limited to account sort options; choice persisted                     | `ConversationBasicFilter.vue` (`SORT_ORDER_ITEMS`)                   | V (persistence I) | Default order `last_message_at desc, id desc` (D10).                               |
+| 4   | Pages of 25; next page loads within 100 px                                            | `ChatList.vue:240`; `ConversationList.vue:44`                        | V                 | Keyset pagination (D10).                                                           |
+| 5   | Applying an advanced filter replaces the list and resets to page 1                    | `actions.js:670-678`                                                 | V                 |                                                                                    |
+| 6   | Folders saved, edited, deleted; leaving resets the list                               | `ChatListHeader.vue`; `customViews.js`                               | I                 | Saved views are native (AGENTS.md §7).                                             |
+| 7   | Unread: bold text and badge                                                           | `components-next/…/CardMessagePreview.vue:52-56` (uncapped)          | V, **C4**         | The 9+ cap is in `MessagesView.vue:339-346`. D8 defines unread.                    |
+| 8   | Messages marked read after 4,000 ms                                                   | `messageReadActions.js:6-14`                                         | V, **C2**         | The write is immediate; only the local count waits.                                |
+| 9   | Opening scrolls to first unread, else bottom                                          | `MessagesView.vue:454-455`                                           | V                 |                                                                                    |
+| 10  | Top scroll loads older messages and keeps position                                    | `MessagesView.vue` (threshold I; shrink guard V at `:149-160`)       | V/I               |                                                                                    |
+| 11  | Sent message appears at once with a clock, then sent or failed                        | `actions.js:406-436`; `helper/commons.js:46-60`                      | V                 | Optimistic send with rollback (AGENTS.md §5).                                      |
+| 12  | Failed message: Retry only for external errors and within one day                     | `MessageError.vue:20-23,50`; `actions.js:61-70`                      | V                 | UI-side failures have no Retry (§3.6). D14 limits retries to explicit user action. |
+| 13  | Ticks depend on channel; email and Telegram never double; web widget double when sent | `MessageMeta.vue:56-128`                                             | V                 | Do not port Instagram delivered and read branches before D23 verification.         |
+| 14  | Same sender, same minute: grouped; across a minute boundary: not                      | `MessageList.vue:125-144`                                            | V                 |                                                                                    |
+| 15  | Avatar only on agent, bot or no-sender messages                                       | `Message.vue` near 629                                               | I                 |                                                                                    |
+| 16  | Private notes: lock icon, no tick, broader file types, different send colour          | `MessageMeta.vue:152`; `ReplyBottomPanel.vue`                        | V (colour I)      | Keep distinct from customer notes (AGENTS.md §7; D16).                             |
+| 17  | Reply preview click scrolls to original; highlight 1,000 ms                           | `Message.vue:570-575`                                                | V                 |                                                                                    |
+| 18  | Typing sent while typing; stops after 4,000 ms idle; remote typing clears after 30 s  | `Editor.vue:127`; `actionCable.js:376`                               | V                 | Typing not exposed (D23).                                                          |
+| 19  | Drafts saved per conversation through LocalStorage                                    | `draftMessages.js:37,42`                                             | V                 | Drafts are local (AGENTS.md §5).                                                   |
+| 20  | Undefined variables trigger a confirmation                                            | `ReplyBox.vue:980-1001`                                              | V                 |                                                                                    |
+| 21  | WhatsApp, Instagram and TikTok multi-message sends confirm                            | `ReplyBox.vue:884-899`                                               | V                 |                                                                                    |
+| 22  | Enter sends or inserts a newline per user setting                                     | `useUISettings`                                                      | I                 |                                                                                    |
+| 23  | Pasted files attach only when the channel allows the type                             | `ReplyBox.vue` paste; `FileHelper.js`                                | I                 |                                                                                    |
+| 24  | Over-limit files rejected                                                             | `fileUploadMixin.js` (`maxSizeFor`); `installation_config.yml:92-93` | V, **C3**         | 40 MB is a setting, capped by channel limits.                                      |
+| 25  | Bot handoff banner; 2,500 ms alert window                                             | `ReplyBoxBanner.vue` (I); `actionCable.js:21,153` (V)                | V/I               | Bot-owned pending interacts with D9 (§7 item 10).                                  |
+| 26  | Contact history walk; reading mode hides reply until reveal                           | `composables/useContactConversationNavigation.js`                    | I                 | Candidate only.                                                                    |
+| 27  | Sidebar static from 768 px (320 px; 360 px at `2xl`); overlay below                   | `ConversationSidebar.vue:29,54`                                      | V                 | The divider-handle design in AGENTS.md §7 differs.                                 |
+| 28  | Contact panel sections drag-reorder and remember open or closed                       | `ContactPanel.vue` (I); `package.json:112` (V)                       | V/I               |                                                                                    |
 
 Additional behaviours: reconnect refetches page 1 and syncs the active thread (`ReconnectService.js:46-70`, V); bulk selection covers only the loaded list (I); resolving with missing required attributes opens a modal (I).
 
@@ -634,62 +643,62 @@ Each entry gives what the feature does, where it lives, edition and API availabi
 
 Priority: P0, P1, P2 or OOS (AGENTS.md §6). Approach: CONSUME (Chatwoot API through the adapter), NATIVE (SellerDesk-owned), SKIP. Edition: OSS or [ENT — do not copy].
 
-| # | Feature | Edition | Chatwoot API | Priority | Approach | Decision refs |
-|---|---|---|---|---|---|---|
-| 1 | Canned responses | OSS | CRUD; index unpaginated | P0 | CONSUME with RBAC and cache | D17, D4 |
-| 2 | Variable rendering (`{{ }}`) | OSS | Liquid on every outgoing message | P0 | Expand in SellerDesk; escape Liquid | D14 (S16), D17 |
-| 3 | WhatsApp templates (sync, send) | OSS | `message_templates`, `sync_templates`, `template_params` | P0 | CONSUME; APPROVED only | D17, D11 |
-| 4 | Messaging window (`can_reply`) | OSS | `can_reply` field | P0 | SellerDesk enforces server-side | D11 |
-| 5 | Customer notes | OSS | `/contacts/:id/notes` | P0 | NATIVE | D16 |
-| 6 | Conversation private notes | OSS | messages with `private: true` | P0 | CONSUME | D4 |
-| 7 | Conversation labels | OSS | `/conversations/:id/labels` (replace-all) | P0 | CONSUME with serialised writes | D4 |
-| 8 | Customer tags | OSS | none separate from labels | P0 | NATIVE | D16 |
-| 9 | Custom attribute definitions | OSS | `/custom_attribute_definitions` | P1 | NATIVE typed fields | D16 |
-| 10 | Custom filters (saved views) | OSS | `/custom_filters`, private per user | P1 | NATIVE for the four tabs | D10 |
-| 11 | Automation rules | OSS | `/automation_rules` | P1 | CONSUME, or NATIVE reminders | D9 (pending) |
-| 12 | Macros | OSS | `/macros/:id/execute` by display id | OOS | SKIP | — |
-| 13 | Agent bots and AI handoff | OSS | `/agent_bots` (webhook only) | P2 | SKIP | D9 (bot rule) |
-| 14 | Working hours | OSS | inbox fields | P1 | NATIVE setting | D21 |
-| 15 | Greeting and out-of-office | OSS | inbox fields | P1 or OOS | SKIP unless wanted | D21 |
-| 16 | Bulk conversation actions | OSS | `/bulk_actions`, uncapped `ids` | P1 | CONSUME with a cap | D6 |
-| 17 | Bulk contact actions | OSS | `/bulk_actions` (contact type) | P1 | NATIVE or CONSUME | D16 |
-| 18 | Contact import (CSV) | OSS, admin | `/contacts/import` | P1 | NATIVE | D16 |
-| 19 | Contact export | OSS | `/contacts/export` | P1 | NATIVE | D16 |
-| 20 | Contact merge | OSS ([ENT — do not copy] adds calls) | `/actions/contact_merge` | P1 | NATIVE with tag re-apply | D16 |
-| 21 | Mute and block | OSS | `/mute`, `contacts.blocked` | P1 (decision) | No mute; block only after a decision | D21 |
-| 22 | Conversation search | OSS | `/search/conversations` (15 per page) | P0 | NATIVE over the projection | D1, D4 |
-| 23 | Message search | OSS | `/search/messages` (90 days) | P1 | NATIVE, or CONSUME | D1 |
-| 24 | Advanced search (OpenSearch) | [ENT — do not copy] | if enabled | OOS | SKIP | D2 |
-| 25 | In-app notifications | OSS | `/notifications` | P0 (badge NATIVE) | NATIVE badge | D8, D9 |
-| 26 | Push | OSS | `/notification_subscriptions` | P1 | NATIVE FCM | not in D1–D24 (§7 item 14) |
-| 27 | Mentions | OSS | text in private notes | P2 | SKIP | — |
-| 28 | Reports (conversation KPIs) | OSS, admin only | `/api/v2/accounts/:id/reports/*` | P1 | CONSUME for admins; NATIVE for orders | D1 |
-| 29 | Reporting events API | [ENT — do not copy] | [ENT — do not copy] only | OOS | SKIP | D2 |
-| 30 | CSAT surveys | OSS | auto-send on resolve | OOS | SKIP | D21 |
-| 31 | SLA policies | [ENT — do not copy] | routes present in CE | OOS | SKIP | D2 (S17) |
-| 32 | Captain tasks | OSS (BYO key) | `/captain/tasks/*` | P2 | SKIP | doc 10 §4 |
-| 33 | Label and priority suggestions | OSS, flag off | `/suggestions/*` | P2 | SKIP | — |
-| 34 | Captain assistants, copilot | [ENT — do not copy] | [ENT — do not copy] only | OOS | SKIP | D2 |
-| 35 | Integrations catalogue | OSS | `/integrations/hooks` | OOS | SKIP | — |
-| 36 | Outbound webhooks | OSS | `/webhooks` | P0 (ingestion) | CONSUME plus SellerDesk receiver | D5, D6, D15 |
-| 37 | Campaigns (one-off) | OSS | `/campaigns` | P2 | SKIP | — |
-| 38 | Campaigns (ongoing, web) | OSS | `/campaigns` | OOS | SKIP | D23 |
-| 39 | Campaign analytics | [ENT — do not copy] | [ENT — do not copy] only | OOS | SKIP | D2 |
-| 40 | Help center | OSS | `/portals` | OOS | SKIP | — |
-| 41 | Email channel | OSS | inbox | OOS | SKIP | D23 |
-| 42 | Telegram, LINE, SMS, TikTok, Twilio, Facebook Page | OSS | inbox, some OAuth | OOS | SKIP | D23 |
-| 43 | Web widget and API channel | OSS | inbox | OOS | SKIP | D23 |
-| 44 | Voice calls | [ENT — do not copy] | [ENT — do not copy] only | OOS | SKIP | D2 |
-| 45 | Roles (agent, administrator) | OSS | account user role | P0 | CONSUME membership; NATIVE permissions | D3 |
-| 46 | Custom roles | [ENT — do not copy] | [ENT — do not copy] only | P1 if needed | NATIVE | D2 |
-| 47 | Inbox membership and teams | OSS | `inbox_members`, `/teams` | P0 / P1 | CONSUME | D3 |
-| 48 | Agent availability | OSS | `availability` | P1 optional | CONSUME, low priority | AGENTS.md §7 |
-| 49 | Round-robin auto-assignment | OSS | inbox config | P1 (pinned off) | SKIP at launch | D21 |
-| 50 | Capacity-based assignment | [ENT — do not copy] | none | OOS | SKIP | D2 |
-| 51 | Conversation status (open, resolved, pending, snoozed) | OSS | status field | P0 | CONSUME | D10, D9 |
-| 52 | Conversation priority | OSS | priority field | P1 | CONSUME | D10 |
-| 53 | Unread (per conversation, shared) | OSS | `unread_count`, `agent_last_seen_at` | P0 | NATIVE per-member cursor | D8 |
-| 54 | Platform, Application and Client APIs | OSS | see §4.18 | P0 | CONSUME (Application); Client API not used | D3 |
+| #   | Feature                                                | Edition                              | Chatwoot API                                             | Priority          | Approach                                   | Decision refs              |
+| --- | ------------------------------------------------------ | ------------------------------------ | -------------------------------------------------------- | ----------------- | ------------------------------------------ | -------------------------- |
+| 1   | Canned responses                                       | OSS                                  | CRUD; index unpaginated                                  | P0                | CONSUME with RBAC and cache                | D17, D4                    |
+| 2   | Variable rendering (`{{ }}`)                           | OSS                                  | Liquid on every outgoing message                         | P0                | Expand in SellerDesk; escape Liquid        | D14 (S16), D17             |
+| 3   | WhatsApp templates (sync, send)                        | OSS                                  | `message_templates`, `sync_templates`, `template_params` | P0                | CONSUME; APPROVED only                     | D17, D11                   |
+| 4   | Messaging window (`can_reply`)                         | OSS                                  | `can_reply` field                                        | P0                | SellerDesk enforces server-side            | D11                        |
+| 5   | Customer notes                                         | OSS                                  | `/contacts/:id/notes`                                    | P0                | NATIVE                                     | D16                        |
+| 6   | Conversation private notes                             | OSS                                  | messages with `private: true`                            | P0                | CONSUME                                    | D4                         |
+| 7   | Conversation labels                                    | OSS                                  | `/conversations/:id/labels` (replace-all)                | P0                | CONSUME with serialised writes             | D4                         |
+| 8   | Customer tags                                          | OSS                                  | none separate from labels                                | P0                | NATIVE                                     | D16                        |
+| 9   | Custom attribute definitions                           | OSS                                  | `/custom_attribute_definitions`                          | P1                | NATIVE typed fields                        | D16                        |
+| 10  | Custom filters (saved views)                           | OSS                                  | `/custom_filters`, private per user                      | P1                | NATIVE for the four tabs                   | D10                        |
+| 11  | Automation rules                                       | OSS                                  | `/automation_rules`                                      | P1                | CONSUME, or NATIVE reminders               | D9 (pending)               |
+| 12  | Macros                                                 | OSS                                  | `/macros/:id/execute` by display id                      | OOS               | SKIP                                       | —                          |
+| 13  | Agent bots and AI handoff                              | OSS                                  | `/agent_bots` (webhook only)                             | P2                | SKIP                                       | D9 (bot rule)              |
+| 14  | Working hours                                          | OSS                                  | inbox fields                                             | P1                | NATIVE setting                             | D21                        |
+| 15  | Greeting and out-of-office                             | OSS                                  | inbox fields                                             | P1 or OOS         | SKIP unless wanted                         | D21                        |
+| 16  | Bulk conversation actions                              | OSS                                  | `/bulk_actions`, uncapped `ids`                          | P1                | CONSUME with a cap                         | D6                         |
+| 17  | Bulk contact actions                                   | OSS                                  | `/bulk_actions` (contact type)                           | P1                | NATIVE or CONSUME                          | D16                        |
+| 18  | Contact import (CSV)                                   | OSS, admin                           | `/contacts/import`                                       | P1                | NATIVE                                     | D16                        |
+| 19  | Contact export                                         | OSS                                  | `/contacts/export`                                       | P1                | NATIVE                                     | D16                        |
+| 20  | Contact merge                                          | OSS ([ENT — do not copy] adds calls) | `/actions/contact_merge`                                 | P1                | NATIVE with tag re-apply                   | D16                        |
+| 21  | Mute and block                                         | OSS                                  | `/mute`, `contacts.blocked`                              | P1 (decision)     | No mute; block only after a decision       | D21                        |
+| 22  | Conversation search                                    | OSS                                  | `/search/conversations` (15 per page)                    | P0                | NATIVE over the projection                 | D1, D4                     |
+| 23  | Message search                                         | OSS                                  | `/search/messages` (90 days)                             | P1                | NATIVE, or CONSUME                         | D1                         |
+| 24  | Advanced search (OpenSearch)                           | [ENT — do not copy]                  | if enabled                                               | OOS               | SKIP                                       | D2                         |
+| 25  | In-app notifications                                   | OSS                                  | `/notifications`                                         | P0 (badge NATIVE) | NATIVE badge                               | D8, D9                     |
+| 26  | Push                                                   | OSS                                  | `/notification_subscriptions`                            | P1                | NATIVE FCM                                 | not in D1–D24 (§7 item 14) |
+| 27  | Mentions                                               | OSS                                  | text in private notes                                    | P2                | SKIP                                       | —                          |
+| 28  | Reports (conversation KPIs)                            | OSS, admin only                      | `/api/v2/accounts/:id/reports/*`                         | P1                | CONSUME for admins; NATIVE for orders      | D1                         |
+| 29  | Reporting events API                                   | [ENT — do not copy]                  | [ENT — do not copy] only                                 | OOS               | SKIP                                       | D2                         |
+| 30  | CSAT surveys                                           | OSS                                  | auto-send on resolve                                     | OOS               | SKIP                                       | D21                        |
+| 31  | SLA policies                                           | [ENT — do not copy]                  | routes present in CE                                     | OOS               | SKIP                                       | D2 (S17)                   |
+| 32  | Captain tasks                                          | OSS (BYO key)                        | `/captain/tasks/*`                                       | P2                | SKIP                                       | doc 10 §4                  |
+| 33  | Label and priority suggestions                         | OSS, flag off                        | `/suggestions/*`                                         | P2                | SKIP                                       | —                          |
+| 34  | Captain assistants, copilot                            | [ENT — do not copy]                  | [ENT — do not copy] only                                 | OOS               | SKIP                                       | D2                         |
+| 35  | Integrations catalogue                                 | OSS                                  | `/integrations/hooks`                                    | OOS               | SKIP                                       | —                          |
+| 36  | Outbound webhooks                                      | OSS                                  | `/webhooks`                                              | P0 (ingestion)    | CONSUME plus SellerDesk receiver           | D5, D6, D15                |
+| 37  | Campaigns (one-off)                                    | OSS                                  | `/campaigns`                                             | P2                | SKIP                                       | —                          |
+| 38  | Campaigns (ongoing, web)                               | OSS                                  | `/campaigns`                                             | OOS               | SKIP                                       | D23                        |
+| 39  | Campaign analytics                                     | [ENT — do not copy]                  | [ENT — do not copy] only                                 | OOS               | SKIP                                       | D2                         |
+| 40  | Help center                                            | OSS                                  | `/portals`                                               | OOS               | SKIP                                       | —                          |
+| 41  | Email channel                                          | OSS                                  | inbox                                                    | OOS               | SKIP                                       | D23                        |
+| 42  | Telegram, LINE, SMS, TikTok, Twilio, Facebook Page     | OSS                                  | inbox, some OAuth                                        | OOS               | SKIP                                       | D23                        |
+| 43  | Web widget and API channel                             | OSS                                  | inbox                                                    | OOS               | SKIP                                       | D23                        |
+| 44  | Voice calls                                            | [ENT — do not copy]                  | [ENT — do not copy] only                                 | OOS               | SKIP                                       | D2                         |
+| 45  | Roles (agent, administrator)                           | OSS                                  | account user role                                        | P0                | CONSUME membership; NATIVE permissions     | D3                         |
+| 46  | Custom roles                                           | [ENT — do not copy]                  | [ENT — do not copy] only                                 | P1 if needed      | NATIVE                                     | D2                         |
+| 47  | Inbox membership and teams                             | OSS                                  | `inbox_members`, `/teams`                                | P0 / P1           | CONSUME                                    | D3                         |
+| 48  | Agent availability                                     | OSS                                  | `availability`                                           | P1 optional       | CONSUME, low priority                      | AGENTS.md §7               |
+| 49  | Round-robin auto-assignment                            | OSS                                  | inbox config                                             | P1 (pinned off)   | SKIP at launch                             | D21                        |
+| 50  | Capacity-based assignment                              | [ENT — do not copy]                  | none                                                     | OOS               | SKIP                                       | D2                         |
+| 51  | Conversation status (open, resolved, pending, snoozed) | OSS                                  | status field                                             | P0                | CONSUME                                    | D10, D9                    |
+| 52  | Conversation priority                                  | OSS                                  | priority field                                           | P1                | CONSUME                                    | D10                        |
+| 53  | Unread (per conversation, shared)                      | OSS                                  | `unread_count`, `agent_last_seen_at`                     | P0                | NATIVE per-member cursor                   | D8                         |
+| 54  | Platform, Application and Client APIs                  | OSS                                  | see §4.18                                                | P0                | CONSUME (Application); Client API not used | D3                         |
 
 ---
 
@@ -697,22 +706,22 @@ Priority: P0, P1, P2 or OOS (AGENTS.md §6). Approach: CONSUME (Chatwoot API thr
 
 Each item was checked against the code cited in Part B. "Missing" means there is no equivalent in the Chatwoot API or code.
 
-| AGENTS.md requirement | Chatwoot status | Evidence and note |
-|---|---|---|
-| **Per-user unread**, independent of status (§7) | **Missing** | One shared `agent_last_seen_at` cursor per conversation, plus an assignee cursor. "Mark unread" moves the shared cursor backward for everyone [I; register D8 cites `conversations_controller.rb:113-155`]. Per-user alerts are notifications, not unread state. |
-| **Needs Action** flag or view (§7) | **Missing** | No status, label or column for it [I, grep of `app`, `enterprise/app` and `lib`]. `waiting_since` and `first_reply_created_at` exist, but they are not an action flag and are cleared silently on resolve (register D9; [I; note 12 claim 9]). |
-| **Customer tags distinct from conversation labels** (§7) | **Missing** as a separate concept | Contact and conversation labels share one `labels` namespace [I, `labelable.rb`]. `POST labels` replaces the list [V `label_concern.rb:3`]. |
-| **Order cards in the thread** (§7, §8) | **Missing** | No product or order content type. The `content_type` enum has `cards`, `form`, `input_select`, `article` and `integrations`. WhatsApp Cloud special-cases only `input_select` [I, `whatsapp_cloud_service.rb:7`]. |
-| **Commerce stats in the customer panel** (total orders, total spent, recent orders) (§7) | **Missing** | Chatwoot has no order or money data [I]. SellerDesk-owned. |
-| Product sharing and Create Order from chat (§7, §8) | **Missing** | Same as order cards: no commerce content type. |
-| Search within a chat (§7, planned) | **Missing** | Only account-wide message search over 90 days. `conversations#search` filters the list, not message text [I]. |
-| "All" includes resolved and snoozed (§7, decision) | **Differs** | Chatwoot's default conversation list is `status=open` [I; note 12 claim 12]. D10 defines All as every status. |
-| Non-admin dashboards (§6 P1 dashboards) | **Missing** | Reports are admin-only [V `report_policy.rb:2-3`]. The custom-role `report_manage` permission is [ENT — do not copy]. |
-| Order, payment, stock and invoice KPIs (§6, §8) | **Missing** | SellerDesk-native. |
-| Granular roles beyond admin and agent (§6) | **[ENT — do not copy] only** | Custom roles are premium [I]. |
-| Push without customer text leaving the vendor (§4, §7) | **Not by default** | The push body carries the first ten words; the hub relay is used unless Firebase is configured [V `notification.rb:151`; `push_notification_service.rb:117,121`]. |
-| Expired-window state with approved-template action (§7) | **Partly** | `can_reply` and template sends exist. Chatwoot does not enforce the window for Instagram [I; note 12 claim 8]. |
-| Failed-send retry with explicit user action (§5, §7) | **Partly** | Retry only for external errors, within one day, and only in the UI-visible case (§3.6) [V]. |
+| AGENTS.md requirement                                                                    | Chatwoot status                   | Evidence and note                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Per-user unread**, independent of status (§7)                                          | **Missing**                       | One shared `agent_last_seen_at` cursor per conversation, plus an assignee cursor. "Mark unread" moves the shared cursor backward for everyone [I; register D8 cites `conversations_controller.rb:113-155`]. Per-user alerts are notifications, not unread state. |
+| **Needs Action** flag or view (§7)                                                       | **Missing**                       | No status, label or column for it [I, grep of `app`, `enterprise/app` and `lib`]. `waiting_since` and `first_reply_created_at` exist, but they are not an action flag and are cleared silently on resolve (register D9; [I; note 12 claim 9]).                   |
+| **Customer tags distinct from conversation labels** (§7)                                 | **Missing** as a separate concept | Contact and conversation labels share one `labels` namespace [I, `labelable.rb`]. `POST labels` replaces the list [V `label_concern.rb:3`].                                                                                                                      |
+| **Order cards in the thread** (§7, §8)                                                   | **Missing**                       | No product or order content type. The `content_type` enum has `cards`, `form`, `input_select`, `article` and `integrations`. WhatsApp Cloud special-cases only `input_select` [I, `whatsapp_cloud_service.rb:7`].                                                |
+| **Commerce stats in the customer panel** (total orders, total spent, recent orders) (§7) | **Missing**                       | Chatwoot has no order or money data [I]. SellerDesk-owned.                                                                                                                                                                                                       |
+| Product sharing and Create Order from chat (§7, §8)                                      | **Missing**                       | Same as order cards: no commerce content type.                                                                                                                                                                                                                   |
+| Search within a chat (§7, planned)                                                       | **Missing**                       | Only account-wide message search over 90 days. `conversations#search` filters the list, not message text [I].                                                                                                                                                    |
+| "All" includes resolved and snoozed (§7, decision)                                       | **Differs**                       | Chatwoot's default conversation list is `status=open` [I; note 12 claim 12]. D10 defines All as every status.                                                                                                                                                    |
+| Non-admin dashboards (§6 P1 dashboards)                                                  | **Missing**                       | Reports are admin-only [V `report_policy.rb:2-3`]. The custom-role `report_manage` permission is [ENT — do not copy].                                                                                                                                            |
+| Order, payment, stock and invoice KPIs (§6, §8)                                          | **Missing**                       | SellerDesk-native.                                                                                                                                                                                                                                               |
+| Granular roles beyond admin and agent (§6)                                               | **[ENT — do not copy] only**      | Custom roles are premium [I].                                                                                                                                                                                                                                    |
+| Push without customer text leaving the vendor (§4, §7)                                   | **Not by default**                | The push body carries the first ten words; the hub relay is used unless Firebase is configured [V `notification.rb:151`; `push_notification_service.rb:117,121`].                                                                                                |
+| Expired-window state with approved-template action (§7)                                  | **Partly**                        | `can_reply` and template sends exist. Chatwoot does not enforce the window for Instagram [I; note 12 claim 8].                                                                                                                                                   |
+| Failed-send retry with explicit user action (§5, §7)                                     | **Partly**                        | Retry only for external errors, within one day, and only in the UI-visible case (§3.6) [V].                                                                                                                                                                      |
 
 ---
 
@@ -749,64 +758,64 @@ Each point is a fact from Parts A and B, with the decision it bears on. These ar
 
 Paths are relative to the Chatwoot checkout unless marked. Tags as in §1. `dashboard/` means `app/javascript/dashboard/` and `shared/` means `app/javascript/shared/`.
 
-| Ref | Claim | Location | Tag |
-|---|---|---|---|
-| E1 | Reply-to window keyed on message id | `dashboard/components-next/message/MessageList.vue:88-112`; `app/finders/message_finder.rb:50-53` | V |
-| E2 | Mark-read immediate; local commit after 4 s | `dashboard/store/modules/conversations/actions/messageReadActions.js:6-14` | V |
-| E3 | Default upload limit is an installation setting | `config/installation_config.yml:92-93`; `shared/helpers/FileHelper.js:4`; `dashboard/mixins/fileUploadMixin.js` | V |
-| E4 | Card unread badge uncapped; thread 9+ cap | `dashboard/components-next/Conversation/ConversationCard/CardMessagePreview.vue:52-56`; `dashboard/components/widgets/conversation/MessagesView.vue:339-346` | V |
-| E5 | Live pending count conflict | `app/builders/v2/report_builder.rb:128-137`; `spec/controllers/api/v2/accounts/live_reports_controller_spec.rb:31,48` | V |
-| E6 | Un-awaited send dispatch | `dashboard/store/modules/conversations/actions.js:401-436`; `dashboard/components/widgets/conversation/ReplyBox.vue:1010-1016` | V |
-| E7 | Silent store actions | `actions.js:319,346,362,624,633,703` | V |
-| E8 | Status-tick gate and channel matrix | `dashboard/components-next/message/MessageMeta.vue:44-136` | V |
-| E9 | Retry rules and error gating | `MessageError.vue:20-23,50`; `actions.js:61-70,413-415`; `Message.vue:653-656` | V |
-| E10 | Minute-bucket grouping | `dashboard/components-next/message/MessageList.vue:125-144` | V |
-| E11 | Pending message builder | `dashboard/helper/commons.js:46-60` | V |
-| E12 | Missed-event sync capped at one 100-message request | `actions.js:248-253`; `app/finders/message_finder.rb:39-40` | V |
-| E13 | Reconnect: 3-hour reload; replace with page 1 | `dashboard/helper/ReconnectService.js:9,39-70` | V |
-| E14 | Realtime event map (33 events) | `dashboard/helper/actionCable.js:42-76` | V |
-| E15 | Realtime throttles and windows | `actionCable.js:20-28,153,376`; `customViews.js:10-14`; `shared/helpers/BaseActionCableConnector.js:3-4,74` | V |
-| E16 | Messaging window UI logic | `ReplyBox.vue:243-256,536-541,566-574` | V |
-| E17 | Canned menu trigger | `dashboard/components/widgets/WootWriter/Editor.vue:14,263` | V |
-| E18 | Voice recorder flag and lamejs | `ReplyBottomPanel.vue:194`; `WootWriter/utils/audioConversionUtils.js:1,79` | V |
-| E19 | Markdown options | `shared/helpers/MessageFormatter.js:69-78` | V |
-| E20 | Typing constant and utility import | `WootWriter/Editor.vue:74,127,189` | V |
-| E21 | Draft storage | `dashboard/store/modules/draftMessages.js:37,42` | V |
-| E22 | Unread getter | `dashboard/store/modules/conversations/getters.js:187-196` | V |
-| E23 | Applied filters reset to page 1 | `dashboard/store/modules/conversations/actions.js:670-678` | V |
-| E24 | Tab and filter exports | `store/modules/conversations/helpers.js:40,57,68,104,219`; `helpers/filterHelpers.js:526` | V |
-| E25 | Breakpoints and sidebar | `dashboard/constants/globals.js:50-51`; `dashboard/components/widgets/conversation/ConversationSidebar.vue:29,54` | V |
-| E26 | Keyboard bindings | `useChatListKeyboardEvents.js:49,53`; `widgets/ChatTypeTabs.vue:33`; `useSidebarKeyboardShortcuts.js:18-33`; `MessagesView.vue:146-147`; `buttons/ResolveAction.vue:142-156` | V |
-| E27 | Frontend dependency pins | `package.json:37,42,44,55,67,75-77,85,88-89,98,103,106,112,115` | V |
-| E28 | Root licence (MIT outside enterprise/) | `LICENSE:5-8`; `enterprise/LICENSE` | V |
-| E29 | Enterprise detection switch | `lib/chatwoot_app.rb:14-17` | V |
-| E30 | Enterprise route guards and the unguarded scope | `config/routes.rb:59,185-187,211` | V |
-| E31 | Feature flags | `config/features.yml:91-93,130-133,202-204,242-244,257-260,274-277,284-287` | V |
-| E32 | Canned responses index and search | `app/controllers/api/v1/accounts/canned_responses_controller.rb:4-5,35-39` | V |
-| E33 | Liquid on outgoing messages | `app/models/concerns/liquidable.rb:6,38,42` | V |
-| E34 | Notes: author overwrite on edit | `app/controllers/api/v1/accounts/contacts/notes_controller.rb:11,15,30` | V |
-| E35 | Labels replace the whole list | `app/controllers/concerns/label_concern.rb:3` | V |
-| E36 | Custom filters limit | `lib/limits.rb:11` | V |
-| E37 | Automation delay range and flag gate | `app/models/automation_rule.rb:28`; `app/controllers/api/v1/accounts/automation_rules_controller.rb:53,72-76` | V |
-| E38 | Macro execution by display id, policy check | `app/jobs/macros_execution_job.rb:6,19` | V |
-| E39 | Agent-bot handoff sets pending | `app/services/conversations/assignment_service.rb:30-46` | V |
-| E40 | Greeting and out-of-office conditions | `app/services/message_templates/hook_execution_service.rb:24-49` | V |
-| E41 | Inbox timezone default UTC | `app/models/inbox.rb:23`; `db/schema.rb:1420` | V |
-| E42 | Bulk endpoint ids uncapped; per-record updates | `app/controllers/api/v1/accounts/bulk_actions_controller.rb:80`; `app/jobs/bulk_actions_job.rb:27-30,65` | V |
-| E43 | Bulk cap used only by auto-resolve | `lib/limits.rb:2`; `app/jobs/conversations/resolution_job.rb:6` | V |
-| E44 | Contact merge has no label handling | `app/actions/contact_merge_action.rb` | V |
-| E45 | Mute sets blocked and resolves | `app/models/concerns/conversation_mute_helpers.rb:5-10` | V |
-| E46 | Blocked-contact effects | `app/services/whatsapp/incoming_message_base_service.rb:43`; `app/models/conversation.rb:326-328`; `app/builders/notification_builder.rb:28-29` | V |
-| E47 | Search page size and message window | `app/services/search_service.rb:47,92,96`; `lib/limits.rb:18-19` | V |
-| E48 | Notification types and push body truncation | `app/models/notification.rb:39-46,151` | V |
-| E49 | Push path selection | `app/services/notification/push_notification_service.rb:101,117,121` | V |
-| E50 | Report access is admin only | `app/policies/report_policy.rb:2-3` | V |
-| E51 | CSAT trigger and response | `app/listeners/csat_survey_listener.rb:4-14` | V |
-| E52 | Auto-assignment fair-distribution default | `app/services/auto_assignment/rate_limiter.rb:23,27` | V |
-| E53 | Integration catalogue ids | `config/integration/apps.yml` | V |
-| E54 | Campaign inbox types (partial) | `app/models/campaign.rb:93-94` | V |
-| E55 | WhatsApp send sets `source_id` after send | `app/services/whatsapp/send_on_whatsapp_service.rb:50,55` | V |
-| E56 | Platform, client and webhook route namespaces | `config/routes.rb:463,679,705` | V |
-| E57 | Claims re-derived in note 12 and used in Part B (claims 1, 2, 4, 5f, 5g, 6, 7, 8, 9, 11, 12) | `tmp/sellerdesk-research/12-verification.md` | I |
-| E58 | Note claims carried without re-reading (note 09 §§3.5–8, note 11 §§1–10) | `tmp/sellerdesk-research/09-dashboard-frontend.md`; `tmp/sellerdesk-research/11-secondary-features.md` | I |
-| E59 | Register decisions and spikes | `docs/unified-inbox/10-architecture-decisions.md` (§0, §2, §5) | V |
+| Ref | Claim                                                                                        | Location                                                                                                                                                                     | Tag |
+| --- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
+| E1  | Reply-to window keyed on message id                                                          | `dashboard/components-next/message/MessageList.vue:88-112`; `app/finders/message_finder.rb:50-53`                                                                            | V   |
+| E2  | Mark-read immediate; local commit after 4 s                                                  | `dashboard/store/modules/conversations/actions/messageReadActions.js:6-14`                                                                                                   | V   |
+| E3  | Default upload limit is an installation setting                                              | `config/installation_config.yml:92-93`; `shared/helpers/FileHelper.js:4`; `dashboard/mixins/fileUploadMixin.js`                                                              | V   |
+| E4  | Card unread badge uncapped; thread 9+ cap                                                    | `dashboard/components-next/Conversation/ConversationCard/CardMessagePreview.vue:52-56`; `dashboard/components/widgets/conversation/MessagesView.vue:339-346`                 | V   |
+| E5  | Live pending count conflict                                                                  | `app/builders/v2/report_builder.rb:128-137`; `spec/controllers/api/v2/accounts/live_reports_controller_spec.rb:31,48`                                                        | V   |
+| E6  | Un-awaited send dispatch                                                                     | `dashboard/store/modules/conversations/actions.js:401-436`; `dashboard/components/widgets/conversation/ReplyBox.vue:1010-1016`                                               | V   |
+| E7  | Silent store actions                                                                         | `actions.js:319,346,362,624,633,703`                                                                                                                                         | V   |
+| E8  | Status-tick gate and channel matrix                                                          | `dashboard/components-next/message/MessageMeta.vue:44-136`                                                                                                                   | V   |
+| E9  | Retry rules and error gating                                                                 | `MessageError.vue:20-23,50`; `actions.js:61-70,413-415`; `Message.vue:653-656`                                                                                               | V   |
+| E10 | Minute-bucket grouping                                                                       | `dashboard/components-next/message/MessageList.vue:125-144`                                                                                                                  | V   |
+| E11 | Pending message builder                                                                      | `dashboard/helper/commons.js:46-60`                                                                                                                                          | V   |
+| E12 | Missed-event sync capped at one 100-message request                                          | `actions.js:248-253`; `app/finders/message_finder.rb:39-40`                                                                                                                  | V   |
+| E13 | Reconnect: 3-hour reload; replace with page 1                                                | `dashboard/helper/ReconnectService.js:9,39-70`                                                                                                                               | V   |
+| E14 | Realtime event map (33 events)                                                               | `dashboard/helper/actionCable.js:42-76`                                                                                                                                      | V   |
+| E15 | Realtime throttles and windows                                                               | `actionCable.js:20-28,153,376`; `customViews.js:10-14`; `shared/helpers/BaseActionCableConnector.js:3-4,74`                                                                  | V   |
+| E16 | Messaging window UI logic                                                                    | `ReplyBox.vue:243-256,536-541,566-574`                                                                                                                                       | V   |
+| E17 | Canned menu trigger                                                                          | `dashboard/components/widgets/WootWriter/Editor.vue:14,263`                                                                                                                  | V   |
+| E18 | Voice recorder flag and lamejs                                                               | `ReplyBottomPanel.vue:194`; `WootWriter/utils/audioConversionUtils.js:1,79`                                                                                                  | V   |
+| E19 | Markdown options                                                                             | `shared/helpers/MessageFormatter.js:69-78`                                                                                                                                   | V   |
+| E20 | Typing constant and utility import                                                           | `WootWriter/Editor.vue:74,127,189`                                                                                                                                           | V   |
+| E21 | Draft storage                                                                                | `dashboard/store/modules/draftMessages.js:37,42`                                                                                                                             | V   |
+| E22 | Unread getter                                                                                | `dashboard/store/modules/conversations/getters.js:187-196`                                                                                                                   | V   |
+| E23 | Applied filters reset to page 1                                                              | `dashboard/store/modules/conversations/actions.js:670-678`                                                                                                                   | V   |
+| E24 | Tab and filter exports                                                                       | `store/modules/conversations/helpers.js:40,57,68,104,219`; `helpers/filterHelpers.js:526`                                                                                    | V   |
+| E25 | Breakpoints and sidebar                                                                      | `dashboard/constants/globals.js:50-51`; `dashboard/components/widgets/conversation/ConversationSidebar.vue:29,54`                                                            | V   |
+| E26 | Keyboard bindings                                                                            | `useChatListKeyboardEvents.js:49,53`; `widgets/ChatTypeTabs.vue:33`; `useSidebarKeyboardShortcuts.js:18-33`; `MessagesView.vue:146-147`; `buttons/ResolveAction.vue:142-156` | V   |
+| E27 | Frontend dependency pins                                                                     | `package.json:37,42,44,55,67,75-77,85,88-89,98,103,106,112,115`                                                                                                              | V   |
+| E28 | Root licence (MIT outside enterprise/)                                                       | `LICENSE:5-8`; `enterprise/LICENSE`                                                                                                                                          | V   |
+| E29 | Enterprise detection switch                                                                  | `lib/chatwoot_app.rb:14-17`                                                                                                                                                  | V   |
+| E30 | Enterprise route guards and the unguarded scope                                              | `config/routes.rb:59,185-187,211`                                                                                                                                            | V   |
+| E31 | Feature flags                                                                                | `config/features.yml:91-93,130-133,202-204,242-244,257-260,274-277,284-287`                                                                                                  | V   |
+| E32 | Canned responses index and search                                                            | `app/controllers/api/v1/accounts/canned_responses_controller.rb:4-5,35-39`                                                                                                   | V   |
+| E33 | Liquid on outgoing messages                                                                  | `app/models/concerns/liquidable.rb:6,38,42`                                                                                                                                  | V   |
+| E34 | Notes: author overwrite on edit                                                              | `app/controllers/api/v1/accounts/contacts/notes_controller.rb:11,15,30`                                                                                                      | V   |
+| E35 | Labels replace the whole list                                                                | `app/controllers/concerns/label_concern.rb:3`                                                                                                                                | V   |
+| E36 | Custom filters limit                                                                         | `lib/limits.rb:11`                                                                                                                                                           | V   |
+| E37 | Automation delay range and flag gate                                                         | `app/models/automation_rule.rb:28`; `app/controllers/api/v1/accounts/automation_rules_controller.rb:53,72-76`                                                                | V   |
+| E38 | Macro execution by display id, policy check                                                  | `app/jobs/macros_execution_job.rb:6,19`                                                                                                                                      | V   |
+| E39 | Agent-bot handoff sets pending                                                               | `app/services/conversations/assignment_service.rb:30-46`                                                                                                                     | V   |
+| E40 | Greeting and out-of-office conditions                                                        | `app/services/message_templates/hook_execution_service.rb:24-49`                                                                                                             | V   |
+| E41 | Inbox timezone default UTC                                                                   | `app/models/inbox.rb:23`; `db/schema.rb:1420`                                                                                                                                | V   |
+| E42 | Bulk endpoint ids uncapped; per-record updates                                               | `app/controllers/api/v1/accounts/bulk_actions_controller.rb:80`; `app/jobs/bulk_actions_job.rb:27-30,65`                                                                     | V   |
+| E43 | Bulk cap used only by auto-resolve                                                           | `lib/limits.rb:2`; `app/jobs/conversations/resolution_job.rb:6`                                                                                                              | V   |
+| E44 | Contact merge has no label handling                                                          | `app/actions/contact_merge_action.rb`                                                                                                                                        | V   |
+| E45 | Mute sets blocked and resolves                                                               | `app/models/concerns/conversation_mute_helpers.rb:5-10`                                                                                                                      | V   |
+| E46 | Blocked-contact effects                                                                      | `app/services/whatsapp/incoming_message_base_service.rb:43`; `app/models/conversation.rb:326-328`; `app/builders/notification_builder.rb:28-29`                              | V   |
+| E47 | Search page size and message window                                                          | `app/services/search_service.rb:47,92,96`; `lib/limits.rb:18-19`                                                                                                             | V   |
+| E48 | Notification types and push body truncation                                                  | `app/models/notification.rb:39-46,151`                                                                                                                                       | V   |
+| E49 | Push path selection                                                                          | `app/services/notification/push_notification_service.rb:101,117,121`                                                                                                         | V   |
+| E50 | Report access is admin only                                                                  | `app/policies/report_policy.rb:2-3`                                                                                                                                          | V   |
+| E51 | CSAT trigger and response                                                                    | `app/listeners/csat_survey_listener.rb:4-14`                                                                                                                                 | V   |
+| E52 | Auto-assignment fair-distribution default                                                    | `app/services/auto_assignment/rate_limiter.rb:23,27`                                                                                                                         | V   |
+| E53 | Integration catalogue ids                                                                    | `config/integration/apps.yml`                                                                                                                                                | V   |
+| E54 | Campaign inbox types (partial)                                                               | `app/models/campaign.rb:93-94`                                                                                                                                               | V   |
+| E55 | WhatsApp send sets `source_id` after send                                                    | `app/services/whatsapp/send_on_whatsapp_service.rb:50,55`                                                                                                                    | V   |
+| E56 | Platform, client and webhook route namespaces                                                | `config/routes.rb:463,679,705`                                                                                                                                               | V   |
+| E57 | Claims re-derived in note 12 and used in Part B (claims 1, 2, 4, 5f, 5g, 6, 7, 8, 9, 11, 12) | `tmp/sellerdesk-research/12-verification.md`                                                                                                                                 | I   |
+| E58 | Note claims carried without re-reading (note 09 §§3.5–8, note 11 §§1–10)                     | `tmp/sellerdesk-research/09-dashboard-frontend.md`; `tmp/sellerdesk-research/11-secondary-features.md`                                                                       | I   |
+| E59 | Register decisions and spikes                                                                | `docs/unified-inbox/10-architecture-decisions.md` (§0, §2, §5)                                                                                                               | V   |

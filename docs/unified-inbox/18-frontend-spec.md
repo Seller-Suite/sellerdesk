@@ -14,16 +14,16 @@
 
 **Decisions proposed by this spec.** They refine, and do not amend, doc 10.
 
-| ID | Decision |
-|---|---|
+| ID    | Decision                                                                                                                                   |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | FE-D1 | Master–detail by route layout: `inbox/_layout.tsx` renders a `Stack` (narrow) or a split layout that hosts `<Slot />` (md and wider). §1.4 |
-| FE-D2 | Breakpoints: `stack` below `md` (768) · `split` for `md`–`lg` (768–1279) · `splitDocked` at `xl` (1280) and wider. §2.1 |
-| FE-D3 | Mobile full-screen customer profile is an in-screen full-screen `Modal`. No extra route file. §1.4 |
-| FE-D4 | Styling stays on the repo pattern (`useUnistyles()` + inline style arrays). §5.8 |
-| FE-D5 | Send failures split into pre-outbox (restore the draft) and post-outbox (failed bubble keeps the text). §4.5 |
-| FE-D6 | Drafts and panel preference use a small store over a storage adapter. No Zustand. §4.8 |
-| FE-D7 | Lists use RN `FlatList` first. FlashList only if FE-S4 fails. §3.5, §11 |
-| FE-D8 | Copy: a typed English strings module now; an i18n library is deferred. §10 |
+| FE-D2 | Breakpoints: `stack` below `md` (768) · `split` for `md`–`lg` (768–1279) · `splitDocked` at `xl` (1280) and wider. §2.1                    |
+| FE-D3 | Mobile full-screen customer profile is an in-screen full-screen `Modal`. No extra route file. §1.4                                         |
+| FE-D4 | Styling stays on the repo pattern (`useUnistyles()` + inline style arrays). §5.8                                                           |
+| FE-D5 | Send failures split into pre-outbox (restore the draft) and post-outbox (failed bubble keeps the text). §4.5                               |
+| FE-D6 | Drafts and panel preference use a small store over a storage adapter. No Zustand. §4.8                                                     |
+| FE-D7 | Lists use RN `FlatList` first. FlashList only if FE-S4 fails. §3.5, §11                                                                    |
+| FE-D8 | Copy: a typed English strings module now; an i18n library is deferred. §10                                                                 |
 
 **Verified baseline [V]**
 
@@ -91,12 +91,12 @@ Routes import only these exports and `@repo/contracts` types. Routes never impor
 
 ### 1.3 Route adapters (`apps/expo/src/app/(workspace)/inbox/`)
 
-| File | Role | Renders |
-|---|---|---|
-| `(workspace)/_layout.tsx` | FND-owned: auth gate (`Protected`/`Stack.Protected`, VERIFY), active workspace context, app shell (FND-09). Not specified here. | Children |
-| `inbox/_layout.tsx` | Chooses the layout mode from `useUnistyles().rt.breakpoint` (§1.5). | `InboxLayoutSkeleton` while `pending`; `Stack` in `stack` mode; `InboxSplitLayout` with the list and `<Slot />` in split modes |
-| `inbox/index.tsx` | `stack`: `InboxListScreen`. Split modes: `NoConversationSelected`. | — |
-| `inbox/[conversationId].tsx` | `ConversationThreadScreen` with the id and the commerce callbacks. In `splitDocked` the customer panel is docked inside it. | — |
+| File                         | Role                                                                                                                            | Renders                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `(workspace)/_layout.tsx`    | FND-owned: auth gate (`Protected`/`Stack.Protected`, VERIFY), active workspace context, app shell (FND-09). Not specified here. | Children                                                                                                                       |
+| `inbox/_layout.tsx`          | Chooses the layout mode from `useUnistyles().rt.breakpoint` (§1.5).                                                             | `InboxLayoutSkeleton` while `pending`; `Stack` in `stack` mode; `InboxSplitLayout` with the list and `<Slot />` in split modes |
+| `inbox/index.tsx`            | `stack`: `InboxListScreen`. Split modes: `NoConversationSelected`.                                                              | —                                                                                                                              |
+| `inbox/[conversationId].tsx` | `ConversationThreadScreen` with the id and the commerce callbacks. In `splitDocked` the customer panel is docked inside it.     | —                                                                                                                              |
 
 Route adapter sketch (`inbox/_layout.tsx`):
 
@@ -110,7 +110,11 @@ export default function InboxLayout() {
   if (mode === 'stack') {
     return <Stack screenOptions={{ headerShown: false }} />;
   }
-  return <InboxSplitLayout mode={mode} list={<InboxListScreen />}><Slot /></InboxSplitLayout>;
+  return (
+    <InboxSplitLayout mode={mode} list={<InboxListScreen />}>
+      <Slot />
+    </InboxSplitLayout>
+  );
 }
 ```
 
@@ -144,12 +148,12 @@ export default function InboxLayout() {
 
 ### 2.1 Breakpoint modes
 
-| Mode | Width (token) | Who gets it | Layout | Customer panel |
-|---|---|---|---|---|
-| `pending` | Breakpoint unknown (server render, first client render) | — | Neutral `InboxLayoutSkeleton`, no navigator (§1.5) | — |
-| `stack` | below `md` (768) | Phones; narrow web | List, then thread pushed. Floating bottom nav (FND-09) | Full-screen `Modal` from the header |
-| `split` | `md` to `lg` (768–1279) | Tablets; web mid-width | List + thread side by side. Sidebar collapsed or as drawer | Overlay drawer from the header; no docked column |
-| `splitDocked` | `xl` and up (1280+) | Desktop web; iPad landscape if enabled (OQ-FE-02) | List + thread + docked panel with `DividerHandle` | Docked; open or closed (§2.3) |
+| Mode          | Width (token)                                           | Who gets it                                       | Layout                                                     | Customer panel                                   |
+| ------------- | ------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------ |
+| `pending`     | Breakpoint unknown (server render, first client render) | —                                                 | Neutral `InboxLayoutSkeleton`, no navigator (§1.5)         | —                                                |
+| `stack`       | below `md` (768)                                        | Phones; narrow web                                | List, then thread pushed. Floating bottom nav (FND-09)     | Full-screen `Modal` from the header              |
+| `split`       | `md` to `lg` (768–1279)                                 | Tablets; web mid-width                            | List + thread side by side. Sidebar collapsed or as drawer | Overlay drawer from the header; no docked column |
+| `splitDocked` | `xl` and up (1280+)                                     | Desktop web; iPad landscape if enabled (OQ-FE-02) | List + thread + docked panel with `DividerHandle`          | Docked; open or closed (§2.3)                    |
 
 **Fit argument for `xl` [I].** 18a §5 implies a ~1200 px desktop threshold, which is not a token. Pane widths from 18a §1: list ~390, panel ~330, thread at least ~480. That gives ~1200 px plus dividers and a collapsed sidebar rail, so about 1280 px is needed. With the sidebar expanded (~270 px, 18a §1A) three panes need ~1470 px. `lg` (1024) cannot hold three panes, so it uses the overlay drawer. The threshold is OQ-FE-01.
 
@@ -234,7 +238,7 @@ type InboxShellProps = {
   mode: 'split' | 'splitDocked';
   list: ReactNode;
   detail: ReactNode;
-  panel: ReactNode | null;      // null when no conversation is selected
+  panel: ReactNode | null; // null when no conversation is selected
   panelOpen: boolean;
   onTogglePanel(): void;
 };
@@ -248,7 +252,7 @@ type InboxShellProps = {
 
 ```ts
 type InboxTabsProps = {
-  value: InboxTab;                       // 'all' | 'unread' | 'needs_action' | 'resolved'
+  value: InboxTab; // 'all' | 'unread' | 'needs_action' | 'resolved'
   counts: InboxCounts | undefined;
   onChange(tab: InboxTab): void;
 };
@@ -264,7 +268,7 @@ type InboxTabsProps = {
 ```ts
 type InboxSearchInputProps = {
   value: string;
-  onChangeText(q: string): void;       // debounced into the list query key
+  onChangeText(q: string): void; // debounced into the list query key
   activeFilterCount: number;
   onOpenFilters(): void;
 };
@@ -277,8 +281,21 @@ type InboxSearchInputProps = {
 ### 3.4 InboxFilterSheet (`components/list/inboxFilterSheet.tsx`)
 
 ```ts
-type InboxListFilters = { channelId?: string; from?: string; to?: string; assigneeId?: string; label?: string; priority?: Priority };
-type InboxFilterSheetProps = { visible: boolean; value: InboxListFilters; onApply(next: InboxListFilters): void; onReset(): void; onClose(): void };
+type InboxListFilters = {
+  channelId?: string;
+  from?: string;
+  to?: string;
+  assigneeId?: string;
+  label?: string;
+  priority?: Priority;
+};
+type InboxFilterSheetProps = {
+  visible: boolean;
+  value: InboxListFilters;
+  onApply(next: InboxListFilters): void;
+  onReset(): void;
+  onClose(): void;
+};
 ```
 
 - P0 controls: Channel and Date range (`from`, `to`, in workspace timezone; proposal). Assignee, labels and priority are P1 and render only when the capability is enabled. The query parameters already exist (doc 11 §6.4).
@@ -290,7 +307,13 @@ type InboxFilterSheetProps = { visible: boolean; value: InboxListFilters; onAppl
 ### 3.5 ConversationList (`components/list/conversationList.tsx`)
 
 ```ts
-type ConversationListProps = { tab: InboxTab; q: string; filters: InboxListFilters; selectedId: string | null; onSelect(conversationId: string): void };
+type ConversationListProps = {
+  tab: InboxTab;
+  q: string;
+  filters: InboxListFilters;
+  selectedId: string | null;
+  onSelect(conversationId: string): void;
+};
 ```
 
 - Data: `useConversations({ tab, q, filters })` (§4.2), an infinite query on the keyset cursor (`limit` default 30, doc 11 §6.4).
@@ -318,10 +341,10 @@ type ConversationRowProps = { item: InboxConversationListItem; selected: boolean
 type ChatHeaderProps = {
   conversation: InboxConversationDetail;
   mode: InboxLayoutMode;
-  canCreateOrder: boolean;     // derived from the role matrix (doc 19) and callbacks presence
+  canCreateOrder: boolean; // derived from the role matrix (doc 19) and callbacks presence
   canManageStatus: boolean;
   onOpenCustomer(): void;
-  onBack?(): void;             // stack mode only
+  onBack?(): void; // stack mode only
   callbacks: InboxCommerceCallbacks;
 };
 ```
@@ -357,21 +380,21 @@ type MessageListProps = {
 
 One component per row kind. Rendering rules come from D23 and doc 11 §6.3.
 
-| Row (kind / source) | Component | Rules | Accessible text |
-|---|---|---|---|
-| `text`, incoming | `TextBubble` | Neutral surface. Plain text only (no HTML, no markdown in P0). URLs are tappable. Caption timestamp. | "Customer, 10:12 AM: {text}" |
-| `text`, outgoing | `TextBubble` (outgoing) | `accentSubtle` tint. Delivery tick (§3.9a). | "You, 10:18 AM, sent: {text}" |
-| Private note (`isPrivate`) | `PrivateNoteBubble` | `privateNote` tint, dashed `privateNoteBorder`, lock icon, label "Private note · not sent to customer". No ticks. | "Private note from {sender}" |
-| `media`, image | `ImageBubble` | Signed URL from `GET …/attachments/:id/url`, fetched when rendered. Tap opens a viewer (lightbox on web; full-screen `Modal` native). Caption text if any. | "Image from customer" |
-| `media`, video, audio, file | `FileBubble` | File name and size with an "Open" action (`Linking.openURL` with the signed URL, VERIFY). Playback is P1 unless `expo-audio`/`expo-video` are approved (§6). | "Video from customer, open" |
-| `copyStatus` (inside media) | — | `pending`: skeleton "Loading media". `failed`: "Media unavailable" with Retry. `expired`: "Media expired" (Instagram CDN). | — |
-| `template` (outgoing) | `TemplateBubble` | Template name and rendered body. Label "Template", distinct from quick replies (AGENTS.md §7). | "Template {name}, sent" |
-| `location` | `LocationBubble` | "Location shared" plus any text label. "Open in Maps" only when coordinates are provided (VERIFY). | "Location shared" |
-| `contact_card` | `ContactCardBubble` | Name and phone as text. | "Contact card: {name}" |
-| `unsupported` | `UnsupportedBubble` | "Unsupported message" placeholder (D23). | "Unsupported message" |
-| Story or share (Instagram) | `LabelledPlaceholderBubble` | "Story reply", "Story mention" or "Shared post", with a link where Chatwoot exposes one (D23). | "{label}" |
-| `activity` (system) | `ActivityLine` | Centred muted line, no bubble. | "{text}" |
-| Failed outbound | Inside `TextBubble` | Error line from the safe error copy (§3.9b). "Retry" button. | "Failed to send. Retry" |
+| Row (kind / source)         | Component                   | Rules                                                                                                                                                        | Accessible text               |
+| --------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| `text`, incoming            | `TextBubble`                | Neutral surface. Plain text only (no HTML, no markdown in P0). URLs are tappable. Caption timestamp.                                                         | "Customer, 10:12 AM: {text}"  |
+| `text`, outgoing            | `TextBubble` (outgoing)     | `accentSubtle` tint. Delivery tick (§3.9a).                                                                                                                  | "You, 10:18 AM, sent: {text}" |
+| Private note (`isPrivate`)  | `PrivateNoteBubble`         | `privateNote` tint, dashed `privateNoteBorder`, lock icon, label "Private note · not sent to customer". No ticks.                                            | "Private note from {sender}"  |
+| `media`, image              | `ImageBubble`               | Signed URL from `GET …/attachments/:id/url`, fetched when rendered. Tap opens a viewer (lightbox on web; full-screen `Modal` native). Caption text if any.   | "Image from customer"         |
+| `media`, video, audio, file | `FileBubble`                | File name and size with an "Open" action (`Linking.openURL` with the signed URL, VERIFY). Playback is P1 unless `expo-audio`/`expo-video` are approved (§6). | "Video from customer, open"   |
+| `copyStatus` (inside media) | —                           | `pending`: skeleton "Loading media". `failed`: "Media unavailable" with Retry. `expired`: "Media expired" (Instagram CDN).                                   | —                             |
+| `template` (outgoing)       | `TemplateBubble`            | Template name and rendered body. Label "Template", distinct from quick replies (AGENTS.md §7).                                                               | "Template {name}, sent"       |
+| `location`                  | `LocationBubble`            | "Location shared" plus any text label. "Open in Maps" only when coordinates are provided (VERIFY).                                                           | "Location shared"             |
+| `contact_card`              | `ContactCardBubble`         | Name and phone as text.                                                                                                                                      | "Contact card: {name}"        |
+| `unsupported`               | `UnsupportedBubble`         | "Unsupported message" placeholder (D23).                                                                                                                     | "Unsupported message"         |
+| Story or share (Instagram)  | `LabelledPlaceholderBubble` | "Story reply", "Story mention" or "Shared post", with a link where Chatwoot exposes one (D23).                                                               | "{label}"                     |
+| `activity` (system)         | `ActivityLine`              | Centred muted line, no bubble.                                                                                                                               | "{text}"                      |
+| Failed outbound             | Inside `TextBubble`         | Error line from the safe error copy (§3.9b). "Retry" button.                                                                                                 | "Failed to send. Retry"       |
 
 **§3.9a DeliveryTicks.** `deliveryTickFor(channelType, status)` is a pure function in `deliveryTicks.tsx`. Pending shows a clock. Failed shows an alert icon. WhatsApp: sent shows a single check, delivered and read show a double check (read uses the accent). Instagram: any non-failed status shows a single check, "sent only" (D23). Incoming, private and activity rows show nothing. Accessible names: "Sending", "Sent", "Delivered", "Read", "Failed". Changing the verified Instagram policy means changing this one function.
 
@@ -380,7 +403,10 @@ One component per row kind. Rendering rules come from D23 and doc 11 §6.3.
 ### 3.10 TimelineEventCard / OrderDraftCard (`components/thread/timelineEventCard.tsx`)
 
 ```ts
-type TimelineEventCardProps = { event: Extract<TimelineItem, { kind: 'event' }>; callbacks: Pick<InboxCommerceCallbacks, 'onOpenOrder'> };
+type TimelineEventCardProps = {
+  event: Extract<TimelineItem, { kind: 'event' }>;
+  callbacks: Pick<InboxCommerceCallbacks, 'onOpenOrder'>;
+};
 ```
 
 - `TimelineItem` is the doc 11 §6.6 union (`kind: 'message' | 'event'`). The event branch's fields are named by CR-FE-04. The card is staff-only.
@@ -393,9 +419,9 @@ type TimelineEventCardProps = { event: Extract<TimelineItem, { kind: 'event' }>;
 ```ts
 type ComposerProps = {
   conversationId: string;
-  channel: InboxChannel;               // maxTextLength, attachmentLimits (CR-FE-09)
-  window: WindowInfo;                  // state, expiresAt (D11)
-  mode: 'reply' | 'note';              // ComposerMode, local
+  channel: InboxChannel; // maxTextLength, attachmentLimits (CR-FE-09)
+  window: WindowInfo; // state, expiresAt (D11)
+  mode: 'reply' | 'note'; // ComposerMode, local
   onOpenTemplatePicker(): void;
 };
 ```
@@ -418,7 +444,12 @@ type ComposerProps = {
 ### 3.12 QuickReplySheet (`components/composer/quickReplySheet.tsx`)
 
 ```ts
-type QuickReplySheetProps = { visible: boolean; query: string; onSelect(body: string): void; onClose(): void };
+type QuickReplySheetProps = {
+  visible: boolean;
+  query: string;
+  onSelect(body: string): void;
+  onClose(): void;
+};
 ```
 
 - Data: `useQuickReplies(workspaceId)` (5-minute stale time, §4.2). Filtering is client-side over the loaded list, because the endpoint is unpaginated (doc 05 §4.1; D17).
@@ -429,7 +460,13 @@ type QuickReplySheetProps = { visible: boolean; query: string; onSelect(body: st
 ### 3.13 TemplatePicker (`components/composer/templatePicker.tsx`, WhatsApp, window expired)
 
 ```ts
-type TemplatePickerProps = { visible: boolean; channelId: string; conversationId: string; onSent(): void; onClose(): void };
+type TemplatePickerProps = {
+  visible: boolean;
+  channelId: string;
+  conversationId: string;
+  onSent(): void;
+  onClose(): void;
+};
 ```
 
 - Data: `useTemplates(workspaceId, channelId)`. The server returns APPROVED templates in the conversation's language only (CR-FE-09).
@@ -453,7 +490,12 @@ type WindowBannerProps = { window: WindowInfo; channelType: ChannelType; onSendT
 ### 3.15 ChannelStatusBanner (`components/states/channelStatusBanner.tsx`)
 
 ```ts
-type ChannelStatusBannerProps = { channel: InboxChannel | null; role: MemberRole; onReconnect(): void; onRetryHealth(): void };
+type ChannelStatusBannerProps = {
+  channel: InboxChannel | null;
+  role: MemberRole;
+  onReconnect(): void;
+  onRetryHealth(): void;
+};
 ```
 
 - States from `ChannelStatus` (doc 11 §6.3): `connected` shows nothing. `connecting` shows an info banner. `reauthorization_required` shows a warning with "Reconnect" for owner or admin, and "Ask an owner or admin to reconnect" for agents. `disconnected` shows a danger banner with "Reconnect". `error` shows a danger banner with "Retry" and only safe `status_reason` copy. Engine unavailable (`provider_unavailable`) shows "Messaging is temporarily unavailable. Your draft is saved."
@@ -464,7 +506,7 @@ type ChannelStatusBannerProps = { channel: InboxChannel | null; role: MemberRole
 ```ts
 type CustomerPanelProps = {
   conversationId: string;
-  customer: CustomerSummary | null;   // null = not linked yet
+  customer: CustomerSummary | null; // null = not linked yet
   role: MemberRole;
   callbacks: InboxCommerceCallbacks;
   onClose(): void;
@@ -493,6 +535,7 @@ type CustomerPanelProps = {
 ### 3.19 DividerHandle (`@repo/ui`) and customer-panel toggle
 
 Specified with its primitive in §5.4 and behaviour in §2.3. The toggle is a labelled button, so no icon-only control lacks a name.
+
 - Acceptance: the labelled button reports its expanded state, works by mouse, keyboard and touch, and persists the preference (AC-FE-03).
 
 ### 3.20 FloatingBottomNav (`@repo/ui` primitive, mobile only)
@@ -515,35 +558,35 @@ type FloatingBottomNavProps = {
 
 ### 4.1 Query keys (doc 11 §6.8; the attachment row is CR-FE-15)
 
-| Key | Purpose |
-|---|---|
-| `['inbox','conversations', workspaceId, { tab, q, filters }]` | List, infinite |
-| `['inbox','counts', workspaceId]` | Tab and nav counts |
-| `['inbox','conversation', workspaceId, conversationId]` | Detail |
-| `['inbox','timeline', workspaceId, conversationId]` | Messages and events, infinite |
-| `['inbox','channels', workspaceId]` | Channels and status |
-| `['inbox','templates', workspaceId, channelId]` | Approved templates |
-| `['inbox','quickReplies', workspaceId]` | Quick replies |
-| `['customers','summary', workspaceId, customerId]` | Customer panel (linked customers only; CR-FE-03) |
-| `['inbox','attachmentUrl', workspaceId, attachmentId]` | Signed download URL for a media bubble (not in doc 11 §6.8; CR-FE-15) |
+| Key                                                           | Purpose                                                               |
+| ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `['inbox','conversations', workspaceId, { tab, q, filters }]` | List, infinite                                                        |
+| `['inbox','counts', workspaceId]`                             | Tab and nav counts                                                    |
+| `['inbox','conversation', workspaceId, conversationId]`       | Detail                                                                |
+| `['inbox','timeline', workspaceId, conversationId]`           | Messages and events, infinite                                         |
+| `['inbox','channels', workspaceId]`                           | Channels and status                                                   |
+| `['inbox','templates', workspaceId, channelId]`               | Approved templates                                                    |
+| `['inbox','quickReplies', workspaceId]`                       | Quick replies                                                         |
+| `['customers','summary', workspaceId, customerId]`            | Customer panel (linked customers only; CR-FE-03)                      |
+| `['inbox','attachmentUrl', workspaceId, attachmentId]`        | Signed download URL for a media bubble (not in doc 11 §6.8; CR-FE-15) |
 
 **Invariant:** `workspaceId` is always at index 2. Logout and workspace switch use this to remove other workspaces' data (§4.7). Test TA-10 asserts it for every key. Keys are built in `constants.ts`, not inline.
 
 ### 4.2 Hooks
 
-| Hook | Key | Fetch (doc 11 §6.4) | Stale time | Notes |
-|---|---|---|---|---|
-| `useConversations` | conversations | `GET …/conversations` (cursor) | 30 s | Infinite. `maxPages` bounds memory (VERIFY). `placeholderData` keeps the previous tab's rows while the new tab loads (VERIFY TanStack 5). |
-| `useInboxCounts` | counts | `GET …/counts` | 15 s | Also refetched on `inbox.counts.changed`. |
-| `useConversation` | conversation | `GET …/conversations/:id` | 30 s | Must include `readCursor` (CR-FE-07). |
-| `useTimeline` | timeline | `GET …/conversations/:id/timeline` (cursor) | 0 | Infinite, newest first. Realtime plus focus refetch of page 1. |
-| `useChannels` | channels | `GET …/channels` | 60 s | Status mirror only (D4). |
-| `useTemplates` | templates | `GET …/channels/:id/templates` | 5 min | APPROVED only, language filtered (CR-FE-09). |
-| `useQuickReplies` | quickReplies | `GET …/quick-replies` | 5 min | Matches the short TTL in D17. |
-| `useCustomerSummary` | customers/summary | `GET …/conversations/:id/customer` | 60 s | Enabled only when `customer` is linked. |
-| `useAttachmentUrl` | attachmentUrl | `GET …/attachments/:attachmentId/url` (doc 11 §6.4) | Below the server URL TTL (VERIFY the TTL); CR-FE-15 | Enabled when a media bubble renders. A cached URL is never used after its expiry. |
-| `useDraft` | (local store) | none | — | §4.8. |
-| `useInboxRealtime` | (none) | Subscription | — | §4.6. Mounted once per workspace session. |
+| Hook                 | Key               | Fetch (doc 11 §6.4)                                 | Stale time                                          | Notes                                                                                                                                     |
+| -------------------- | ----------------- | --------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `useConversations`   | conversations     | `GET …/conversations` (cursor)                      | 30 s                                                | Infinite. `maxPages` bounds memory (VERIFY). `placeholderData` keeps the previous tab's rows while the new tab loads (VERIFY TanStack 5). |
+| `useInboxCounts`     | counts            | `GET …/counts`                                      | 15 s                                                | Also refetched on `inbox.counts.changed`.                                                                                                 |
+| `useConversation`    | conversation      | `GET …/conversations/:id`                           | 30 s                                                | Must include `readCursor` (CR-FE-07).                                                                                                     |
+| `useTimeline`        | timeline          | `GET …/conversations/:id/timeline` (cursor)         | 0                                                   | Infinite, newest first. Realtime plus focus refetch of page 1.                                                                            |
+| `useChannels`        | channels          | `GET …/channels`                                    | 60 s                                                | Status mirror only (D4).                                                                                                                  |
+| `useTemplates`       | templates         | `GET …/channels/:id/templates`                      | 5 min                                               | APPROVED only, language filtered (CR-FE-09).                                                                                              |
+| `useQuickReplies`    | quickReplies      | `GET …/quick-replies`                               | 5 min                                               | Matches the short TTL in D17.                                                                                                             |
+| `useCustomerSummary` | customers/summary | `GET …/conversations/:id/customer`                  | 60 s                                                | Enabled only when `customer` is linked.                                                                                                   |
+| `useAttachmentUrl`   | attachmentUrl     | `GET …/attachments/:attachmentId/url` (doc 11 §6.4) | Below the server URL TTL (VERIFY the TTL); CR-FE-15 | Enabled when a media bubble renders. A cached URL is never used after its expiry.                                                         |
+| `useDraft`           | (local store)     | none                                                | —                                                   | §4.8.                                                                                                                                     |
+| `useInboxRealtime`   | (none)            | Subscription                                        | —                                                   | §4.6. Mounted once per workspace session.                                                                                                 |
 
 ### 4.3 Hono RPC client and errors
 
@@ -554,42 +597,45 @@ const client = hc<AppType>(baseUrl, {
 });
 
 // packages/inbox/src/api/inboxApi.ts
-client.workspaces[':workspaceId'].inbox.conversations.$get({ param: { workspaceId }, query: params });
+client.workspaces[':workspaceId'].inbox.conversations.$get({
+  param: { workspaceId },
+  query: params,
+});
 ```
 
 - `workspaceId` comes from the active workspace context set by `(workspace)/_layout.tsx`. Never from typed or URL input, except as a route param the server verifies.
 - Non-2xx responses go through `toApiError` (`packages/api-client/src/errors.ts:20-29`). `inboxErrors.ts` maps `ApiError.code` to a UI state. Errors are never cached as data.
 
-| Code (doc 11 §6.5) | UI state |
-|---|---|
-| `unauthorized` | Refresh the session once, then sign-in |
-| `forbidden` | Inline permission state |
+| Code (doc 11 §6.5)                                                   | UI state                                                                                  |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `unauthorized`                                                       | Refresh the session once, then sign-in                                                    |
+| `forbidden`                                                          | Inline permission state                                                                   |
 | `workspace_not_found`, `conversation_not_found`, `channel_not_found` | "This conversation is no longer available." Back action. No detail about other workspaces |
-| `validation_failed` | Inline field errors |
-| `window_expired` | Refetch detail; `WindowBanner` |
-| `channel_disconnected` | `ChannelStatusBanner`; send restores the draft |
-| `template_not_approved`, `template_params_invalid` | Template picker message or field error |
-| `attachment_too_large`, `attachment_type_unsupported` | Error on that tray item |
-| `rate_limited` | Toast "Too many requests. Try again shortly." |
-| `provider_unavailable`, `provider_rejected` | Banner, or failed bubble for sends |
-| `duplicate_client_message` | Success (§4.5) |
-| `internal_error`, unknown | Generic error with Retry |
+| `validation_failed`                                                  | Inline field errors                                                                       |
+| `window_expired`                                                     | Refetch detail; `WindowBanner`                                                            |
+| `channel_disconnected`                                               | `ChannelStatusBanner`; send restores the draft                                            |
+| `template_not_approved`, `template_params_invalid`                   | Template picker message or field error                                                    |
+| `attachment_too_large`, `attachment_type_unsupported`                | Error on that tray item                                                                   |
+| `rate_limited`                                                       | Toast "Too many requests. Try again shortly."                                             |
+| `provider_unavailable`, `provider_rejected`                          | Banner, or failed bubble for sends                                                        |
+| `duplicate_client_message`                                           | Success (§4.5)                                                                            |
+| `internal_error`, unknown                                            | Generic error with Retry                                                                  |
 
 ### 4.4 Mutations, optimistic rules and retry
 
-| Hook | Endpoint | Optimistic | Rollback and cache rules | Retry |
-|---|---|---|---|---|
-| `useSendMessage` | `POST …/messages` | Pending bubble in the timeline (not server state) | Lifecycle in §4.5. On settle, invalidate timeline page 1 and the list | **None** |
-| `useRetryMessage` | `POST …/messages/:id/retry` | Bubble returns to pending | Explicit user action only (D14) | None |
-| `useMarkRead` | `POST …/read` | Row `hasUnread` false and `unreadCount` 0. `counts.unread` drops by 1 only if the row had `hasUnread` | Restore the previous row and counts on error | None; idempotent, may be repeated |
-| `useMarkUnread` | `POST …/unread` | Row `hasUnread` true | Restore on error | None |
-| `useSetStatus` | `POST …/status` | Row status | Invalidate list (tab membership changes) and counts. Restore and toast on error | None |
-| `useSetNeedsAction` | `PUT …/needs-action` | Row flag | Restore on error | None |
-| `useUploadAttachment` | `POST …/attachments/uploads`, then upload to the returned signed URL | Tray item only: `uploading` with progress (VERIFY: `fetch` has no upload progress; use XHR upload progress on native and RN Web). No cache write | Failure marks the tray item `failed`. The attachment id goes into `SendMessageInput.attachments` (CR-FE-15) | None automatic; tray Retry is explicit |
-| `useConnectChannel` | `POST …/channels/{type}/connect`, `…/whatsapp/complete` | None | Invalidate channels on success. Opens the Embedded Signup page or auth session | None |
-| `useTemplateSend` | `useSendMessage` with a template | As send | As send | None |
-| Customer tag add or remove | Customer routes (CR-FE-02) | Yes | Restore and show error | None |
-| Customer note create | Customer routes (CR-FE-02) | No; waits for server | Show after confirmation | None |
+| Hook                       | Endpoint                                                             | Optimistic                                                                                                                                       | Rollback and cache rules                                                                                    | Retry                                  |
+| -------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `useSendMessage`           | `POST …/messages`                                                    | Pending bubble in the timeline (not server state)                                                                                                | Lifecycle in §4.5. On settle, invalidate timeline page 1 and the list                                       | **None**                               |
+| `useRetryMessage`          | `POST …/messages/:id/retry`                                          | Bubble returns to pending                                                                                                                        | Explicit user action only (D14)                                                                             | None                                   |
+| `useMarkRead`              | `POST …/read`                                                        | Row `hasUnread` false and `unreadCount` 0. `counts.unread` drops by 1 only if the row had `hasUnread`                                            | Restore the previous row and counts on error                                                                | None; idempotent, may be repeated      |
+| `useMarkUnread`            | `POST …/unread`                                                      | Row `hasUnread` true                                                                                                                             | Restore on error                                                                                            | None                                   |
+| `useSetStatus`             | `POST …/status`                                                      | Row status                                                                                                                                       | Invalidate list (tab membership changes) and counts. Restore and toast on error                             | None                                   |
+| `useSetNeedsAction`        | `PUT …/needs-action`                                                 | Row flag                                                                                                                                         | Restore on error                                                                                            | None                                   |
+| `useUploadAttachment`      | `POST …/attachments/uploads`, then upload to the returned signed URL | Tray item only: `uploading` with progress (VERIFY: `fetch` has no upload progress; use XHR upload progress on native and RN Web). No cache write | Failure marks the tray item `failed`. The attachment id goes into `SendMessageInput.attachments` (CR-FE-15) | None automatic; tray Retry is explicit |
+| `useConnectChannel`        | `POST …/channels/{type}/connect`, `…/whatsapp/complete`              | None                                                                                                                                             | Invalidate channels on success. Opens the Embedded Signup page or auth session                              | None                                   |
+| `useTemplateSend`          | `useSendMessage` with a template                                     | As send                                                                                                                                          | As send                                                                                                     | None                                   |
+| Customer tag add or remove | Customer routes (CR-FE-02)                                           | Yes                                                                                                                                              | Restore and show error                                                                                      | None                                   |
+| Customer note create       | Customer routes (CR-FE-02)                                           | No; waits for server                                                                                                                             | Show after confirmation                                                                                     | None                                   |
 
 **Mark-read trigger (doc 11 F3).** `useMarkRead` fires when a thread opens and when a new incoming message arrives while the user is at the bottom of the open thread (§3.8). Background list and realtime updates never fire it. After Mark as unread, the client suppresses its own auto-read for that conversation until the user leaves and reopens the thread, so the mark is not undone at once. CR-FE-07 asks the server to honour the same rule (`forced_unread`).
 
@@ -613,12 +659,12 @@ Reconciliation
   -> a realtime upsert with the same clientMessageId merges, never duplicates
 ```
 
-| Class | Codes (HTTP) | Bubble | Composer |
-|---|---|---|---|
-| Pre-outbox, guaranteed | `validation_failed` (422), `window_expired` (409), `channel_disconnected` (409), `template_not_approved` and `template_params_invalid` (422), `attachment_too_large` (413), `attachment_type_unsupported` (415), `forbidden` (403), `unauthorized` (401), `conversation_not_found` (404) | No | Text and attachments restored |
-| Ambiguous or post-outbox | Network error, timeout, `provider_unavailable` (502/503), `provider_rejected` (422, engine refused after the outbox row), `internal_error` (500) | Failed bubble | Text kept in bubble |
-| Idempotent replay | `duplicate_client_message` | Merged as success | Cleared |
-| Unclear | `rate_limited` (429) | Failed bubble, conservative (CR-FE-12) | Text kept in bubble |
+| Class                    | Codes (HTTP)                                                                                                                                                                                                                                                                             | Bubble                                 | Composer                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------- |
+| Pre-outbox, guaranteed   | `validation_failed` (422), `window_expired` (409), `channel_disconnected` (409), `template_not_approved` and `template_params_invalid` (422), `attachment_too_large` (413), `attachment_type_unsupported` (415), `forbidden` (403), `unauthorized` (401), `conversation_not_found` (404) | No                                     | Text and attachments restored |
+| Ambiguous or post-outbox | Network error, timeout, `provider_unavailable` (502/503), `provider_rejected` (422, engine refused after the outbox row), `internal_error` (500)                                                                                                                                         | Failed bubble                          | Text kept in bubble           |
+| Idempotent replay        | `duplicate_client_message`                                                                                                                                                                                                                                                               | Merged as success                      | Cleared                       |
+| Unclear                  | `rate_limited` (429)                                                                                                                                                                                                                                                                     | Failed bubble, conservative (CR-FE-12) | Text kept in bubble           |
 
 Rule: when unsure, keep the text visible in a failed bubble. A silently cleared composer risks losing the draft. Restoring an ambiguous failure to the composer risks a duplicate send.
 
@@ -629,13 +675,13 @@ Restoring text after a pre-outbox error never overwrites text typed since the se
 - Subscribes to `workspace:{workspaceId}:inbox` through the `@repo/supabase` realtime helper (private channel; RLS per doc 11 §6.7). Mounted once per workspace session in the app shell, so counts update everywhere.
 - Hints only. History always comes from REST (AGENTS.md §5).
 
-| Event (doc 11 §6.7) | Cache action |
-|---|---|
+| Event (doc 11 §6.7)                                           | Cache action                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `inbox.message.upserted {conversationId, messageId, version}` | If the timeline is cached and its copy of `messageId` is missing or has a lower `version`, refetch page 1. Invalidate active list queries. Compare with the message's own cached version (CR-FE-06), never the conversation version: a new message arrives at `version` 1, so a conversation-version check would drop it [I] |
-| `inbox.conversation.upserted {conversationId, version}` | Ignored when `version` is not newer than the cached row. Otherwise invalidate the detail and active list |
-| `inbox.conversation.read {conversationId, memberId}` | When `memberId` is the current member: patch the row to read. Invalidate counts |
-| `inbox.counts.changed {}` | Invalidate `['inbox','counts', ws]` |
-| `inbox.channel.status_changed {channelId, status}` | Invalidate `['inbox','channels', ws]`; update the banner |
+| `inbox.conversation.upserted {conversationId, version}`       | Ignored when `version` is not newer than the cached row. Otherwise invalidate the detail and active list                                                                                                                                                                                                                     |
+| `inbox.conversation.read {conversationId, memberId}`          | When `memberId` is the current member: patch the row to read. Invalidate counts                                                                                                                                                                                                                                              |
+| `inbox.counts.changed {}`                                     | Invalidate `['inbox','counts', ws]`                                                                                                                                                                                                                                                                                          |
+| `inbox.channel.status_changed {channelId, status}`            | Invalidate `['inbox','channels', ws]`; update the banner                                                                                                                                                                                                                                                                     |
 
 - Bursts are coalesced per key over `REALTIME_COALESCE_MS` (250 ms). Dedupe is by id.
 - A changed message on an older page is not refetched live. Reopening the thread refetches the loaded pages (stale time 0, §4.2) [I].
@@ -666,20 +712,20 @@ Restoring text after a pre-outbox error never overwrites text typed since the se
 
 Values are not derived from mockup pixels (AGENTS.md §9). Every light token needs a dark counterpart. Light and dark key sets must stay identical (`packages/theme/src/colors.ts`; the parity test in `packages/theme/__tests__/theme.test.ts` must be checked, VERIFY).
 
-| New token | Usage | Contrast requirement |
-|---|---|---|
-| `accent` | Send button, selected states, primary actions | `onAccent` text at 4.5:1 or better |
-| `onAccent` | Text and icons on `accent` | 4.5:1 |
-| `accentSubtle` | Selected row, outgoing bubble, tonal Create Order | Text on it at 4.5:1 or better |
-| `accentStrong` | Accent text on surfaces (selected tab label, links) | 4.5:1 on `surface` |
-| `lavenderBackground` | Mobile shell background behind the floating nav | Text on it at 4.5:1 or better |
-| `privateNote` · `privateNoteBorder` | Private note bubble and its boundary | Text 4.5:1; border 3:1 against adjacent colour |
-| `noteSurface` | Customer internal-note card (18a shows a yellow tint) | Text 4.5:1 |
-| `unreadBadge` · `onUnreadBadge` | Unread count badge | 4.5:1 for numerals |
-| `channelInstagram` · `channelWhatsApp` · `onChannel` | Channel badge fill and glyph colour | Glyph 3:1 against fill. The channel name is always in the accessible label |
-| `overlay` | Modal and sheet scrim | Not a text surface |
-| `focusRing` | Web focus outline (rename or change of `focus`) | 3:1 against `surface` and `background` |
-| `inputBorder` | Text input boundary (rename or change of `border` for inputs) | 3:1 against `surface` (WCAG 1.4.11) |
+| New token                                            | Usage                                                         | Contrast requirement                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `accent`                                             | Send button, selected states, primary actions                 | `onAccent` text at 4.5:1 or better                                         |
+| `onAccent`                                           | Text and icons on `accent`                                    | 4.5:1                                                                      |
+| `accentSubtle`                                       | Selected row, outgoing bubble, tonal Create Order             | Text on it at 4.5:1 or better                                              |
+| `accentStrong`                                       | Accent text on surfaces (selected tab label, links)           | 4.5:1 on `surface`                                                         |
+| `lavenderBackground`                                 | Mobile shell background behind the floating nav               | Text on it at 4.5:1 or better                                              |
+| `privateNote` · `privateNoteBorder`                  | Private note bubble and its boundary                          | Text 4.5:1; border 3:1 against adjacent colour                             |
+| `noteSurface`                                        | Customer internal-note card (18a shows a yellow tint)         | Text 4.5:1                                                                 |
+| `unreadBadge` · `onUnreadBadge`                      | Unread count badge                                            | 4.5:1 for numerals                                                         |
+| `channelInstagram` · `channelWhatsApp` · `onChannel` | Channel badge fill and glyph colour                           | Glyph 3:1 against fill. The channel name is always in the accessible label |
+| `overlay`                                            | Modal and sheet scrim                                         | Not a text surface                                                         |
+| `focusRing`                                          | Web focus outline (rename or change of `focus`)               | 3:1 against `surface` and `background`                                     |
+| `inputBorder`                                        | Text input boundary (rename or change of `border` for inputs) | 3:1 against `surface` (WCAG 1.4.11)                                        |
 
 ### 5.2 Known contrast failures (FND-08)
 
@@ -698,26 +744,26 @@ Values are set by design sign-off (OQ-FE-15). Nothing in this spec fixes a hex v
 
 ### 5.4 New primitives in `@repo/ui` (API sketches)
 
-| Primitive | API sketch | Notes |
-|---|---|---|
-| `Avatar` | `{ name: string; imageUrl?: string \| null; size?: 'sm' \| 'md' \| 'lg' }` | Initials fallback. No presence prop. Image via `expo-image` (VERIFY) |
-| `ChannelBadge` | `{ type: ChannelType; size?: 'sm' \| 'md' }` | Glyph with an accessible label |
-| `Badge` | `{ count: number; max?: number /* 99 */; tone?: 'accent' \| 'neutral' }` | Renders "99+"; renders nothing at 0 |
-| `Segmented` | `{ items: Array<{ key: string; label: string; count?: number }>; value: string; onChange(key: string); accessibilityLabel: string }` | `tablist` semantics; roving focus on web |
-| `SearchInput` | `{ value; onChangeText; onClear?; placeholder; accessibilityLabel }` | Clear button labelled |
-| `IconButton` | `{ icon: IconName; label: string /* required */; onPress; variant?; size? }` | Required label (typed). 44 pt hit area |
-| `Menu` | `{ open: boolean; items: Array<{ key; label; onPress; destructive?; disabled? }>; onClose }` | Popover on web; list in a `BottomSheet` on native |
-| `Modal` | `{ visible; title; onClose; children; footer? }` | Focus moves in and returns; Escape on web; Android back closes |
-| `BottomSheet` | `{ visible; onClose; children }` | Built on RN `Modal` and `Animated` first (no dependency). `@gorhom/bottom-sheet` only if needed (VERIFY) |
-| `Skeleton` | `{ width; height; radius? }` plus `SkeletonRow` | Reduced-motion aware (A11Y-13) |
-| `EmptyState` | `{ title; description?; action?: { label; onPress } }` | |
-| `Banner` | `{ tone: 'info' \| 'warning' \| 'danger' \| 'success'; title?; message; action?; role? }` | Inline. Toast via `ToastProvider` in the app shell |
-| `Toast` | `{ message; tone; onDismiss }` | Used through the provider |
-| `DividerHandle` | `{ expanded: boolean; side: 'divider' \| 'edge'; onToggle; expandedLabel; collapsedLabel }` | §2.3 |
-| `ListRow` | `{ leading?; title; subtitle?; trailing?; selected?; onPress; minHeight? }` | Used by list rows and customer rows |
-| `PaneLayout` | `{ children; direction: 'row' }` | View-based. Not `Screen`, which is a `ScrollView` (`screen.tsx:17`) |
-| `Chip` | `{ label; onRemove?; removeLabel? }` | Tags and active filters |
-| `FloatingBottomNav` | §3.20 | Mobile shell |
+| Primitive           | API sketch                                                                                                                           | Notes                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `Avatar`            | `{ name: string; imageUrl?: string \| null; size?: 'sm' \| 'md' \| 'lg' }`                                                           | Initials fallback. No presence prop. Image via `expo-image` (VERIFY)                                     |
+| `ChannelBadge`      | `{ type: ChannelType; size?: 'sm' \| 'md' }`                                                                                         | Glyph with an accessible label                                                                           |
+| `Badge`             | `{ count: number; max?: number /* 99 */; tone?: 'accent' \| 'neutral' }`                                                             | Renders "99+"; renders nothing at 0                                                                      |
+| `Segmented`         | `{ items: Array<{ key: string; label: string; count?: number }>; value: string; onChange(key: string); accessibilityLabel: string }` | `tablist` semantics; roving focus on web                                                                 |
+| `SearchInput`       | `{ value; onChangeText; onClear?; placeholder; accessibilityLabel }`                                                                 | Clear button labelled                                                                                    |
+| `IconButton`        | `{ icon: IconName; label: string /* required */; onPress; variant?; size? }`                                                         | Required label (typed). 44 pt hit area                                                                   |
+| `Menu`              | `{ open: boolean; items: Array<{ key; label; onPress; destructive?; disabled? }>; onClose }`                                         | Popover on web; list in a `BottomSheet` on native                                                        |
+| `Modal`             | `{ visible; title; onClose; children; footer? }`                                                                                     | Focus moves in and returns; Escape on web; Android back closes                                           |
+| `BottomSheet`       | `{ visible; onClose; children }`                                                                                                     | Built on RN `Modal` and `Animated` first (no dependency). `@gorhom/bottom-sheet` only if needed (VERIFY) |
+| `Skeleton`          | `{ width; height; radius? }` plus `SkeletonRow`                                                                                      | Reduced-motion aware (A11Y-13)                                                                           |
+| `EmptyState`        | `{ title; description?; action?: { label; onPress } }`                                                                               |                                                                                                          |
+| `Banner`            | `{ tone: 'info' \| 'warning' \| 'danger' \| 'success'; title?; message; action?; role? }`                                            | Inline. Toast via `ToastProvider` in the app shell                                                       |
+| `Toast`             | `{ message; tone; onDismiss }`                                                                                                       | Used through the provider                                                                                |
+| `DividerHandle`     | `{ expanded: boolean; side: 'divider' \| 'edge'; onToggle; expandedLabel; collapsedLabel }`                                          | §2.3                                                                                                     |
+| `ListRow`           | `{ leading?; title; subtitle?; trailing?; selected?; onPress; minHeight? }`                                                          | Used by list rows and customer rows                                                                      |
+| `PaneLayout`        | `{ children; direction: 'row' }`                                                                                                     | View-based. Not `Screen`, which is a `ScrollView` (`screen.tsx:17`)                                      |
+| `Chip`              | `{ label; onRemove?; removeLabel? }`                                                                                                 | Tags and active filters                                                                                  |
+| `FloatingBottomNav` | §3.20                                                                                                                                | Mobile shell                                                                                             |
 
 ### 5.5 Existing primitive gaps
 
@@ -749,28 +795,28 @@ One icon family, chosen in FND-08. Candidates: `lucide-react-native` with `react
 
 Every candidate requires: **VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding.** Prefer what is installed. AGENTS.md §10 requires maintenance, security and release evidence before any addition.
 
-| Need | Option | Installed | Decision | Notes |
-|---|---|---|---|---|
-| Virtual list | RN `FlatList` | Core | **Use (P0)** | Core API. `inverted`, `maintainVisibleContentPosition` (RN Web behaviour to verify) |
-| Virtual list at scale | `@shopify/flash-list` | No | Only if FE-S4 fails | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (inverted lists, RN Web) |
-| Images | `expo-image` | No | Candidate (avatars, media) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
-| Photo and document picker | `expo-image-picker`, `expo-document-picker` | No | Candidate (P0 attachments) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (permission strings in app config) |
-| Audio and video playback | `expo-audio`, `expo-video` | No | P1 (P0 uses an "Open" action) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (`expo-av` status: doc 08 §9.2) |
-| Keyboard avoidance | RN `KeyboardAvoidingView`, `Keyboard` | Core | **Use first** | Core API. `react-native-keyboard-controller` only if keyboard tests fail on device (FE-S4); VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
-| Bottom sheet | Own, on RN `Modal` plus Animated | Core | **Own first** | `@gorhom/bottom-sheet` only if needed; VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (reanimated 4.5) |
-| Gestures | `react-native-gesture-handler` ~2.32 | Yes | Not needed in P0 | Divider toggle is a tap |
-| Network status | `expo-network` or `@react-native-community/netinfo` | No | Pick one | Feeds `onlineManager`. VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
-| Local storage (drafts, prefs) | `@react-native-async-storage/async-storage` | No | Candidate | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding. Web uses `localStorage` through the adapter |
-| Supabase | `@supabase/supabase-js` plus a session storage adapter | No (CLI only) | Required by FND-03 | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (URL polyfill, session storage, realtime transport) |
-| Icons | `lucide-react-native` + `react-native-svg`, or `@expo/vector-icons` | No | Pick one (FND-08) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
-| Clipboard | `expo-clipboard` | No | Candidate (copy controls) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding. Web uses `navigator.clipboard` |
-| `clientMessageId` | `expo-crypto` `randomUUID`, or `uuid` | No | Candidate | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding. Must be unique per send |
-| Forms | `react-hook-form`, `zod`, `@hookform/resolvers` | In `packages/auth` only | Reuse, hoist to shared | Resolver with zod 4 to verify (doc 06 Q19). VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
-| Dates and money | `Intl` (no dependency) | Runtime | **Use** | Hermes `timeZone` support to verify on device |
-| Emoji picker | None | — | Not in P0 (OQ-FE-05) | Any picker must be non-DOM |
-| Haptics | `expo-haptics` | No | Optional (P1) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
-| Client state | None (no Zustand) | — | Rejected for P0 | §4.8 |
-| Query persistence | None | — | Not in P0 | Offline drafts use the storage adapter |
+| Need                          | Option                                                              | Installed               | Decision                      | Notes                                                                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------- | ----------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Virtual list                  | RN `FlatList`                                                       | Core                    | **Use (P0)**                  | Core API. `inverted`, `maintainVisibleContentPosition` (RN Web behaviour to verify)                                                                                  |
+| Virtual list at scale         | `@shopify/flash-list`                                               | No                      | Only if FE-S4 fails           | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (inverted lists, RN Web)                                                                    |
+| Images                        | `expo-image`                                                        | No                      | Candidate (avatars, media)    | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding                                                                                             |
+| Photo and document picker     | `expo-image-picker`, `expo-document-picker`                         | No                      | Candidate (P0 attachments)    | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (permission strings in app config)                                                          |
+| Audio and video playback      | `expo-audio`, `expo-video`                                          | No                      | P1 (P0 uses an "Open" action) | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (`expo-av` status: doc 08 §9.2)                                                             |
+| Keyboard avoidance            | RN `KeyboardAvoidingView`, `Keyboard`                               | Core                    | **Use first**                 | Core API. `react-native-keyboard-controller` only if keyboard tests fail on device (FE-S4); VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding |
+| Bottom sheet                  | Own, on RN `Modal` plus Animated                                    | Core                    | **Own first**                 | `@gorhom/bottom-sheet` only if needed; VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (reanimated 4.5)                                     |
+| Gestures                      | `react-native-gesture-handler` ~2.32                                | Yes                     | Not needed in P0              | Divider toggle is a tap                                                                                                                                              |
+| Network status                | `expo-network` or `@react-native-community/netinfo`                 | No                      | Pick one                      | Feeds `onlineManager`. VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding                                                                      |
+| Local storage (drafts, prefs) | `@react-native-async-storage/async-storage`                         | No                      | Candidate                     | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding. Web uses `localStorage` through the adapter                                                |
+| Supabase                      | `@supabase/supabase-js` plus a session storage adapter              | No (CLI only)           | Required by FND-03            | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding (URL polyfill, session storage, realtime transport)                                         |
+| Icons                         | `lucide-react-native` + `react-native-svg`, or `@expo/vector-icons` | No                      | Pick one (FND-08)             | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding                                                                                             |
+| Clipboard                     | `expo-clipboard`                                                    | No                      | Candidate (copy controls)     | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding. Web uses `navigator.clipboard`                                                             |
+| `clientMessageId`             | `expo-crypto` `randomUUID`, or `uuid`                               | No                      | Candidate                     | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding. Must be unique per send                                                                    |
+| Forms                         | `react-hook-form`, `zod`, `@hookform/resolvers`                     | In `packages/auth` only | Reuse, hoist to shared        | Resolver with zod 4 to verify (doc 06 Q19). VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding                                                 |
+| Dates and money               | `Intl` (no dependency)                                              | Runtime                 | **Use**                       | Hermes `timeZone` support to verify on device                                                                                                                        |
+| Emoji picker                  | None                                                                | —                       | Not in P0 (OQ-FE-05)          | Any picker must be non-DOM                                                                                                                                           |
+| Haptics                       | `expo-haptics`                                                      | No                      | Optional (P1)                 | VERIFY compatibility with installed Expo SDK ~57 / RN 0.86 before adding                                                                                             |
+| Client state                  | None (no Zustand)                                                   | —                       | Rejected for P0               | §4.8                                                                                                                                                                 |
+| Query persistence             | None                                                                | —                       | Not in P0                     | Offline drafts use the storage adapter                                                                                                                               |
 
 ---
 
@@ -805,52 +851,52 @@ All P0 capabilities exist on web and native: the four tabs and counts, search an
 
 `S` shows a state. `—` not applicable. Components are the columns.
 
-| State (18a §4) | List | Thread | Composer | Panel | Shell or banner |
-|---|---|---|---|---|---|
-| Loading | S (skeleton rows) | S (skeleton messages) | — | S (section skeletons) | Counts skeleton in tabs |
-| Empty, no channel | S (EmptyInbox) | — | — | — | S (connect CTA, or agent note) |
-| Empty, no conversations | S | — | — | — | — |
-| No results (search or filter) | S (Clear filters) | — | — | — | — |
-| No conversation selected (split) | — | S (NoConversationSelected) | — | — | — |
-| Channel disconnected or reauth | — | — | S (reason, send disabled) | — | S (ChannelStatusBanner) |
-| Window expired, WhatsApp | — | — | S (template action) | — | S (WindowBanner) |
-| Window expired, Instagram | — | — | S (explanation, no free-form send) | — | S (WindowBanner) |
-| Template picker and params | — | — | S (sheet) | — | — |
-| Failed send, retry, draft kept | — | S (failed bubble) | S (text kept on ambiguous failure) | — | — |
-| Offline or network error | S (error, Retry) | S (error, Retry) | S (draft kept) | S | S (online indicator via manager) |
-| Permission error | S (inline) | S (inline) | S (send hidden) | S (sections omitted) | — |
-| Attachment uploading, failed, too large, unsupported | — | — | S (tray item) | — | — |
-| Unsupported inbound message | — | S (UnsupportedBubble) | — | — | — |
-| Private-note mode | — | S (PrivateNoteBubble) | S (note mode) | — | — |
-| Customer not linked | — | — | — | S (Add customer details) | — |
-| Panel open or closed | — | — | — | S (handle, §2.3) | — |
-| Long text or name | S (one-line truncation) | S (wraps) | — | S (truncates) | — |
-| Very long thread | — | S (paging, new-messages pill) | — | — | — |
-| Realtime down | — | — | — | — | S (fallback polling, no banner, §4.6) |
+| State (18a §4)                                       | List                    | Thread                        | Composer                           | Panel                    | Shell or banner                       |
+| ---------------------------------------------------- | ----------------------- | ----------------------------- | ---------------------------------- | ------------------------ | ------------------------------------- |
+| Loading                                              | S (skeleton rows)       | S (skeleton messages)         | —                                  | S (section skeletons)    | Counts skeleton in tabs               |
+| Empty, no channel                                    | S (EmptyInbox)          | —                             | —                                  | —                        | S (connect CTA, or agent note)        |
+| Empty, no conversations                              | S                       | —                             | —                                  | —                        | —                                     |
+| No results (search or filter)                        | S (Clear filters)       | —                             | —                                  | —                        | —                                     |
+| No conversation selected (split)                     | —                       | S (NoConversationSelected)    | —                                  | —                        | —                                     |
+| Channel disconnected or reauth                       | —                       | —                             | S (reason, send disabled)          | —                        | S (ChannelStatusBanner)               |
+| Window expired, WhatsApp                             | —                       | —                             | S (template action)                | —                        | S (WindowBanner)                      |
+| Window expired, Instagram                            | —                       | —                             | S (explanation, no free-form send) | —                        | S (WindowBanner)                      |
+| Template picker and params                           | —                       | —                             | S (sheet)                          | —                        | —                                     |
+| Failed send, retry, draft kept                       | —                       | S (failed bubble)             | S (text kept on ambiguous failure) | —                        | —                                     |
+| Offline or network error                             | S (error, Retry)        | S (error, Retry)              | S (draft kept)                     | S                        | S (online indicator via manager)      |
+| Permission error                                     | S (inline)              | S (inline)                    | S (send hidden)                    | S (sections omitted)     | —                                     |
+| Attachment uploading, failed, too large, unsupported | —                       | —                             | S (tray item)                      | —                        | —                                     |
+| Unsupported inbound message                          | —                       | S (UnsupportedBubble)         | —                                  | —                        | —                                     |
+| Private-note mode                                    | —                       | S (PrivateNoteBubble)         | S (note mode)                      | —                        | —                                     |
+| Customer not linked                                  | —                       | —                             | —                                  | S (Add customer details) | —                                     |
+| Panel open or closed                                 | —                       | —                             | —                                  | S (handle, §2.3)         | —                                     |
+| Long text or name                                    | S (one-line truncation) | S (wraps)                     | —                                  | S (truncates)            | —                                     |
+| Very long thread                                     | —                       | S (paging, new-messages pill) | —                                  | —                        | —                                     |
+| Realtime down                                        | —                       | —                             | —                                  | —                        | S (fallback polling, no banner, §4.6) |
 
 ---
 
 ## 9. Accessibility checklist
 
-| ID | Requirement | Verified in |
-|---|---|---|
-| A11Y-01 | Targets: 44 pt goal on native; at least 24 CSS px on web (WCAG 2.2 2.5.8) | TA-12 |
-| A11Y-02 | Icon-only controls require a `label` (typed) | TA-12 |
-| A11Y-03 | Tabs: `tablist` and `tab`, selected state, counts in the name | TA-02 |
-| A11Y-04 | Unread badges announced ("3 unread messages") | TA-04 |
-| A11Y-05 | Divider handle: labelled button with expanded state and focus | TA-01 |
-| A11Y-06 | Rows: button role, composed label, selected state | TA-03 |
-| A11Y-07 | Visible focus ring at 3:1 or better (web) | TA-12 |
-| A11Y-08 | Text 4.5:1, non-text 3:1, in both themes | TA-12 with §5 |
-| A11Y-09 | Colour is never the only signal (needs action, failed, private note, unread, channel) | TA-06 |
-| A11Y-10 | Modal, sheet and drawer: focus moves in and returns; Escape (web); Android back | TA-01 |
-| A11Y-11 | Banners use `role="alert"` on state change only. New messages announced only at the bottom, throttled | TA-08, TA-05 |
-| A11Y-12 | 200% text: names truncate; rows use `minHeight`, not fixed height (FE-S4 may require a change) | TA-03 |
-| A11Y-13 | Skeleton shimmer and animations respect reduced motion (VERIFY `AccessibilityInfo.isReduceMotionEnabled`) | TA-12 |
-| A11Y-14 | Document language set (`+html.tsx:8`) | TA-11 |
-| A11Y-15 | No gesture-only action (no swipe-to-resolve in P0) | TA-12 |
-| A11Y-16 | Composer never hidden by keyboard or home indicator | Maestro M-02 |
-| A11Y-17 | Copy controls announce "Copied" through a live region | TA-09 |
+| ID      | Requirement                                                                                               | Verified in   |
+| ------- | --------------------------------------------------------------------------------------------------------- | ------------- |
+| A11Y-01 | Targets: 44 pt goal on native; at least 24 CSS px on web (WCAG 2.2 2.5.8)                                 | TA-12         |
+| A11Y-02 | Icon-only controls require a `label` (typed)                                                              | TA-12         |
+| A11Y-03 | Tabs: `tablist` and `tab`, selected state, counts in the name                                             | TA-02         |
+| A11Y-04 | Unread badges announced ("3 unread messages")                                                             | TA-04         |
+| A11Y-05 | Divider handle: labelled button with expanded state and focus                                             | TA-01         |
+| A11Y-06 | Rows: button role, composed label, selected state                                                         | TA-03         |
+| A11Y-07 | Visible focus ring at 3:1 or better (web)                                                                 | TA-12         |
+| A11Y-08 | Text 4.5:1, non-text 3:1, in both themes                                                                  | TA-12 with §5 |
+| A11Y-09 | Colour is never the only signal (needs action, failed, private note, unread, channel)                     | TA-06         |
+| A11Y-10 | Modal, sheet and drawer: focus moves in and returns; Escape (web); Android back                           | TA-01         |
+| A11Y-11 | Banners use `role="alert"` on state change only. New messages announced only at the bottom, throttled     | TA-08, TA-05  |
+| A11Y-12 | 200% text: names truncate; rows use `minHeight`, not fixed height (FE-S4 may require a change)            | TA-03         |
+| A11Y-13 | Skeleton shimmer and animations respect reduced motion (VERIFY `AccessibilityInfo.isReduceMotionEnabled`) | TA-12         |
+| A11Y-14 | Document language set (`+html.tsx:8`)                                                                     | TA-11         |
+| A11Y-15 | No gesture-only action (no swipe-to-resolve in P0)                                                        | TA-12         |
+| A11Y-16 | Composer never hidden by keyboard or home indicator                                                       | Maestro M-02  |
+| A11Y-17 | Copy controls announce "Copied" through a live region                                                     | TA-09         |
 
 ---
 
@@ -858,11 +904,11 @@ All P0 capabilities exist on web and native: the four tabs and counts, search an
 
 No i18n library is installed, and no i18n rule exists in SellerDesk's AGENTS.md. Options:
 
-| Option | What | Verdict |
-|---|---|---|
-| A. Typed English strings module | `inboxStrings` object in `constants.ts`, all copy referenced by key; `Intl` for number, currency and date formatting | **Recommended now** |
-| B. `i18next` with `react-i18next` | Resource files and a provider | Defer. Add a dependency only at the first non-English requirement. VERIFY compatibility |
-| C. `expo-localization` | Locale detection only, for formatting | Later, with B. VERIFY |
+| Option                            | What                                                                                                                 | Verdict                                                                                 |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| A. Typed English strings module   | `inboxStrings` object in `constants.ts`, all copy referenced by key; `Intl` for number, currency and date formatting | **Recommended now**                                                                     |
+| B. `i18next` with `react-i18next` | Resource files and a provider                                                                                        | Defer. Add a dependency only at the first non-English requirement. VERIFY compatibility |
+| C. `expo-localization`            | Locale detection only, for formatting                                                                                | Later, with B. VERIFY                                                                   |
 
 Rules for option A: no bare strings in JSX; product name from one constant ("SellerDesk", not a template value); currency is INR with `Intl` `en-IN`; dates use workspace timezone (CR-FE-08); machine values such as `ConversationStatus` and `ChannelType` are never shown raw. Decision: OQ-FE-13.
 
@@ -870,14 +916,14 @@ Rules for option A: no bare strings in JSX; product name from one constant ("Sel
 
 ## 11. Performance rules
 
-| Metric | Target | Basis |
-|---|---|---|
-| Tab switch with cached rows | First paint within 100 ms, no spinner | Proposal [NR] |
-| Thread open with cached timeline | First paint within 300 ms on a mid-tier Android device | Proposal [NR]; measure in FE-S4 |
-| Tap Send to pending bubble | Next frame | Proposal [NR] |
-| Realtime hint to visible update | p95 within 1 s of server commit, excluding network time | Proposal; doc 16 |
-| Memory | At most `maxPages` list pages (proposal 10 × 30 rows); at most 20 timeline pages | Proposal [NR] |
-| Bundle | No baseline exists. Record the web export size in CI before and after; set a budget from that measurement | [NR] |
+| Metric                           | Target                                                                                                    | Basis                           |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Tab switch with cached rows      | First paint within 100 ms, no spinner                                                                     | Proposal [NR]                   |
+| Thread open with cached timeline | First paint within 300 ms on a mid-tier Android device                                                    | Proposal [NR]; measure in FE-S4 |
+| Tap Send to pending bubble       | Next frame                                                                                                | Proposal [NR]                   |
+| Realtime hint to visible update  | p95 within 1 s of server commit, excluding network time                                                   | Proposal; doc 16                |
+| Memory                           | At most `maxPages` list pages (proposal 10 × 30 rows); at most 20 timeline pages                          | Proposal [NR]                   |
+| Bundle                           | No baseline exists. Record the web export size in CI before and after; set a budget from that measurement | [NR]                            |
 
 Rules:
 
@@ -896,20 +942,20 @@ Rules:
 
 **Coverage.** Pure modules (`format/`, `drafts/`, `realtime/`, `api/inboxErrors.ts`) target 90% lines. Component tests cover states. The inbox package needs its own jest config and setup, mirroring `packages/ui` (VERIFY).
 
-| ID | Area | Key cases | Type |
-|---|---|---|---|
-| TA-01 | Shell and breakpoints | Mode selection; an unknown breakpoint renders the skeleton (`pending`), never a navigator (§1.5); handle toggles; persisted preference; no icon rail | RNTL, unit |
-| TA-02 | Tabs, search, filters | Tab to query params; accessible count names; debounce; filter resets page | RNTL, mocked client |
-| TA-03 | List | Keyset paging; dedupe; selection kept; error keeps rows; empty and no-results | RNTL |
-| TA-04 | Row and header | "99+"; needs-action label; More menu permissions; "Flag" hidden when resolved or snoozed; no mute, block or snooze; mark-read not re-fired after Mark as unread; re-render count | RNTL |
-| TA-05 | Thread logic | Date separators in timezone; grouping gap; unread divider; scroll rules; pill | Unit |
-| TA-06 | Bubbles and ticks | Each `MessageKind`; `deliveryTickFor` including Instagram sent-only; private note; timeline event has no tick | Unit, RNTL |
-| TA-07 | Composer and send | Modes; Enter on web; draft persistence; pre- and post-outbox split (§4.5); retry paths; `clientMessageId` dedupe; no double send | RNTL, mocked client |
-| TA-08 | Window and channel | WhatsApp vs Instagram expired; `closing_soon`; timer refetch; channel copy | RNTL, fake timers |
-| TA-09 | Customer panel | Sections; zero states; no balance; tag rollback; note waits for server; copy announcement | RNTL |
-| TA-10 | Data layer | Key shape (workspace at index 2); version rules: a new message (`version` 1, not cached) triggers a refetch, a message event at a version the cache already holds is ignored, a conversation event at or below the cached version is ignored; coalescing; focus and online refetch; clear on logout and switch; error table | Unit |
-| TA-11 | Platform and static | Modules import in node without `window`, storage or `navigator`; `expo export --platform web` in CI | Unit, CI |
-| TA-12 | Parity and accessibility | Every P0 action reachable by keyboard on web and touch on native; labels by role and name; checklist §9 | RNTL |
+| ID    | Area                     | Key cases                                                                                                                                                                                                                                                                                                                   | Type                |
+| ----- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| TA-01 | Shell and breakpoints    | Mode selection; an unknown breakpoint renders the skeleton (`pending`), never a navigator (§1.5); handle toggles; persisted preference; no icon rail                                                                                                                                                                        | RNTL, unit          |
+| TA-02 | Tabs, search, filters    | Tab to query params; accessible count names; debounce; filter resets page                                                                                                                                                                                                                                                   | RNTL, mocked client |
+| TA-03 | List                     | Keyset paging; dedupe; selection kept; error keeps rows; empty and no-results                                                                                                                                                                                                                                               | RNTL                |
+| TA-04 | Row and header           | "99+"; needs-action label; More menu permissions; "Flag" hidden when resolved or snoozed; no mute, block or snooze; mark-read not re-fired after Mark as unread; re-render count                                                                                                                                            | RNTL                |
+| TA-05 | Thread logic             | Date separators in timezone; grouping gap; unread divider; scroll rules; pill                                                                                                                                                                                                                                               | Unit                |
+| TA-06 | Bubbles and ticks        | Each `MessageKind`; `deliveryTickFor` including Instagram sent-only; private note; timeline event has no tick                                                                                                                                                                                                               | Unit, RNTL          |
+| TA-07 | Composer and send        | Modes; Enter on web; draft persistence; pre- and post-outbox split (§4.5); retry paths; `clientMessageId` dedupe; no double send                                                                                                                                                                                            | RNTL, mocked client |
+| TA-08 | Window and channel       | WhatsApp vs Instagram expired; `closing_soon`; timer refetch; channel copy                                                                                                                                                                                                                                                  | RNTL, fake timers   |
+| TA-09 | Customer panel           | Sections; zero states; no balance; tag rollback; note waits for server; copy announcement                                                                                                                                                                                                                                   | RNTL                |
+| TA-10 | Data layer               | Key shape (workspace at index 2); version rules: a new message (`version` 1, not cached) triggers a refetch, a message event at a version the cache already holds is ignored, a conversation event at or below the cached version is ignored; coalescing; focus and online refetch; clear on logout and switch; error table | Unit                |
+| TA-11 | Platform and static      | Modules import in node without `window`, storage or `navigator`; `expo export --platform web` in CI                                                                                                                                                                                                                         | Unit, CI            |
+| TA-12 | Parity and accessibility | Every P0 action reachable by keyboard on web and touch on native; labels by role and name; checklist §9                                                                                                                                                                                                                     | RNTL                |
 
 **Native E2E (Maestro).** `apps/expo/.maestro/smoke.yml` asserts template text (doc 06 §4.5; R7), so it is replaced. Flows:
 
@@ -932,46 +978,50 @@ Rules:
 
 Source: doc 05 §3.14 (28 behaviours). **Accepted** = adopted as is. **Modified** = adopted with a SellerDesk change. **Rejected** = not in P0.
 
-| # | Chatwoot behaviour | Disposition | SellerDesk treatment |
-|---|---|---|---|
-| 1 | Tabs filter the loaded list client-side | Rejected | Server tab queries and counts (D10) |
-| 2 | Status filter defaults to open; open, resolved, pending, snoozed, all | Modified | Status is not a tab. Resolve and Reopen live in the header (AGENTS.md §7) |
-| 3 | Twelve sort options, persisted | Rejected (P0) | One order: `last_message_at desc, id desc` (D10) |
-| 4 | Pages of 25; load next within 100 px | Modified | Keyset pages of 30; end-reached trigger |
-| 5 | Applying a filter replaces the list and resets to page 1 | Accepted | §3.4 |
-| 6 | Folders saved, edited and deleted | Rejected (P0) | Native saved views are P1 (D10) |
-| 7 | Unread bold and badge (uncapped on the card) | Modified | Badge from `unreadCount`, capped "99+"; unread independent of status (D8) |
-| 8 | Messages marked read after 4 s | Modified | Read written on open and when new messages arrive at the bottom; local count updated at once (doc 05 C2; §4.4 trigger) |
-| 9 | Open scrolls to first unread, else bottom | Accepted | §3.8 |
-| 10 | Top scroll loads older messages and keeps position | Accepted | Inverted list, keyset |
-| 11 | Pending bubble with clock, then sent or failed | Accepted | §4.5 with outbox semantics |
-| 12 | Retry only for external errors, within one day | Modified | Explicit retry for any failed send (D14). No client time limit |
-| 13 | Ticks depend on channel | Modified | D23: WhatsApp from provider; Instagram sent-only (§3.9a) |
-| 14 | Same sender and same minute groups | Modified | 60 s gap (OQ-FE-08) |
-| 15 | Avatars on agent side only | Modified | No per-bubble avatars in P0; the header names the customer |
-| 16 | Private notes: lock, no tick, distinct colour | Accepted | §3.9; distinct tokens and labels |
-| 17 | Reply preview scrolls to original; highlight 1 s | Rejected (P0) | Reply-to is P1 (D23; doc 11 §6.4) |
-| 18 | Typing sent and remote typing shown | Rejected | Not exposed (D23) |
-| 19 | Drafts saved per conversation in LocalStorage | Accepted | §4.8 with a storage adapter; attachments excluded |
-| 20 | Undefined variables trigger confirmation | Modified | OQ-FE-09 |
-| 21 | WhatsApp, Instagram and TikTok multi-message sends confirm | Modified | OQ-FE-09 |
-| 22 | Enter sends or inserts newline, per user setting | Modified | Web: Enter sends. Native: newline with send button. No setting in P0 |
-| 23 | Pasted files attach only if the channel allows the type | Accepted | §3.11 web paste, validated |
-| 24 | Over-limit files rejected (40 MB setting, capped by channel) | Modified | Per-channel limits from the server (CR-FE-09) |
-| 25 | Bot handoff banner and alert window | Rejected | No bots in MVP (D9 bot rule) |
-| 26 | Contact history walk and reading mode | Rejected (P0) | Candidate only; not in AGENTS.md |
-| 27 | Sidebar static from 768 px; overlay below | Modified | 3-pane at 1280 px; drawer overlays; divider handle (AGENTS.md §7) |
-| 28 | Contact panel drag-reorder and remembered sections | Modified | Fixed section order (18a); only the panel open state is remembered |
+| #   | Chatwoot behaviour                                                    | Disposition   | SellerDesk treatment                                                                                                   |
+| --- | --------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1   | Tabs filter the loaded list client-side                               | Rejected      | Server tab queries and counts (D10)                                                                                    |
+| 2   | Status filter defaults to open; open, resolved, pending, snoozed, all | Modified      | Status is not a tab. Resolve and Reopen live in the header (AGENTS.md §7)                                              |
+| 3   | Twelve sort options, persisted                                        | Rejected (P0) | One order: `last_message_at desc, id desc` (D10)                                                                       |
+| 4   | Pages of 25; load next within 100 px                                  | Modified      | Keyset pages of 30; end-reached trigger                                                                                |
+| 5   | Applying a filter replaces the list and resets to page 1              | Accepted      | §3.4                                                                                                                   |
+| 6   | Folders saved, edited and deleted                                     | Rejected (P0) | Native saved views are P1 (D10)                                                                                        |
+| 7   | Unread bold and badge (uncapped on the card)                          | Modified      | Badge from `unreadCount`, capped "99+"; unread independent of status (D8)                                              |
+| 8   | Messages marked read after 4 s                                        | Modified      | Read written on open and when new messages arrive at the bottom; local count updated at once (doc 05 C2; §4.4 trigger) |
+| 9   | Open scrolls to first unread, else bottom                             | Accepted      | §3.8                                                                                                                   |
+| 10  | Top scroll loads older messages and keeps position                    | Accepted      | Inverted list, keyset                                                                                                  |
+| 11  | Pending bubble with clock, then sent or failed                        | Accepted      | §4.5 with outbox semantics                                                                                             |
+| 12  | Retry only for external errors, within one day                        | Modified      | Explicit retry for any failed send (D14). No client time limit                                                         |
+| 13  | Ticks depend on channel                                               | Modified      | D23: WhatsApp from provider; Instagram sent-only (§3.9a)                                                               |
+| 14  | Same sender and same minute groups                                    | Modified      | 60 s gap (OQ-FE-08)                                                                                                    |
+| 15  | Avatars on agent side only                                            | Modified      | No per-bubble avatars in P0; the header names the customer                                                             |
+| 16  | Private notes: lock, no tick, distinct colour                         | Accepted      | §3.9; distinct tokens and labels                                                                                       |
+| 17  | Reply preview scrolls to original; highlight 1 s                      | Rejected (P0) | Reply-to is P1 (D23; doc 11 §6.4)                                                                                      |
+| 18  | Typing sent and remote typing shown                                   | Rejected      | Not exposed (D23)                                                                                                      |
+| 19  | Drafts saved per conversation in LocalStorage                         | Accepted      | §4.8 with a storage adapter; attachments excluded                                                                      |
+| 20  | Undefined variables trigger confirmation                              | Modified      | OQ-FE-09                                                                                                               |
+| 21  | WhatsApp, Instagram and TikTok multi-message sends confirm            | Modified      | OQ-FE-09                                                                                                               |
+| 22  | Enter sends or inserts newline, per user setting                      | Modified      | Web: Enter sends. Native: newline with send button. No setting in P0                                                   |
+| 23  | Pasted files attach only if the channel allows the type               | Accepted      | §3.11 web paste, validated                                                                                             |
+| 24  | Over-limit files rejected (40 MB setting, capped by channel)          | Modified      | Per-channel limits from the server (CR-FE-09)                                                                          |
+| 25  | Bot handoff banner and alert window                                   | Rejected      | No bots in MVP (D9 bot rule)                                                                                           |
+| 26  | Contact history walk and reading mode                                 | Rejected (P0) | Candidate only; not in AGENTS.md                                                                                       |
+| 27  | Sidebar static from 768 px; overlay below                             | Modified      | 3-pane at 1280 px; drawer overlays; divider handle (AGENTS.md §7)                                                      |
+| 28  | Contact panel drag-reorder and remembered sections                    | Modified      | Fixed section order (18a); only the panel open state is remembered                                                     |
 
 ---
 
 ## 14. Create Order integration contract
 
 ```ts
-type CreateOrderFromConversation = { conversationId: string; customerId: string | null; customerDisplayName: string };
+type CreateOrderFromConversation = {
+  conversationId: string;
+  customerId: string | null;
+  customerDisplayName: string;
+};
 
 type InboxCommerceCallbacks = {
-  onCreateOrder(input: CreateOrderFromConversation): void;   // route pushes the orders workflow
+  onCreateOrder(input: CreateOrderFromConversation): void; // route pushes the orders workflow
   onOpenOrder(orderId: string): void;
   onViewAllOrders(customerId: string): void;
   onOpenCustomerProfile(customerId: string): void;
@@ -990,22 +1040,22 @@ type InboxCommerceCallbacks = {
 
 ## 15. Acceptance criteria
 
-| ID | Criterion |
-|---|---|
+| ID       | Criterion                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | AC-FE-01 | Only the three inbox route files exist under `inbox/`. No `.web` or `.native` route files in `src/app/`. Typed routes compile. |
-| AC-FE-02 | Layout modes verified at phone (390×844), iPad portrait (834×1194), 1024×768 and 1440×900 web. [NR] |
-| AC-FE-03 | Divider handle toggles by mouse, keyboard and touch. Preference persists. No icon rail. |
-| AC-FE-04 | Four tabs only. Counts come from the server. Unread is independent of status. |
-| AC-FE-05 | Send follows §4.5. No duplicate after retry. Drafts survive pre-outbox errors and ambiguous failures. |
-| AC-FE-06 | WhatsApp expired shows approved templates only. Instagram expired shows an explanation only. No client clock decides state. |
-| AC-FE-07 | Ticks come only from provider data (D23). Instagram shows sent-only. |
+| AC-FE-02 | Layout modes verified at phone (390×844), iPad portrait (834×1194), 1024×768 and 1440×900 web. [NR]                            |
+| AC-FE-03 | Divider handle toggles by mouse, keyboard and touch. Preference persists. No icon rail.                                        |
+| AC-FE-04 | Four tabs only. Counts come from the server. Unread is independent of status.                                                  |
+| AC-FE-05 | Send follows §4.5. No duplicate after retry. Drafts survive pre-outbox errors and ambiguous failures.                          |
+| AC-FE-06 | WhatsApp expired shows approved templates only. Instagram expired shows an explanation only. No client clock decides state.    |
+| AC-FE-07 | Ticks come only from provider data (D23). Instagram shows sent-only.                                                           |
 | AC-FE-08 | Private notes and timeline cards are visually and semantically distinct from customer messages and never imply a sent message. |
-| AC-FE-09 | No fake data, presence dots, promo cards, bell, or balance. Unbuilt navigation items are absent. |
-| AC-FE-10 | Every query key has `workspaceId` at index 2. Cache is cleared on logout and switch. Tests show no cross-workspace data. |
-| AC-FE-11 | No module-scope browser or storage access. `expo export --platform web` passes. [NR] |
-| AC-FE-12 | Every P0 capability exists on web and native (§7.3). |
-| AC-FE-13 | No dependency added without the VERIFY evidence in §6. |
-| AC-FE-14 | `@repo/inbox` passes lint and typecheck (`apps/expo` and `packages/*` scripts). [NR] |
+| AC-FE-09 | No fake data, presence dots, promo cards, bell, or balance. Unbuilt navigation items are absent.                               |
+| AC-FE-10 | Every query key has `workspaceId` at index 2. Cache is cleared on logout and switch. Tests show no cross-workspace data.       |
+| AC-FE-11 | No module-scope browser or storage access. `expo export --platform web` passes. [NR]                                           |
+| AC-FE-12 | Every P0 capability exists on web and native (§7.3).                                                                           |
+| AC-FE-13 | No dependency added without the VERIFY evidence in §6.                                                                         |
+| AC-FE-14 | `@repo/inbox` passes lint and typecheck (`apps/expo` and `packages/*` scripts). [NR]                                           |
 
 ---
 
@@ -1013,50 +1063,50 @@ type InboxCommerceCallbacks = {
 
 Each question lists the default this spec assumes until answered.
 
-| ID | Question | Default in this spec |
-|---|---|---|
-| OQ-FE-01 | Three-pane threshold: 1280 (`xl`) or about 1200 (18a)? With an expanded sidebar, does the panel dock below ~1470 px? | `xl`; overlay below the fit limit (§2.1) |
-| OQ-FE-02 | Allow iPad landscape and split on tablets, or keep the portrait lock? | Portrait lock (`app.config.ts:60`) |
-| OQ-FE-03 | Collapsed desktop sidebar: hidden behind a toggle, or an icon rail? | Hidden behind a toggle (FND-09) |
-| OQ-FE-04 | Mobile nav items before other modules ship; hide the nav on the thread? | Inbox only; nav hidden on thread |
-| OQ-FE-05 | Emoji picker, or the OS keyboard only? | OS keyboard only |
-| OQ-FE-06 | Quick-reply variables: expanded server-side at send, or previewed in the composer? | Server-side at send (D17) |
-| OQ-FE-07 | Product share: visible when? Which message format (text link, media, or a new input)? | Hidden until products ship (CR-FE-11) |
-| OQ-FE-08 | Grouping gap (60 s) and workspace timezone default (18a: Asia/Kolkata)? | 60 s; `Asia/Kolkata` as the workspace setting default |
-| OQ-FE-09 | Confirmation prompts: keep for undefined variables and for multi-message sends? | Keep for undefined variables only |
-| OQ-FE-10 | Attachment limits per channel. Is a voice-note placeholder shown in P0? | Limits from the server (CR-FE-09). No voice placeholder |
-| OQ-FE-11 | Customer panel rights by role (edit, tags, notes, delete)? | Owner and admin edit; agents add notes and tags (doc 19 to confirm) |
-| OQ-FE-12 | Native draft persistence: AsyncStorage, or in-memory only? Persist attachment drafts? | AsyncStorage; attachments not persisted |
-| OQ-FE-13 | i18n: typed strings module, or an i18n library now? | Typed strings module (§10) |
-| OQ-FE-14 | Dark mode: system only, or an in-app toggle? | System only |
-| OQ-FE-15 | Lavender and purple palette values, focus and border fixes (design sign-off; doc 06 Q14) | Token names only (§5.1); values pending |
-| OQ-FE-16 | Web output `static` or `single` for the authenticated app (doc 06 Q13)? | `static` with FE-S1 |
-| OQ-FE-17 | Playwright web suite in the P0 gate? | Not in the gate; proposed (§12) |
-| OQ-FE-18 | Confirm mute and block are not exposed (D21). | Not exposed |
-| OQ-FE-19 | Copy: expired-window and Instagram explanations; empty tabs ("All caught up"). | Placeholder copy in `inboxStrings`, pending review |
-| OQ-FE-20 | Keep tab and filter state across app restarts or in URL params on web? | Memory only in P0 |
-| OQ-FE-21 | Needs Action indicator: icon with text, or a reason label? | Icon with text; reason in the panel only |
-| OQ-FE-22 | Markdown and link rendering in P0? | Plain text with tappable URLs |
-| OQ-FE-23 | Web keyboard scope: arrows, Enter, Escape and Shift+Enter only? | Yes (§7.1) |
-| OQ-FE-24 | Rejected Chatwoot Alt-key shortcuts: confirm rejection. | Rejected for P0 |
-| OQ-FE-25 | Search length limit and minimum query length. | 100 characters maximum; no minimum |
+| ID       | Question                                                                                                             | Default in this spec                                                |
+| -------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| OQ-FE-01 | Three-pane threshold: 1280 (`xl`) or about 1200 (18a)? With an expanded sidebar, does the panel dock below ~1470 px? | `xl`; overlay below the fit limit (§2.1)                            |
+| OQ-FE-02 | Allow iPad landscape and split on tablets, or keep the portrait lock?                                                | Portrait lock (`app.config.ts:60`)                                  |
+| OQ-FE-03 | Collapsed desktop sidebar: hidden behind a toggle, or an icon rail?                                                  | Hidden behind a toggle (FND-09)                                     |
+| OQ-FE-04 | Mobile nav items before other modules ship; hide the nav on the thread?                                              | Inbox only; nav hidden on thread                                    |
+| OQ-FE-05 | Emoji picker, or the OS keyboard only?                                                                               | OS keyboard only                                                    |
+| OQ-FE-06 | Quick-reply variables: expanded server-side at send, or previewed in the composer?                                   | Server-side at send (D17)                                           |
+| OQ-FE-07 | Product share: visible when? Which message format (text link, media, or a new input)?                                | Hidden until products ship (CR-FE-11)                               |
+| OQ-FE-08 | Grouping gap (60 s) and workspace timezone default (18a: Asia/Kolkata)?                                              | 60 s; `Asia/Kolkata` as the workspace setting default               |
+| OQ-FE-09 | Confirmation prompts: keep for undefined variables and for multi-message sends?                                      | Keep for undefined variables only                                   |
+| OQ-FE-10 | Attachment limits per channel. Is a voice-note placeholder shown in P0?                                              | Limits from the server (CR-FE-09). No voice placeholder             |
+| OQ-FE-11 | Customer panel rights by role (edit, tags, notes, delete)?                                                           | Owner and admin edit; agents add notes and tags (doc 19 to confirm) |
+| OQ-FE-12 | Native draft persistence: AsyncStorage, or in-memory only? Persist attachment drafts?                                | AsyncStorage; attachments not persisted                             |
+| OQ-FE-13 | i18n: typed strings module, or an i18n library now?                                                                  | Typed strings module (§10)                                          |
+| OQ-FE-14 | Dark mode: system only, or an in-app toggle?                                                                         | System only                                                         |
+| OQ-FE-15 | Lavender and purple palette values, focus and border fixes (design sign-off; doc 06 Q14)                             | Token names only (§5.1); values pending                             |
+| OQ-FE-16 | Web output `static` or `single` for the authenticated app (doc 06 Q13)?                                              | `static` with FE-S1                                                 |
+| OQ-FE-17 | Playwright web suite in the P0 gate?                                                                                 | Not in the gate; proposed (§12)                                     |
+| OQ-FE-18 | Confirm mute and block are not exposed (D21).                                                                        | Not exposed                                                         |
+| OQ-FE-19 | Copy: expired-window and Instagram explanations; empty tabs ("All caught up").                                       | Placeholder copy in `inboxStrings`, pending review                  |
+| OQ-FE-20 | Keep tab and filter state across app restarts or in URL params on web?                                               | Memory only in P0                                                   |
+| OQ-FE-21 | Needs Action indicator: icon with text, or a reason label?                                                           | Icon with text; reason in the panel only                            |
+| OQ-FE-22 | Markdown and link rendering in P0?                                                                                   | Plain text with tappable URLs                                       |
+| OQ-FE-23 | Web keyboard scope: arrows, Enter, Escape and Shift+Enter only?                                                      | Yes (§7.1)                                                          |
+| OQ-FE-24 | Rejected Chatwoot Alt-key shortcuts: confirm rejection.                                                              | Rejected for P0                                                     |
+| OQ-FE-25 | Search length limit and minimum query length.                                                                        | 100 characters maximum; no minimum                                  |
 
 ## Contract change requests
 
-| ID | Proposal | Reason | Affected docs |
-|---|---|---|---|
-| CR-FE-01 | Record that Unistyles 3.3.0 has no `createStyleSheet`; the inbox uses `useUnistyles()` and `StyleSheet.create` where needed (§5.8). | The brief names `createStyleSheet`. The installed type exports do not include it (`StyleSheet/index.d.ts:32`). | 18 §0, §5.8; 10 D19 wording (no status change) |
-| CR-FE-02 | Add customer routes to §6.4: `GET/PUT …/customers/:customerId`; `POST …/conversations/:conversationId/customer` (create or link); `POST` and `DELETE …/customers/:customerId/tags`; `GET …/customer-tags` (suggestions); `GET/POST/PATCH/DELETE …/customers/:customerId/notes`. | The panel needs tags, notes, edit, and the "Add customer details" state. §6.4 has no route for them. | 11 §6.4; 14; 19; customers slice |
-| CR-FE-03 | Keep `['customers','summary', ws, customerId]` for linked customers only. `GET …/conversations/:id/customer` returns `CustomerSummary \| null`. An unlinked panel issues no query. | `customer.id` is nullable in §6.6, so the key cannot be built for unlinked conversations. | 11 §6.6, §6.8; 14 |
-| CR-FE-04 | Add `TimelineEventType` to §6.3 (for example `order_draft_created`, `invoice_shared`, `payment_recorded`). Name the event fields of `TimelineItem` (`eventType`, `occurredAt`, `summary`, `orderRef`, `status`). | Needed for `TimelineEventCard`. Named in §6.2 only as examples. | 11 §6.3, §6.6; 14; orders doc |
-| CR-FE-05 | Require a realtime hint when a timeline event is inserted. Either bump `inbox.conversation.upserted` with a new version or add `inbox.timeline.upserted`. | §6.7 has no hint for timeline events, so the order draft card cannot appear live. | 11 §6.7; 16 |
-| CR-FE-06 | `InboxMessage` carries `version: number` (per-row version, doc 11 §6.1), `clientMessageId: string \| null` (echoed from `content_attributes.sellerdesk_client_message_id`, D14) and `deliveryError: { code } \| null` for failed outbound messages. `SendMessageResult` returns `{ messageId, clientMessageId, status }`. | Message realtime version check (§4.6), dedupe of optimistic sends, and safe failure copy. §6.6 names none of these fields. | 11 §6.1, §6.6; 13; 14 |
-| CR-FE-07 | `InboxConversationDetail` includes `readCursor: { lastReadAt, firstUnreadMessageId }` and `forcedUnread: boolean`. `InboxConversationListItem` includes `needsActionReason: NeedsActionReason \| null`. `POST …/read` takes `source: 'open' \| 'arrival'`; `'arrival'` never clears `forced_unread`. | Unread divider; Needs Action label. Mark as unread must survive auto-read (§4.4; doc 11 F3). The enum exists in §6.3 but no DTO uses it. | 11 §6.6, F3; 15 |
-| CR-FE-08 | Add `timezone` (IANA) to the workspace DTO. | Date separators and times need a workspace zone. 18a shows Asia/Kolkata. | 11 §6.6; 19; FND |
-| CR-FE-09 | `InboxChannel` adds `maxTextLength`, `attachmentLimits: { maxBytes, kinds[] }`, and `provisioningState`. `WhatsAppTemplate` adds `language`, `status` (APPROVED only) and `variables: { index, example }[]`. The templates route takes `?language=`. | Composer limits, attachment pre-checks, provisioning empty state and the template form. | 11 §6.4, §6.6; 13; 14 |
-| CR-FE-10 | Name the app-side return path for the WhatsApp Embedded Signup page and the Instagram auth session (route or scheme callback). Name the Embedded Signup page itself as an Expo web route (D12, F4). It is a route file outside doc 11 §5, so §5 changes. Set the real app scheme (`app.config.ts:17,62` is a template value). | Channel connect needs a page and a return target. The current scheme is the template default. | 11 §4 F4–F5, §5; 10 D12; 12; 17; 31 |
-| CR-FE-11 | Define the product-share input: reuse `SendMessageInput` with text or media, or add an explicit `productShare` input. | §6.4 has no product share input. | 11 §6.6; 14; products doc |
-| CR-FE-12 | Define the status and body of a `duplicate_client_message` replay (200 or 409). State whether `rate_limited` on send happens before or after the outbox write. | §6.5 gives 200/409 without a rule. The client must know when a send is ambiguous (§4.5). | 11 §6.5; 13; 14 |
-| CR-FE-13 | List `CustomerSummary` fields explicitly: `customerSince`, `totals { orderCount, totalSpentMinor, currency }`, and `recentOrders` (up to three; number, status, date, amount in minor units). | The panel binds these fields. §6.6 names only the DTO. | 11 §6.6; 14; 19 |
-| CR-FE-14 | Add frontend spikes to doc 10 §5 by PR (AGENTS.md §10.6): FE-S1 static export and breakpoint hydration; FE-S2 navigator state across `[conversationId]` changes and resize; FE-S3 per-request token headers and refresh with Hono; FE-S4 inverted `FlatList` with 100+ rows on a mid-tier Android device; FE-S5 RN Web roving focus and `onKeyDown`. | These decide FE-D1, FE-D7 and §7. The register has no frontend spikes. | 10 §5; 18 |
-| CR-FE-15 | Add `['inbox','attachmentUrl', workspaceId, attachmentId]` to §6.8, with a stale time below the server URL TTL. Define the upload response (signed URL, HTTP method, attachment id). `SendMessageInput.attachments` takes uploaded attachment ids from the same workspace and conversation channel. | Signed URLs are cached (§11), and the upload flow (§4.4) needs a defined response. Doc 11 §6.4 lists both attachment routes, but the upload route has one line (size and type validated) and no response shape. §6.8 has no key. | 11 §6.4, §6.8; 14 |
+| ID       | Proposal                                                                                                                                                                                                                                                                                                                                             | Reason                                                                                                                                                                                                                           | Affected docs                                  |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| CR-FE-01 | Record that Unistyles 3.3.0 has no `createStyleSheet`; the inbox uses `useUnistyles()` and `StyleSheet.create` where needed (§5.8).                                                                                                                                                                                                                  | The brief names `createStyleSheet`. The installed type exports do not include it (`StyleSheet/index.d.ts:32`).                                                                                                                   | 18 §0, §5.8; 10 D19 wording (no status change) |
+| CR-FE-02 | Add customer routes to §6.4: `GET/PUT …/customers/:customerId`; `POST …/conversations/:conversationId/customer` (create or link); `POST` and `DELETE …/customers/:customerId/tags`; `GET …/customer-tags` (suggestions); `GET/POST/PATCH/DELETE …/customers/:customerId/notes`.                                                                      | The panel needs tags, notes, edit, and the "Add customer details" state. §6.4 has no route for them.                                                                                                                             | 11 §6.4; 14; 19; customers slice               |
+| CR-FE-03 | Keep `['customers','summary', ws, customerId]` for linked customers only. `GET …/conversations/:id/customer` returns `CustomerSummary \| null`. An unlinked panel issues no query.                                                                                                                                                                   | `customer.id` is nullable in §6.6, so the key cannot be built for unlinked conversations.                                                                                                                                        | 11 §6.6, §6.8; 14                              |
+| CR-FE-04 | Add `TimelineEventType` to §6.3 (for example `order_draft_created`, `invoice_shared`, `payment_recorded`). Name the event fields of `TimelineItem` (`eventType`, `occurredAt`, `summary`, `orderRef`, `status`).                                                                                                                                     | Needed for `TimelineEventCard`. Named in §6.2 only as examples.                                                                                                                                                                  | 11 §6.3, §6.6; 14; orders doc                  |
+| CR-FE-05 | Require a realtime hint when a timeline event is inserted. Either bump `inbox.conversation.upserted` with a new version or add `inbox.timeline.upserted`.                                                                                                                                                                                            | §6.7 has no hint for timeline events, so the order draft card cannot appear live.                                                                                                                                                | 11 §6.7; 16                                    |
+| CR-FE-06 | `InboxMessage` carries `version: number` (per-row version, doc 11 §6.1), `clientMessageId: string \| null` (echoed from `content_attributes.sellerdesk_client_message_id`, D14) and `deliveryError: { code } \| null` for failed outbound messages. `SendMessageResult` returns `{ messageId, clientMessageId, status }`.                            | Message realtime version check (§4.6), dedupe of optimistic sends, and safe failure copy. §6.6 names none of these fields.                                                                                                       | 11 §6.1, §6.6; 13; 14                          |
+| CR-FE-07 | `InboxConversationDetail` includes `readCursor: { lastReadAt, firstUnreadMessageId }` and `forcedUnread: boolean`. `InboxConversationListItem` includes `needsActionReason: NeedsActionReason \| null`. `POST …/read` takes `source: 'open' \| 'arrival'`; `'arrival'` never clears `forced_unread`.                                                 | Unread divider; Needs Action label. Mark as unread must survive auto-read (§4.4; doc 11 F3). The enum exists in §6.3 but no DTO uses it.                                                                                         | 11 §6.6, F3; 15                                |
+| CR-FE-08 | Add `timezone` (IANA) to the workspace DTO.                                                                                                                                                                                                                                                                                                          | Date separators and times need a workspace zone. 18a shows Asia/Kolkata.                                                                                                                                                         | 11 §6.6; 19; FND                               |
+| CR-FE-09 | `InboxChannel` adds `maxTextLength`, `attachmentLimits: { maxBytes, kinds[] }`, and `provisioningState`. `WhatsAppTemplate` adds `language`, `status` (APPROVED only) and `variables: { index, example }[]`. The templates route takes `?language=`.                                                                                                 | Composer limits, attachment pre-checks, provisioning empty state and the template form.                                                                                                                                          | 11 §6.4, §6.6; 13; 14                          |
+| CR-FE-10 | Name the app-side return path for the WhatsApp Embedded Signup page and the Instagram auth session (route or scheme callback). Name the Embedded Signup page itself as an Expo web route (D12, F4). It is a route file outside doc 11 §5, so §5 changes. Set the real app scheme (`app.config.ts:17,62` is a template value).                        | Channel connect needs a page and a return target. The current scheme is the template default.                                                                                                                                    | 11 §4 F4–F5, §5; 10 D12; 12; 17; 31            |
+| CR-FE-11 | Define the product-share input: reuse `SendMessageInput` with text or media, or add an explicit `productShare` input.                                                                                                                                                                                                                                | §6.4 has no product share input.                                                                                                                                                                                                 | 11 §6.6; 14; products doc                      |
+| CR-FE-12 | Define the status and body of a `duplicate_client_message` replay (200 or 409). State whether `rate_limited` on send happens before or after the outbox write.                                                                                                                                                                                       | §6.5 gives 200/409 without a rule. The client must know when a send is ambiguous (§4.5).                                                                                                                                         | 11 §6.5; 13; 14                                |
+| CR-FE-13 | List `CustomerSummary` fields explicitly: `customerSince`, `totals { orderCount, totalSpentMinor, currency }`, and `recentOrders` (up to three; number, status, date, amount in minor units).                                                                                                                                                        | The panel binds these fields. §6.6 names only the DTO.                                                                                                                                                                           | 11 §6.6; 14; 19                                |
+| CR-FE-14 | Add frontend spikes to doc 10 §5 by PR (AGENTS.md §10.6): FE-S1 static export and breakpoint hydration; FE-S2 navigator state across `[conversationId]` changes and resize; FE-S3 per-request token headers and refresh with Hono; FE-S4 inverted `FlatList` with 100+ rows on a mid-tier Android device; FE-S5 RN Web roving focus and `onKeyDown`. | These decide FE-D1, FE-D7 and §7. The register has no frontend spikes.                                                                                                                                                           | 10 §5; 18                                      |
+| CR-FE-15 | Add `['inbox','attachmentUrl', workspaceId, attachmentId]` to §6.8, with a stale time below the server URL TTL. Define the upload response (signed URL, HTTP method, attachment id). `SendMessageInput.attachments` takes uploaded attachment ids from the same workspace and conversation channel.                                                  | Signed URLs are cached (§11), and the upload flow (§4.4) needs a defined response. Doc 11 §6.4 lists both attachment routes, but the upload route has one line (size and type validated) and no response shape. §6.8 has no key. | 11 §6.4, §6.8; 14                              |

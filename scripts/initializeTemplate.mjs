@@ -135,6 +135,7 @@ async function writeIfChanged(filePath, nextSource, changedFiles) {
   changedFiles.push(path.relative(root, filePath));
 }
 
+/** Updates starter references while preserving SellerDesk product documentation. */
 async function replaceInTextFiles(directory, replacements, changedFiles) {
   const entries = await readdir(directory, { withFileTypes: true });
   const supportedExtensions = new Set([
@@ -159,6 +160,7 @@ async function replaceInTextFiles(directory, replacements, changedFiles) {
     const entryPath = path.join(directory, entry.name);
 
     if (entry.isDirectory()) {
+      if (entryPath === path.join(root, 'docs', 'unified-inbox')) continue;
       await replaceInTextFiles(entryPath, replacements, changedFiles);
       continue;
     }
