@@ -2,7 +2,7 @@ import { createAuthDispatcher } from '../../../src/modules/auth/authDispatcher';
 
 const webOrigin = 'https://app.example.com';
 
-/** Captures the request forwarded after auth input validation. */
+/** Captures the request received by the auth handler after validation. */
 function setup(mailEnabled = true) {
   const handler = jest.fn(async (request: Request) => Response.json(await request.json()));
   const dispatchAuthRequest = createAuthDispatcher(handler, { webOrigin, mailEnabled });
@@ -68,7 +68,7 @@ it('rejects an invalid new password before handing it to Better Auth', async () 
 });
 
 it.each(['/sign-up/email', '/send-verification-email', '/request-password-reset'])(
-  'does not forward %s when mail is unconfigured',
+  'does not call the auth handler for %s when mail is unconfigured',
   async (path) => {
     const { post, handler } = setup(false);
     expect((await post(path, {})).status).toBe(503);
@@ -100,13 +100,13 @@ it.each([
   ['/sign-in/username', { username: 'asha', password: 'Abcdef1!' }],
   ['/change-password', { currentPassword: 'Abcdef1!', newPassword: 'ExamplePass1!' }],
   ['/send-verification-email', { email: 'Asha@Example.com' }],
-])('validates and forwards %s', async (path, body) => {
+])('validates and handles %s', async (path, body) => {
   const { handler, post } = setup();
   expect((await post(path, body)).status).toBe(200);
   expect(handler).toHaveBeenCalledTimes(1);
 });
 
-it('rejects malformed JSON before forwarding credentials', async () => {
+it('rejects malformed JSON before calling the auth handler', async () => {
   const { handler } = setup();
   const dispatch = createAuthDispatcher(handler, { webOrigin, mailEnabled: true });
   const response = await dispatch(

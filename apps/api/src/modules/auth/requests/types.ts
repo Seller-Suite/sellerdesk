@@ -2,6 +2,6 @@ import type { AuthHandler, AuthRequestOptions } from '../types';
 
 export type AuthRequestHandler = (
   request: Request,
-  forward: AuthHandler,
+  authHandler: AuthHandler,
   options: AuthRequestOptions
 ) => Promise<Response>;

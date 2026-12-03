@@ -66,9 +66,9 @@ it('replaces the client-supplied address and preserves the body', async () => {
     body: '{}',
   });
 
-  const forwarded = withAuthClientIp(request, '192.0.2.10');
-  expect(forwarded.headers.get(AUTH_CLIENT_IP_HEADER)).toBe('192.0.2.10');
-  expect(await forwarded.json()).toEqual({});
+  const requestWithClientIp = withAuthClientIp(request, '192.0.2.10');
+  expect(requestWithClientIp.headers.get(AUTH_CLIENT_IP_HEADER)).toBe('192.0.2.10');
+  expect(await requestWithClientIp.json()).toEqual({});
 });
 
 it('removes the client-supplied address when the runtime does not have one', () => {

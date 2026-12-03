@@ -118,6 +118,7 @@ Follow these file-placement rules strictly:
 - Put constants in `constants.ts`, reusable helpers in `utils.ts`, and shared types in `types.ts` at the narrowest folder that owns them. Keep admin-only items in the admin folder and auth-request-only items in the auth `requests/` folder.
 - Move an item to the nearest common parent only when more than one child scope uses it. Use app-level files for genuinely app-wide items.
 - Use `UPPER_SNAKE_CASE` for constants and concise names when the folder supplies the context, such as `ERROR_CODES` in `admin/constants.ts`. Keep component props and framework-required declarations beside their owners.
+- Give functions, variables, parameters, and types meaningful names that describe their purpose in context. Name functions for the work they perform and callbacks for the role they serve, such as `validateAndHandleAuthRequest` and `authHandler`.
 - Add a brief one- or two-line comment to each function you add or change. State its purpose in plain language.
 - Keep route-specific decisions in the route handler. Shared helpers can handle validation, response creation and forwarding. Review file placement and naming before marking work complete.
 

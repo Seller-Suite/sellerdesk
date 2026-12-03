@@ -11,10 +11,10 @@ export function emailUnavailable() {
   );
 }
 
-/** Validates the JSON body and forwards only the parsed fields. */
-export async function forwardValidatedInput(
+/** Validates the JSON body and calls the auth handler with only the parsed fields. */
+export async function validateAndHandleAuthRequest(
   request: Request,
-  forward: AuthHandler,
+  authHandler: AuthHandler,
   schema: z.ZodType<object>
 ) {
   const body = await request.json().catch(() => null);
@@ -34,7 +34,7 @@ export async function forwardValidatedInput(
   headers.set('Content-Type', 'application/json');
   headers.delete('Content-Length');
 
-  return forward(
+  return authHandler(
     new Request(request.url, {
       method: request.method,
       body: JSON.stringify(validated.data),

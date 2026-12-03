@@ -11,21 +11,21 @@ import {
   USERNAME_SIGN_IN_SCHEMA,
 } from './constants';
 import type { AuthHandler, AuthRequestOptions } from '../types';
-import { emailUnavailable, forwardValidatedInput } from './utils';
+import { emailUnavailable, validateAndHandleAuthRequest } from './utils';
 
 /** Validates signup details and adds the server-owned verification callback. */
 export async function handleSignup(
   request: Request,
-  forward: AuthHandler,
+  authHandler: AuthHandler,
   options: AuthRequestOptions
 ) {
   if (!options.mailEnabled) {
     return emailUnavailable();
   }
 
-  return forwardValidatedInput(
+  return validateAndHandleAuthRequest(
     request,
-    forward,
+    authHandler,
     signupSchema.transform((signup) => ({
       ...signup,
       callbackURL: new URL(VERIFICATION_CALLBACK, options.webOrigin).href,
@@ -34,33 +34,33 @@ export async function handleSignup(
 }
 
 /** Validates email and password sign-in credentials. */
-export function handleEmailSignIn(request: Request, forward: AuthHandler) {
-  return forwardValidatedInput(request, forward, EMAIL_SIGN_IN_SCHEMA);
+export function handleEmailSignIn(request: Request, authHandler: AuthHandler) {
+  return validateAndHandleAuthRequest(request, authHandler, EMAIL_SIGN_IN_SCHEMA);
 }
 
 /** Validates username and password sign-in credentials. */
-export function handleUsernameSignIn(request: Request, forward: AuthHandler) {
-  return forwardValidatedInput(request, forward, USERNAME_SIGN_IN_SCHEMA);
+export function handleUsernameSignIn(request: Request, authHandler: AuthHandler) {
+  return validateAndHandleAuthRequest(request, authHandler, USERNAME_SIGN_IN_SCHEMA);
 }
 
 /** Allows the provider and callback fields for social sign-in or linking. */
-export function handleSocialAuth(request: Request, forward: AuthHandler) {
-  return forwardValidatedInput(request, forward, SOCIAL_AUTH_SCHEMA);
+export function handleSocialAuth(request: Request, authHandler: AuthHandler) {
+  return validateAndHandleAuthRequest(request, authHandler, SOCIAL_AUTH_SCHEMA);
 }
 
 /** Validates the email and sets the verification callback before resending. */
 export async function handleVerificationEmail(
   request: Request,
-  forward: AuthHandler,
+  authHandler: AuthHandler,
   options: AuthRequestOptions
 ) {
   if (!options.mailEnabled) {
     return emailUnavailable();
   }
 
-  return forwardValidatedInput(
+  return validateAndHandleAuthRequest(
     request,
-    forward,
+    authHandler,
     authEmailSchema.transform(({ email }) => ({
       email,
       callbackURL: new URL(VERIFICATION_CALLBACK, options.webOrigin).href,
@@ -71,16 +71,16 @@ export async function handleVerificationEmail(
 /** Validates the email and sets the server-owned reset redirect. */
 export async function handlePasswordResetRequest(
   request: Request,
-  forward: AuthHandler,
+  authHandler: AuthHandler,
   options: AuthRequestOptions
 ) {
   if (!options.mailEnabled) {
     return emailUnavailable();
   }
 
-  return forwardValidatedInput(
+  return validateAndHandleAuthRequest(
     request,
-    forward,
+    authHandler,
     authEmailSchema.transform(({ email }) => ({
       email,
       redirectTo: new URL(RESET_CALLBACK, options.webOrigin).href,
@@ -89,16 +89,16 @@ export async function handlePasswordResetRequest(
 }
 
 /** Validates the reset token and new password. */
-export function handlePasswordReset(request: Request, forward: AuthHandler) {
-  return forwardValidatedInput(request, forward, PASSWORD_RESET_SCHEMA);
+export function handlePasswordReset(request: Request, authHandler: AuthHandler) {
+  return validateAndHandleAuthRequest(request, authHandler, PASSWORD_RESET_SCHEMA);
 }
 
 /** Validates the current and replacement passwords. */
-export function handlePasswordChange(request: Request, forward: AuthHandler) {
-  return forwardValidatedInput(request, forward, PASSWORD_CHANGE_SCHEMA);
+export function handlePasswordChange(request: Request, authHandler: AuthHandler) {
+  return validateAndHandleAuthRequest(request, authHandler, PASSWORD_CHANGE_SCHEMA);
 }
 
-/** Forwards the display name as the only editable profile field. */
-export function handleProfileUpdate(request: Request, forward: AuthHandler) {
-  return forwardValidatedInput(request, forward, PROFILE_UPDATE_SCHEMA);
+/** Handles a profile update with the display name as the only editable field. */
+export function handleProfileUpdate(request: Request, authHandler: AuthHandler) {
+  return validateAndHandleAuthRequest(request, authHandler, PROFILE_UPDATE_SCHEMA);
 }
