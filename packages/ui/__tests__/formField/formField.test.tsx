@@ -51,8 +51,8 @@ describe('FormField', () => {
 
     const input = screen.getByTestId('email');
 
-    expect(input.props.accessibilityLabel).toBe('Work email');
-    expect(input.props.accessibilityLabelledBy).toBeTruthy();
+    expect(screen.getByLabelText('Work email')).toBe(input);
+    expect(input.props.accessibilityLabelledBy).toBeUndefined();
   });
 
   it('shows the hint as helper text when there is no error', async () => {

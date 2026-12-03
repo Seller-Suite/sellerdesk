@@ -53,8 +53,8 @@ function listTypeScriptFiles(directory: string): string[] {
 // Returns the distinct class names written in packages/ui constants.ts files, from *_CLASS(ES) initialisers only.
 function readUiClassNames(): string[] {
   const classNames = new Set<string>();
-  const constantsFiles = listTypeScriptFiles(UI_SOURCE_ROOT).filter((filePath) =>
-    filePath.endsWith('/constants.ts')
+  const constantsFiles = listTypeScriptFiles(UI_SOURCE_ROOT).filter(
+    (filePath) => nodePath.basename(filePath) === 'constants.ts'
   );
 
   for (const filePath of constantsFiles) {

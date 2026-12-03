@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { View, type ViewProps } from 'react-native';
+
+import { joinClassNames } from '../utils';
 
 import { Icon } from '../icon';
 import { Pressable } from '../pressable';
@@ -16,13 +18,18 @@ import type { PasswordToggleMode } from './types';
 
 export type { PasswordToggleMode } from './types';
 
-export type PasswordInputProps = Omit<TextInputProps, 'secureTextEntry'> & {
+export type PasswordInputProps = Omit<TextInputProps, 'secureTextEntry' | 'style'> & {
+  style?: ViewProps['style'];
+  inputClassName?: string;
+  inputStyle?: TextInputProps['style'];
   toggleMode?: PasswordToggleMode;
 };
 
 // Renders a password field with a show/hide toggle; the component owns the secureTextEntry state.
 export function PasswordInput({
   className,
+  inputClassName,
+  inputStyle,
   style,
   toggleMode = 'icon',
   ...props
@@ -38,12 +45,12 @@ export function PasswordInput({
   }
 
   return (
-    <View>
+    <View className={joinClassNames('relative', className)} style={style}>
       <TextInput
         {...props}
-        className={className}
+        className={joinClassNames('w-full grow', inputClassName)}
         secureTextEntry={!isPasswordVisible}
-        style={[reservedPadding, style]}
+        style={[reservedPadding, inputStyle]}
       />
       <Pressable
         accessibilityLabel={toggleLabel}

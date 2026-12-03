@@ -1,6 +1,9 @@
 // Row layout: the box sits at the top of the label, with a 12px gap.
 export const CHECKBOX_ROW_CLASSES = 'flex-row items-start gap-3';
 
+// A standalone toggle needs its own touch target because hit slop cannot reach outside the row.
+export const CHECKBOX_TOGGLE_CLASSES = 'min-h-12 min-w-12 items-start';
+
 // 20px square box shared by checked and unchecked states.
 export const CHECKBOX_BOX_BASE_CLASSES = 'size-5 items-center justify-center rounded-sm border';
 

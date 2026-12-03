@@ -14,5 +14,5 @@ it('returns the signup error or a fallback and resolves on success', async () =>
   await expect(result.current(user)).resolves.toBe('Email taken');
   await expect(result.current(user)).resolves.toBe('Could not create your account.');
   await expect(result.current(user)).resolves.toBeUndefined();
-  expect(signup).toHaveBeenCalledWith(user);
+  expect(signup).toHaveBeenCalledWith({ ...user, displayName: user.name });
 });

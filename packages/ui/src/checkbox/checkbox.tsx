@@ -12,6 +12,7 @@ import {
   CHECKBOX_HIT_SLOP,
   CHECKBOX_INVALID_CLASSES,
   CHECKBOX_ROW_CLASSES,
+  CHECKBOX_TOGGLE_CLASSES,
   CHECKBOX_UNCHECKED_CLASSES,
 } from './constants';
 
@@ -93,7 +94,12 @@ export function Checkbox({
   // A node or missing label is never a name, so the required accessibilityLabel names the box toggle.
   return (
     <View className={joinClassNames(CHECKBOX_ROW_CLASSES, className)}>
-      <Pressable {...toggleProps} accessibilityLabel={accessibilityLabel}>
+      <Pressable
+        {...toggleProps}
+        accessibilityLabel={accessibilityLabel}
+        className={CHECKBOX_TOGGLE_CLASSES}
+        hitSlop={0}
+      >
         {box}
       </Pressable>
       {label ? <View className="flex-1">{label}</View> : null}

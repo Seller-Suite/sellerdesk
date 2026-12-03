@@ -58,9 +58,17 @@ describe('PasswordInput', () => {
     );
   });
 
-  it('forwards invalid, editable and layout props to the text field', async () => {
+  it('sizes the wrapper and forwards field-specific styles to the text field', async () => {
     await render(
-      <PasswordInput accessibilityLabel="Locked" className="mt-2" editable={false} invalid />
+      <PasswordInput
+        accessibilityLabel="Locked"
+        className="mt-2"
+        style={{ width: 240 }}
+        inputClassName="font-inter-bold"
+        inputStyle={{ color: 'purple' }}
+        editable={false}
+        invalid
+      />
     );
 
     const input = screen.getByLabelText('Locked');
@@ -68,7 +76,13 @@ describe('PasswordInput', () => {
     expect(input.props.editable).toBe(false);
     expect(input.props.accessibilityState).toEqual({ disabled: true });
     expect(input.props.className).toContain('border-danger');
-    expect(input.props.className).toMatch(/ mt-2$/);
+    expect(input.props.className).toMatch(/ font-inter-bold$/);
+    expect(StyleSheet.flatten(input.props.style)).toMatchObject({
+      color: 'purple',
+      paddingRight: 48,
+    });
+    expect(input.parent?.props.className).toContain('mt-2');
+    expect(StyleSheet.flatten(input.parent?.props.style)).toMatchObject({ width: 240 });
   });
 
   it('forwards the ref to the underlying text input', async () => {

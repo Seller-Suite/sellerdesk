@@ -42,7 +42,9 @@ export function TextInput({
     <NativeTextInput
       accessibilityHint={accessibilityHint ?? defaultHint}
       accessibilityLabel={accessibilityLabel ?? fieldContext?.label}
-      accessibilityLabelledBy={accessibilityLabelledBy ?? fieldContext?.labelId}
+      accessibilityLabelledBy={
+        accessibilityLabelledBy ?? (accessibilityLabel == null ? fieldContext?.labelId : undefined)
+      }
       accessibilityState={{
         ...accessibilityState,
         disabled: !editable,

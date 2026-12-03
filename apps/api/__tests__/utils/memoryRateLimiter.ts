@@ -17,13 +17,13 @@ export function createMemoryRateLimiter(clock: () => number = Date.now): RateLim
       const now = clock();
       const id = `${scope}:${key}`;
       let entry = entries.get(id);
+      if (entry && entry.blockedUntil > now) {
+        return denied(entry.blockedUntil - now);
+      }
+
       if (!entry || entry.windowEndsAt <= now) {
         entry = { count: 0, windowEndsAt: now + rule.window * 1000, blockedUntil: 0 };
         entries.set(id, entry);
-      }
-
-      if (entry.blockedUntil > now) {
-        return denied(entry.blockedUntil - now);
       }
 
       entry.count += 1;

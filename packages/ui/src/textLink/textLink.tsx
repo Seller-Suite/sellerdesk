@@ -1,3 +1,6 @@
+import type { KeyboardEvent } from 'react';
+import { Platform } from 'react-native';
+
 import { Text, type TextProps } from '../text';
 import { joinClassNames } from '../utils';
 
@@ -21,6 +24,18 @@ export function TextLink({
   variant = 'bodyCompact',
   ...props
 }: TextLinkProps) {
+  // React Native Web Text handles clicks, so route Enter through the same activation path.
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.target !== event.currentTarget) {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) event.currentTarget.click();
+  }
+
+  const webProps =
+    Platform.OS === 'web' && !disabled && onPress ? { onKeyDown: handleKeyDown } : {};
+
   return (
     <Text
       accessibilityRole="link"
@@ -34,6 +49,7 @@ export function TextLink({
       onPress={disabled ? undefined : onPress}
       variant={variant}
       {...props}
+      {...webProps}
     />
   );
 }

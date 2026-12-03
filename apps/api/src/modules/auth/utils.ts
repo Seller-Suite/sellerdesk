@@ -1,4 +1,5 @@
-import { AUTH_ERROR_CODES, AUTH_ERROR_MESSAGES, type AuthErrorCode } from '@repo/contracts';
+import { AUTH_ERROR_CODES, AUTH_ERROR_MESSAGES } from '@repo/contracts';
+import type { AuthErrorCode } from '@repo/contracts';
 import { users, type Database } from '@repo/database';
 import { eq } from 'drizzle-orm';
 

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 import { TextLink } from '../../src/textLink';
 
@@ -18,6 +19,35 @@ describe('TextLink', () => {
     await fireEvent.press(screen.getByRole('link', { name: 'Sign in' }));
 
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('activates a focused web link only when Enter is pressed', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      const onPress = jest.fn();
+      await render(
+        <>
+          <TextLink onPress={onPress}>Enabled</TextLink>
+          <TextLink disabled onPress={onPress}>
+            Disabled
+          </TextLink>
+        </>
+      );
+
+      const enabled = screen.getByRole('link', { name: 'Enabled' });
+      const disabled = screen.getByRole('link', { name: 'Disabled' });
+      const currentTarget = { click: enabled.props.onPress };
+      const event = { currentTarget, target: currentTarget, preventDefault: jest.fn() };
+
+      await fireEvent(enabled, 'keyDown', { ...event, key: ' ' });
+      await fireEvent(disabled, 'keyDown', { ...event, key: 'Enter' });
+      expect(onPress).not.toHaveBeenCalled();
+
+      await fireEvent(enabled, 'keyDown', { ...event, key: 'Enter' });
+      expect(onPress).toHaveBeenCalledTimes(1);
+    } finally {
+      platform.restore();
+    }
   });
 
   it('drops the underline when underline is false', async () => {

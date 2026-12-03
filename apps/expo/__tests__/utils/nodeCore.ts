@@ -12,6 +12,7 @@ export type NodeFileSystem = {
 
 // The part of the path module used to build absolute file paths.
 export type NodePath = {
+  basename(filePath: string): string;
   dirname(filePath: string): string;
   join(...segments: string[]): string;
   resolve(...segments: string[]): string;
