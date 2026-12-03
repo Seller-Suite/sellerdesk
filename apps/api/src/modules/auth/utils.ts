@@ -99,7 +99,7 @@ export function isDisabledAuthPath(endpointPath: string) {
     return true;
   }
   const normalized = decoded.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
-  return DISABLED_AUTH_PATHS.includes(normalized);
+  return DISABLED_AUTH_PATHS.includes(normalized) || normalized.startsWith('/reset-password/');
 }
 
 /** Builds the JSON error response for an auth error code, with its shared message and optional retry delay. */

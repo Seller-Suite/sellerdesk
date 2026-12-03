@@ -140,6 +140,7 @@ async function replaceInTextFiles(directory, replacements, changedFiles) {
   const entries = await readdir(directory, { withFileTypes: true });
   const supportedExtensions = new Set([
     '.cjs',
+    '.css',
     '.js',
     '.json',
     '.md',
