@@ -1,18 +1,26 @@
+import { isMailEnabled, sendMail } from '../mail';
 import { createAuthService } from './authService';
-import { createNovuMailer } from './mail';
 import { createAuthRouter } from './router';
-import type { AuthHandlerOptions } from './types';
+import type { AuthHandlerOptions, AuthMailer } from './types';
 import { resolveSocialProviders, resolveWebOrigin } from './utils';
 
 /** Configures Better Auth and mounts its endpoints with SellerDesk's auth routes. */
 export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHandlerOptions) {
   const webOrigin = resolveWebOrigin(corsOrigins);
-  const { configuration, names } = resolveSocialProviders(env);
-  const sendMail = env.NOVU_API_KEY
-    ? createNovuMailer(env.NOVU_API_KEY, {
-        verification: env.NOVU_VERIFICATION_WORKFLOW,
-        passwordReset: env.NOVU_PASSWORD_RESET_WORKFLOW,
-      })
+  const mailEnabled = isMailEnabled();
+  const { configuration, names } = resolveSocialProviders(env, mailEnabled);
+  // Maps auth email events to their configured workflows and template fields.
+  const sendAuthMail: AuthMailer | undefined = mailEnabled
+    ? (kind, recipient, url) => {
+        const verification = kind === 'verification';
+        return sendMail({
+          workflow: verification
+            ? env.NOVU_VERIFICATION_WORKFLOW
+            : env.NOVU_PASSWORD_RESET_WORKFLOW,
+          recipient,
+          payload: verification ? { confirmationLink: url } : { resetLink: url },
+        });
+      }
     : undefined;
 
   const auth = createAuthService(db, {
@@ -21,7 +29,7 @@ export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHan
     webOrigin,
     rateLimiter,
     socialProviders: configuration,
-    ...(sendMail && { sendMail }),
+    ...(sendAuthMail && { sendMail: sendAuthMail }),
     trustedOrigins: [...corsOrigins, `${env.APP_SCHEME}://`],
   });
 
@@ -30,6 +38,6 @@ export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHan
     db,
     socialProviders: names,
     webOrigin,
-    mailEnabled: Boolean(sendMail),
+    mailEnabled,
   });
 }

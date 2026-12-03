@@ -6,10 +6,12 @@ import { parseEnv } from './env';
 import { parseCorsOrigins } from './env/utils';
 import { createAuthHandler } from './modules/auth/authHandler';
 import { withAuthClientIp } from './modules/auth/utils';
+import { initializeMail } from './modules/mail';
 import { createRateLimiter } from './rateLimit/utils';
 import type { BunRequestServer } from './types';
 
 const env = parseEnv(process.env);
+initializeMail(env.NOVU_API_KEY);
 const { db } = createDatabase(env.DATABASE_URL);
 const corsOrigins = parseCorsOrigins(env.CORS_ORIGIN);
 const redis = new Redis(env.REDIS_URL, {

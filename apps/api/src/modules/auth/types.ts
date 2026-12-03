@@ -4,7 +4,12 @@ import type { Database } from '@repo/database';
 
 import type { Env } from '../../env/types';
 import type { RateLimiter } from '../../rateLimit/types';
-import type { AuthMailer } from './mail/types';
+
+export type AuthMailer = (
+  kind: 'verification' | 'passwordReset',
+  user: { id: string; email: string },
+  url: string
+) => Promise<void>;
 export type AuthHandler = (request: Request) => Promise<Response>;
 
 export type AuthRequestOptions = {
@@ -28,7 +33,6 @@ export type AuthEnv = Pick<
   | 'BETTER_AUTH_URL'
   | 'BETTER_AUTH_SECRET'
   | 'APP_SCHEME'
-  | 'NOVU_API_KEY'
   | 'NOVU_VERIFICATION_WORKFLOW'
   | 'NOVU_PASSWORD_RESET_WORKFLOW'
   | `${Uppercase<SocialProvider>}_CLIENT_ID`

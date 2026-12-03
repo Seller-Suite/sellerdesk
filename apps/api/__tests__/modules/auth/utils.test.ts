@@ -18,7 +18,7 @@ it('derives OAuth options and public names together without exposing credentials
     FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
   });
 
-  expect(resolveSocialProviders(env)).toEqual({
+  expect(resolveSocialProviders(env, false)).toEqual({
     configuration: {
       google: {
         clientId: 'test-google-id',
@@ -38,10 +38,9 @@ it('configures and advertises Facebook with email verification when Novu is conf
     BETTER_AUTH_SECRET: 'test-secret-with-at-least-32-characters',
     FACEBOOK_CLIENT_ID: 'test-facebook-id',
     FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
-    NOVU_API_KEY: 'test-novu-key',
   });
 
-  expect(resolveSocialProviders(env)).toEqual({
+  expect(resolveSocialProviders(env, true)).toEqual({
     configuration: {
       facebook: {
         clientId: 'test-facebook-id',
