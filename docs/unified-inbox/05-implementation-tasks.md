@@ -324,8 +324,8 @@ Claim with `SKIP LOCKED`, lease, bounded attempts with backoff, `dead` + metric,
 `whatsappStatusMapper.ts` + apply via `statusRank` in the `UPDATE … WHERE` clause; error code/title mapped to a safe code (≤64 chars). **Tests:** catalogue 19–25.
 
 ### META-06 — WhatsApp send and `outboxSender`  `L`
-`whatsappSendMessage.ts` (text, interactive per P0 scope, reply context), `outboxSender` loop: claim pending, mark `sending`, call Graph, store the provider id, set `sent`; 4xx → `failed` with safe code; timeout/5xx → leave `sending` until lease expiry → `abandoned` (never re-created); explicit retry reuses the message row.
-**Tests:** catalogue 30–36; no second call on replay; ambiguous send never auto-resent; status webhook for an `abandoned` id flips it to `sent`.
+`whatsappSendMessage.ts` (text, interactive per P0 scope, reply context), `outboxSender` loop: claim pending, mark `sending`, call Graph, store the provider id, set `sent`; 4xx → `failed` with safe code; timeout/5xx → leave `sending` until lease expiry → `abandoned` (never re-created); explicit retry reuses the message row. Enforce the W5 recipient hold at send acceptance, retry and queued dispatch.
+**Tests:** catalogue 30–36; a contact with valid `phone_e164` and an unresolved identity change returns 422 `validation_failed` at send and retry, with no new outbox work or Meta call; a hold raised after enqueue stops queued dispatch before any provider call; no second call on replay; ambiguous send never auto-resent; status webhook for an `abandoned` id flips it to `sent`.
 
 ### META-07 — Media in and out  `M`
 `attachmentCopier` (host allowlist, no private addresses, redirect re-validation, byte cap while streaming, MIME sniffing, store to `AttachmentStorage`, `copy_status` transitions, retry/backoff) and `whatsappMediaUpload.ts` (upload then send by media id; upload failure fails the send; no link fallback). **Tests:** oversize, wrong type, expired URL → `expired`, failure keeps the message.

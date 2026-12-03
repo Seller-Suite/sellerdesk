@@ -218,7 +218,7 @@ All loops are bounded, idempotent and Postgres-driven: `webhookDrain` (receipts,
 | `invitation_invalid` | 404 | Unknown, expired, revoked, used or wrong-email invitation token (one code, so tokens cannot be probed) |
 | `workspace_not_found` · `conversation_not_found` · `channel_not_found` · `attachment_not_found` · `message_not_found` · `not_found` | 404 | Cross-workspace access and non-membership return 404, not 403 |
 | `malformed_request` | 400 | Unparseable body |
-| `validation_failed` | 422 | Zod failure with `fields` |
+| `validation_failed` | 422 | Zod failure with `fields`, or a WhatsApp recipient blocked by an unresolved identity change or missing validated destination (`fields.recipient`) |
 | `payload_too_large` | 413 | Body over its cap |
 | `idempotency_conflict` | 409 | Same `clientMessageId`, different request hash |
 | `connect_attempt_invalid` | 409 | Expired/consumed/cross-workspace connect ticket |
