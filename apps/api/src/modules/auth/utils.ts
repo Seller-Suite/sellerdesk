@@ -18,9 +18,14 @@ export function resolveWebOrigin([origin = DEFAULT_WEB_ORIGIN]: string[]) {
   return origin;
 }
 
-/** Builds OAuth configuration and the public provider list from the same credential pairs. */
+/** Builds OAuth configuration and the public provider list for providers ready to sign in. */
 export function resolveSocialProviders(env: AuthEnv) {
   const providers = supportedProviders.flatMap((provider) => {
+    // Facebook sign-in needs verification email delivery.
+    if (provider === 'facebook' && !env.NOVU_API_KEY) {
+      return [];
+    }
+
     const prefix = provider.toUpperCase() as Uppercase<typeof provider>;
     const clientId = env[`${prefix}_CLIENT_ID`];
     const clientSecret = env[`${prefix}_CLIENT_SECRET`];

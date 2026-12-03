@@ -13,6 +13,8 @@ it('derives OAuth options and public names together without exposing credentials
     BETTER_AUTH_SECRET: 'test-secret-with-at-least-32-characters',
     GOOGLE_CLIENT_ID: 'test-google-id',
     GOOGLE_CLIENT_SECRET: 'test-google-secret',
+    FACEBOOK_CLIENT_ID: 'test-facebook-id',
+    FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
   });
 
   expect(resolveSocialProviders(env)).toEqual({
@@ -24,6 +26,28 @@ it('derives OAuth options and public names together without exposing credentials
       },
     },
     names: ['google'],
+  });
+});
+
+it('configures and advertises Facebook with email verification when Novu is configured', () => {
+  const env = parseEnv({
+    DATABASE_URL: 'postgres://localhost/example',
+    BETTER_AUTH_URL: 'http://localhost:3001',
+    BETTER_AUTH_SECRET: 'test-secret-with-at-least-32-characters',
+    FACEBOOK_CLIENT_ID: 'test-facebook-id',
+    FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
+    NOVU_API_KEY: 'test-novu-key',
+  });
+
+  expect(resolveSocialProviders(env)).toEqual({
+    configuration: {
+      facebook: {
+        clientId: 'test-facebook-id',
+        clientSecret: 'test-facebook-secret',
+        requireEmailVerification: true,
+      },
+    },
+    names: ['facebook'],
   });
 });
 

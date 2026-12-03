@@ -92,7 +92,8 @@ and password reset. Configure SendGrid in Novu and use workflows `account-activa
 IDs only if yours differ. The first entry in `CORS_ORIGIN` is the web origin used for auth
 email links, including when the request starts in the native app.
 
-Set both API-side client ID and secret variables for each enabled social provider. Register
+Set both API-side client ID and secret variables for each enabled social provider.
+Facebook sign-in also requires `NOVU_API_KEY` to send verification emails. Register
 `<BETTER_AUTH_URL>/api/auth/callback/google`, `/api/auth/callback/facebook`, and
 `/api/auth/callback/linkedin` at their respective providers. Use the Expo app's configured
 URL scheme for native redirects. Email and username sign-in require a verified email.
