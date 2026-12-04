@@ -94,24 +94,34 @@ and keep the old database intact. This does not transfer existing users or data.
 
 Use a fresh Expo development build on iOS or Android to pick up SecureStore.
 Better Auth stores data in `users`,
-`sessions`, `accounts`, and `verifications`. Set `NOVU_API_KEY` to enable email signup, verification sends,
-and password reset. Configure SendGrid in Novu and use workflows `account-activation`
-(`confirmationLink` payload) and `password-reset` (`resetLink` payload). Override the workflow
-IDs only if yours differ. The first entry in `CORS_ORIGIN` is the web origin used for auth
-email links, including when the request starts in the native app.
+`sessions`, `accounts`, and `verifications`. Set `NOVU_API_KEY` to enable email signup, verification
+and password recovery. Email carries a six-digit code and never a link: each Novu workflow receives
+`payload.code`, `payload.subject` and `payload.text`. Configure SendGrid in Novu and use the workflows
+named by `NOVU_VERIFICATION_WORKFLOW` (default `account-activation`) and `NOVU_PASSWORD_RESET_WORKFLOW`
+(default `password-reset`). A code lasts 10 minutes. Codes are stored as a keyed HMAC of
+`BETTER_AUTH_SECRET`, so rotating that secret invalidates codes issued in the previous 10 minutes.
+Each address waits 30 seconds between code requests for the same purpose and receives at most five
+code emails per purpose each hour. After five code entries within 15 minutes, further entries for
+that address and purpose are refused for 15 minutes. A verification code is never issued for an already verified
+account, and a stored code cannot sign such an account in. After a code's lifetime, an expired code is
+reported as `CODE_EXPIRED` for an address that has an account and as `INVALID_CODE` for one that does
+not. This is an accepted tradeoff: sign-up already reveals registration, and the app shows a distinct
+expired-code state.
 
-Set both API-side client ID and secret variables for each enabled social provider.
-Facebook sign-in also requires `NOVU_API_KEY` to send verification emails. Register
-`<BETTER_AUTH_URL>/api/auth/callback/google`, `/api/auth/callback/facebook`, and
-`/api/auth/callback/linkedin` at their respective providers. Use the Expo app's configured
+Set both API-side client ID and secret variables for each enabled social provider. Google and
+Facebook are the only social providers. Facebook sign-in also requires `NOVU_API_KEY` to send
+verification emails. Register `<BETTER_AUTH_URL>/api/auth/callback/google` and
+`/api/auth/callback/facebook` at their respective providers. Use the Expo app's configured
 URL scheme for native redirects. Email and username sign-in require a verified email.
 
 Login sessions are stored in PostgreSQL with Better Auth's short-lived cookie cache enabled.
 Admin authorization checks read the current session from PostgreSQL. Auth rate-limit
 counters use fixed windows and are shared across API processes through Redis. The endpoint must allow writes and
 the limiter's scripting commands (`EVAL` and `EVALSHA`). Set `REDIS_RATE_LIMIT_PREFIX` per
-environment when sharing a Redis instance. Auth requests bypass throttling if the Redis check
-fails. Direct connections use the Bun connection address. When deploying behind a trusted reverse proxy, set
+environment when sharing a Redis instance. Better Auth's endpoint throttling fails open: if the Redis
+check fails, that request is allowed and an error is logged. The code cooldown, hourly cap and attempt
+lockout do not fail open. A Redis error there returns a generic 500 (`internal_error`), so a Redis outage
+stops code sends and code entry rather than leaving them unlimited. Direct connections use the Bun connection address. When deploying behind a trusted reverse proxy, set
 `AUTH_TRUSTED_PROXY_IP_HEADER` to the single-address header the proxy overwrites on every request.
 Use that setting only when clients can reach the API exclusively through the proxy.
 

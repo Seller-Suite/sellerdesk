@@ -21,7 +21,10 @@ type AuthScreenProps = {
   signInSocial?: (provider: SocialProvider) => Promise<string | undefined>;
 };
 
-const providerNames = { google: 'Google', facebook: 'Facebook', linkedin: 'LinkedIn' };
+const providerNames: Record<SocialProvider, string> = {
+  google: 'Google',
+  facebook: 'Facebook',
+};
 
 export function AuthScreen({
   signIn,

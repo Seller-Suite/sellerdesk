@@ -1,7 +1,6 @@
 module.exports = {
   preset: 'jest-expo',
   watchman: false,
-  setupFiles: ['react-native-unistyles/mocks', '<rootDir>/jest.setup.ts'],
   testEnvironment: 'node',
   testMatch: ['<rootDir>/__tests__/**/*.test.{ts,tsx}'],
   collectCoverageFrom: [
@@ -20,6 +19,6 @@ module.exports = {
     },
   },
   transformIgnorePatterns: [
-    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-native-unistyles))',
+    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*))',
   ],
 };

@@ -1,3 +1,7 @@
+import { AUTH_ERROR_CODES, type AuthErrorCode } from '@repo/contracts';
+
+import type { AuthMailKind } from '../mail/types';
+
 export const AUTH_BASE_PATH = '/api/auth';
 export const AUTH_BODY_LIMIT = 10 * 1024;
 
@@ -7,26 +11,80 @@ export const PATHS = {
   SIGN_IN_USERNAME: '/sign-in/username',
   SIGN_IN_SOCIAL: '/sign-in/social',
   LINK_SOCIAL: '/link-social',
-  SEND_VERIFICATION: '/send-verification-email',
-  REQUEST_PASSWORD_RESET: '/request-password-reset',
-  RESET_PASSWORD: '/reset-password',
+  SEND_VERIFICATION_CODE: '/email-otp/send-verification-otp',
+  VERIFY_EMAIL_CODE: '/email-otp/verify-email',
+  REQUEST_RECOVERY_CODE: '/email-otp/request-password-reset',
+  CHECK_RECOVERY_CODE: '/email-otp/check-verification-otp',
+  RESET_PASSWORD_WITH_CODE: '/email-otp/reset-password',
   CHANGE_PASSWORD: '/change-password',
   UPDATE_USER: '/update-user',
 } as const;
 
-export const VERIFICATION_CALLBACK = '/auth?verified=1';
 export const AUTH_CLIENT_IP_HEADER = 'x-sellerdesk-client-ip';
 export const AUTH_APP_NAME = 'SellerDesk';
-export const DISABLED_AUTH_PATHS = ['/is-username-available'];
-export const PASSWORD_RESET_TTL_SECONDS = 30 * 60;
+
+/** Endpoints SellerDesk does not offer: link-based flows replaced by codes, and passwordless or email-change flows. */
+export const DISABLED_AUTH_PATHS = [
+  '/is-username-available',
+  '/send-verification-email',
+  '/verify-email',
+  '/request-password-reset',
+  '/reset-password',
+  '/forget-password/email-otp',
+  '/sign-in/email-otp',
+  '/email-otp/request-email-change',
+  '/email-otp/change-email',
+  '/change-email',
+  '/delete-user/callback',
+];
+
+/** Maps each email-otp purpose that Better Auth issues to the mail kind it should trigger. */
+export const OTP_MAIL_KINDS: Partial<Record<string, AuthMailKind>> = {
+  'email-verification': 'verification',
+  'forget-password': 'passwordReset',
+};
+
 export const MAX_USERNAME_LENGTH = 40;
 export const USERNAME_PREFIX_LENGTH = 10;
 export const USERNAME_SUFFIX_LENGTH = 24;
 export const DEFAULT_USERNAME_PREFIX = 'user';
+export const DEFAULT_DISPLAY_NAME = 'SellerDesk user';
+export const MAX_DISPLAY_NAME_LENGTH = 100;
+
+/** Better Auth error codes that SellerDesk translates into its own auth error codes. */
+export const BETTER_AUTH_ERROR_CODES: Readonly<Record<string, AuthErrorCode>> = {
+  INVALID_OTP: AUTH_ERROR_CODES.INVALID_CODE,
+  // Accepted tradeoff: an expired code is CODE_EXPIRED (the Figma "code has expired" state) and an unknown code is INVALID_CODE.
+  // Better Auth deletes the record for a missing address at once but keeps an existing address's expired record, so after the
+  // 10-minute lifetime a caller can tell an address with an account from one without. Sign-up already reveals registration, so this stays.
+  OTP_EXPIRED: AUTH_ERROR_CODES.CODE_EXPIRED,
+  TOO_MANY_ATTEMPTS: AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS,
+  INVALID_EMAIL_OR_PASSWORD: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
+  INVALID_USERNAME_OR_PASSWORD: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
+  EMAIL_NOT_VERIFIED: AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED,
+  USER_ALREADY_EXISTS: AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED,
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED,
+};
+
+/** HTTP status returned for each SellerDesk auth error code. */
+export const AUTH_ERROR_STATUS: Record<AuthErrorCode, number> = {
+  EMAIL_ALREADY_REGISTERED: 409,
+  INVALID_CODE: 400,
+  CODE_EXPIRED: 400,
+  TOO_MANY_ATTEMPTS: 429,
+  RESEND_TOO_SOON: 429,
+  INVALID_CREDENTIALS: 401,
+  EMAIL_NOT_VERIFIED: 403,
+  AUTH_EMAIL_UNAVAILABLE: 503,
+  NETWORK_ERROR: 503,
+  UNKNOWN: 500,
+};
 
 const RATE_LIMIT_WINDOW_SECONDS = 60;
 const PASSWORD_MUTATION_LIMIT = { window: RATE_LIMIT_WINDOW_SECONDS, max: 5 };
 const SIGN_IN_LIMIT = { window: RATE_LIMIT_WINDOW_SECONDS, max: 10 };
+const CODE_SEND_LIMIT = { window: RATE_LIMIT_WINDOW_SECONDS, max: 5 };
+const CODE_VERIFY_LIMIT = { window: RATE_LIMIT_WINDOW_SECONDS, max: 10 };
 
 export const ACCOUNT_LINKING = {
   enabled: true,
@@ -34,6 +92,7 @@ export const ACCOUNT_LINKING = {
   allowDifferentEmails: false,
 };
 
+/** Per-IP limits for each auth endpoint; per-address cooldowns and attempt lockouts live in the OTP guards. */
 export const AUTH_RATE_LIMIT = {
   enabled: true,
   window: RATE_LIMIT_WINDOW_SECONDS,
@@ -42,9 +101,11 @@ export const AUTH_RATE_LIMIT = {
     [PATHS.SIGN_UP]: PASSWORD_MUTATION_LIMIT,
     [PATHS.SIGN_IN_EMAIL]: SIGN_IN_LIMIT,
     [PATHS.SIGN_IN_USERNAME]: SIGN_IN_LIMIT,
-    [PATHS.SEND_VERIFICATION]: { window: RATE_LIMIT_WINDOW_SECONDS, max: 3 },
+    [PATHS.SEND_VERIFICATION_CODE]: CODE_SEND_LIMIT,
+    [PATHS.VERIFY_EMAIL_CODE]: CODE_VERIFY_LIMIT,
+    [PATHS.REQUEST_RECOVERY_CODE]: CODE_SEND_LIMIT,
+    [PATHS.CHECK_RECOVERY_CODE]: CODE_VERIFY_LIMIT,
+    [PATHS.RESET_PASSWORD_WITH_CODE]: CODE_VERIFY_LIMIT,
     [PATHS.CHANGE_PASSWORD]: PASSWORD_MUTATION_LIMIT,
-    [PATHS.REQUEST_PASSWORD_RESET]: PASSWORD_MUTATION_LIMIT,
-    [PATHS.RESET_PASSWORD]: PASSWORD_MUTATION_LIMIT,
   },
 } as const;

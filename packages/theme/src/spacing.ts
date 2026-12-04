@@ -8,6 +8,7 @@ export const space = {
   xxl: 48,
 } as const;
 
+// Converts a Tailwind-style spacing step (1 step = 4px) into pixels.
 export function spacing(factor: number): number {
-  return factor * space.sm;
+  return factor * space.xs;
 }

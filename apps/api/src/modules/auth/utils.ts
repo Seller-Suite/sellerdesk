@@ -1,26 +1,26 @@
-import { socialProviders as supportedProviders } from '@repo/contracts';
+import { AUTH_ERROR_CODES, AUTH_ERROR_MESSAGES } from '@repo/contracts';
+import type { AuthErrorCode } from '@repo/contracts';
+import { users, type Database } from '@repo/database';
+import { eq } from 'drizzle-orm';
 
-import { DEFAULT_WEB_ORIGIN } from '../../constants';
+import { OAUTH_PROVIDER_IDS } from '../../constants';
+import { RETRY_AFTER_HEADER } from '../../middleware/constants';
 import {
   AUTH_CLIENT_IP_HEADER,
+  AUTH_ERROR_STATUS,
+  BETTER_AUTH_ERROR_CODES,
+  DEFAULT_DISPLAY_NAME,
   DEFAULT_USERNAME_PREFIX,
+  DISABLED_AUTH_PATHS,
+  MAX_DISPLAY_NAME_LENGTH,
   USERNAME_PREFIX_LENGTH,
   USERNAME_SUFFIX_LENGTH,
 } from './constants';
-import type { AuthEnv } from './types';
+import type { AuthEnv, AuthResponseFlow, EmailAccount } from './types';
 
-/** Uses the first CORS origin as the destination for account email links. */
-export function resolveWebOrigin([origin = DEFAULT_WEB_ORIGIN]: string[]) {
-  const url = new URL(origin);
-  if (url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('The first CORS_ORIGIN entry must be the exact web app origin.');
-  }
-  return origin;
-}
-
-/** Builds OAuth configuration and the public provider list for providers ready to sign in. */
+/** Builds OAuth configuration and the public provider list for configured providers ready to sign in. */
 export function resolveSocialProviders(env: AuthEnv, mailEnabled: boolean) {
-  const providers = supportedProviders.flatMap((provider) => {
+  const providers = OAUTH_PROVIDER_IDS.flatMap((provider) => {
     // Facebook sign-in needs verification email delivery.
     if (provider === 'facebook' && !mailEnabled) {
       return [];
@@ -61,4 +61,109 @@ export function generateUsername(name: string) {
       .slice(0, USERNAME_PREFIX_LENGTH) || DEFAULT_USERNAME_PREFIX;
   const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, USERNAME_SUFFIX_LENGTH);
   return `${prefix}_${suffix}`;
+}
+
+/** Derives a display name from the part of the email before "@" when the sign-up form supplies none. */
+export function deriveDisplayName(email: string) {
+  const localPart = email.split('@')[0] ?? '';
+  const name = localPart
+    .replace(/[._+-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+    .slice(0, MAX_DISPLAY_NAME_LENGTH);
+  return name || DEFAULT_DISPLAY_NAME;
+}
+
+/** Creates a lookup that returns the verification state of the account using an email address, or null when none does. */
+export function createEmailAccountLookup(db: Database) {
+  return async (email: string): Promise<EmailAccount | null> => {
+    const rows = await db
+      .select({ emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    return rows[0] ?? null;
+  };
+}
+
+/** Reports whether an endpoint path below the auth prefix is refused; encoding and repeated slashes are normalised first. */
+export function isDisabledAuthPath(endpointPath: string) {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(endpointPath);
+  } catch {
+    // A malformed escape cannot name a real endpoint, so it is refused with the disabled ones.
+    return true;
+  }
+  const normalized = decoded.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+  return DISABLED_AUTH_PATHS.includes(normalized) || normalized.startsWith('/reset-password/');
+}
+
+/** Builds the JSON error response for an auth error code, with its shared message and optional retry delay. */
+export function authErrorResponse(
+  code: AuthErrorCode,
+  {
+    retryAfterSeconds,
+    status = AUTH_ERROR_STATUS[code],
+  }: { retryAfterSeconds?: number; status?: number } = {}
+) {
+  return Response.json(
+    {
+      code,
+      message: AUTH_ERROR_MESSAGES[code],
+      ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
+    },
+    { status }
+  );
+}
+
+/** Rewrites a failed Better Auth response into a SellerDesk auth error; successful responses pass through unchanged. */
+export async function normalizeAuthResponse(response: Response, flow: AuthResponseFlow) {
+  if (response.ok) {
+    return response;
+  }
+
+  // Better Auth throttles by IP and path with a 429; a send is a cooldown, anything else is an attempt limit.
+  if (response.status === 429) {
+    const code =
+      flow === 'send-code' ? AUTH_ERROR_CODES.RESEND_TOO_SOON : AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS;
+    return authErrorResponse(code, {
+      retryAfterSeconds: parseRetryAfter(response.headers.get(RETRY_AFTER_HEADER)),
+    });
+  }
+
+  const upstreamCode = await readUpstreamErrorCode(response);
+  // Only codes listed in the map count, so inherited object keys such as "toString" never match.
+  const mappedCode =
+    upstreamCode !== undefined && Object.hasOwn(BETTER_AUTH_ERROR_CODES, upstreamCode)
+      ? BETTER_AUTH_ERROR_CODES[upstreamCode]
+      : undefined;
+  const code = mappedCode ?? AUTH_ERROR_CODES.UNKNOWN;
+  if (code === AUTH_ERROR_CODES.UNKNOWN) {
+    // Unrecognised failures keep their HTTP status and never expose the upstream message.
+    return authErrorResponse(code, {
+      status: response.status >= 400 ? response.status : AUTH_ERROR_STATUS.UNKNOWN,
+    });
+  }
+  return authErrorResponse(code);
+}
+
+/** Reads the error code from a JSON error body; non-JSON or unexpected bodies yield undefined. */
+async function readUpstreamErrorCode(response: Response): Promise<string | undefined> {
+  const body: unknown = await response.json().catch(() => null);
+  return typeof body === 'object' &&
+    body !== null &&
+    'code' in body &&
+    typeof body.code === 'string'
+    ? body.code
+    : undefined;
+}
+
+/** Parses a whole-second Retry-After value; anything else is treated as no delay being known. */
+function parseRetryAfter(value: string | null) {
+  const seconds = Number(value);
+  return value !== null && Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }

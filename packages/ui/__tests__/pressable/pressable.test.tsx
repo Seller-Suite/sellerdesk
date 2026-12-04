@@ -1,5 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { Text } from '../../src/text';
 import { Pressable } from '../../src/pressable/pressable';
@@ -14,33 +13,54 @@ describe('Pressable', () => {
       </Pressable>
     );
 
-    fireEvent.press(screen.getByLabelText('Disabled action'));
+    await fireEvent.press(screen.getByLabelText('Disabled action'));
 
     expect(onPress).not.toHaveBeenCalled();
   });
 
-  it('provides visible pressed feedback', async () => {
+  it('calls onPress when enabled', async () => {
+    const onPress = jest.fn();
+
     await render(
-      <Pressable accessibilityLabel="Available action">
+      <Pressable accessibilityLabel="Available action" onPress={onPress}>
         <Text>Available action</Text>
       </Pressable>
     );
 
-    const action = screen.getByLabelText('Available action');
-    fireEvent(action, 'responderGrant', {
-      currentTarget: {
-        measure: (callback: (...values: number[]) => void) => callback(0, 0, 100, 48, 0, 0),
-      },
-      nativeEvent: {
-        pageX: 0,
-        pageY: 0,
-        timestamp: Date.now(),
-      },
-      persist: jest.fn(),
-    });
+    await fireEvent.press(screen.getByLabelText('Available action'));
 
-    await waitFor(() => {
-      expect(StyleSheet.flatten(action.props.style).opacity).toBeLessThan(1);
-    });
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults to the button role and adds pressed and disabled state classes', async () => {
+    await render(<Pressable accessibilityLabel="Default role">{null}</Pressable>);
+
+    const action = screen.getByRole('button', { name: 'Default role' });
+
+    expect(action.props.className).toBe('active:opacity-80 disabled:opacity-50');
+  });
+
+  it('keeps a custom accessibility role and merges caller classes', async () => {
+    await render(
+      <Pressable accessibilityLabel="Tab" accessibilityRole="tab" className="flex-1">
+        {null}
+      </Pressable>
+    );
+
+    const tab = screen.getByRole('tab', { name: 'Tab' });
+
+    expect(tab.props.className).toBe('active:opacity-80 disabled:opacity-50 flex-1');
+  });
+
+  it('passes disabled through to the native pressable', async () => {
+    await render(
+      <Pressable accessibilityLabel="Locked" disabled>
+        {null}
+      </Pressable>
+    );
+
+    expect(screen.getByLabelText('Locked').props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: true })
+    );
   });
 });

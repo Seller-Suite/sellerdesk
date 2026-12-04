@@ -1,0 +1,278 @@
+import { createHash } from 'node:crypto';
+
+import { memoryAdapter } from 'better-auth/adapters/memory';
+
+import { createAuthDispatcher } from '../../../src/modules/auth/authDispatcher';
+import { AUTH_CLIENT_IP_HEADER } from '../../../src/modules/auth/constants';
+import { createAuthService } from '../../../src/modules/auth/authService';
+import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
+import { createOtpHasher } from '../../../src/modules/auth/otp/utils';
+import type { AuthHandler, AuthMailer } from '../../../src/modules/auth/types';
+import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
+
+// Better Auth runs for real here, on an in-memory adapter. The database package is replaced so its Postgres client never loads.
+jest.mock('@repo/database', () => ({
+  users: {},
+  sessions: {},
+  accounts: {},
+  verifications: {},
+}));
+
+const BASE_URL = 'http://localhost:3001';
+const SECRET = 'test-secret-with-at-least-32-characters';
+const EMAIL = 'asha@example.com';
+const PASSWORD = 'abcdef12';
+const VERIFICATION_IDENTIFIER = `email-verification-otp-${EMAIL}`;
+const TIMEOUT_MARKER = 'timed out';
+
+type Row = Record<string, unknown>;
+type SentMail = { kind: string; recipient: { id: string; email: string }; code: string };
+
+/** Builds the real auth instance on an in-memory adapter, captures mail, and puts the dispatcher in front of it. */
+function createHarness() {
+  const tables: Record<'user' | 'session' | 'account' | 'verification', Row[]> = {
+    user: [],
+    session: [],
+    account: [],
+    verification: [],
+  };
+  const sent: SentMail[] = [];
+  let nowMs = Date.now();
+  let mailGate: Promise<void> | null = null;
+  let mailFails = false;
+
+  const sendMail: AuthMailer = async (kind, recipient, code) => {
+    if (mailGate) await mailGate;
+    if (mailFails) throw new Error(`Provider refused ${recipient.email} with code ${code}.`);
+    sent.push({ kind, recipient, code });
+  };
+
+  const rateLimiter = createMemoryRateLimiter(() => nowMs);
+  const auth = createAuthService(memoryAdapter(tables), {
+    baseURL: BASE_URL,
+    secret: SECRET,
+    trustedOrigins: [BASE_URL],
+    rateLimiter,
+    sendMail,
+  });
+  const findEmailAccount = async (email: string) => {
+    const row = tables.user.find((user) => user.email === email);
+    return row ? { emailVerified: row.emailVerified === true } : null;
+  };
+  const dispatch = createAuthDispatcher(auth.handler, {
+    mailEnabled: true,
+    otpGuards: createOtpGuards(rateLimiter),
+    findEmailAccount,
+  });
+
+  return {
+    auth,
+    tables,
+    sent,
+    dispatch,
+    /** Moves the clock past the resend cooldown or the hourly cap, leaving Better Auth's own clock alone. */
+    advanceSeconds: (seconds: number) => {
+      nowMs += seconds * 1000;
+    },
+    /** Makes every later mail send wait; the returned function releases them. */
+    holdMail: () => {
+      let release = () => {};
+      mailGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        mailGate = null;
+        release();
+      };
+    },
+    setMailFailure: (fails: boolean) => {
+      mailFails = fails;
+    },
+  };
+}
+
+type Harness = ReturnType<typeof createHarness>;
+
+/** Posts JSON through a handler with a fresh client address, so Better Auth's per-address limits never interfere. */
+function postJson(handler: AuthHandler, path: string, body: object) {
+  return handler(
+    new Request(`${BASE_URL}/api/auth${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        [AUTH_CLIENT_IP_HEADER]: crypto.randomUUID(),
+      },
+      body: JSON.stringify(body),
+    })
+  );
+}
+
+/** Waits for background mail work to settle, checking the condition after each short pause. */
+async function waitFor(condition: () => boolean) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error('Background work did not finish in time.');
+}
+
+/** Signs an address up through the dispatcher and returns the code Better Auth mailed to it. */
+async function signUp(harness: Harness, email = EMAIL) {
+  const response = await postJson(harness.dispatch, '/sign-up/email', {
+    email,
+    password: PASSWORD,
+    displayName: 'Asha Rao',
+  });
+  expect(response.status).toBe(200);
+  await waitFor(() => harness.sent.some((mail) => mail.recipient.email === email));
+  return harness.sent.find((mail) => mail.recipient.email === email)?.code ?? '';
+}
+
+describe('code storage', () => {
+  it('stores each code as a keyed hash, never as the code or as an unkeyed digest of it', async () => {
+    const harness = createHarness();
+    const code = await signUp(harness);
+
+    const row = harness.tables.verification.find(
+      (item) => item.identifier === VERIFICATION_IDENTIFIER
+    );
+    const [storedHash] = String(row?.value).split(':');
+
+    expect(storedHash).toBe(await createOtpHasher(SECRET)(code));
+    expect(storedHash).not.toBe(code);
+    expect(storedHash).not.toBe(createHash('sha256').update(code).digest('hex'));
+    expect(storedHash).not.toBe(createHash('sha256').update(code).digest('base64url'));
+  });
+});
+
+describe('verification and sign-in', () => {
+  it('verifies an unverified account with its code and signs it in', async () => {
+    const harness = createHarness();
+    const code = await signUp(harness);
+
+    const response = await postJson(harness.auth.handler, '/email-otp/verify-email', {
+      email: EMAIL,
+      otp: code,
+    });
+    const body = (await response.json()) as { status: boolean; token: string | null };
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe(true);
+    expect(body.token).toEqual(expect.any(String));
+    expect(response.headers.get('set-cookie')).toContain('better-auth.session_token');
+    expect(harness.tables.user[0]?.emailVerified).toBe(true);
+    expect(harness.tables.session).toHaveLength(1);
+  });
+
+  it('refuses a stored code for an already verified account and creates no session', async () => {
+    const harness = createHarness();
+    const code = await signUp(harness);
+    await postJson(harness.auth.handler, '/email-otp/verify-email', { email: EMAIL, otp: code });
+    const sessionsBefore = harness.tables.session.length;
+
+    // A code planted for a verified account is the case the hook must refuse; the planted code is correct.
+    const planted = await harness.auth.api.createVerificationOTP({
+      body: { email: EMAIL, type: 'email-verification' },
+    });
+    const response = await postJson(harness.auth.handler, '/email-otp/verify-email', {
+      email: EMAIL,
+      otp: planted,
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'INVALID_OTP' });
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(harness.tables.session).toHaveLength(sessionsBefore);
+    expect(harness.tables.user[0]?.emailVerified).toBe(true);
+  });
+
+  it('does not store a verification code when a verified account asks for one, and answers like an unknown address', async () => {
+    const harness = createHarness();
+    const code = await signUp(harness);
+    await postJson(harness.auth.handler, '/email-otp/verify-email', { email: EMAIL, otp: code });
+    harness.advanceSeconds(30);
+    const mailBefore = harness.sent.length;
+
+    const verified = await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+      email: EMAIL,
+    });
+    const unknown = await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+      email: 'nobody@example.com',
+    });
+
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toEqual(await unknown.json());
+    expect(
+      harness.tables.verification.filter((row) => row.identifier === VERIFICATION_IDENTIFIER)
+    ).toHaveLength(0);
+    expect(harness.sent).toHaveLength(mailBefore);
+  });
+});
+
+describe('mail delivery', () => {
+  it('answers a recovery request before the mail send finishes, so response time cannot reveal the account', async () => {
+    const harness = createHarness();
+    await signUp(harness);
+    const release = harness.holdMail();
+
+    try {
+      const response = await Promise.race([
+        postJson(harness.dispatch, '/email-otp/request-password-reset', { email: EMAIL }),
+        new Promise<typeof TIMEOUT_MARKER>((resolve) =>
+          setTimeout(() => resolve(TIMEOUT_MARKER), 1000)
+        ),
+      ]);
+
+      expect(response).not.toBe(TIMEOUT_MARKER);
+      expect(response).toBeInstanceOf(Response);
+      expect((response as Response).status).toBe(200);
+    } finally {
+      release();
+    }
+    await waitFor(() => harness.sent.some((mail) => mail.kind === 'passwordReset'));
+  });
+
+  it('keeps a failed mail send out of the response and out of the logs', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const harness = createHarness();
+      harness.setMailFailure(true);
+
+      const response = await postJson(harness.dispatch, '/sign-up/email', {
+        email: EMAIL,
+        password: PASSWORD,
+        displayName: 'Asha Rao',
+      });
+      expect(response.status).toBe(200);
+      await waitFor(() => error.mock.calls.length > 0);
+
+      expect(error).toHaveBeenCalledWith('Could not dispatch the one-time code email.');
+      expect(JSON.stringify(error.mock.calls)).not.toContain(EMAIL);
+    } finally {
+      error.mockRestore();
+    }
+  });
+});
+
+describe('endpoints Better Auth itself refuses', () => {
+  it.each([
+    ['GET', '/verify-email?token=abc'],
+    ['POST', '/sign-in/email-otp'],
+    ['POST', '/send-verification-email'],
+    ['POST', '/request-password-reset'],
+    ['GET', `/email-otp/get-verification-otp?email=${EMAIL}&type=email-verification`],
+    ['POST', '/email-otp/create-verification-otp'],
+  ])('answers %s %s with 404 from the real instance', async (method, path) => {
+    const harness = createHarness();
+
+    const response = await harness.auth.handler(
+      new Request(`${BASE_URL}/api/auth${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: method === 'POST' ? JSON.stringify({ email: EMAIL }) : undefined,
+      })
+    );
+
+    expect(response.status).toBe(404);
+  });
+});

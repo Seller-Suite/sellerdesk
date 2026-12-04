@@ -1,0 +1,114 @@
+/*
+ * SellerDesk design tokens for Tailwind v4 and NativeWind v5.
+ * The TypeScript exports in src/ mirror these values; __tests__/themeCss.test.ts keeps them in sync.
+ *
+ * Colours: semantic --sd-* variables in :root, with a prefers-color-scheme dark block.
+ * Utilities (light and dark):
+ *   surfaces  bg-background bg-surface bg-surface-muted bg-surface-selected
+ *   text      text-foreground text-muted text-primary text-on-primary text-success text-warning text-danger
+ *   borders   border-border border-primary border-danger border-focus (focus ring colour: border/outline-focus)
+ *   fills     bg-primary bg-danger-subtle bg-success-subtle
+ * Typography: text-display text-heading text-title text-body text-body-compact text-label text-label-large text-caption
+ *   font-inter (400), font-inter-semibold (600), font-inter-bold (700). Native needs one family per weight.
+ * Radius: rounded-sm (8) rounded-md (14) rounded-lg (22) rounded-full (9999).
+ * Shadows: shadow-sm shadow-md. Breakpoints: sm 480, md 768, lg 1024, xl 1280.
+ * Spacing: 4px base (--spacing), so p-4 is 16px on web and native; the scale is px-based, not rem-based.
+ *
+ * PROVISIONAL: --sd-danger-subtle and --sd-success-subtle are derived tints, not Figma values.
+ * PROVISIONAL: --sd-surface-selected in dark mode is not yet confirmed against a design.
+ */
+
+:root {
+  --sd-background: #f6f3fc;
+  --sd-surface: #fcfcff;
+  --sd-surface-muted: #f0eff6;
+  --sd-surface-selected: #ede6ff;
+  --sd-foreground: #15132b;
+  --sd-muted: #55536a;
+  --sd-border: #e4e0f0;
+  --sd-primary: #5429ec;
+  --sd-on-primary: #ffffff;
+  --sd-success: #16803a;
+  --sd-warning: #a15c00;
+  --sd-danger: #c52a32;
+  --sd-danger-subtle: #f8ebef;
+  --sd-success-subtle: #eaf2ef;
+  --sd-focus: #818cf8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sd-background: #0d1017;
+    --sd-surface: #171b24;
+    --sd-surface-muted: #222836;
+    --sd-surface-selected: #2b2650;
+    --sd-foreground: #f5f7fb;
+    --sd-muted: #aab2c2;
+    --sd-border: #303849;
+    --sd-primary: #a5b4fc;
+    --sd-on-primary: #171a21;
+    --sd-success: #57c878;
+    --sd-warning: #f5b84b;
+    --sd-danger: #ff7a81;
+    --sd-danger-subtle: #3a1d22;
+    --sd-success-subtle: #16301f;
+    --sd-focus: #c7d2fe;
+  }
+}
+
+@theme inline {
+  --color-background: var(--sd-background);
+  --color-surface: var(--sd-surface);
+  --color-surface-muted: var(--sd-surface-muted);
+  --color-surface-selected: var(--sd-surface-selected);
+  --color-foreground: var(--sd-foreground);
+  --color-muted: var(--sd-muted);
+  --color-border: var(--sd-border);
+  --color-primary: var(--sd-primary);
+  --color-on-primary: var(--sd-on-primary);
+  --color-success: var(--sd-success);
+  --color-warning: var(--sd-warning);
+  --color-danger: var(--sd-danger);
+  --color-danger-subtle: var(--sd-danger-subtle);
+  --color-success-subtle: var(--sd-success-subtle);
+  --color-focus: var(--sd-focus);
+}
+
+@theme {
+  /* Spacing base in px: NativeWind resolves rem as 14pt on native, so a rem base would shrink every spacing utility. */
+  --spacing: 4px;
+
+  --font-inter: Inter_400Regular;
+  --font-inter-semibold: Inter_600SemiBold;
+  --font-inter-bold: Inter_700Bold;
+
+  --text-display: 30px;
+  --text-display--line-height: 38px;
+  --text-heading: 24px;
+  --text-heading--line-height: 31px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
+  --text-body: 16px;
+  --text-body--line-height: 23px;
+  --text-body-compact: 14px;
+  --text-body-compact--line-height: 20px;
+  --text-label: 14px;
+  --text-label--line-height: 19px;
+  --text-label-large: 16px;
+  --text-label-large--line-height: 19px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.1);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12);
+
+  --breakpoint-sm: 480px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+}

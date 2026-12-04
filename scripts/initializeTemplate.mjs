@@ -140,6 +140,7 @@ async function replaceInTextFiles(directory, replacements, changedFiles) {
   const entries = await readdir(directory, { withFileTypes: true });
   const supportedExtensions = new Set([
     '.cjs',
+    '.css',
     '.js',
     '.json',
     '.md',
@@ -165,13 +166,16 @@ async function replaceInTextFiles(directory, replacements, changedFiles) {
       continue;
     }
 
-    if (!supportedExtensions.has(path.extname(entry.name))) {
+    const extension = path.extname(entry.name);
+    if (!supportedExtensions.has(extension)) {
       continue;
     }
 
     const source = await readFile(entryPath, 'utf8');
+    // Match the scope delimiter in CSS so a name like @scope cannot match an at-rule.
+    const scopeSuffix = extension === '.css' ? '/' : '';
     const nextSource = replacements.reduce(
-      (result, [from, to]) => result.replaceAll(from, to),
+      (result, [from, to]) => result.replaceAll(`${from}${scopeSuffix}`, `${to}${scopeSuffix}`),
       source
     );
 

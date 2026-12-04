@@ -6,6 +6,11 @@ module.exports = {
   testEnvironment: 'node',
   testMatch: ['<rootDir>/__tests__/**/*.test.{ts,tsx}'],
   moduleNameMapper: {
+    // App stylesheet imports (@/ alias or relative) resolve to an empty module in Jest. Scoped to app paths so
+    // package stylesheets such as tailwindcss/theme.css still resolve for tests that compile CSS. Must precede the @/ mapper.
+    '^@/global\\.css$': '<rootDir>/__tests__/utils/cssStub.ts',
+    '^@/.+\\.css$': '<rootDir>/__tests__/utils/cssStub.ts',
+    '^\\.{1,2}/.+\\.css$': '<rootDir>/__tests__/utils/cssStub.ts',
     '^@/(.*)$': '<rootDir>/src/$1',
   },
   collectCoverageFrom: [
@@ -25,6 +30,6 @@ module.exports = {
     },
   },
   transformIgnorePatterns: [
-    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|react-native-unistyles|standard-navigation|decode-uri-component))',
+    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|react-native-unistyles|standard-navigation|decode-uri-component|nativewind))',
   ],
 };
