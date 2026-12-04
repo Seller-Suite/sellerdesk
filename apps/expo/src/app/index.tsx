@@ -6,6 +6,7 @@ import { useState } from 'react';
 
 import { authClient } from '@/lib/authClient';
 
+/** Shows the signed-in account and links to its settings. */
 export default function IndexRoute() {
   const { data } = authClient.useSession();
   const router = useRouter();
@@ -38,7 +39,12 @@ export default function IndexRoute() {
       <Text selectable>{data?.user.email}</Text>
       {user?.username ? <Text selectable>Username {user.username}</Text> : null}
       {error ? <Text accessibilityRole="alert">Could not sign out. Please try again.</Text> : null}
-      {user && 'role' in user && user.role === UserRole.ADMIN ? (
+      <Button
+        label="Account settings"
+        onPress={() => router.push('/account-settings')}
+        variant="secondary"
+      />
+      {user?.emailVerified && 'role' in user && user.role === UserRole.ADMIN ? (
         <Button label="Manage users" onPress={() => router.push('/admin')} variant="secondary" />
       ) : null}
       <Button label="Sign out" loading={busy} onPress={signOut} />

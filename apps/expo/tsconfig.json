@@ -17,6 +17,7 @@
     "app.config.ts",
     ".expo/types/**/*.ts",
     "expo-env.d.ts",
-    "nativewind-env.d.ts"
+    "nativewind-env.d.ts",
+    "../../packages/auth/src/assets.d.ts"
   ]
 }

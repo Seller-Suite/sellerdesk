@@ -27,6 +27,22 @@ export function sellerDeskEmailOtpClient() {
             if (!result.error) $store.notify('$sessionSignal');
             return result;
           },
+          // Sends a code for a replacement email using the current session.
+          requestEmailChange(body: EmailInput) {
+            return $fetch<{ success: boolean }>('/email-otp/request-email-change', {
+              method: 'POST',
+              body,
+            });
+          },
+          // Applies the verified replacement email and refreshes the current session.
+          async confirmEmailChange(body: EmailCodeInput) {
+            const result = await $fetch<{ success: boolean }>('/email-otp/change-email', {
+              method: 'POST',
+              body,
+            });
+            if (!result.error) $store.notify('$sessionSignal');
+            return result;
+          },
           // Requests a password recovery code for an email address.
           requestPasswordReset(body: EmailInput) {
             return $fetch<{ success: boolean }>('/email-otp/request-password-reset', {
