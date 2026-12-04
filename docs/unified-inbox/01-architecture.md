@@ -18,12 +18,14 @@
 | DEC-7  | **Customers, tags and notes are SellerDesk-native.** A customer is never auto-created or auto-linked from a provider name.                                                                                                                                                                                                                                                                                                        | AGENTS.md: never merge by display name.                                                               |
 | DEC-8  | **Realtime is a later enhancement.** P0 uses refetch-on-focus plus polling; the design is hints-only so push can be added without touching screens. Transport is an API-hosted SSE stream fed by Redis pub/sub; SP-07 confirms the native client can carry the session.                                                                                                                                                           | Supabase is not used (Q-3); auth is cookie-based.                                                     |
 | DEC-9  | Attachments are copied into **private storage** behind an `AttachmentStorage` interface; no provider media URLs are stored. The default adapter is **S3-compatible** (Cloudflare R2 today; any S3 bucket by environment variables), using presigned PUT and GET URLs. The database stores object keys, never URLs.                                                                                                                | Q-3 answer; AGENTS.md: private storage with signed URLs; pattern from the Ebat repo.                  |
-| DEC-10 | **Reliability by design, not by upstream**: signed webhooks verified on raw bytes (fail-closed) → redacted durable receipt → fast ack → drain with `SKIP LOCKED`; outbound through an outbox; no automatic re-send after an ambiguous outcome.                                                                                                                                                                                    | Meta gives no history or reconciliation read.                                                         |
+| DEC-10 | **Reliability by design, not by upstream**: signed webhooks verified on raw bytes (fail-closed) → redacted durable receipt → fast ack → drain with `SKIP LOCKED`; outbound through an outbox; no automatic re-send after an ambiguous outcome.                                                                                                                                                                                    | Meta gives no reconciliation read for live traffic.                                                   |
 | DEC-11 | Graph-call budgets **fail closed**. The existing auth rate limiter fails open on Redis errors; that behaviour must not be reused for provider budgets.                                                                                                                                                                                                                                                                            | Prevents runaway sends during an outage.                                                              |
 | DEC-12 | **Plans and entitlements** (Base, Pro, …) are a first-class mechanism: a billing account holds a versioned plan; limits and feature flags (workspaces, members, channels, providers, products, orders, inbox) are enforced on the server at creation time, inside the creating transaction. Existing data is never removed on downgrade. Plans are assigned by a platform admin in P0; Razorpay comes later. Full design in `07`. | User answer to Q-34.                                                                                  |
 | DEC-13 | **Roles are GitHub-style** (`owner`, `admin`, `moderator`, `agent`) and routes check **permissions**, not role names. Defaults and the assignment rules are in `08` §1.                                                                                                                                                                                                                                                           | User answer to Q-39.                                                                                  |
 
 **Update AGENTS.md** (it still names Chatwoot as the inbox engine, §2 and §7): task `T-001`.
+
+**Terms.** Seller-facing copy says **Business** for the tenant these docs call a _workspace_. Identifiers do not change: `workspace_id`, `workspaces`, `workspace_members`, `/api/workspaces`, the `(workspace)` route group, `workspaceId` and the `inboxKeys` names. Copy only; no table, route or code rename.
 
 ---
 
@@ -31,7 +33,7 @@
 
 **P0 (the mockup):** Instagram and WhatsApp conversations for a workspace; four tabs (All · Unread · Needs Action · Resolved) with server counts; search and channel/date filters; thread with text/media/template messages; composer with quick replies, attachments, approved-template picker when the WhatsApp window is closed, private notes; per-member unread; resolve/reopen; mark unread; Needs Action flag; customer panel (contact, stats, tags, recent order, notes) with the divider-handle behaviour; channel connect (WhatsApp Embedded Signup, Instagram login), health and reconnect; web, iOS and Android from the one Expo app.
 
-**Not now (P1):** assignment, priority, snooze, labels, push notifications, voice notes, reply-to, message-content search, automations, reports, campaigns, Messenger/Facebook, SMS/email, bots, typing indicators, presence.
+**Not now (P1):** assignment, priority, snooze, labels, push notifications, voice notes, reply-to, message-content search, automations, reports, campaigns, SMS/email, bots, typing indicators, presence. **Messenger/Facebook** is planned after Instagram and WhatsApp (post-pilot; not part of M0–M6): Facebook Login for Business, a Page access token and a Page webhook subscription, direct to Meta (no Chatwoot). History import is post-pilot too (§4, F7).
 
 **Never:** a Chatwoot dashboard, enterprise code, fake presence/read receipts/data, customer outstanding balance, auto-sent order confirmations.
 
@@ -108,7 +110,7 @@ packages/
 apps/expo/src/app/
   (workspace)/_layout.tsx         # + workspace context and shell
   (workspace)/inbox/              # + _layout · index · [conversationId]   (thin route adapters)
-  connect/whatsapp.tsx            # + Embedded Signup page (web route; native via auth session)
+  connect/whatsapp.tsx            # + Embedded Signup setup page (web route; native opens it in the system browser and returns with an opaque attempt reference; no auth session, 04 §5.9)
 ```
 
 **Dependency rules (enforce with lint):** `@repo/inbox` may import `@repo/ui`, `@repo/theme`, `@repo/contracts`, `@repo/api-client`, `@repo/utils` only; never `@repo/database`, `@repo/api`, orders/customers packages (Create Order and profile navigation are callbacks from the route layer). `modules/inbox/**` depends on the port, never on `integrations/metaNative/**`. `@repo/contracts` has no server or React dependency. Tests live in `__tests__/` mirroring `src/`. Source files are camelCase.
@@ -148,7 +150,7 @@ Instagram only: the sender profile (name/avatar) is fetched asynchronously by `p
 4. `outboxSender` calls Graph (text/template, or upload media then send by media id; **upload failure fails the send**). Never auto-retried.
 5. Success → store the provider message id, outbox `sent`, message `sent`, `last_human_reply_seq` updated, reopen if resolved.
 6. Meta status webhooks advance `delivered/read/failed` by rank (see `02`).
-7. **Timeout/5xx after the request left → `unknown_outcome`:** outbox stays `sending` until its lease expires, then `abandoned`; the UI shows "Not confirmed". A later status can resolve the abandoned send only if Meta confirms a correlation key (`03` G15) and the webhook matches it. Otherwise the outcome remains unconfirmed. Only an eligible explicit user retry re-sends (see `02` §2.7 for Instagram).
+7. **Timeout/5xx after the request left → `unknown_outcome`:** outbox stays `sending` until its lease expires, then `abandoned`; the UI shows "Delivery unconfirmed" with a note that the first attempt may have gone through. A later status or echo can resolve the abandoned send only if Meta confirms a correlation key (`03` G15) and the webhook or echo matches it reliably. Otherwise the label stays. Only an eligible explicit user retry re-sends (see `02` §2.7 for Instagram).
 
 ### F3 — Open conversation and mark read
 
@@ -166,7 +168,29 @@ Instagram only: the sender profile (name/avatar) is fetched asynchronously by `p
 
 All loops are bounded, idempotent and Postgres-driven: `webhookDrain` (receipts, bounded retries → `dead` + metric), `outboxSender` (stale `sending` → `abandoned`, never re-created), `attachmentCopier`, `profileFetch` (Instagram, fail-soft), `templateSync` (complete-or-fail), `channelHealth` (quality/status; Meta auth errors → `reauthorization_required`), `instagramTokenRefresh` (scheduled, before expiry). Loops run in the API process behind `INBOX_LOOPS_ENABLED` and can move to an `apps/worker` later without code changes (Q-4).
 
-**There is no upstream to reconcile against.** Meta offers no history read, so correctness relies on durable receipts, bounded retries, hold-and-replay for out-of-order statuses, the outbox, and alerting on webhook lag/gaps. Webhook downtime is the main residual risk (see `03`).
+**No upstream reconciliation for live traffic.** Meta gives no reconciliation read for sends or statuses, so correctness relies on durable receipts, bounded retries, hold-and-replay for out-of-order statuses, the outbox, and alerting on webhook lag/gaps. Webhook downtime is the main residual risk (see `03`).
+
+### F7 — History import (post-pilot; not part of M0–M6)
+
+Live echoes and historical import are separate capabilities. Nothing here is built. The numbers below are tracked as Q-46 (`03` G32).
+
+- **Instagram (Instagram Login).** Existing DM conversations, with details for the 20 most recent messages per conversation. Requests-folder threads inactive for 30 days are excluded. Runs as a background job after connect. UNVERIFIED — confirm against Meta docs before relying on the number.
+- **Facebook Messenger (Page connection).** Existing Page conversations, with details for the 20 most recent messages per conversation, using the Page access token. Runs as a background job after connect. UNVERIFIED — confirm against Meta docs before relying on the number.
+- **WhatsApp via Coexistence.** Up to 6 months of eligible one-to-one chats from the WhatsApp Business app, only with the seller's consent. Group chats are excluded. SellerDesk must initiate the sync within 24 hours of onboarding and process the history webhooks, so it cannot be a later background job; it belongs to the connect workflow (META-09). UNVERIFIED — confirm against Meta docs before relying on the number. **Decision gate:** before META-09 is built, decide whether WhatsApp history is offered (Q-45). The 24 h window opens only at onboarding.
+- **WhatsApp Cloud API (standard).** No import before connection; the inbox starts with new messages.
+
+An imported message carries an `imported` marker and MUST NOT:
+
+- set unread;
+- set or auto-compute Needs Action;
+- reopen a resolved or snoozed conversation;
+- trigger notifications;
+- move the 24 h window anchor, unless it is the newest customer message by provider timestamp;
+- consume send or Graph budgets meant for live traffic.
+
+Ordering of imported messages uses provider timestamp, not `seq`. `seq` is assigned at write time and would sort history after live messages and wrongly trip `last_incoming_seq > last_read_seq` (`02` §2.4). Dedupe against live messages uses the existing unique inbound key `(workspace_id, channel_id, provider_message_id, provider_part_index)`. Import progress is tracked in a planned table, `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-pilot; not yet in `02`.
+
+Open design points, for IMP-01: how imported rows sit in the seq-ordered timeline (`02` §2.2, §2.11); the window anchor and the unread baseline both read `last_incoming_at` (`02` §2.4, §2.6); preview and `sort_at` (`02` §2.8).
 
 ---
 
@@ -175,7 +199,7 @@ All loops are bounded, idempotent and Postgres-driven: `webhookDrain` (receipts,
 ### 5.1 Conventions
 
 - Base `/api`. Workspace is a **path** parameter that is verified against membership on every request; the client value is never trusted.
-- Status rules: a non-member, unknown workspace, workspace not enabled for the inbox (`INBOX_ENABLED_WORKSPACES`), or deleting workspace returns **404 `workspace_not_found`**; a member whose role is too low returns **403 `forbidden`**.
+- Status rules: a non-member, unknown workspace, workspace not enabled for the inbox pilot (`INBOX_ENABLED_WORKSPACES`), or deleting workspace returns **404 `workspace_not_found`**; a member whose role is too low returns **403 `forbidden`**. A plan limit returns **403 `plan_limit_reached`**, and a feature missing from the plan returns **403 `feature_not_in_plan`** (`07`). The plan flag `inbox.enabled` is separate from the pilot gate.
 - Error envelope everywhere: `{ "error": { "code", "message", "fields"? } }`. Validation with Zod at every boundary; no internal detail in responses.
 - Pagination is **keyset only**: opaque base64url cursor; default limit 30, max 100. No offset.
 - JSON is camelCase; ids are uuid strings; times are ISO-8601 UTC; money (orders) is integer minor units. Provider ids and `seq` never appear in DTOs.
@@ -246,7 +270,7 @@ All loops are bounded, idempotent and Postgres-driven: `webhookDrain` (receipts,
 
 ### 5.5 Enumerations (exact values)
 
-`WorkspaceRole` owner · admin · moderator · agent · `ConversationStatus` open · pending · snoozed · resolved · `InboxTab` all · unread · needs_action · resolved · `ChannelType` whatsapp · instagram · `ChannelStatus` connecting · connected · reauthorization_required · disconnected · error · `MessageDirection` incoming · outgoing · `MessageKind` text · media · template · location · contact_card · unsupported · `MessageOrigin` customer · seller · native_echo · `DeliveryStatus` pending · sent · delivered · read · failed · `OutboxStatus` pending · sending · sent · failed · abandoned · `WindowState` open · closing_soon · expired · `NeedsActionReason` customer_waiting · manual · `WebhookEventStatus` pending · processing · done · failed · dead · `MemberRole` owner · admin · agent · `CopyStatus` pending · copied · failed · expired · `AttachmentKind` image · video · audio · file · location · contact · sticker · story · share · unsupported · `TimelineEventType` order_draft_created.
+`WorkspaceRole` owner · admin · moderator · agent · `ConversationStatus` open · pending · snoozed · resolved · `InboxTab` all · unread · needs_action · resolved · `ChannelType` whatsapp · instagram · `ChannelStatus` connecting · connected · reauthorization_required · disconnected · error · `MessageDirection` incoming · outgoing · `MessageKind` text · media · template · location · contact_card · unsupported · `MessageOrigin` customer · seller · native_echo · `DeliveryStatus` pending · sent · delivered · read · failed · `OutboxStatus` pending · sending · sent · failed · abandoned · `WindowState` open · closing_soon · expired · `NeedsActionReason` customer_waiting · manual · `WebhookEventStatus` pending · processing · done · failed · dead · `MemberRole` owner · admin · moderator · agent · `CopyStatus` pending · copied · failed · expired · `AttachmentKind` image · video · audio · file · location · contact · sticker · story · share · unsupported · `TimelineEventType` order_draft_created.
 
 ### 5.6 Webhook receiver rejection reasons (metric `inbox.webhook.rejected{reason}`)
 
@@ -285,7 +309,7 @@ Log fields allowlist: `workspaceId`, `conversationId`, `eventType`, `loop`, `req
 
 | Failure                   | Detection                                                   | User-visible                                                                                                           | Recovery                                                                             |
 | ------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Meta send fails/times out | outbox status, `inbox.send.failed`                          | Failed or "Not confirmed" bubble; draft preserved; explicit Retry                                                      | Never auto-resend                                                                    |
+| Meta send fails/times out | outbox status, `inbox.send.failed`                          | Failed, or "Delivery unconfirmed" bubble; draft preserved; explicit Retry                                              | Never auto-resend                                                                    |
 | Webhook endpoint down     | Meta stops delivering; `inbox.webhook.lag_ms`, gap detector | Stale thread until messages arrive                                                                                     | Alert; follow Meta's retry behaviour (SP-01); manual follow-up if messages were lost |
 | Bad/missing signature     | `inbox.webhook.rejected{bad_signature}`                     | None                                                                                                                   | Investigate secret configuration                                                     |
 | Token expired/revoked     | health loop, send errors                                    | Channel "Reconnect"; sends blocked (`channel_disconnected`)                                                            | Reconnect flow                                                                       |

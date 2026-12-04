@@ -42,7 +42,7 @@ Routes: inbox API routes live under `/api/workspaces/:workspaceId/inbox/...`. Me
 
 ### 1.1 Tenancy
 
-**`workspaces`** (FND; Class B). `billing_account_id uuid not null` FK → `billing_accounts` NO ACTION (`07` §4; the plan holder), index `(billing_account_id)`. `name text not null` check 1–120. `status text not null default 'active'` check (`active`, `deleting`). `timezone text not null default 'Asia/Kolkata'` (IANA validated by Zod at write; Q-DB-19). Retention: teardown only (Q-DB-16).
+**`workspaces`** (FND; Class B). `billing_account_id uuid not null` FK → `billing_accounts` NO ACTION (`07` §4; the plan holder), index `(billing_account_id)`. The column is added by `ENT-01`, which runs after `FND-05` creates the table (`05`). `name text not null` check 1–120. `status text not null default 'active'` check (`active`, `deleting`). `timezone text not null default 'Asia/Kolkata'` (IANA validated by Zod at write; Q-DB-19). Retention: teardown only (Q-DB-16).
 
 **`workspace_members`** (FND; Class P). `user_id uuid null` foreign key to `users(id)` ON DELETE RESTRICT. Check `removed_at is not null or user_id is not null`. Account deletion is blocked while any membership is active; after removal, detach the user from retained rows (Q-DB-15). `role text not null` check (`owner`, `admin`, `moderator`, `agent`; permissions per role are in `08` §1, in code, not in the database). `display_name text not null` check 1–120. `joined_at timestamptz not null default now()`. `removed_at timestamptz null`. Keys: `unique (workspace_id, id)`; partial unique `(workspace_id, user_id)` WHERE `removed_at is null`. Indexes: `(user_id)` (workspace switcher; the Phase 2 realtime policy lookup). Serves `requireWorkspace` on every request: membership and role where `removed_at is null`. The invariant "at least one active owner" is enforced in the service, inside a transaction that locks the `workspaces` row; there is no database constraint. Retention: soft removal only. Rows referenced by messages, reads, outbox or notes are never hard-deleted.
 
@@ -340,7 +340,7 @@ UNION ALL
 ORDER BY seq DESC LIMIT $n1;          -- $n1 = limit + 1; cursor = { s: seq }
 ```
 
-- Hydrate the selected message items from `inbox_messages`. Return the persisted `send_abandoned` flag as `sendAbandoned`; when true, display “Not confirmed” even if `delivery_status` remains `pending` and the outbox row has been purged after 90 days. The outbox may supply live retry eligibility, never the abandonment label. A missing or expired outbox means `retryEligible = false`. Preserve `partialDelivery` from the message projection.
+- Hydrate the selected message items from `inbox_messages`. Return the persisted `send_abandoned` flag as `sendAbandoned`; when true, display “Delivery unconfirmed” (the first attempt may have gone through) even if `delivery_status` remains `pending` and the outbox row has been purged after 90 days. The outbox may supply live retry eligibility, never the abandonment label. A missing or expired outbox means `retryEligible = false`. Preserve `partialDelivery` from the message projection.
 - Activity rows do not exist. Private notes are staff-only items with a distinct style. Order draft cards are events.
 - The thread head is refetched on focus or poll (and on hints in Phase 2). The refetch replaces the head page by id (dedupe map). A commit can never land below a loaded head (§2.2).
 
@@ -372,7 +372,7 @@ The stream authenticates with the same better-auth session as every other API ro
 - Refetch list page 1, counts and thread head on focus, foreground and reconnect. Poll every 20 s while the inbox is open [proposal, carried from the earlier fallback interval]. Back off from 1 s to 30 s with jitter after errors [proposal].
 - `setQueryData` only for optimistic send and mark-read, with rollback.
 - Keys `['inbox', …, workspaceId, …]`. Cleared on logout and on workspace switch.
-- Send: `clientMessageId` is generated once per user send. A replay with the same unexpired id returns the original result (200), or 409 `idempotency_conflict` on a different hash. No automatic retry. "Not confirmed" comes from the server's `sendAbandoned` message projection.
+- Send: `clientMessageId` is generated once per user send. A replay with the same unexpired id returns the original result (200), or 409 `idempotency_conflict` on a different hash. No automatic retry. "Delivery unconfirmed" comes from the server's `sendAbandoned` message projection.
 
 **Phase 2 additions (push)**
 
@@ -447,7 +447,7 @@ Expected for M: All 12, ordered by `sort_at` as C11, C08, C12, C01, C02, C03, C0
 33. Given the same `clientMessageId` and hash, when replayed, then the original note or current provider-send result is returned without creating an outbox row or calling the provider again. After the replay deadline, the old key and replay state are removed together before reuse.
 34. Given the same `clientMessageId` with a different hash, when posted, then 409 `idempotency_conflict`.
 35. Given a `failed` send, when the user retries, then the same message row is reused, the window is re-checked, and exactly one provider call is made.
-36. Given an `abandoned` send, when the loop runs, then nothing is resent automatically and the UI shows "Not confirmed". After the 90-day cleanup deletes the outbox row, a fresh timeline read still returns `sendAbandoned = true` and `retryEligible = false`.
+36. Given an `abandoned` send, when the loop runs, then nothing is resent automatically and the UI shows "Delivery unconfirmed". After the 90-day cleanup deletes the outbox row, a fresh timeline read still returns `sendAbandoned = true` and `retryEligible = false`.
 37. Given a customer message that arrives while a seller send is pending, when the send is accepted, then Needs Action stays true.
 38. Given an unapproved template, when sent, then 422 `template_not_approved` and no rows.
 39. Given a disconnected channel with an expired window, a provider send returns 409 `channel_disconnected` (checked first); a private note is stored locally without an outbox row or provider call.
@@ -551,7 +551,7 @@ Earlier planning drafts disagreed on the points below. Each bullet gives the cho
 **Residual risks**
 
 - **R-SEQ.** Writers serialise per conversation. A single conversation's burst is bounded by one lock. Acceptable at pilot scale [I].
-- **R-AMBIG.** Timeouts with no correlation key (Instagram; WhatsApp without the callback echo, SP-02) leave the outcome "Not confirmed". The user decides whether to resend, which can duplicate. Owner: product. Mitigation: explicit copy and the single-retry rule.
+- **R-AMBIG.** Timeouts with no correlation key (Instagram; WhatsApp without the callback echo, SP-02) leave the outcome "Delivery unconfirmed". The user decides whether to resend, which can duplicate. Owner: product. Mitigation: explicit copy and the single-retry rule.
 - **R-RT-1 (Phase 2).** A removed member keeps hint delivery for at most the membership re-check interval (proposal 5 min, Q-DB-3). Content stays API-only.
 - **R-TENANT.** If the API role bypasses RLS (expected, SP-05), a missing `workspace_id` predicate is a cross-tenant read. Mitigation: repository signatures take `workspaceId` first, plus cross-tenant tests (test 71).
 
