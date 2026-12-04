@@ -4,7 +4,8 @@
   "private": true,
   "exports": {
     ".": "./src/index.ts",
-    "./theme.css": "./theme.css"
+    "./theme.css": "./theme.css",
+    "./theme.web.css": "./theme.web.css"
   },
   "scripts": {
     "build": "tsc --noEmit",

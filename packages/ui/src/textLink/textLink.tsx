@@ -4,24 +4,18 @@ import { Platform } from 'react-native';
 import { Text, type TextProps } from '../text';
 import { joinClassNames } from '../utils';
 
-import {
-  TEXT_LINK_CLASSES,
-  TEXT_LINK_DISABLED_CLASSES,
-  TEXT_LINK_UNDERLINE_CLASSES,
-} from './constants';
-
 export type TextLinkProps = TextProps & {
   disabled?: boolean;
   underline?: boolean;
 };
 
-// Renders inline link text announced as a link; a disabled link keeps its text but ignores presses.
+// Renders inline link text announced as a link; defaults to semibold label text without underline, and a disabled link keeps its text but ignores presses.
 export function TextLink({
   className,
   disabled = false,
   onPress,
-  underline = true,
-  variant = 'bodyCompact',
+  underline = false,
+  variant = 'label',
   ...props
 }: TextLinkProps) {
   // React Native Web Text handles clicks, so route Enter through the same activation path.
@@ -41,9 +35,9 @@ export function TextLink({
       accessibilityRole="link"
       accessibilityState={{ disabled }}
       className={joinClassNames(
-        TEXT_LINK_CLASSES,
-        underline && TEXT_LINK_UNDERLINE_CLASSES,
-        disabled && TEXT_LINK_DISABLED_CLASSES,
+        'text-primary',
+        underline && 'underline',
+        disabled && 'opacity-50',
         className
       )}
       onPress={disabled ? undefined : onPress}

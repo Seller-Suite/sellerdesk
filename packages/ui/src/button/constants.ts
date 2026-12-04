@@ -2,14 +2,17 @@ import type { ThemeColorToken } from '../themeColor';
 
 import type { ButtonSize, ButtonVariant } from './types';
 
-// Shared layout, radius and border classes for every button; heights come from BUTTON_SIZE_CLASSES.
-export const BUTTON_BASE_CLASSES =
-  'flex-row items-center justify-center gap-2 rounded-sm border px-4';
-
-// Background and border classes per variant. Figma buttons use the primary, surface and transparent fills.
+// Background and border classes per variant. Primary uses the primary-edge border, which is the control border in light and matches the fill in dark, as in Figma.
 export const BUTTON_VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-primary border-primary',
-  secondary: 'bg-surface border-border',
+  primary: 'bg-primary border-primary-edge',
+  secondary: 'bg-surface border-control-border',
+  ghost: 'bg-transparent border-transparent',
+};
+
+// Disabled fill and border per variant: primary drops to the raised surface instead of a dimmed brand fill.
+export const BUTTON_DISABLED_VARIANT_CLASSES: Record<ButtonVariant, string> = {
+  primary: 'bg-surface-muted border-control-border',
+  secondary: 'bg-surface border-control-border',
   ghost: 'bg-transparent border-transparent',
 };
 
@@ -19,9 +22,6 @@ export const BUTTON_SIZE_CLASSES: Record<ButtonSize, string> = {
   md: 'h-12',
   lg: 'h-14',
 };
-
-// Label size: 14px on web and 16px on native, matching the Figma buttons on each platform (native: is a platform media variant).
-export const BUTTON_LABEL_SIZE_CLASSES = 'native:text-label-large';
 
 // Label text colour per variant, applied to the Text inside the button.
 export const BUTTON_LABEL_CLASSES: Record<ButtonVariant, string> = {
@@ -36,3 +36,6 @@ export const BUTTON_SPINNER_TOKEN: Record<ButtonVariant, ThemeColorToken> = {
   secondary: 'text',
   ghost: 'primary',
 };
+
+// Spinner colour while disabled, matching BUTTON_DISABLED_LABEL_CLASSES so it stays visible on the muted fill.
+export const BUTTON_DISABLED_SPINNER_TOKEN: ThemeColorToken = 'mutedText';

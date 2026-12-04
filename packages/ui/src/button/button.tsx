@@ -6,27 +6,41 @@ import { Text } from '../text';
 import { useThemeColor } from '../themeColor';
 
 import {
-  BUTTON_BASE_CLASSES,
+  BUTTON_DISABLED_SPINNER_TOKEN,
+  BUTTON_DISABLED_VARIANT_CLASSES,
   BUTTON_LABEL_CLASSES,
-  BUTTON_LABEL_SIZE_CLASSES,
   BUTTON_SIZE_CLASSES,
   BUTTON_SPINNER_TOKEN,
   BUTTON_VARIANT_CLASSES,
 } from './constants';
-import type { ButtonSize, ButtonVariant } from './types';
+import type { ButtonBorderToken, ButtonSize, ButtonVariant } from './types';
 
-export type { ButtonSize, ButtonVariant } from './types';
+export type { ButtonBorderToken, ButtonSize, ButtonVariant } from './types';
 
-export type ButtonProps = Omit<PressableProps, 'accessibilityState' | 'children'> & {
+// dimWhenDisabled is fixed by Button, which uses its own muted disabled look instead of the generic dim.
+export type ButtonProps = Omit<
+  PressableProps,
+  'accessibilityState' | 'children' | 'dimWhenDisabled'
+> & {
   label: string;
   loading?: boolean;
   size?: ButtonSize;
   variant?: ButtonVariant;
+  /** Primary outline: primaryEdge (default) or controlBorder, which the recovery frames use in dark mode. */
+  borderToken?: ButtonBorderToken;
 };
 
-// Renders a labelled button; loading shows a spinner and blocks presses while the request runs.
+// Picks the enabled fill and outline; only the primary variant has a control-border option.
+function resolveEnabledVariantClasses(variant: ButtonVariant, borderToken: ButtonBorderToken) {
+  return variant === 'primary' && borderToken === 'controlBorder'
+    ? 'bg-primary border-control-border'
+    : BUTTON_VARIANT_CLASSES[variant];
+}
+
+// Renders a labelled button; disabled uses the muted look, and loading shows a spinner in the variant colours while blocking presses.
 export function Button({
   accessibilityLabel,
+  borderToken = 'primaryEdge',
   className,
   disabled = false,
   label,
@@ -36,25 +50,34 @@ export function Button({
   ...props
 }: ButtonProps) {
   const isInteractionBlocked = disabled || loading;
-  const spinnerColor = useThemeColor(BUTTON_SPINNER_TOKEN[variant]);
+  // Only a disabled button takes the muted look; a loading button keeps its brand fill and spinner.
+  const spinnerColor = useThemeColor(
+    disabled ? BUTTON_DISABLED_SPINNER_TOKEN : BUTTON_SPINNER_TOKEN[variant]
+  );
 
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ busy: loading, disabled: isInteractionBlocked }}
       className={joinClassNames(
-        BUTTON_BASE_CLASSES,
-        BUTTON_VARIANT_CLASSES[variant],
+        'flex-row items-center justify-center gap-2 rounded-sm border px-4',
+        disabled
+          ? BUTTON_DISABLED_VARIANT_CLASSES[variant]
+          : resolveEnabledVariantClasses(variant, borderToken),
         BUTTON_SIZE_CLASSES[size],
         className
       )}
       disabled={isInteractionBlocked}
+      dimWhenDisabled={false}
       {...props}
     >
       {loading ? <ActivityIndicator color={spinnerColor} /> : null}
       <Text
-        className={joinClassNames(BUTTON_LABEL_SIZE_CLASSES, BUTTON_LABEL_CLASSES[variant])}
-        variant="label"
+        className={joinClassNames(
+          'lg:text-label',
+          disabled ? 'text-muted' : BUTTON_LABEL_CLASSES[variant]
+        )}
+        variant="labelLarge"
       >
         {label}
       </Text>

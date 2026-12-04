@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Pressable, type PressableProps } from '../pressable';
 import { joinClassNames } from '../utils';
 
-import { ICON_BUTTON_BASE_CLASSES, ICON_BUTTON_SIZE_CLASSES } from './constants';
+import { ICON_BUTTON_SIZE_CLASSES } from './constants';
 import type { IconButtonSize } from './types';
 
 export type IconButtonProps = Omit<PressableProps, 'accessibilityLabel' | 'children'> & {
@@ -24,7 +24,7 @@ export function IconButton({
     <Pressable
       accessibilityLabel={accessibilityLabel}
       className={joinClassNames(
-        ICON_BUTTON_BASE_CLASSES,
+        'items-center justify-center rounded-full border border-control-border bg-surface',
         ICON_BUTTON_SIZE_CLASSES[size],
         className
       )}

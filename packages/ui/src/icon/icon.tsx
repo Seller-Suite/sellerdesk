@@ -11,10 +11,18 @@ export type IconProps = {
   color?: ThemeColorToken;
   icon: IconSource;
   size?: IconSize;
+  strokeWidth?: number;
 };
 
 // Renders an icon in a theme colour; without accessibilityLabel it is decorative and hidden from assistive technology.
-export function Icon({ accessibilityLabel, color = 'text', icon, size = 20 }: IconProps) {
+// strokeWidth overrides the stroke of lucide and glyph icons, such as the 1.75 stroke of the Figma brand mark.
+export function Icon({
+  accessibilityLabel,
+  color = 'text',
+  icon,
+  size = 20,
+  strokeWidth,
+}: IconProps) {
   const Glyph = typeof icon === 'string' ? ICON_BY_NAME[icon] : icon;
   const colorValue = useThemeColor(color);
   const isLabelled = accessibilityLabel !== undefined;
@@ -28,7 +36,7 @@ export function Icon({ accessibilityLabel, color = 'text', icon, size = 20 }: Ic
       className={ICON_SIZE_CLASSES[size]}
       importantForAccessibility={isLabelled ? 'yes' : 'no-hide-descendants'}
     >
-      <Glyph color={colorValue} size={size} />
+      <Glyph color={colorValue} size={size} strokeWidth={strokeWidth} />
     </View>
   );
 }

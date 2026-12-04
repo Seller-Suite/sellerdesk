@@ -1,40 +1,68 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 import { useId } from 'react';
 import { View } from 'react-native';
 
 import { Text } from '../text';
 
-import { FORM_FIELD_CLASSES, FORM_FIELD_ERROR_CLASSES, FORM_FIELD_HINT_CLASSES } from './constants';
 import { FormFieldContext } from './formFieldContext';
 
 export type FormFieldProps = PropsWithChildren<{
   error?: string;
+  /** Error text size: responsive (14/20, then 12/16 from lg) by default, or body to keep 14/20 at every width. */
+  errorSize?: 'responsive' | 'body';
   hint?: string;
   label: string;
+  /** Label size: labelLarge (16/19 native) by default, or label (14/19) for the Figma recovery frames. */
+  labelVariant?: 'labelLarge' | 'label';
+  /** Optional control drawn on the label row, right of the label (for example a Show toggle). */
+  labelAccessory?: ReactNode;
 }>;
 
 // Groups a visible label, an input and an error or hint, linking the label to the input via context.
-export function FormField({ children, error, hint, label }: FormFieldProps) {
+// An optional labelAccessory sits on the same row as the label; without one the markup is unchanged.
+export function FormField({
+  children,
+  error,
+  errorSize = 'responsive',
+  hint,
+  label,
+  labelAccessory,
+  labelVariant = 'labelLarge',
+}: FormFieldProps) {
   const labelId = useId();
+  const labelText = (
+    <Text
+      className={labelAccessory ? 'flex-1 lg:text-label' : 'lg:text-label'}
+      nativeID={labelId}
+      variant={labelVariant}
+    >
+      {label}
+    </Text>
+  );
 
   return (
     <FormFieldContext.Provider value={{ label, labelId, error, hint }}>
-      <View className={FORM_FIELD_CLASSES}>
-        <Text nativeID={labelId} variant="label">
-          {label}
-        </Text>
+      <View className="gap-2">
+        {labelAccessory ? (
+          <View className="w-full flex-row items-start gap-2">
+            {labelText}
+            {labelAccessory}
+          </View>
+        ) : (
+          labelText
+        )}
         {children}
         {error ? (
           <Text
             accessibilityRole="alert"
-            className={FORM_FIELD_ERROR_CLASSES}
+            className={errorSize === 'body' ? 'text-danger' : 'text-danger lg:text-caption'}
             selectable
-            variant="caption"
+            variant="bodyCompact"
           >
             {error}
           </Text>
         ) : hint ? (
-          <Text className={FORM_FIELD_HINT_CLASSES} selectable variant="caption">
+          <Text className="text-muted lg:text-caption" selectable variant="bodyCompact">
             {hint}
           </Text>
         ) : null}
