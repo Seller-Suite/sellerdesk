@@ -380,7 +380,7 @@ Applies to history import (§B10, §C8). The same rules are in `01` F7 and are t
 
 - An imported message carries an `imported` marker and MUST NOT: set unread; set or auto-compute Needs Action; reopen a resolved or snoozed conversation; trigger notifications; move the 24 h window anchor unless it is the newest customer message by provider timestamp (W10); or consume send or Graph budgets meant for live traffic (M2).
 - Ordering uses provider timestamp, not `seq` (`02` §2.2).
-- Dedupe uses the W6 key `(workspace_id, channel_id, provider_message_id, provider_part_index)`, shared with live messages.
+- Dedupe uses the W6 key `(workspace_id, channel_id, provider_message_id, provider_part_index)`, shared with live messages. A live receipt that matches an imported row promotes it: it clears the `imported` marker and applies the live effects once, so either arrival order gives the same state (`01` F7, `02` §2.3).
 - Progress is tracked in the planned table `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-pilot; not yet in `02`.
 - Open design points, for IMP-01: see `01` F7.
 

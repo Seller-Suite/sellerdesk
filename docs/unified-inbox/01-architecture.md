@@ -188,6 +188,8 @@ An imported message carries an `imported` marker and MUST NOT:
 - move the 24 h window anchor, unless it is the newest customer message by provider timestamp;
 - consume send or Graph budgets meant for live traffic.
 
+**Live receipt that matches an imported row (decision: promote).** A live receipt whose dedupe key matches an imported row clears the `imported` marker on that row and applies the unread, Needs Action and reopen effects (`02` §2.3, §2.4, §2.5) exactly once, as if it had arrived first. Imports never apply those effects. A repeated live receipt after promotion is a no-op. Both arrival orders then reach the same unread, Needs Action and status state (IMP-01).
+
 Ordering of imported messages uses provider timestamp, not `seq`. `seq` is assigned at write time and would sort history after live messages and wrongly trip `last_incoming_seq > last_read_seq` (`02` §2.4). Dedupe against live messages uses the existing unique inbound key `(workspace_id, channel_id, provider_message_id, provider_part_index)`. Import progress is tracked in a planned table, `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-pilot; not yet in `02`.
 
 Open design points, for IMP-01: how imported rows sit in the seq-ordered timeline (`02` §2.2, §2.11); the window anchor and the unread baseline both read `last_incoming_at` (`02` §2.4, §2.6); preview and `sort_at` (`02` §2.8).
@@ -199,7 +201,7 @@ Open design points, for IMP-01: how imported rows sit in the seq-ordered timelin
 ### 5.1 Conventions
 
 - Base `/api`. Workspace is a **path** parameter that is verified against membership on every request; the client value is never trusted.
-- Status rules: a non-member, unknown workspace, workspace not enabled for the inbox pilot (`INBOX_ENABLED_WORKSPACES`), or deleting workspace returns **404 `workspace_not_found`**; a member whose role is too low returns **403 `forbidden`**. A plan limit returns **403 `plan_limit_reached`**, and a feature missing from the plan returns **403 `feature_not_in_plan`** (`07`). The plan flag `inbox.enabled` is separate from the pilot gate.
+- Status rules: a non-member, unknown workspace, workspace not enabled for the inbox pilot (`INBOX_ENABLED_WORKSPACES`), or deleting workspace returns **404 `workspace_not_found`**; a member whose role is too low returns **403 `forbidden`**. A plan limit returns **403 `plan_limit_reached`**, and a write gated by a feature missing from the plan returns **403 `feature_not_in_plan`** (`07` §5.3). Reads are not gated by the plan flag. The plan flag `inbox.enabled` is separate from the pilot gate.
 - Error envelope everywhere: `{ "error": { "code", "message", "fields"? } }`. Validation with Zod at every boundary; no internal detail in responses.
 - Pagination is **keyset only**: opaque base64url cursor; default limit 30, max 100. No offset.
 - JSON is camelCase; ids are uuid strings; times are ISO-8601 UTC; money (orders) is integer minor units. Provider ids and `seq` never appear in DTOs.
