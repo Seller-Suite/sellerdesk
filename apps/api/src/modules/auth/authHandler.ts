@@ -9,7 +9,7 @@ import { createEmailAccountLookup, resolveSocialProviders } from './utils';
 /** Configures Better Auth and mounts its endpoints with SellerDesk's auth routes. */
 export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHandlerOptions) {
   const mailEnabled = isMailEnabled();
-  const { configuration, names } = resolveSocialProviders(env, mailEnabled);
+  const { configuration, names } = resolveSocialProviders(env);
   // Sends each one-time code through the Novu workflow for its kind, with the code in the payload.
   const sendAuthMail: AuthMailer | undefined = mailEnabled
     ? (kind, recipient, code) =>

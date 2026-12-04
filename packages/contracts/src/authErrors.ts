@@ -24,7 +24,8 @@ export const AUTH_VALIDATION_ERROR_CODE = 'VALIDATION_ERROR';
  * TOO_MANY_ATTEMPTS also covers short IP throttles, so its text states no duration; retryAfterSeconds carries the wait.
  */
 export const AUTH_ERROR_MESSAGES: Record<AuthErrorCode, string> = {
-  EMAIL_ALREADY_REGISTERED: 'An account with this email already exists.',
+  EMAIL_ALREADY_REGISTERED:
+    'An account with this email already exists. Sign in or reset your password.',
   INVALID_CODE: 'That code is not correct. Check it and try again.',
   CODE_EXPIRED: 'That code has expired. Request a new one.',
   TOO_MANY_ATTEMPTS: 'Too many attempts. Please wait and try again.',

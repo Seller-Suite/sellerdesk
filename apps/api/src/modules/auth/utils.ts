@@ -19,13 +19,8 @@ import {
 import type { AuthEnv, AuthResponseFlow, EmailAccount } from './types';
 
 /** Builds OAuth configuration and the public provider list for configured providers ready to sign in. */
-export function resolveSocialProviders(env: AuthEnv, mailEnabled: boolean) {
+export function resolveSocialProviders(env: AuthEnv) {
   const providers = OAUTH_PROVIDER_IDS.flatMap((provider) => {
-    // Facebook sign-in needs verification email delivery.
-    if (provider === 'facebook' && !mailEnabled) {
-      return [];
-    }
-
     const prefix = provider.toUpperCase() as Uppercase<typeof provider>;
     const clientId = env[`${prefix}_CLIENT_ID`];
     const clientSecret = env[`${prefix}_CLIENT_SECRET`];
@@ -33,7 +28,20 @@ export function resolveSocialProviders(env: AuthEnv, mailEnabled: boolean) {
       return [];
     }
 
-    return [[provider, { clientId, clientSecret, requireEmailVerification: true }]] as const;
+    // Verify Facebook addresses locally only when the seller asks to use one.
+    return [
+      [
+        provider,
+        provider === 'facebook'
+          ? {
+              clientId,
+              clientSecret,
+              requireEmailVerification: false,
+              mapProfileToUser: () => ({ emailVerified: false }),
+            }
+          : { clientId, clientSecret, requireEmailVerification: true },
+      ],
+    ] as const;
   });
 
   return {
