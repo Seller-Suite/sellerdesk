@@ -71,6 +71,9 @@ export function SignUpScreen({
   const isWide = useIsWideLayout();
   const isEmailRegistered = errors.email?.type === 'server';
   const bannerMessage = notice ?? social.error;
+  // Account creation is blocked while a social request is pending, so the two sign-up paths never overlap.
+  const isSocialSignUpPending = social.pendingProvider !== undefined;
+  const isAccountSubmitBlocked = isSubmitting || isSocialSignUpPending;
 
   // Creates the account with the normalised email; the already-registered answer is shown on the email field and a lost connection keeps the entries.
   const submitSignUp = handleSubmit(async ({ email, password }) => {
@@ -179,7 +182,7 @@ export function SignUpScreen({
                   editable={!isSubmitting}
                   onBlur={field.onBlur}
                   onChangeText={field.onChange}
-                  onSubmitEditing={submitSignUp}
+                  onSubmitEditing={isAccountSubmitBlocked ? undefined : submitSignUp}
                   returnKeyType="done"
                   textContentType="newPassword"
                   toggleMode="icon"
@@ -219,7 +222,7 @@ export function SignUpScreen({
           <Button label={SIGN_UP_COPY.signInInstead} onPress={onSignIn} />
         ) : (
           <Button
-            disabled={isSubmitting}
+            disabled={isAccountSubmitBlocked}
             label={isConnectionInterrupted ? SIGN_UP_COPY.retry : SIGN_UP_COPY.submit}
             loading={isSubmitting}
             onPress={submitSignUp}

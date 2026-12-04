@@ -8,6 +8,7 @@ import {
   AUTH_ROUTES,
   REQUEST_CODE_PARAM_VALUE,
   SOCIAL_SIGN_IN_FAILED_MESSAGE,
+  VERIFY_EMAIL_ORIGINS,
 } from '@/auth/constants';
 import { useAuthActions } from '@/auth/hooks/useAuthActions';
 import { useSocialProviders } from '@/auth/hooks/useSocialProviders';
@@ -38,6 +39,7 @@ export default function SignInRoute() {
             params: {
               [AUTH_PARAMS.EMAIL]: email,
               [AUTH_PARAMS.REQUEST_CODE]: REQUEST_CODE_PARAM_VALUE,
+              [AUTH_PARAMS.FROM]: VERIFY_EMAIL_ORIGINS.SIGN_IN,
             },
           })
         }

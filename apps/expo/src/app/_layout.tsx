@@ -15,7 +15,6 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 
 import { AuthShell } from '@/auth/authShell';
-import { useAccountReadyHold } from '@/auth/hooks/useAccountReadyHold';
 import { resolveRouteAccess } from '@/auth/utils';
 import { authClient } from '@/lib/authClient';
 import { reportError } from '@/observability/errorReporter';
@@ -24,6 +23,9 @@ import { QueryProvider } from '@/providers/queryProvider';
 import { RootErrorScreen } from '@/screens/rootError';
 import { getNavigationTheme } from '@/theme/navigationTheme';
 import { themeModeStorage } from '@/theme/themeModeStorage';
+
+// The home page is where every signed-in session lands: sign-in, sign-up and email verification all end there.
+export const unstable_settings = { anchor: 'home' };
 
 // Keep the native splash visible until the initial route or retry screen is ready.
 if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync();
@@ -53,7 +55,7 @@ export default function RootLayout() {
   );
 }
 
-// Loads fonts, checks the session and gates the route groups; the account-ready hold keeps auth reachable after verification.
+// Loads fonts, checks the session and gates the route groups; a session that gains workspace access lands on the home page.
 function RootLayoutContent() {
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
@@ -64,7 +66,6 @@ function RootLayoutContent() {
   const areFontsReady = fontsLoaded || fontError !== null;
   const session = authClient.useSession();
   const { mode } = useThemeMode();
-  const isAccountReadyHeld = useAccountReadyHold();
   const [hasCheckedSession, setHasCheckedSession] = useState(false);
   const isStarting = !areFontsReady || (!hasCheckedSession && session.isPending);
   // A failed refresh keeps the last known session, so a network blip does not sign the user out.
@@ -73,7 +74,6 @@ function RootLayoutContent() {
     hasSession: Boolean(user),
     emailVerified: Boolean(user?.emailVerified),
     isAdmin: Boolean(user && 'role' in user && user.role === UserRole.ADMIN),
-    isAccountReadyHeld,
   });
 
   useEffect(() => {
@@ -149,6 +149,7 @@ function RootLayoutContent() {
             }}
           >
             <Stack.Protected guard={access.canUseWorkspace}>
+              <Stack.Screen name="home" options={{ title: 'Home' }} />
               <Stack.Screen name="index" options={{ title: 'SellerDesk' }} />
               <Stack.Screen name="account-settings" options={{ title: 'Account settings' }} />
             </Stack.Protected>

@@ -28,6 +28,35 @@ describe('useCountdown', () => {
     expect(result.current.isRunning).toBe(false);
   });
 
+  it('reads the clock on each tick so a delayed tick shows the true time left', async () => {
+    const { result } = await renderHook(() => useCountdown(30));
+
+    // The clock moves past the expiry without any timer firing, as when a browser throttles background timers.
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 60_000);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(result.current.remainingSeconds).toBe(0);
+    expect(result.current.isRunning).toBe(false);
+  });
+
+  it('rounds the time left up to whole seconds after a delayed tick', async () => {
+    const { result } = await renderHook(() => useCountdown(60));
+
+    // 21.5 seconds have passed by the time the next tick runs, leaving 38.5 seconds, which shows as 39.
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 20_500);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(result.current.remainingSeconds).toBe(39);
+  });
+
   it('starts stopped when the initial length is zero', async () => {
     const { result } = await renderHook(() => useCountdown(0));
     expect(result.current.isRunning).toBe(false);

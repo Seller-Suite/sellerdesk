@@ -1,5 +1,5 @@
 import { AUTH_ERROR_CODES, type AuthErrorCode } from '@repo/contracts';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Dimensions } from 'react-native';
 
 import { INVALID_CREDENTIALS_MESSAGE } from '../../src/constants';
@@ -287,6 +287,32 @@ describe('SignInScreen', () => {
       await screen.findByText('Google sign-in isn’t available yet. Use your email instead.')
     ).toBeOnTheScreen();
     expect(screen.queryByText(INVALID_CREDENTIALS_MESSAGE)).toBeNull();
+  });
+
+  it('blocks credential sign-in while a social sign-in is pending and re-enables it afterwards', async () => {
+    let settleSocialSignIn: (result: AuthActionResult) => void = () => undefined;
+    const props = await renderSignInScreen({
+      onSocialSignIn: jest.fn(
+        () =>
+          new Promise<AuthActionResult>((resolve) => {
+            settleSocialSignIn = resolve;
+          })
+      ),
+    });
+
+    await enterCredentials(SAMPLE_EMAIL, SAMPLE_PASSWORD);
+    // The social press is not awaited: its promise stays pending until the test settles it below.
+    void fireEvent.press(screen.getByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled());
+
+    await pressSignIn();
+    fireEvent(screen.getByLabelText('Password'), 'submitEditing');
+    expect(props.onSignIn).not.toHaveBeenCalled();
+
+    await act(async () => {
+      settleSocialSignIn(SUCCESS_RESULT);
+    });
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   });
 
   it('routes the forgot-password and native create-account links to their handlers', async () => {

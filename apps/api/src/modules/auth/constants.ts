@@ -1,4 +1,4 @@
-import { AUTH_ERROR_CODES, type AuthErrorCode } from '@repo/contracts';
+import { AUTH_ERROR_CODES, UNDELIVERABLE_EMAIL_SUFFIX, type AuthErrorCode } from '@repo/contracts';
 
 import type { AuthMailKind } from '../mail/types';
 
@@ -22,6 +22,8 @@ export const PATHS = {
   UPDATE_USER: '/update-user',
 } as const;
 
+// Placeholder addresses sit under the reserved undeliverable suffix, so they can never receive mail.
+export const FACEBOOK_PLACEHOLDER_EMAIL_DOMAIN = `facebook${UNDELIVERABLE_EMAIL_SUFFIX}`;
 export const AUTH_CLIENT_IP_HEADER = 'x-sellerdesk-client-ip';
 export const AUTH_APP_NAME = 'SellerDesk';
 

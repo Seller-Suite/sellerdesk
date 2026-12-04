@@ -114,6 +114,14 @@ verification emails. Register `<BETTER_AUTH_URL>/api/auth/callback/google` and
 `/api/auth/callback/facebook` at their respective providers. Use the Expo app's configured
 URL scheme for native redirects. Email and username sign-in require a verified email.
 
+Facebook returns no email for some accounts, such as phone-number-only ones. For those, sign-in
+creates the user with a placeholder email shaped `<facebookId>+<randomId>@facebook.invalid`. The
+`.invalid` domain is reserved and never receives mail, and `randomId` is a random 128-bit value
+so the address cannot be guessed from the public Facebook ID. The placeholder is stored only to
+satisfy the unique, required `users.email` column. Whenever the backend reads an email from the
+database and it ends with `.invalid`, it must return `null` instead, so clients never see or
+depend on the placeholder. The user can add a real email later from their profile.
+
 Login sessions are stored in PostgreSQL with Better Auth's short-lived cookie cache enabled.
 Admin authorization checks read the current session from PostgreSQL. Auth rate-limit
 counters use fixed windows and are shared across API processes through Redis. The endpoint must allow writes and

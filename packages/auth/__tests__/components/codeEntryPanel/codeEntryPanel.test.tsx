@@ -21,6 +21,7 @@ function buildVerification(overrides: Partial<CodeVerification> = {}): CodeVerif
     notice: undefined,
     lockout: undefined,
     countdown: { remainingSeconds: 30, isRunning: true, restart: jest.fn() },
+    codeSendFailed: false,
     isVerifying: false,
     isResending: false,
     canSubmit: false,

@@ -1,6 +1,14 @@
 import type { AuthActionResult } from '@repo/auth';
 import type { ResetPasswordInput, SocialProvider } from '@repo/contracts';
 
+import type { VERIFY_EMAIL_BACK_TARGETS, VERIFY_EMAIL_ORIGINS } from './constants';
+
+/** Screen that opened verify-email, as allowlisted in the from parameter. */
+export type VerifyEmailOrigin = (typeof VERIFY_EMAIL_ORIGINS)[keyof typeof VERIFY_EMAIL_ORIGINS];
+
+/** Route and link label that the verify-email Back action uses for one origin. */
+export type VerifyEmailBackTarget = (typeof VERIFY_EMAIL_BACK_TARGETS)[VerifyEmailOrigin];
+
 /** Result of one Better Auth request; a null or missing error means success, anything else is an error body. */
 export type AuthRequestOutcome = { error?: unknown };
 
@@ -57,7 +65,6 @@ export type RouteAccessInput = {
   hasSession: boolean;
   emailVerified: boolean;
   isAdmin: boolean;
-  isAccountReadyHeld: boolean;
 };
 
 /** Route groups a session may reach; the root layout uses these as Stack.Protected guards. */

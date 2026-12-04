@@ -1,3 +1,6 @@
+/** Domain suffix reserved by RFC 2606 for addresses that can never receive mail. */
+export const UNDELIVERABLE_EMAIL_SUFFIX = '.invalid';
+
 /** Number of digits in an email verification or password recovery code. */
 export const OTP_LENGTH = 6;
 

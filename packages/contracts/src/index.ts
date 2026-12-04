@@ -6,6 +6,7 @@ export {
   forgotPasswordSchema,
   INVALID_EMAIL_MESSAGE,
   INVALID_IDENTIFIER_MESSAGE,
+  isUndeliverableEmail,
   newPasswordSchema,
   passwordRequirements,
   PASSWORD_MAX_LENGTH_MESSAGE,
@@ -47,5 +48,6 @@ export {
   OTP_EXPIRY_SECONDS,
   OTP_LENGTH,
   RESEND_COOLDOWN_SECONDS,
+  UNDELIVERABLE_EMAIL_SUFFIX,
 } from './constants';
 export { UserRole } from './enums';

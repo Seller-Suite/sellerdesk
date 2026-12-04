@@ -232,6 +232,8 @@ export const VERIFY_EMAIL_COPY = {
   heading: 'Check your email',
   backLabel: 'Back to sign up',
   descriptionPrefix: 'We sent a 6-digit code to',
+  /** Replaces descriptionPrefix while the arrival code has not been sent, so the screen never claims a send that failed. */
+  descriptionFailedPrefix: 'We couldn’t send a 6-digit code to',
   submitLabel: 'Verify email',
 } as const;
 

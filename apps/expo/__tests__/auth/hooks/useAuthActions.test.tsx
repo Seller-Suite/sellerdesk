@@ -56,7 +56,7 @@ describe('useAuthActions', () => {
 
     expect(authClient.signIn.social).toHaveBeenCalledWith({
       provider: 'google',
-      callbackURL: '/',
+      callbackURL: '/home',
       errorCallbackURL: '/sign-in',
     });
   });
@@ -75,7 +75,7 @@ describe('useAuthActions', () => {
 
     expect(authClient.signIn.social).toHaveBeenCalledWith({
       provider: 'facebook',
-      callbackURL: 'https://app.example.test/',
+      callbackURL: 'https://app.example.test/home',
       errorCallbackURL: 'https://app.example.test/sign-in',
     });
   });

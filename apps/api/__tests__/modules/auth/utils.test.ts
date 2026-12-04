@@ -1,4 +1,4 @@
-import { AUTH_ERROR_MESSAGES } from '@repo/contracts';
+import { AUTH_ERROR_MESSAGES, isUndeliverableEmail } from '@repo/contracts';
 
 import { parseEnv } from '../../../src/env';
 import { RETRY_AFTER_HEADER } from '../../../src/middleware/constants';
@@ -9,6 +9,7 @@ import {
   deriveDisplayName,
   generateUsername,
   isDisabledAuthPath,
+  mapFacebookProfileToUser,
   normalizeAuthResponse,
   resolveSocialProviders,
   withAuthClientIp,
@@ -71,9 +72,23 @@ describe('resolveSocialProviders', () => {
       },
       names: ['facebook'],
     });
-    expect(resolveSocialProviders(env).configuration.facebook?.mapProfileToUser?.()).toEqual({
+  });
+
+  it('keeps the email Facebook returns and leaves it unverified', () => {
+    expect(mapFacebookProfileToUser({ id: '123', email: 'seller@example.com' })).toEqual({
+      email: 'seller@example.com',
       emailVerified: false,
     });
+  });
+
+  it('uses an undeliverable placeholder email when Facebook returns none', () => {
+    const first = mapFacebookProfileToUser({ id: '123' });
+    const second = mapFacebookProfileToUser({ id: '123' });
+
+    expect(first.email).toMatch(/^123\+[0-9a-f]{32}@facebook\.invalid$/);
+    expect(isUndeliverableEmail(first.email)).toBe(true);
+    expect(first.emailVerified).toBe(false);
+    expect(second.email).not.toBe(first.email);
   });
 
   it('needs both the client id and the client secret before a provider is offered', () => {

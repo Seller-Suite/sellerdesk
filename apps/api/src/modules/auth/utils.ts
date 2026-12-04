@@ -12,11 +12,21 @@ import {
   DEFAULT_DISPLAY_NAME,
   DEFAULT_USERNAME_PREFIX,
   DISABLED_AUTH_PATHS,
+  FACEBOOK_PLACEHOLDER_EMAIL_DOMAIN,
   MAX_DISPLAY_NAME_LENGTH,
   USERNAME_PREFIX_LENGTH,
   USERNAME_SUFFIX_LENGTH,
 } from './constants';
 import type { AuthEnv, AuthResponseFlow, EmailAccount } from './types';
+
+/** Maps a Facebook profile to user fields, using an unguessable undeliverable placeholder email when Facebook returns none. */
+export function mapFacebookProfileToUser(profile: { id: string; email?: string }) {
+  const randomId = crypto.randomUUID().replaceAll('-', '');
+  return {
+    email: profile.email ?? `${profile.id}+${randomId}@${FACEBOOK_PLACEHOLDER_EMAIL_DOMAIN}`,
+    emailVerified: false,
+  };
+}
 
 /** Builds OAuth configuration and the public provider list for configured providers ready to sign in. */
 export function resolveSocialProviders(env: AuthEnv) {
@@ -29,6 +39,7 @@ export function resolveSocialProviders(env: AuthEnv) {
     }
 
     // Verify Facebook addresses locally only when the seller asks to use one.
+    // Facebook omits the email for phone-only accounts, so a placeholder keeps sign-in possible.
     return [
       [
         provider,
@@ -37,7 +48,7 @@ export function resolveSocialProviders(env: AuthEnv) {
               clientId,
               clientSecret,
               requireEmailVerification: false,
-              mapProfileToUser: () => ({ emailVerified: false }),
+              mapProfileToUser: mapFacebookProfileToUser,
             }
           : { clientId, clientSecret, requireEmailVerification: true },
       ],

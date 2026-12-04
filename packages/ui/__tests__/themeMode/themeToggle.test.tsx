@@ -32,7 +32,7 @@ describe('ThemeToggle', () => {
   it('switches the mode when the button is pressed', async () => {
     const toggleMode = await renderToggle('light');
 
-    fireEvent.press(screen.getByTestId('theme-toggle'));
+    await fireEvent.press(screen.getByTestId('theme-toggle'));
 
     expect(toggleMode).toHaveBeenCalledTimes(1);
   });

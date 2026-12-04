@@ -55,6 +55,9 @@ export function SignInScreen({
   const social = useSocialSignIn(providers, onSocialSignIn);
   const isWide = useIsWideLayout();
   const bannerMessage = notice?.message ?? social.error;
+  // Credential submit is blocked while a social request is pending, so the two sign-in paths never overlap.
+  const isSocialSignInPending = social.pendingProvider !== undefined;
+  const isCredentialSubmitBlocked = isSubmitting || isSocialSignInPending;
 
   // Signs in with the normalised identifier; an unverified email is handed to verification and every other failure is shown on the form.
   const submitSignIn = handleSubmit(async ({ identifier, password }) => {
@@ -163,7 +166,7 @@ export function SignInScreen({
                 label={SIGN_IN_COPY.passwordLabel}
                 onBlur={field.onBlur}
                 onChangeText={field.onChange}
-                onSubmitEditing={submitSignIn}
+                onSubmitEditing={isCredentialSubmitBlocked ? undefined : submitSignIn}
                 value={field.value}
               />
             )}
@@ -178,7 +181,7 @@ export function SignInScreen({
           </TextLink>
         </View>
         <Button
-          disabled={isSubmitting}
+          disabled={isCredentialSubmitBlocked}
           label={SIGN_IN_COPY.submit}
           loading={isSubmitting}
           onPress={submitSignIn}

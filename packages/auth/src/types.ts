@@ -13,7 +13,7 @@ export type AuthActionResult = { ok: true } | { ok: false; error: AuthActionErro
 /** Reads text from the device clipboard; supplied by the app on native, where pasting a code is offered. */
 export type PasteFromClipboard = () => Promise<string | undefined>;
 
-/** Social sign-in props shared by the sign-in and sign-up screens; only reported providers render. */
+/** Social sign-in props shared by the sign-in and sign-up screens. Every supported provider button always renders; `providers` lists the configured ones, and pressing a button for an unlisted provider shows an unavailable message without calling onSocialSignIn. */
 export type SocialSignInProps = {
   providers: readonly SocialProvider[];
   onSocialSignIn: (provider: SocialProvider) => Promise<AuthActionResult>;
@@ -45,6 +45,10 @@ export type VerifyEmailScreenProps = {
   onSignIn?: () => void;
   onVerified: () => void;
   onPasteFromClipboard?: PasteFromClipboard;
+  /** Sends the code requested when the screen opens after sign-in found the account unverified; omitted when the sign-up step already sent one. */
+  sendArrivalCode?: () => Promise<AuthActionResult>;
+  /** Label for the back link and the lockout's top link, chosen by the route for the screen that opened verification; defaults to the sign-up label. */
+  backLabel?: string;
 };
 
 export type AccountReadyScreenProps = { onContinue: () => void };

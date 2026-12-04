@@ -9,26 +9,35 @@ export type Countdown = {
 
 const TICK_MILLISECONDS = 1000;
 
-/** Counts down whole seconds once per second and stops at zero; restart begins a new countdown from the given or initial length. */
+/** Whole seconds left until the expiry time, rounded up so a fresh countdown shows its full length and never goes negative. */
+function readRemainingSeconds(expiresAtMilliseconds: number, nowMilliseconds: number): number {
+  return Math.max(0, Math.ceil((expiresAtMilliseconds - nowMilliseconds) / TICK_MILLISECONDS));
+}
+
+/** Counts down whole seconds from a stored expiry time, so late timer callbacks still show the true time left; restart begins a new countdown from the given or initial length. */
 export function useCountdown(initialSeconds: number): Countdown {
-  const [remainingSeconds, setRemainingSeconds] = useState(initialSeconds);
-  const [runId, setRunId] = useState(0);
+  const [expiresAtMilliseconds, setExpiresAtMilliseconds] = useState(
+    () => Date.now() + initialSeconds * TICK_MILLISECONDS
+  );
+  const [nowMilliseconds, setNowMilliseconds] = useState(() => Date.now());
+  const remainingSeconds = readRemainingSeconds(expiresAtMilliseconds, nowMilliseconds);
   const isRunning = remainingSeconds > 0;
 
-  // Ticks the countdown while it runs; the interval is cleared when it stops, restarts or unmounts.
+  // Reads the clock once per tick while the countdown runs; the interval is cleared when it stops, restarts or unmounts.
   useEffect(() => {
     if (!isRunning) return undefined;
     const intervalId = setInterval(() => {
-      setRemainingSeconds((seconds) => Math.max(0, seconds - 1));
+      setNowMilliseconds(Date.now());
     }, TICK_MILLISECONDS);
     return () => clearInterval(intervalId);
-  }, [isRunning, runId]);
+  }, [expiresAtMilliseconds, isRunning]);
 
-  // Sets a new starting value and bumps the run id so the interval is reset even while a countdown is running.
+  // Stores a new expiry time from the current clock; the changed expiry resets the interval even while a countdown is running.
   const restart = useCallback(
     (seconds: number = initialSeconds) => {
-      setRemainingSeconds(seconds);
-      setRunId((currentRunId) => currentRunId + 1);
+      const startedAtMilliseconds = Date.now();
+      setNowMilliseconds(startedAtMilliseconds);
+      setExpiresAtMilliseconds(startedAtMilliseconds + seconds * TICK_MILLISECONDS);
     },
     [initialSeconds]
   );

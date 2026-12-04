@@ -1,6 +1,7 @@
 import { AUTH_ERROR_CODES } from '@repo/contracts';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
+import { AUTH_NETWORK_ERROR_MESSAGE } from '../../src/constants';
 import { VerifyEmailScreen } from '../../src/screens/verifyEmailScreen';
 import type { AuthActionResult, VerifyEmailScreenProps } from '../../src/types';
 import { failureResult, SAMPLE_CODE, SAMPLE_EMAIL, SUCCESS_RESULT } from '../utils/authFixtures';
@@ -166,5 +167,57 @@ describe('VerifyEmailScreen', () => {
     await fireEvent.press(screen.getByRole('link', { name: 'Back to sign up' }));
 
     expect(props.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces the sent line with a failure notice when the arrival send fails and offers a resend at once', async () => {
+    const props = await renderVerifyEmailScreen({
+      sendArrivalCode: jest.fn(async (): Promise<AuthActionResult> =>
+        failureResult('NETWORK_ERROR')
+      ),
+    });
+
+    expect(await screen.findByText(AUTH_NETWORK_ERROR_MESSAGE)).toBeOnTheScreen();
+    expect(screen.getByText('We couldn’t send a 6-digit code to')).toBeOnTheScreen();
+    expect(screen.queryByText('We sent a 6-digit code to')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('link', { name: 'Resend code' }));
+
+    await waitFor(() => expect(props.onResend).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('We sent a 6-digit code to')).toBeOnTheScreen();
+    expect(screen.getByText('Resend code in 00:30')).toBeOnTheScreen();
+  });
+
+  it('keeps the resend control disabled while the arrival send is pending', async () => {
+    const props = await renderVerifyEmailScreen({
+      sendArrivalCode: jest.fn(() => new Promise<AuthActionResult>(() => undefined)),
+    });
+
+    expect(screen.getByText('We sent a 6-digit code to')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('link', { name: 'Resend code' }));
+
+    expect(props.onResend).not.toHaveBeenCalled();
+  });
+
+  it('labels the back link and the lockout top link with the backLabel the route supplies', async () => {
+    const props = await renderVerifyEmailScreen({
+      backLabel: 'Back to sign in',
+      onVerify: jest.fn(async (): Promise<AuthActionResult> =>
+        failureResult(AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS, 900)
+      ),
+    });
+
+    await enterCode(SAMPLE_CODE);
+    await fireEvent.press(screen.getByRole('button', { name: 'Verify email' }));
+
+    expect(await screen.findByRole('header', { name: 'Too many attempts' })).toBeOnTheScreen();
+    expect(screen.queryByRole('link', { name: 'Back to sign up' })).toBeNull();
+    // Both links return through onBack when no onSignIn is supplied, so pressing each one counts toward onBack.
+    const backToSignInLinks = screen.getAllByRole('link', { name: 'Back to sign in' });
+    expect(backToSignInLinks).toHaveLength(2);
+
+    for (const backLink of backToSignInLinks) {
+      await fireEvent.press(backLink);
+    }
+    expect(props.onBack).toHaveBeenCalledTimes(2);
   });
 });

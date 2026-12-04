@@ -1,5 +1,5 @@
 import { AUTH_ERROR_CODES, type AuthErrorCode } from '@repo/contracts';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { COMING_SOON_HINT } from '../../src/constants';
 import { SignUpScreen } from '../../src/screens/signUpScreen';
@@ -196,6 +196,34 @@ describe('SignUpScreen', () => {
       await screen.findByText('Google sign-in isn’t available yet. Use your email instead.')
     ).toBeOnTheScreen();
     expect(screen.queryByText('Something went wrong. Please try again.')).toBeNull();
+  });
+
+  it('blocks account creation while a social sign-up is pending and re-enables it afterwards', async () => {
+    let settleSocialSignUp: (result: AuthActionResult) => void = () => undefined;
+    const props = await renderSignUpScreen({
+      onSocialSignIn: jest.fn(
+        () =>
+          new Promise<AuthActionResult>((resolve) => {
+            settleSocialSignUp = resolve;
+          })
+      ),
+    });
+
+    await fillValidSignUpForm();
+    // The social press is not awaited: its promise stays pending until the test settles it below.
+    void fireEvent.press(screen.getByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled()
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Create account' }));
+    fireEvent(screen.getByLabelText('Password'), 'submitEditing');
+    expect(props.onSignUp).not.toHaveBeenCalled();
+
+    await act(async () => {
+      settleSocialSignUp(SUCCESS_RESULT);
+    });
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled();
   });
 
   it('routes the sign-in link in the footer to its handler', async () => {

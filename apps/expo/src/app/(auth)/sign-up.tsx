@@ -1,7 +1,7 @@
 import { SignUpScreen } from '@repo/auth';
 import { useRouter } from 'expo-router';
 
-import { AUTH_PARAMS, AUTH_ROUTES } from '@/auth/constants';
+import { AUTH_PARAMS, AUTH_ROUTES, VERIFY_EMAIL_ORIGINS } from '@/auth/constants';
 import { useAuthActions } from '@/auth/hooks/useAuthActions';
 import { useSocialProviders } from '@/auth/hooks/useSocialProviders';
 import { navigateBackOr } from '@/auth/utils';
@@ -22,7 +22,10 @@ export default function SignUpRoute() {
       onVerificationRequired={(email) =>
         router.replace({
           pathname: AUTH_ROUTES.VERIFY_EMAIL,
-          params: { [AUTH_PARAMS.EMAIL]: email },
+          params: {
+            [AUTH_PARAMS.EMAIL]: email,
+            [AUTH_PARAMS.FROM]: VERIFY_EMAIL_ORIGINS.SIGN_UP,
+          },
         })
       }
     />
