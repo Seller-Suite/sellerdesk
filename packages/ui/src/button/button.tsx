@@ -1,7 +1,11 @@
-import { ActivityIndicator } from 'react-native';
+import { createButton } from '@gluestack-ui/core/button/creator';
+import { UIIcon } from '@gluestack-ui/core/icon/creator';
+import type { ComponentPropsWithRef, ComponentType } from 'react';
+import { ActivityIndicator, Pressable as NativePressable } from 'react-native';
 
 import { joinClassNames } from '../utils';
-import { Pressable, type PressableProps } from '../pressable';
+import { Box } from '../box';
+import type { PressableProps } from '../pressable';
 import { Text } from '../text';
 import { useThemeColor } from '../themeColor';
 
@@ -14,6 +18,19 @@ import {
   BUTTON_VARIANT_CLASSES,
 } from './constants';
 import type { ButtonBorderToken, ButtonSize, ButtonVariant } from './types';
+
+const GluestackButton = createButton({
+  Root: NativePressable,
+  Text,
+  Group: Box,
+  Spinner: ActivityIndicator,
+  Icon: UIIcon,
+});
+
+// The creator forwards the native view, while its published ref type points to the props object.
+const ButtonRoot = GluestackButton as ComponentType<
+  ComponentPropsWithRef<typeof NativePressable> & { isDisabled?: boolean }
+>;
 
 export type { ButtonBorderToken, ButtonSize, ButtonVariant } from './types';
 
@@ -56,23 +73,22 @@ export function Button({
   );
 
   return (
-    <Pressable
+    <ButtonRoot
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ busy: loading, disabled: isInteractionBlocked }}
       className={joinClassNames(
-        'flex-row items-center justify-center gap-2 rounded-sm border px-4',
+        'active:opacity-80 flex-row items-center justify-center gap-2 rounded-sm border px-4',
         disabled
           ? BUTTON_DISABLED_VARIANT_CLASSES[variant]
           : resolveEnabledVariantClasses(variant, borderToken),
         BUTTON_SIZE_CLASSES[size],
         className
       )}
-      disabled={isInteractionBlocked}
-      dimWhenDisabled={false}
+      isDisabled={isInteractionBlocked}
       {...props}
     >
-      {loading ? <ActivityIndicator color={spinnerColor} /> : null}
-      <Text
+      {loading ? <GluestackButton.Spinner color={spinnerColor} /> : null}
+      <GluestackButton.Text
         className={joinClassNames(
           'lg:text-label',
           disabled ? 'text-muted-foreground' : BUTTON_LABEL_CLASSES[variant]
@@ -80,7 +96,7 @@ export function Button({
         variant="labelLarge"
       >
         {label}
-      </Text>
-    </Pressable>
+      </GluestackButton.Text>
+    </ButtonRoot>
   );
 }

@@ -1,6 +1,5 @@
-import { Icon, Pressable, Text } from '@repo/ui';
+import { Box, Icon, Pressable, Text } from '@repo/ui';
 import type { ReactNode } from 'react';
-import { View } from 'react-native';
 
 export type CollapsibleSectionProps = {
   title: string;
@@ -19,7 +18,7 @@ export function CollapsibleSection({
   title,
 }: CollapsibleSectionProps) {
   return (
-    <View className="w-full rounded-sm border border-border bg-card" testID={testID}>
+    <Box className="w-full rounded-sm border border-border bg-card" testID={testID}>
       <Pressable
         accessibilityLabel={title}
         accessibilityState={{ expanded: isOpen }}
@@ -31,7 +30,7 @@ export function CollapsibleSection({
         </Text>
         <Icon color="foreground" icon={isOpen ? 'chevronUp' : 'chevronDown'} size={20} />
       </Pressable>
-      {isOpen ? <View className="gap-4 px-4 pb-4">{children}</View> : null}
-    </View>
+      {isOpen ? <Box className="gap-4 px-4 pb-4">{children}</Box> : null}
+    </Box>
   );
 }
