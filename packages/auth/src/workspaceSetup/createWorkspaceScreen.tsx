@@ -19,6 +19,7 @@ import {
 } from '@repo/ui';
 import { useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import { Platform } from 'react-native';
 
 import { Wordmark } from '../components/brandHeader';
 import { toFieldValidation } from '../utils';
@@ -71,7 +72,8 @@ export function CreateWorkspaceScreen({
   const isCurrencyChosenRef = useRef(false);
   const isWide = useIsWideLayout();
   // On narrow screens an open country or currency list needs the full width, so the pair stacks while one is open.
-  const isLocaleListStacked = !isWide && (openSelect === 'country' || openSelect === 'currency');
+  const isLocaleListStacked =
+    Platform.OS !== 'web' && !isWide && (openSelect === 'country' || openSelect === 'currency');
 
   // Closes any open list; used by the backdrop and when another field takes focus.
   function closeOpenSelect() {

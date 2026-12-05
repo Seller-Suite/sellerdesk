@@ -102,9 +102,3 @@ export function moveActiveIndex(current: number, step: 1 | -1, rowCount: number)
   if (rowCount === 0) return 0;
   return (current + step + rowCount) % rowCount;
 }
-
-/** Scrolls a web element into view when it exists and supports it; native nodes have no such method, so this does nothing there. */
-export function scrollNodeIntoView(node: unknown): void {
-  const scrollable = node as { scrollIntoView?: (options: { block: 'nearest' }) => void } | null;
-  scrollable?.scrollIntoView?.({ block: 'nearest' });
-}

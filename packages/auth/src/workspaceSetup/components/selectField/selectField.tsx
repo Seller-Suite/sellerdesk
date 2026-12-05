@@ -24,7 +24,7 @@ export type SelectFieldProps = Pick<
 };
 
 // Searchable select built from the shared primitives: a trigger shows the choice and opens a list below it.
-// The list is part of the page flow, so it works the same on web and native without a portal.
+// On web, the open trigger establishes a stacking context for its anchored list.
 export function SelectField({
   customOptionLabel,
   disabled = false,
@@ -66,7 +66,7 @@ export function SelectField({
   return (
     <FormField error={error} label={label} labelVariant="label" required={required}>
       <Select
-        className="gap-2"
+        className={Platform.OS === 'web' && isOpen ? 'relative z-20 gap-2' : 'relative gap-2'}
         isDisabled={disabled}
         isInvalid={Boolean(error)}
         isRequired={required}

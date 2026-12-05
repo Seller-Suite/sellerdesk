@@ -9,7 +9,6 @@ import {
   hasExactOption,
   listFieldErrors,
   moveActiveIndex,
-  scrollNodeIntoView,
   toFlagEmoji,
   toLabelOptions,
 } from '../../src/workspaceSetup/utils';
@@ -141,18 +140,5 @@ describe('buildSetupDefaultValues', () => {
 
   it('ignores an unknown initial country', () => {
     expect(buildSetupDefaultValues('ZZ')).toMatchObject({ country: 'IN', currency: 'INR' });
-  });
-});
-
-describe('scrollNodeIntoView', () => {
-  it('asks a web element to scroll into view', () => {
-    const scrollIntoView = jest.fn();
-    scrollNodeIntoView({ scrollIntoView });
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
-  });
-
-  it('does nothing for a native node or a missing one', () => {
-    expect(() => scrollNodeIntoView({})).not.toThrow();
-    expect(() => scrollNodeIntoView(null)).not.toThrow();
   });
 });
