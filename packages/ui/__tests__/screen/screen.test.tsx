@@ -4,6 +4,17 @@ import { Text } from '../../src/text';
 import { Screen } from '../../src/screen/screen';
 
 describe('Screen', () => {
+  it('leaves the background to the caller and adds no content gap or padding when plain', async () => {
+    await render(
+      <Screen plain testID="screen">
+        <Text>Plain content</Text>
+      </Screen>
+    );
+
+    expect(screen.getByTestId('screen').props.className).toBe('flex-1');
+    expect(screen.getByTestId('screen').props.contentContainerClassName).not.toContain('gap-6');
+  });
+
   it('uses automatic content insets for responsive routes', async () => {
     await render(
       <Screen testID="screen">

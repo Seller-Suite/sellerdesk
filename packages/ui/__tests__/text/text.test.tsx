@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react-native';
+import { Platform, StyleSheet } from 'react-native';
 
-import type { TypographyVariant } from '@repo/theme';
+import { typography, type TypographyVariant } from '@repo/theme';
 
 import { Text } from '../../src/text/text';
 
@@ -42,8 +43,30 @@ describe('Text', () => {
       await render(<Text variant={variant}>Variant sample</Text>);
 
       expect(screen.getByText('Variant sample').props.className).toContain(classes);
+      expect(StyleSheet.flatten(screen.getByText('Variant sample').props.style)?.lineHeight).toBe(
+        typography[variant].lineHeight
+      );
     }
   );
+
+  it('lets native callers override the token line height', async () => {
+    await render(<Text style={{ lineHeight: 28 }}>Custom height</Text>);
+
+    expect(StyleSheet.flatten(screen.getByText('Custom height').props.style)?.lineHeight).toBe(28);
+  });
+
+  it('leaves the web line height to CSS when the caller omits a style', async () => {
+    const previousPlatform = Platform.OS;
+    Platform.OS = 'web';
+
+    try {
+      await render(<Text variant="heading">Web heading</Text>);
+
+      expect(screen.getByText('Web heading').props.style).toBeUndefined();
+    } finally {
+      Platform.OS = previousPlatform;
+    }
+  });
 
   it('drops the default colour when the caller supplies a text colour class', async () => {
     await render(<Text className="text-on-primary">Coloured</Text>);
@@ -53,6 +76,18 @@ describe('Text', () => {
     expect(className).toContain('text-on-primary');
     expect(className).not.toContain('text-foreground');
   });
+
+  it.each(['text-info', 'text-success', 'text-warning'])(
+    'treats %s as a caller colour and drops the default colour',
+    async (colourClass) => {
+      await render(<Text className={colourClass}>Toned</Text>);
+
+      const className = screen.getByText('Toned').props.className as string;
+
+      expect(className).toContain(colourClass);
+      expect(className).not.toContain('text-foreground');
+    }
+  );
 
   it('merges non-colour caller classes after the variant classes', async () => {
     await render(

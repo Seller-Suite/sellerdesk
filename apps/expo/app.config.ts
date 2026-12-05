@@ -81,15 +81,19 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-router',
+    ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     'expo-dev-client',
     'expo-font',
     'expo-secure-store',
     [
       'expo-splash-screen',
       {
-        backgroundColor: '#F6F7FB',
+        backgroundColor: '#F6F3FC',
         image: './assets/images/splash-icon.png',
         imageWidth: 96,
+        dark: {
+          backgroundColor: '#100D17',
+        },
       },
     ],
   ],

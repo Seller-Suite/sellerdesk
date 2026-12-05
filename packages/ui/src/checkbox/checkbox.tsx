@@ -6,15 +6,7 @@ import { Pressable, type PressableProps } from '../pressable';
 import { Text } from '../text';
 import { joinClassNames } from '../utils';
 
-import {
-  CHECKBOX_BOX_BASE_CLASSES,
-  CHECKBOX_CHECKED_CLASSES,
-  CHECKBOX_HIT_SLOP,
-  CHECKBOX_INVALID_CLASSES,
-  CHECKBOX_ROW_CLASSES,
-  CHECKBOX_TOGGLE_CLASSES,
-  CHECKBOX_UNCHECKED_CLASSES,
-} from './constants';
+import { CHECKBOX_HIT_SLOP, CHECKBOX_ROW_CLASSES } from './constants';
 
 type CheckboxBaseProps = {
   checked: boolean;
@@ -51,10 +43,10 @@ export function Checkbox({
   onCheckedChange,
 }: CheckboxProps) {
   const boxStateClasses = checked
-    ? CHECKBOX_CHECKED_CLASSES
+    ? 'bg-primary border-primary'
     : invalid
-      ? CHECKBOX_INVALID_CLASSES
-      : CHECKBOX_UNCHECKED_CLASSES;
+      ? 'bg-surface border-danger'
+      : 'bg-surface border-control-border';
 
   // Flips the checked value and reports it; the parent owns the state.
   function handleToggle() {
@@ -70,7 +62,12 @@ export function Checkbox({
     onPress: handleToggle,
   };
   const box = (
-    <View className={joinClassNames(CHECKBOX_BOX_BASE_CLASSES, boxStateClasses)}>
+    <View
+      className={joinClassNames(
+        'size-5 items-center justify-center rounded-sm border',
+        boxStateClasses
+      )}
+    >
       {checked ? <Icon color="onPrimary" icon="check" size={16} /> : null}
     </View>
   );
@@ -97,7 +94,7 @@ export function Checkbox({
       <Pressable
         {...toggleProps}
         accessibilityLabel={accessibilityLabel}
-        className={CHECKBOX_TOGGLE_CLASSES}
+        className="min-h-12 min-w-12 items-start"
         hitSlop={0}
       >
         {box}

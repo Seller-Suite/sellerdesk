@@ -53,6 +53,15 @@ describe('Checkbox', () => {
     expect(json).toContain('size-4');
   });
 
+  it('uses the control border for an unchecked box', async () => {
+    await render(<Checkbox checked={false} label="Plain" onCheckedChange={jest.fn()} />);
+
+    const json = JSON.stringify(screen.toJSON());
+
+    expect(json).toContain('bg-surface border-control-border');
+    expect(json).not.toMatch(/\bborder-border\b/);
+  });
+
   it('does not toggle while disabled', async () => {
     const onCheckedChange = jest.fn();
 

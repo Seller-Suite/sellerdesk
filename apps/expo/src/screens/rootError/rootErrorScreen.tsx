@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { View } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
 
 import { Button, Screen, Text } from '@repo/ui';
 
@@ -11,18 +10,17 @@ export type RootErrorScreenProps = {
   retry: () => void;
 };
 
+// Full-screen fallback for a render failure; reports the error and offers a retry without showing its details.
 export function RootErrorScreen({ error, retry }: RootErrorScreenProps) {
-  const { theme } = useUnistyles();
-
   useEffect(() => {
     reportError(error, { source: 'root-error-boundary' });
   }, [error]);
 
   return (
-    <Screen contentContainerStyle={{ justifyContent: 'center' }}>
-      <View accessibilityRole="alert" style={{ gap: theme.space.sm }}>
+    <Screen contentContainerClassName="justify-center">
+      <View accessibilityRole="alert" className="gap-2">
         <Text variant="heading">Something went wrong</Text>
-        <Text style={{ color: theme.colors.mutedText }}>
+        <Text className="text-muted">
           The app hit an unexpected problem. Try again to reload this screen.
         </Text>
       </View>

@@ -12,7 +12,7 @@ describe('Icon', () => {
     expect(screen.toJSON()).toMatchObject({
       props: {
         accessibilityElementsHidden: true,
-        className: 'size-5',
+        className: 'size-5 items-center justify-center',
         importantForAccessibility: 'no-hide-descendants',
       },
     });
@@ -25,9 +25,9 @@ describe('Icon', () => {
   });
 
   it.each<[16 | 20 | 24, string]>([
-    [16, 'size-4'],
-    [20, 'size-5'],
-    [24, 'size-6'],
+    [16, 'size-4 items-center justify-center'],
+    [20, 'size-5 items-center justify-center'],
+    [24, 'size-6 items-center justify-center'],
   ])('maps the %i size to the %s box class', async (size, sizeClass) => {
     await render(<Icon icon="info" size={size} />);
 

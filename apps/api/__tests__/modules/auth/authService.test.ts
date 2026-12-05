@@ -4,6 +4,7 @@ import { memoryAdapter } from 'better-auth/adapters/memory';
 
 import { createAuthDispatcher } from '../../../src/modules/auth/authDispatcher';
 import { AUTH_CLIENT_IP_HEADER } from '../../../src/modules/auth/constants';
+import { resolveSocialProviders } from '../../../src/modules/auth/utils';
 import { createAuthService } from '../../../src/modules/auth/authService';
 import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import { createOtpHasher } from '../../../src/modules/auth/otp/utils';
@@ -54,6 +55,15 @@ function createHarness() {
     trustedOrigins: [BASE_URL],
     rateLimiter,
     sendMail,
+    socialProviders: resolveSocialProviders({
+      BETTER_AUTH_URL: BASE_URL,
+      BETTER_AUTH_SECRET: SECRET,
+      APP_SCHEME: 'sellerdesk',
+      NOVU_VERIFICATION_WORKFLOW: 'verification',
+      NOVU_PASSWORD_RESET_WORKFLOW: 'password-reset',
+      FACEBOOK_CLIENT_ID: 'facebook-app',
+      FACEBOOK_CLIENT_SECRET: 'facebook-secret',
+    }).configuration,
   });
   const findEmailAccount = async (email: string) => {
     const row = tables.user.find((user) => user.email === email);
@@ -94,12 +104,13 @@ function createHarness() {
 type Harness = ReturnType<typeof createHarness>;
 
 /** Posts JSON through a handler with a fresh client address, so Better Auth's per-address limits never interfere. */
-function postJson(handler: AuthHandler, path: string, body: object) {
+function postJson(handler: AuthHandler, path: string, body: object, cookie?: string) {
   return handler(
     new Request(`${BASE_URL}/api/auth${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...(cookie && { Cookie: cookie, Origin: BASE_URL }),
         [AUTH_CLIENT_IP_HEADER]: crypto.randomUUID(),
       },
       body: JSON.stringify(body),
@@ -127,6 +138,159 @@ async function signUp(harness: Harness, email = EMAIL) {
   await waitFor(() => harness.sent.some((mail) => mail.recipient.email === email));
   return harness.sent.find((mail) => mail.recipient.email === email)?.code ?? '';
 }
+
+/** Creates a browser session through the real OAuth callback with mocked Facebook endpoints. */
+async function signInWithFacebook(harness: Harness) {
+  const provider = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname !== 'graph.facebook.com') throw new Error('Unexpected fetch during OAuth');
+    if (url.pathname.endsWith('/oauth/access_token')) {
+      return Response.json({ access_token: 'facebook-access-token', token_type: 'bearer' });
+    }
+    if (url.pathname === '/debug_token') {
+      return Response.json({
+        data: { is_valid: true, app_id: 'facebook-app', user_id: 'seller-1' },
+      });
+    }
+    if (url.pathname === '/me') {
+      return Response.json({
+        id: 'seller-1',
+        name: 'Asha Rao',
+        email: EMAIL,
+        picture: { data: { url: 'https://example.com/avatar' } },
+      });
+    }
+    throw new Error('Unexpected Facebook endpoint');
+  });
+
+  try {
+    const start = await postJson(harness.dispatch, '/sign-in/social', {
+      provider: 'facebook',
+      callbackURL: BASE_URL,
+    });
+    expect(start.status).toBe(200);
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get('state') ?? '';
+    const stateCookie = start.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ');
+    const callback = new URL(`${BASE_URL}/api/auth/callback/facebook`);
+    callback.search = new URLSearchParams({ code: 'facebook-code', state }).toString();
+    return await harness.dispatch(new Request(callback, { headers: { Cookie: stateCookie } }));
+  } finally {
+    provider.mockRestore();
+  }
+}
+
+/** Extracts cookies for subsequent requests from the test browser. */
+function sessionCookies(response: Response) {
+  return response.headers
+    .getSetCookie()
+    .filter((cookie) => cookie.startsWith('better-auth.session_'))
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ');
+}
+
+describe('Facebook sign-in and account email', () => {
+  it('signs in without email verification or a verification email', async () => {
+    const harness = createHarness();
+    const signIn = await signInWithFacebook(harness);
+    expect(signIn.headers.get('location')).toBe(BASE_URL);
+    expect(sessionCookies(signIn)).toContain('better-auth.session_token');
+    expect(harness.tables.user[0]).toMatchObject({ email: EMAIL, emailVerified: false });
+    expect(
+      harness.tables.verification.filter((row) => row.identifier === VERIFICATION_IDENTIFIER)
+    ).toHaveLength(0);
+    expect(harness.sent).toHaveLength(0);
+  });
+
+  it('keeps an existing email account separate from an unverified Facebook identity', async () => {
+    const harness = createHarness();
+    const code = await signUp(harness);
+    await postJson(harness.auth.handler, '/email-otp/verify-email', { email: EMAIL, otp: code });
+    const signIn = await signInWithFacebook(harness);
+
+    expect(signIn.headers.get('location')).toContain('error=account_not_linked');
+    expect(sessionCookies(signIn)).toBe('');
+    expect(harness.tables.account.map((account) => account.providerId)).toEqual(['credential']);
+  });
+
+  it('needs the Facebook session to verify its current address and blocks unverified recovery', async () => {
+    const harness = createHarness();
+    const cookie = sessionCookies(await signInWithFacebook(harness));
+    const recover = await postJson(harness.dispatch, '/email-otp/request-password-reset', {
+      email: EMAIL,
+    });
+    expect(recover.status).toBe(200);
+    expect(
+      harness.tables.verification.some((row) => String(row.identifier).includes('forget-password'))
+    ).toBe(false);
+    await postJson(harness.dispatch, '/email-otp/send-verification-otp', { email: EMAIL }, cookie);
+    await waitFor(() => harness.sent.length === 1);
+    const input = { email: EMAIL, code: harness.sent[0]?.code };
+
+    const guest = await postJson(harness.dispatch, '/email-otp/verify-email', input);
+    expect(guest.status).toBe(400);
+    expect(harness.tables.user[0]?.emailVerified).toBe(false);
+
+    const verified = await postJson(harness.dispatch, '/email-otp/verify-email', input, cookie);
+    expect(verified.status).toBe(200);
+    expect(harness.tables.user[0]?.emailVerified).toBe(true);
+  });
+
+  it('changes an unverified email only after its code succeeds and retains Facebook sign-in', async () => {
+    const harness = createHarness();
+    const cookie = sessionCookies(await signInWithFacebook(harness));
+    const email = 'new-address@example.com';
+    const unauthenticatedSend = await postJson(
+      harness.dispatch,
+      '/email-otp/request-email-change',
+      {
+        email,
+      }
+    );
+    expect(unauthenticatedSend.status).toBe(401);
+    const requested = await postJson(
+      harness.dispatch,
+      '/email-otp/request-email-change',
+      { email },
+      cookie
+    );
+    expect(requested.status).toBe(200);
+    const resend = await postJson(
+      harness.dispatch,
+      '/email-otp/request-email-change',
+      { email },
+      cookie
+    );
+    expect(resend.status).toBe(429);
+    expect(await resend.json()).toMatchObject({ code: 'RESEND_TOO_SOON', retryAfterSeconds: 30 });
+    await waitFor(() => harness.sent.length === 1);
+    expect(harness.sent[0]).toMatchObject({ recipient: { email } });
+    expect(harness.tables.user[0]).toMatchObject({ email: EMAIL, emailVerified: false });
+
+    const input = { email, code: harness.sent[0]?.code };
+    const guest = await postJson(harness.dispatch, '/email-otp/change-email', input);
+    expect(guest.status).toBe(401);
+    const wrongRecipient = await postJson(
+      harness.dispatch,
+      '/email-otp/change-email',
+      { ...input, email: 'other@example.com' },
+      cookie
+    );
+    expect(wrongRecipient.status).toBe(400);
+
+    const verified = await postJson(harness.dispatch, '/email-otp/change-email', input, cookie);
+    expect(verified.status).toBe(200);
+    expect(harness.tables.user[0]).toMatchObject({ email, emailVerified: true });
+
+    const signedInAgain = await signInWithFacebook(harness);
+    expect(sessionCookies(signedInAgain)).toContain('better-auth.session_token');
+    expect(harness.tables.user).toHaveLength(1);
+    expect(harness.tables.user[0]).toMatchObject({ email, emailVerified: true });
+  });
+});
 
 describe('code storage', () => {
   it('stores each code as a keyed hash, never as the code or as an unkeyed digest of it', async () => {

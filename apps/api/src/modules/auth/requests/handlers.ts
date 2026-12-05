@@ -134,6 +134,31 @@ export async function handleVerificationCodeCheck(
   return normalizeAuthResponse(response, 'verify-code');
 }
 
+/** Requests an OTP for a replacement address; Better Auth binds the code to the signed-in user. */
+export async function handleEmailChangeRequest(
+  request: Request,
+  authHandler: AuthHandler,
+  options: AuthRequestOptions
+) {
+  if (!options.mailEnabled) return emailUnavailable();
+
+  const parsed = await parseAuthRequestBody(request, authEmailSchema);
+  if (!parsed.success) return parsed.response;
+
+  const response = await forwardAuthRequest(request, authHandler, { newEmail: parsed.data.email });
+  return normalizeAuthResponse(response, 'send-code');
+}
+
+/** Confirms a replacement address with a code and the current session. */
+export async function handleEmailChangeConfirmation(request: Request, authHandler: AuthHandler) {
+  const parsed = await parseAuthRequestBody(request, verifyEmailCodeSchema);
+  if (!parsed.success) return parsed.response;
+
+  const { email, code } = parsed.data;
+  const response = await forwardAuthRequest(request, authHandler, { newEmail: email, otp: code });
+  return normalizeAuthResponse(response, 'verify-code');
+}
+
 /** Sends a password recovery code once the cooldown and hourly cap allow it; the reply never reveals whether the address has an account. */
 export async function handleRecoveryCodeRequest(
   request: Request,

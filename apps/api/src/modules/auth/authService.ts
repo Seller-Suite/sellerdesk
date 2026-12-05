@@ -1,5 +1,6 @@
 import { expo } from '@better-auth/expo';
 import {
+  emailAddressSchema,
   MIN_PASSWORD_LENGTH,
   newPasswordSchema,
   OTP_EXPIRY_SECONDS,
@@ -10,9 +11,10 @@ import {
 import * as database from '@repo/database';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getAuthoritativeSessionFromCtx } from 'better-auth/api';
 import { emailOTP, username } from 'better-auth/plugins';
 
+import { RETRY_AFTER_HEADER } from '../../middleware/constants';
 import {
   ACCOUNT_LINKING,
   AUTH_APP_NAME,
@@ -25,6 +27,7 @@ import {
   PATHS,
 } from './constants';
 import { OTP_INVALID_ERROR, OTP_MAX_ATTEMPTS, OTP_PURPOSE } from './otp/constants';
+import { createOtpGuards } from './otp/guards';
 import { createOtpHasher } from './otp/utils';
 import type { AuthServiceOptions } from './types';
 import { generateUsername } from './utils';
@@ -56,6 +59,8 @@ export function createAuthService(
   adapter: BetterAuthOptions['database'],
   { sendMail, rateLimiter, secret, ...options }: AuthServiceOptions
 ) {
+  const hashOtp = createOtpHasher(secret);
+  const otpGuards = createOtpGuards(rateLimiter);
   return betterAuth({
     ...options,
     secret,
@@ -117,7 +122,7 @@ export function createAuthService(
       revokeSessionsOnPasswordReset: true,
     },
     emailVerification: {
-      sendOnSignUp: true,
+      // Better Auth defaults to the email/password or provider policy for each sign-up.
       autoSignInAfterVerification: true,
       /** Refuses a code for an account that is already verified, so a stored code can never sign that account in. */
       beforeEmailVerification: async (user) => {
@@ -136,10 +141,11 @@ export function createAuthService(
         // 15-minute windows, so twice the budget is the most guesses one code can receive before it is burned.
         allowedAttempts: OTP_MAX_ATTEMPTS * 2,
         // Codes are stored as a keyed HMAC, so reading the verifications table does not reveal a live code.
-        storeOTP: { hash: createOtpHasher(secret) },
+        storeOTP: { hash: hashOtp },
         resendStrategy: 'rotate',
         disableSignUp: true,
         overrideDefaultEmailVerification: true,
+        changeEmail: { enabled: true },
         // Better Auth stores a code before this hook runs, even for a verified account. This hook only decides whether mail goes out;
         // beforeEmailVerification and the verification resend handler are what stop a stored code from signing a verified account in.
         sendVerificationOTP: async ({ email, otp, type }, ctx) => {
@@ -150,6 +156,16 @@ export function createAuthService(
           }
 
           try {
+            if (type === OTP_PURPOSE.EMAIL_CHANGE) {
+              const user = ctx?.context.session?.user;
+              if (user && sendMail) {
+                // Use an address-specific Novu subscriber so the code goes to the proposed address.
+                const id = await hashOtp(`email-change:${user.id}:${email}`);
+                await sendMail(mailKind, { id, email }, otp);
+              }
+              return;
+            }
+
             const account = await ctx?.context.internalAdapter.findUserByEmail(email);
             if (
               !account ||
@@ -166,15 +182,67 @@ export function createAuthService(
       }),
     ],
     hooks: {
-      // Apply the shared password policy to password changes and to code-based resets.
+      // Applies the password policy and restricts email verification for Facebook accounts.
       before: createAuthMiddleware(async (context) => {
+        const isEmailChangeRequest = context.path === PATHS.REQUEST_EMAIL_CHANGE;
+        if (isEmailChangeRequest || context.path === PATHS.CONFIRM_EMAIL_CHANGE) {
+          const session = await getAuthoritativeSessionFromCtx(context);
+          if (!session) throw new APIError('UNAUTHORIZED');
+          if (session.user.emailVerified) throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
+
+          const address = emailAddressSchema.safeParse(context.body?.newEmail);
+          if (!address.success) throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
+
+          const purpose = OTP_PURPOSE.EMAIL_CHANGE;
+          const limit = isEmailChangeRequest
+            ? await otpGuards.reserveResend(purpose, address.data)
+            : await otpGuards.reserveAttempt(purpose, `${session.user.id}:${address.data}`);
+          const budget =
+            isEmailChangeRequest && limit.allowed
+              ? await otpGuards.reserveHourlySend(purpose, address.data)
+              : limit;
+          if (!budget.allowed) {
+            throw new APIError('TOO_MANY_REQUESTS', undefined, {
+              [RETRY_AFTER_HEADER]: String(budget.retryAfter),
+            });
+          }
+        }
+
         const isCodeReset = context.path === PATHS.RESET_PASSWORD_WITH_CODE;
+        const isRecoveryRequest = context.path === PATHS.REQUEST_RECOVERY_CODE;
+        const isRecovery =
+          isRecoveryRequest || isCodeReset || context.path === PATHS.CHECK_RECOVERY_CODE;
+        const isVerification = context.path === PATHS.VERIFY_EMAIL_CODE;
+        const email: unknown = context.body?.email;
+        if ((isRecovery || isVerification) && typeof email === 'string') {
+          const account = await context.context.internalAdapter.findUserByEmail(
+            email.toLowerCase(),
+            {
+              includeAccounts: true,
+            }
+          );
+          if (
+            account &&
+            !account.user.emailVerified &&
+            account.accounts.some(({ providerId }) => providerId === 'facebook')
+          ) {
+            // The mailbox alone cannot grant access to a Facebook user's workspace.
+            if (isRecoveryRequest) return context.json({ success: true });
+            if (isRecovery) throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
+            const session = await getAuthoritativeSessionFromCtx(context);
+            if (session?.user.id !== account.user.id) {
+              throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
+            }
+          }
+        }
+
         const changingPassword = isCodeReset || context.path === PATHS.CHANGE_PASSWORD;
         const newPassword = isCodeReset ? context.body?.password : context.body?.newPassword;
 
         if (changingPassword && !newPasswordSchema.safeParse(newPassword).success) {
           throw new APIError('BAD_REQUEST', { message: passwordRequirements });
         }
+        return undefined;
       }),
     },
   });

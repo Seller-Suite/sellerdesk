@@ -92,4 +92,37 @@ describe('PasswordInput', () => {
 
     expect(ref.current).not.toBeNull();
   });
+
+  it('renders no toggle and reserves no right padding when toggleMode is none', async () => {
+    await render(<PasswordInput accessibilityLabel="No toggle" toggleMode="none" />);
+
+    expect(screen.queryByRole('button', { name: 'Show password' })).toBeNull();
+    expect(
+      StyleSheet.flatten(screen.getByLabelText('No toggle').props.style).paddingRight
+    ).toBeUndefined();
+  });
+
+  it('shows the password when the parent sets isPasswordVisible', async () => {
+    await render(
+      <PasswordInput accessibilityLabel="Controlled shown" isPasswordVisible toggleMode="none" />
+    );
+
+    expect(screen.getByLabelText('Controlled shown').props.secureTextEntry).toBe(false);
+  });
+
+  it('reports the requested visibility to the parent and keeps the value while controlled', async () => {
+    const onPasswordVisibilityChange = jest.fn();
+    await render(
+      <PasswordInput
+        accessibilityLabel="Controlled hidden"
+        isPasswordVisible={false}
+        onPasswordVisibilityChange={onPasswordVisibilityChange}
+      />
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+
+    expect(onPasswordVisibilityChange).toHaveBeenCalledWith(true);
+    expect(screen.getByLabelText('Controlled hidden').props.secureTextEntry).toBe(true);
+  });
 });

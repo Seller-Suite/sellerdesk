@@ -1,3 +1,5 @@
+import { isUndeliverableEmail } from '@repo/contracts';
+
 import { NOVU_TIMEOUT_MS, NOVU_TRIGGER_URL, RESULT_SCHEMA } from './constants';
 import type { MailMessage } from './types';
 
@@ -13,8 +15,9 @@ export function isMailEnabled() {
   return getSender() !== null;
 }
 
-/** Sends a workflow email through the configured sender. */
+/** Sends a workflow email through the configured sender, skipping addresses that can never receive mail. */
 export async function sendMail(message: MailMessage) {
+  if (isUndeliverableEmail(message.recipient.email)) return;
   const mailer = getSender();
   if (!mailer) throw new Error('Email delivery is not configured.');
   await mailer(message);

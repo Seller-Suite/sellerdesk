@@ -1,11 +1,10 @@
 import type { PasswordToggleMode } from './types';
 
-// Trailing toggle overlay: pinned to the right edge of the input and centred vertically.
-export const PASSWORD_TOGGLE_CLASSES =
-  'absolute inset-y-0 right-0 items-center justify-center px-3';
+// Touch slop that widens the 24px toggle column to a 44px touch target.
+export const PASSWORD_TOGGLE_HIT_SLOP = { top: 0, bottom: 0, left: 10, right: 10 } as const;
 
-// Right padding that keeps typed characters clear of the toggle, per toggle mode.
-export const PASSWORD_TOGGLE_RESERVED_WIDTH: Record<PasswordToggleMode, number> = {
+// Right padding that keeps typed characters clear of the toggle, per in-field toggle mode (none reserves nothing).
+export const PASSWORD_TOGGLE_RESERVED_WIDTH: Record<Exclude<PasswordToggleMode, 'none'>, number> = {
   icon: 48,
   text: 72,
 };

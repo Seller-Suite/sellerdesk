@@ -87,6 +87,8 @@ try {
   assert.doesNotMatch(appIdentitySource, /com\.example\.expoturbostarter/);
 
   await run('pnpm', ['install', '--frozen-lockfile'], workspace);
+  // A replacement scope can change line wrapping in the generated source.
+  await run('pnpm', ['format'], workspace);
   await run('pnpm', ['check'], workspace);
   await run('pnpm', ['expo:doctor'], workspace);
   await run('pnpm', ['check:workflows'], workspace);

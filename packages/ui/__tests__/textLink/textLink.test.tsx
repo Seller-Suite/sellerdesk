@@ -4,12 +4,12 @@ import { Platform } from 'react-native';
 import { TextLink } from '../../src/textLink';
 
 describe('TextLink', () => {
-  it('is announced as an underlined link in the primary colour', async () => {
+  it('is announced as a semibold link in the primary colour, without underline by default', async () => {
     await render(<TextLink onPress={jest.fn()}>Forgot password?</TextLink>);
 
     const link = screen.getByRole('link', { name: 'Forgot password?' });
 
-    expect(link.props.className).toBe('font-inter text-body-compact text-primary underline');
+    expect(link.props.className).toBe('font-inter-semibold text-label text-primary');
   });
 
   it('calls onPress when enabled', async () => {
@@ -50,14 +50,20 @@ describe('TextLink', () => {
     }
   });
 
-  it('drops the underline when underline is false', async () => {
+  it('underlines only when the underline prop is set', async () => {
     await render(
-      <TextLink onPress={jest.fn()} underline={false}>
-        Plain link
-      </TextLink>
+      <>
+        <TextLink onPress={jest.fn()}>Plain link</TextLink>
+        <TextLink onPress={jest.fn()} underline>
+          Underlined link
+        </TextLink>
+      </>
     );
 
     expect(screen.getByRole('link', { name: 'Plain link' }).props.className).not.toContain(
+      'underline'
+    );
+    expect(screen.getByRole('link', { name: 'Underlined link' }).props.className).toContain(
       'underline'
     );
   });

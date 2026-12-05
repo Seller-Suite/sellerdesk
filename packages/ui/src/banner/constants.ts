@@ -2,19 +2,23 @@ import type { ThemeColorToken } from '../themeColor';
 
 import type { BannerTone } from './types';
 
-// Layout shared by every banner: leading icon and text row, 8px radius and 16px padding from the Figma error banner.
-export const BANNER_BASE_CLASSES = 'flex-row items-start gap-3 rounded-sm border p-4';
-
-// Tinted background and border per tone; error uses the danger tint.
+// Flat tinted background per tone, with no border; the error fill is the raised surface, as in the Figma sign-in error message.
 export const BANNER_TONE_CLASSES: Record<BannerTone, string> = {
-  error: 'bg-danger-subtle border-danger',
-  info: 'bg-surface-selected border-primary',
-  success: 'bg-success-subtle border-success',
+  error: 'bg-surface-muted',
+  info: 'bg-info-subtle',
+  success: 'bg-success-subtle',
 };
 
-// Leading icon colour per tone.
+// Message text colour per tone, so the body text carries the tone rather than the default foreground.
+export const BANNER_TEXT_TONE_CLASSES: Record<BannerTone, string> = {
+  error: 'text-danger',
+  info: 'text-info',
+  success: 'text-success',
+};
+
+// Leading icon colour per tone, matching the text colour.
 export const BANNER_ICON_TOKEN: Record<BannerTone, ThemeColorToken> = {
   error: 'danger',
-  info: 'primary',
+  info: 'info',
   success: 'success',
 };

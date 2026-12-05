@@ -12,9 +12,6 @@ export const TEXT_VARIANT_CLASSES: Record<TypographyVariant, string> = {
   caption: 'font-inter text-caption',
 };
 
-// Default colour applied only when the caller does not supply a text colour class.
-export const TEXT_DEFAULT_COLOR_CLASS = 'text-foreground';
-
 // Every text colour utility; a className containing one of these suppresses the default colour.
 export const TEXT_COLOR_CLASSES: readonly string[] = [
   'text-foreground',
@@ -24,4 +21,5 @@ export const TEXT_COLOR_CLASSES: readonly string[] = [
   'text-success',
   'text-warning',
   'text-danger',
+  'text-info',
 ];

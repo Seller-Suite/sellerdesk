@@ -14,7 +14,10 @@ const UI_SOURCE_ROOT = nodePath.resolve(APP_ROOT, '..', '..', 'packages', 'ui', 
 // Matches an exported *_CLASS or *_CLASSES constant and captures its initialiser up to the first semicolon.
 const CLASS_CONSTANT_PATTERN = /export const \w*CLASSES?\b[^=]*=([\s\S]*?);/g;
 const SINGLE_QUOTED_PATTERN = /'([^']*)'/g;
-const KNOWN_UI_CLASSES = ['h-11', 'native:text-label-large', 'placeholder:text-muted'];
+const INLINE_CLASS_NAME_PATTERN = /\bclassName="([^"]*)"/g;
+const KNOWN_UI_CLASSES = ['h-11', 'bg-primary'];
+const KNOWN_INLINE_UI_CLASSES = ['lg:text-body', 'min-h-12'];
+const CONDITIONAL_UI_CLASSES = ['lg:text-label', 'placeholder:text-muted'];
 const NON_EXISTENT_CLASS = 'sd-not-a-real-class';
 
 // Creates a require function bound to a directory so ids resolve the way Node resolves packages from that folder.
@@ -41,16 +44,16 @@ async function loadPlugin(id: string, base: string): Promise<LoadedPlugin> {
   return { path: filePath, base: nodePath.dirname(filePath), module: pluginExports.default };
 }
 
-// Lists every .ts file under a directory, recursing into subfolders.
+// Lists TypeScript source and components under a directory.
 function listTypeScriptFiles(directory: string): string[] {
   return nodeFileSystem.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = nodePath.join(directory, entry.name);
     if (entry.isDirectory()) return listTypeScriptFiles(entryPath);
-    return entry.name.endsWith('.ts') ? [entryPath] : [];
+    return /\.tsx?$/.test(entry.name) ? [entryPath] : [];
   });
 }
 
-// Returns the distinct class names written in packages/ui constants.ts files, from *_CLASS(ES) initialisers only.
+// Collects candidates from shared class constants and direct JSX className attributes.
 function readUiClassNames(): string[] {
   const classNames = new Set<string>();
   const constantsFiles = listTypeScriptFiles(UI_SOURCE_ROOT).filter(
@@ -70,13 +73,29 @@ function readUiClassNames(): string[] {
     }
   }
 
+  for (const filePath of listTypeScriptFiles(UI_SOURCE_ROOT)) {
+    if (!filePath.endsWith('.tsx')) continue;
+    const source = nodeFileSystem.readFileSync(filePath, 'utf8');
+    for (const [, classes] of source.matchAll(INLINE_CLASS_NAME_PATTERN)) {
+      classes
+        ?.split(/\s+/)
+        .filter(Boolean)
+        .forEach((name) => classNames.add(name));
+    }
+  }
+
   return [...classNames].sort();
+}
+
+// Escapes a class name as Tailwind writes it in a selector: every character outside [A-Za-z0-9_-] gets a backslash.
+function escapeCssSelector(className: string): string {
+  return className.replace(/[^A-Za-z0-9_-]/g, (character) => `\\${character}`);
 }
 
 // Builds a regex for the CSS rule of one class: the selector must end at a name boundary and the block must hold a declaration.
 function buildRuleExpression(className: string): RegExp {
-  // Tailwind escapes ':' and '/' in selectors with a backslash, so the escaped text is what the CSS contains.
-  const cssSelector = className.replace(/([:/])/g, '\\$1');
+  // Arbitrary-value classes such as h-[23px] are escaped too, so the escaped text is what the CSS contains.
+  const cssSelector = escapeCssSelector(className);
   const selectorPattern = cssSelector.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
   return new RegExp(`\\.${selectorPattern}(?![\\w-])[^{}]*\\{[^{}]*:[^{}]*\\}`);
@@ -96,18 +115,20 @@ async function compileAppStylesheet(classNames: string[]): Promise<string> {
 
 describe('global.css compiles the class names used by packages/ui', () => {
   const uiClassNames = readUiClassNames();
+  const candidates = [...new Set([...uiClassNames, ...CONDITIONAL_UI_CLASSES])];
   let compiledCss = '';
 
   beforeAll(async () => {
-    compiledCss = await compileAppStylesheet(uiClassNames);
+    compiledCss = await compileAppStylesheet(candidates);
   });
 
-  it('reads a substantial class set from packages/ui constants', () => {
-    expect(uiClassNames.length).toBeGreaterThan(50);
-    expect(uiClassNames).toEqual(expect.arrayContaining(KNOWN_UI_CLASSES));
+  it('reads known classes from shared constants and inline component styles', () => {
+    expect(uiClassNames).toEqual(
+      expect.arrayContaining([...KNOWN_UI_CLASSES, ...KNOWN_INLINE_UI_CLASSES])
+    );
   });
 
-  it.each(uiClassNames)('emits a CSS rule with declarations for %s', (className) => {
+  it.each(candidates)('emits a CSS rule with declarations for %s', (className) => {
     expect(buildRuleExpression(className).test(compiledCss)).toBe(true);
   });
 

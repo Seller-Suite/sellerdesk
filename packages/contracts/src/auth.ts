@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, OTP_LENGTH } from './constants';
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  OTP_LENGTH,
+  UNDELIVERABLE_EMAIL_SUFFIX,
+} from './constants';
 import { UserRole } from './enums';
 
 export const INVALID_EMAIL_MESSAGE = 'Enter a valid email address.';
@@ -25,12 +30,22 @@ export const newPasswordSchema = z
   .regex(/\p{L}/u, PASSWORD_POLICY_MESSAGE)
   .regex(/\p{Nd}/u, PASSWORD_POLICY_MESSAGE);
 
+/** Reports whether an address is under the reserved ".invalid" suffix, so it is a placeholder that can never receive mail. */
+export function isUndeliverableEmail(email: string) {
+  return email.trim().toLowerCase().endsWith(UNDELIVERABLE_EMAIL_SUFFIX);
+}
+
+// Placeholder addresses are server-generated, so user-supplied input never accepts them.
 export const emailAddressSchema = z
   .string()
   .trim()
   .toLowerCase()
   .max(254, 'Email is too long')
-  .pipe(z.email(INVALID_EMAIL_MESSAGE));
+  .pipe(
+    z.email(INVALID_EMAIL_MESSAGE).refine((email) => !isUndeliverableEmail(email), {
+      message: INVALID_EMAIL_MESSAGE,
+    })
+  );
 
 export const usernameSchema = z
   .string()

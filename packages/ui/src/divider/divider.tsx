@@ -4,8 +4,6 @@ import { View } from 'react-native';
 import { Text } from '../text';
 import { joinClassNames } from '../utils';
 
-import { DIVIDER_LINE_CLASSES, DIVIDER_ROW_CLASSES } from './constants';
-
 export type DividerProps = ComponentProps<typeof View> & {
   label?: string;
 };
@@ -17,9 +15,12 @@ export function Divider({ className, label, ...props }: DividerProps) {
   }
 
   return (
-    <View className={joinClassNames(DIVIDER_ROW_CLASSES, className)} {...props}>
+    <View
+      className={joinClassNames('h-[23px] flex-row items-center gap-2 lg:gap-4', className)}
+      {...props}
+    >
       <DividerLine className="flex-1" />
-      <Text className="text-muted" variant="bodyCompact">
+      <Text className="text-muted lg:text-body" variant="bodyCompact">
         {label}
       </Text>
       <DividerLine className="flex-1" />
@@ -32,7 +33,7 @@ function DividerLine({ className, ...props }: ComponentProps<typeof View>) {
   return (
     <View
       accessibilityElementsHidden
-      className={joinClassNames(DIVIDER_LINE_CLASSES, className)}
+      className={joinClassNames('h-px bg-border', className)}
       importantForAccessibility="no-hide-descendants"
       {...props}
     />

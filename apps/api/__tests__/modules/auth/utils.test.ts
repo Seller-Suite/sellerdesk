@@ -1,4 +1,4 @@
-import { AUTH_ERROR_MESSAGES } from '@repo/contracts';
+import { AUTH_ERROR_MESSAGES, isUndeliverableEmail } from '@repo/contracts';
 
 import { parseEnv } from '../../../src/env';
 import { RETRY_AFTER_HEADER } from '../../../src/middleware/constants';
@@ -9,6 +9,7 @@ import {
   deriveDisplayName,
   generateUsername,
   isDisabledAuthPath,
+  mapFacebookProfileToUser,
   normalizeAuthResponse,
   resolveSocialProviders,
   withAuthClientIp,
@@ -40,11 +41,9 @@ describe('resolveSocialProviders', () => {
     const env = environmentWith({
       GOOGLE_CLIENT_ID: 'test-google-id',
       GOOGLE_CLIENT_SECRET: 'test-google-secret',
-      FACEBOOK_CLIENT_ID: 'test-facebook-id',
-      FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
     });
 
-    expect(resolveSocialProviders(env, false)).toEqual({
+    expect(resolveSocialProviders(env)).toEqual({
       configuration: {
         google: {
           clientId: 'test-google-id',
@@ -56,22 +55,40 @@ describe('resolveSocialProviders', () => {
     });
   });
 
-  it('configures and advertises Facebook with email verification when mail is enabled', () => {
+  it('advertises Facebook without requiring verified email at sign-in', () => {
     const env = environmentWith({
       FACEBOOK_CLIENT_ID: 'test-facebook-id',
       FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
     });
 
-    expect(resolveSocialProviders(env, true)).toEqual({
+    expect(resolveSocialProviders(env)).toEqual({
       configuration: {
         facebook: {
           clientId: 'test-facebook-id',
           clientSecret: 'test-facebook-secret',
-          requireEmailVerification: true,
+          requireEmailVerification: false,
+          mapProfileToUser: expect.any(Function),
         },
       },
       names: ['facebook'],
     });
+  });
+
+  it('keeps the email Facebook returns and leaves it unverified', () => {
+    expect(mapFacebookProfileToUser({ id: '123', email: 'seller@example.com' })).toEqual({
+      email: 'seller@example.com',
+      emailVerified: false,
+    });
+  });
+
+  it('uses an undeliverable placeholder email when Facebook returns none', () => {
+    const first = mapFacebookProfileToUser({ id: '123' });
+    const second = mapFacebookProfileToUser({ id: '123' });
+
+    expect(first.email).toMatch(/^123\+[0-9a-f]{32}@facebook\.invalid$/);
+    expect(isUndeliverableEmail(first.email)).toBe(true);
+    expect(first.emailVerified).toBe(false);
+    expect(second.email).not.toBe(first.email);
   });
 
   it('needs both the client id and the client secret before a provider is offered', () => {
@@ -81,7 +98,7 @@ describe('resolveSocialProviders', () => {
       GOOGLE_CLIENT_SECRET: undefined,
     };
 
-    expect(resolveSocialProviders(env, true)).toEqual({ configuration: {}, names: [] });
+    expect(resolveSocialProviders(env)).toEqual({ configuration: {}, names: [] });
   });
 
   it('never offers Instagram or LinkedIn, even when every other provider is configured', () => {
@@ -92,7 +109,7 @@ describe('resolveSocialProviders', () => {
       FACEBOOK_CLIENT_SECRET: 'test-facebook-secret',
     });
 
-    const { names } = resolveSocialProviders(env, true);
+    const { names } = resolveSocialProviders(env);
     expect(names).toEqual(['google', 'facebook']);
     expect(names).not.toContain('instagram');
     expect(names).not.toContain('linkedin');

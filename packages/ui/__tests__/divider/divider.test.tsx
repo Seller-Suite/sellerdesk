@@ -15,8 +15,17 @@ describe('Divider', () => {
     const json = JSON.stringify(screen.toJSON());
 
     expect(screen.getByText('or continue with email')).toBeOnTheScreen();
-    expect(json).toContain('flex-row items-center gap-3');
+    expect(json).toContain('flex-row items-center gap-2 lg:gap-4');
     expect(json.match(/h-px bg-border flex-1/g)).toHaveLength(2);
+  });
+
+  it('sets the label in muted body-compact text that steps up to body at lg', async () => {
+    await render(<Divider label="or continue with email" />);
+
+    const labelClass: string = screen.getByText('or continue with email').props.className;
+
+    expect(labelClass).toContain('font-inter text-body-compact');
+    expect(labelClass).toContain('text-muted lg:text-body');
   });
 
   it('hides the decorative lines from assistive technology', async () => {

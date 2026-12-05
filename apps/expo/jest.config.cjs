@@ -2,7 +2,6 @@ module.exports = {
   preset: 'jest-expo',
   testTimeout: 15000,
   watchman: false,
-  setupFiles: ['react-native-unistyles/mocks', '<rootDir>/jest.setup.ts'],
   testEnvironment: 'node',
   testMatch: ['<rootDir>/__tests__/**/*.test.{ts,tsx}'],
   moduleNameMapper: {
@@ -18,7 +17,6 @@ module.exports = {
     '!src/**/*.test.{ts,tsx}',
     '!src/**/index.ts',
     '!src/app/**',
-    '!src/theme/unistyles.ts',
   ],
   coverageDirectory: 'coverage',
   coverageThreshold: {
@@ -30,6 +28,6 @@ module.exports = {
     },
   },
   transformIgnorePatterns: [
-    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|react-native-unistyles|standard-navigation|decode-uri-component|nativewind))',
+    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|standard-navigation|decode-uri-component|nativewind))',
   ],
 };

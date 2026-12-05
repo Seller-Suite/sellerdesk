@@ -9,6 +9,7 @@ export const OTP_HOURLY_SEND_LIMIT = 5;
 /** Purposes a code can serve; the values match the types Better Auth's email-otp plugin uses. */
 export const OTP_PURPOSE = {
   EMAIL_VERIFICATION: 'email-verification',
+  EMAIL_CHANGE: 'change-email',
   PASSWORD_RECOVERY: 'forget-password',
 } as const;
 

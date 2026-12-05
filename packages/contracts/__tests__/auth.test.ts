@@ -3,6 +3,7 @@ import {
   emailAddressSchema,
   INVALID_EMAIL_MESSAGE,
   INVALID_IDENTIFIER_MESSAGE,
+  isUndeliverableEmail,
   newPasswordSchema,
   PASSWORD_MAX_LENGTH_MESSAGE,
   PASSWORD_MISMATCH_MESSAGE,
@@ -71,6 +72,19 @@ describe('emailAddressSchema and authEmailSchema', () => {
       INVALID_EMAIL_MESSAGE
     );
     expect(INVALID_EMAIL_MESSAGE).toBe('Enter a valid email address.');
+  });
+
+  it('rejects addresses under the reserved .invalid suffix in any case', () => {
+    for (const email of ['a@facebook.invalid', ' A@Facebook.INVALID ', 'a+b@x.y.invalid']) {
+      expect(firstIssueMessage(emailAddressSchema.safeParse(email))).toBe(INVALID_EMAIL_MESSAGE);
+    }
+    expect(emailAddressSchema.parse('a@invalid.com')).toBe('a@invalid.com');
+  });
+
+  it('detects undeliverable addresses only by their domain suffix', () => {
+    expect(isUndeliverableEmail('123+abc@facebook.invalid')).toBe(true);
+    expect(isUndeliverableEmail('asha@example.com')).toBe(false);
+    expect(isUndeliverableEmail('asha@invalid.com')).toBe(false);
   });
 
   it('rejects an email that is too long', () => {

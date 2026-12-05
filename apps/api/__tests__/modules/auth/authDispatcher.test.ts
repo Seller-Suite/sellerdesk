@@ -110,7 +110,7 @@ describe('sign-up', () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       code: 'EMAIL_ALREADY_REGISTERED',
-      message: 'An account with this email already exists.',
+      message: 'An account with this email already exists. Sign in or reset your password.',
     });
     expect(handler).not.toHaveBeenCalled();
   });
@@ -673,7 +673,6 @@ describe('retired and link-based endpoints', () => {
     ['GET', '/verify-email?token=abc'],
     ['POST', '/request-password-reset'],
     ['POST', '/sign-in/email-otp'],
-    ['POST', '/email-otp/change-email'],
     ['POST', '/change-email'],
     ['GET', '/delete-user/callback?token=abc'],
     ['GET', '/%E0%A4%A'],

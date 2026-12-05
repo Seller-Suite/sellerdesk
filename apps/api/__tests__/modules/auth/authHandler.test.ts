@@ -114,7 +114,6 @@ describe('auth configuration', () => {
       revokeSessionsOnPasswordReset: true,
     });
     expect(options.emailVerification).toEqual({
-      sendOnSignUp: true,
       autoSignInAfterVerification: true,
       beforeEmailVerification: expect.any(Function),
     });
@@ -131,6 +130,7 @@ describe('auth configuration', () => {
       resendStrategy: 'rotate',
       disableSignUp: true,
       overrideDefaultEmailVerification: true,
+      changeEmail: { enabled: true },
     });
   });
 
@@ -140,7 +140,7 @@ describe('auth configuration', () => {
     expect(options.advanced?.backgroundTasks?.handler).toEqual(expect.any(Function));
   });
 
-  it('turns off the link-based, passwordless and email-change endpoints', () => {
+  it('turns off the link-based and passwordless endpoints', () => {
     const { options } = setup();
 
     expect(options.disabledPaths).toEqual(
@@ -151,8 +151,6 @@ describe('auth configuration', () => {
         '/reset-password',
         '/forget-password/email-otp',
         '/sign-in/email-otp',
-        '/email-otp/request-email-change',
-        '/email-otp/change-email',
         '/change-email',
         '/delete-user/callback',
       ])

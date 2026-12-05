@@ -32,3 +32,19 @@ it('distinguishes startup configuration states and sends through the shared mail
     fetchMock.mockRestore();
   }
 });
+
+it('skips undeliverable recipients without calling the sender', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch');
+
+  try {
+    initializeMail('test-key');
+    await sendMail({
+      workflow: 'verification',
+      recipient: { id: 'user-1', email: '123+abc@facebook.invalid' },
+      payload: {},
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    fetchMock.mockRestore();
+  }
+});

@@ -52,6 +52,19 @@ describe('Pressable', () => {
     expect(tab.props.className).toBe('active:opacity-80 disabled:opacity-50 flex-1');
   });
 
+  it('drops the generic disabled dim when dimWhenDisabled is false, without leaking the prop', async () => {
+    await render(
+      <Pressable accessibilityLabel="Custom disabled" dimWhenDisabled={false} disabled>
+        {null}
+      </Pressable>
+    );
+
+    const action = screen.getByLabelText('Custom disabled');
+
+    expect(action.props.className).toBe('active:opacity-80');
+    expect(action.props.dimWhenDisabled).toBeUndefined();
+  });
+
   it('passes disabled through to the native pressable', async () => {
     await render(
       <Pressable accessibilityLabel="Locked" disabled>

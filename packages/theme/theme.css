@@ -2,76 +2,99 @@
  * SellerDesk design tokens for Tailwind v4 and NativeWind v5.
  * The TypeScript exports in src/ mirror these values; __tests__/themeCss.test.ts keeps them in sync.
  *
- * Colours: semantic --sd-* variables in :root, with a prefers-color-scheme dark block.
+ * Colours: semantic --sd-* variables in :root (light), overridden in a prefers-color-scheme dark block.
+ * Web only: theme.web.css adds :root[data-theme] overrides so the in-app Light/Dark toggle can force a theme.
+ * Native cannot parse class-qualified :root selectors, so forced themes there use Appearance.setColorScheme.
+ * Names follow the Figma palette: surface-muted = raised, surface-selected = selected, foreground = text,
+ * primary = accent, and the *-subtle tints are the *-bg colours.
  * Utilities (light and dark):
  *   surfaces  bg-background bg-surface bg-surface-muted bg-surface-selected
- *   text      text-foreground text-muted text-primary text-on-primary text-success text-warning text-danger
- *   borders   border-border border-primary border-danger border-focus (focus ring colour: border/outline-focus)
- *   fills     bg-primary bg-danger-subtle bg-success-subtle
+ *   text      text-foreground text-muted text-primary text-on-primary text-success text-warning text-danger text-info
+ *   borders   border-border border-control-border border-primary border-danger border-focus
+ *             (border-control-border is for inputs, buttons and the theme toggle; border-border is for cards and dividers)
+ *   fills     bg-primary bg-danger-subtle bg-success-subtle bg-warning-subtle bg-info-subtle bg-scrim
  * Typography: text-display text-heading text-title text-body text-body-compact text-label text-label-large text-caption
  *   font-inter (400), font-inter-semibold (600), font-inter-bold (700). Native needs one family per weight.
  * Radius: rounded-sm (8) rounded-md (14) rounded-lg (22) rounded-full (9999).
  * Shadows: shadow-sm shadow-md. Breakpoints: sm 480, md 768, lg 1024, xl 1280.
  * Spacing: 4px base (--spacing), so p-4 is 16px on web and native; the scale is px-based, not rem-based.
- *
- * PROVISIONAL: --sd-danger-subtle and --sd-success-subtle are derived tints, not Figma values.
- * PROVISIONAL: --sd-surface-selected in dark mode is not yet confirmed against a design.
  */
 
 :root {
   --sd-background: #f6f3fc;
+  --sd-canvas: #fcfcff;
   --sd-surface: #fcfcff;
   --sd-surface-muted: #f0eff6;
   --sd-surface-selected: #ede6ff;
   --sd-foreground: #15132b;
   --sd-muted: #55536a;
   --sd-border: #e4e0f0;
+  --sd-control-border: #e4e0f0;
   --sd-primary: #5429ec;
+  --sd-primary-edge: #e4e0f0;
   --sd-on-primary: #ffffff;
   --sd-success: #16803a;
+  --sd-success-subtle: #ede6ff;
   --sd-warning: #a15c00;
+  --sd-warning-subtle: #fcf6df;
   --sd-danger: #c52a32;
-  --sd-danger-subtle: #f8ebef;
-  --sd-success-subtle: #eaf2ef;
+  --sd-danger-subtle: #f0eff6;
+  --sd-info: #0047a6;
+  --sd-info-subtle: #cfe8ff;
   --sd-focus: #818cf8;
+  --sd-scrim: #1412293b;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --sd-background: #0d1017;
-    --sd-surface: #171b24;
-    --sd-surface-muted: #222836;
-    --sd-surface-selected: #2b2650;
-    --sd-foreground: #f5f7fb;
-    --sd-muted: #aab2c2;
-    --sd-border: #303849;
-    --sd-primary: #a5b4fc;
-    --sd-on-primary: #171a21;
-    --sd-success: #57c878;
-    --sd-warning: #f5b84b;
-    --sd-danger: #ff7a81;
-    --sd-danger-subtle: #3a1d22;
-    --sd-success-subtle: #16301f;
-    --sd-focus: #c7d2fe;
+    --sd-background: #100d17;
+    --sd-canvas: #100d17;
+    --sd-surface: #191424;
+    --sd-surface-muted: #211a31;
+    --sd-surface-selected: #2b2045;
+    --sd-foreground: #f6f3fb;
+    --sd-muted: #c0bacb;
+    --sd-border: #35294b;
+    --sd-control-border: #81788f;
+    --sd-primary: #bea8ff;
+    --sd-primary-edge: #bea8ff;
+    --sd-on-primary: #100820;
+    --sd-success: #8ee3ac;
+    --sd-success-subtle: #173528;
+    --sd-warning: #f3d194;
+    --sd-warning-subtle: #372b19;
+    --sd-danger: #ffadb7;
+    --sd-danger-subtle: #391d27;
+    --sd-info: #b6c8ff;
+    --sd-info-subtle: #1e2943;
+    --sd-focus: #bea8ff;
+    --sd-scrim: #100d173b;
   }
 }
 
 @theme inline {
   --color-background: var(--sd-background);
+  --color-canvas: var(--sd-canvas);
   --color-surface: var(--sd-surface);
   --color-surface-muted: var(--sd-surface-muted);
   --color-surface-selected: var(--sd-surface-selected);
   --color-foreground: var(--sd-foreground);
   --color-muted: var(--sd-muted);
   --color-border: var(--sd-border);
+  --color-control-border: var(--sd-control-border);
   --color-primary: var(--sd-primary);
+  --color-primary-edge: var(--sd-primary-edge);
   --color-on-primary: var(--sd-on-primary);
   --color-success: var(--sd-success);
+  --color-success-subtle: var(--sd-success-subtle);
   --color-warning: var(--sd-warning);
+  --color-warning-subtle: var(--sd-warning-subtle);
   --color-danger: var(--sd-danger);
   --color-danger-subtle: var(--sd-danger-subtle);
-  --color-success-subtle: var(--sd-success-subtle);
+  --color-info: var(--sd-info);
+  --color-info-subtle: var(--sd-info-subtle);
   --color-focus: var(--sd-focus);
+  --color-scrim: var(--sd-scrim);
 }
 
 @theme {

@@ -22,12 +22,24 @@ describe('TextInput', () => {
     expect(input.props.accessibilityHint).toBe('Invalid entry');
   });
 
+  it('sizes the digit variant at 56px with centred title text and no padding', async () => {
+    await render(<TextInput accessibilityLabel="Digit" variant="digit" />);
+
+    const input = screen.getByLabelText('Digit');
+    expect(input).toHaveProp('className', expect.stringContaining('h-14'));
+    expect(input).toHaveProp('className', expect.stringContaining('text-center'));
+    expect(input).toHaveProp('className', expect.stringContaining('text-title'));
+    expect(input).toHaveProp('className', expect.stringContaining('p-0'));
+    expect(input).not.toHaveProp('className', expect.stringContaining('h-12'));
+  });
+
   it('uses the neutral border and focus classes when valid', async () => {
     await render(<TextInput accessibilityLabel="Name" />);
 
     const className: string = screen.getByLabelText('Name').props.className;
 
-    expect(className).toContain('min-h-12 rounded-sm border bg-surface px-4 py-3');
+    expect(className).toContain('h-12 rounded-sm border-[0.8px] bg-surface p-2');
+    expect(className).not.toContain('min-h-12');
     expect(className).toContain('border-border focus:border-focus');
     expect(className).toContain('placeholder:text-muted');
     expect(className).not.toContain('border-danger');
@@ -99,5 +111,25 @@ describe('TextInput', () => {
 
     expect(input.props.accessibilityLabelledBy).toBeUndefined();
     expect(input.props.accessibilityLabel).toBeUndefined();
+  });
+
+  it('uses the control border only when borderToken is controlBorder, and invalid still wins', async () => {
+    await render(
+      <>
+        <TextInput accessibilityLabel="Default outline" />
+        <TextInput accessibilityLabel="Control outline" borderToken="controlBorder" />
+        <TextInput accessibilityLabel="Invalid control" borderToken="controlBorder" invalid />
+      </>
+    );
+
+    expect(screen.getByLabelText('Default outline').props.className).toContain(
+      'border-border focus:border-focus'
+    );
+    const controlClass: string = screen.getByLabelText('Control outline').props.className;
+    expect(controlClass).toContain('border-control-border focus:border-focus');
+    expect(controlClass).not.toContain('border-border ');
+    expect(screen.getByLabelText('Invalid control').props.className).toContain(
+      'border-danger focus:border-danger'
+    );
   });
 });

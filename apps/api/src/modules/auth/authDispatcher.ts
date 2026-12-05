@@ -1,6 +1,8 @@
 import { AUTH_BASE_PATH, PATHS } from './constants';
 import {
   handleEmailSignIn,
+  handleEmailChangeRequest,
+  handleEmailChangeConfirmation,
   handlePasswordChange,
   handleProfileUpdate,
   handleRecoveryCodeCheck,
@@ -34,6 +36,8 @@ export function createAuthDispatcher(
     [PATHS.RESET_PASSWORD_WITH_CODE, handleRecoveryPasswordReset],
     [PATHS.CHANGE_PASSWORD, handlePasswordChange],
     [PATHS.UPDATE_USER, handleProfileUpdate],
+    [PATHS.REQUEST_EMAIL_CHANGE, handleEmailChangeRequest],
+    [PATHS.CONFIRM_EMAIL_CHANGE, handleEmailChangeConfirmation],
   ]);
 
   // Pass unmatched requests through so Better Auth can handle them.

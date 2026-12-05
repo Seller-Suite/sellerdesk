@@ -9,24 +9,32 @@ import { space } from '../src/spacing';
 import { fontFamilies, typography, type TypographyVariant } from '../src/typography';
 
 const themeCss = readFileSync(join(__dirname, '..', 'theme.css'), 'utf8');
+const themeWebCss = readFileSync(join(__dirname, '..', 'theme.web.css'), 'utf8');
 
 // CSS variable that carries each TypeScript colour key (text is exposed as foreground in CSS).
 const CSS_VARIABLE_BY_COLOR_KEY: Record<keyof ThemeColors, string> = {
   background: 'sd-background',
+  canvas: 'sd-canvas',
   surface: 'sd-surface',
   surfaceMuted: 'sd-surface-muted',
   surfaceSelected: 'sd-surface-selected',
   text: 'sd-foreground',
   mutedText: 'sd-muted',
   border: 'sd-border',
+  controlBorder: 'sd-control-border',
   primary: 'sd-primary',
+  primaryEdge: 'sd-primary-edge',
   onPrimary: 'sd-on-primary',
   success: 'sd-success',
+  successSubtle: 'sd-success-subtle',
   warning: 'sd-warning',
+  warningSubtle: 'sd-warning-subtle',
   danger: 'sd-danger',
   dangerSubtle: 'sd-danger-subtle',
-  successSubtle: 'sd-success-subtle',
+  info: 'sd-info',
+  infoSubtle: 'sd-info-subtle',
   focus: 'sd-focus',
+  scrim: 'sd-scrim',
 };
 
 // Text size token name in CSS for each typography variant.
@@ -41,10 +49,10 @@ const CSS_TEXT_NAME_BY_VARIANT: Record<TypographyVariant, string> = {
   caption: 'caption',
 };
 
-// Returns the body of the first CSS block matching the pattern, or fails the test if it is missing.
-function readBlock(pattern: RegExp): string {
-  const match = pattern.exec(themeCss);
-  if (!match?.[1]) throw new Error(`theme.css is missing block ${pattern.source}`);
+// Returns the body of the first block in the CSS source matching the pattern, or fails the test if it is missing.
+function readBlock(pattern: RegExp, source: string = themeCss): string {
+  const match = pattern.exec(source);
+  if (!match?.[1]) throw new Error(`CSS source is missing block ${pattern.source}`);
   return match[1];
 }
 
@@ -67,6 +75,12 @@ const lightRoot = readDeclarations(readBlock(/:root\s*\{([^}]*)\}/));
 const darkRoot = readDeclarations(
   readBlock(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}\s*\}/)
 );
+const webLightRoot = readDeclarations(
+  readBlock(/:root\[data-theme='light'\]\s*\{([^}]*)\}/, themeWebCss)
+);
+const webDarkRoot = readDeclarations(
+  readBlock(/:root\[data-theme='dark'\]\s*\{([^}]*)\}/, themeWebCss)
+);
 const themeTokens = readDeclarations(readBlock(/@theme\s*\{([^}]*)\}/));
 const inlineTokens = readDeclarations(readBlock(/@theme inline\s*\{([^}]*)\}/));
 
@@ -86,6 +100,26 @@ describe('theme.css parity with TypeScript tokens', () => {
       const cssName = CSS_VARIABLE_BY_COLOR_KEY[colorKey];
 
       expect(normaliseValue(darkRoot[cssName] ?? '')).toBe(normaliseValue(darkColors[colorKey]));
+    }
+  );
+
+  it.each(Object.keys(CSS_VARIABLE_BY_COLOR_KEY) as (keyof ThemeColors)[])(
+    'keeps the web forced-light override in sync for %s',
+    (colorKey) => {
+      const cssName = CSS_VARIABLE_BY_COLOR_KEY[colorKey];
+
+      expect(normaliseValue(webLightRoot[cssName] ?? '')).toBe(
+        normaliseValue(lightColors[colorKey])
+      );
+    }
+  );
+
+  it.each(Object.keys(CSS_VARIABLE_BY_COLOR_KEY) as (keyof ThemeColors)[])(
+    'keeps the web forced-dark override in sync for %s',
+    (colorKey) => {
+      const cssName = CSS_VARIABLE_BY_COLOR_KEY[colorKey];
+
+      expect(normaliseValue(webDarkRoot[cssName] ?? '')).toBe(normaliseValue(darkColors[colorKey]));
     }
   );
 

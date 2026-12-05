@@ -1,4 +1,4 @@
-import { AUTH_ERROR_CODES, type AuthErrorCode } from '@repo/contracts';
+import { AUTH_ERROR_CODES, UNDELIVERABLE_EMAIL_SUFFIX, type AuthErrorCode } from '@repo/contracts';
 
 import type { AuthMailKind } from '../mail/types';
 
@@ -17,13 +17,17 @@ export const PATHS = {
   CHECK_RECOVERY_CODE: '/email-otp/check-verification-otp',
   RESET_PASSWORD_WITH_CODE: '/email-otp/reset-password',
   CHANGE_PASSWORD: '/change-password',
+  REQUEST_EMAIL_CHANGE: '/email-otp/request-email-change',
+  CONFIRM_EMAIL_CHANGE: '/email-otp/change-email',
   UPDATE_USER: '/update-user',
 } as const;
 
+// Placeholder addresses sit under the reserved undeliverable suffix, so they can never receive mail.
+export const FACEBOOK_PLACEHOLDER_EMAIL_DOMAIN = `facebook${UNDELIVERABLE_EMAIL_SUFFIX}`;
 export const AUTH_CLIENT_IP_HEADER = 'x-sellerdesk-client-ip';
 export const AUTH_APP_NAME = 'SellerDesk';
 
-/** Endpoints SellerDesk does not offer: link-based flows replaced by codes, and passwordless or email-change flows. */
+/** Endpoints SellerDesk does not offer: link-based flows replaced by codes, passwordless sign-in, and link-based email changes. */
 export const DISABLED_AUTH_PATHS = [
   '/is-username-available',
   '/send-verification-email',
@@ -32,8 +36,6 @@ export const DISABLED_AUTH_PATHS = [
   '/reset-password',
   '/forget-password/email-otp',
   '/sign-in/email-otp',
-  '/email-otp/request-email-change',
-  '/email-otp/change-email',
   '/change-email',
   '/delete-user/callback',
 ];
@@ -41,6 +43,7 @@ export const DISABLED_AUTH_PATHS = [
 /** Maps each email-otp purpose that Better Auth issues to the mail kind it should trigger. */
 export const OTP_MAIL_KINDS: Partial<Record<string, AuthMailKind>> = {
   'email-verification': 'verification',
+  'change-email': 'verification',
   'forget-password': 'passwordReset',
 };
 
@@ -107,5 +110,7 @@ export const AUTH_RATE_LIMIT = {
     [PATHS.CHECK_RECOVERY_CODE]: CODE_VERIFY_LIMIT,
     [PATHS.RESET_PASSWORD_WITH_CODE]: CODE_VERIFY_LIMIT,
     [PATHS.CHANGE_PASSWORD]: PASSWORD_MUTATION_LIMIT,
+    [PATHS.REQUEST_EMAIL_CHANGE]: CODE_SEND_LIMIT,
+    [PATHS.CONFIRM_EMAIL_CHANGE]: CODE_VERIFY_LIMIT,
   },
 } as const;

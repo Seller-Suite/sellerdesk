@@ -1,0 +1,58 @@
+/*
+ * Web-only theme overrides for the in-app Light/Dark toggle.
+ * apps/expo sets <html data-theme="light|dark"> and imports this file from a .web module, because the native
+ * CSS compiler rejects class-qualified :root selectors. The values mirror theme.css and are checked by
+ * __tests__/themeCss.test.ts.
+ */
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --sd-background: #f6f3fc;
+  --sd-canvas: #fcfcff;
+  --sd-surface: #fcfcff;
+  --sd-surface-muted: #f0eff6;
+  --sd-surface-selected: #ede6ff;
+  --sd-foreground: #15132b;
+  --sd-muted: #55536a;
+  --sd-border: #e4e0f0;
+  --sd-control-border: #e4e0f0;
+  --sd-primary: #5429ec;
+  --sd-primary-edge: #e4e0f0;
+  --sd-on-primary: #ffffff;
+  --sd-success: #16803a;
+  --sd-success-subtle: #ede6ff;
+  --sd-warning: #a15c00;
+  --sd-warning-subtle: #fcf6df;
+  --sd-danger: #c52a32;
+  --sd-danger-subtle: #f0eff6;
+  --sd-info: #0047a6;
+  --sd-info-subtle: #cfe8ff;
+  --sd-focus: #818cf8;
+  --sd-scrim: #1412293b;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --sd-background: #100d17;
+  --sd-canvas: #100d17;
+  --sd-surface: #191424;
+  --sd-surface-muted: #211a31;
+  --sd-surface-selected: #2b2045;
+  --sd-foreground: #f6f3fb;
+  --sd-muted: #c0bacb;
+  --sd-border: #35294b;
+  --sd-control-border: #81788f;
+  --sd-primary: #bea8ff;
+  --sd-primary-edge: #bea8ff;
+  --sd-on-primary: #100820;
+  --sd-success: #8ee3ac;
+  --sd-success-subtle: #173528;
+  --sd-warning: #f3d194;
+  --sd-warning-subtle: #372b19;
+  --sd-danger: #ffadb7;
+  --sd-danger-subtle: #391d27;
+  --sd-info: #b6c8ff;
+  --sd-info-subtle: #1e2943;
+  --sd-focus: #bea8ff;
+  --sd-scrim: #100d173b;
+}

@@ -21,17 +21,18 @@
 
 **Milestones**
 
-| M   | Name                        | Exit criteria                                                                                                                     | Tasks                                              |
-| --- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| M0  | Ground + spikes             | AGENTS.md aligned; baseline green; Meta app in development mode; SP-05 recorded (SP-01…04 wait for a public URL, Q-2)             | T-_, SP-_                                          |
-| M1  | Foundations + plans + roles | Authenticated workspace-scoped API; plans and entitlements enforced; shell + tokens + primitives; test harness with real Postgres | ENT-01…04, ENT-07, FND-* (incl. FND-19), ENT-05/06 |
-| M2  | Data + rules                | All tables migrated; projection rules proven by the catalogue; cross-tenant tests green                                           | DB-_, PRJ-_                                        |
-| M3  | Read-only inbox             | Real list/thread/counts from seeded or webhook-ingested data in the app; WhatsApp inbound working                                 | API-01…03, 05, 07, META-01…05, UI-01…03, 06        |
-| M4  | Send + connect              | WhatsApp send/receive end to end, templates, media; connect flows; customer panel                                                 | API-04, 06, 08, META-06…10, UI-04, 05, 07…09       |
-| M5  | Instagram + hardening       | Instagram inbound/outbound/token refresh; observability, security review, perf, runbooks                                          | META-11…14, REL-*                                  |
-| M6  | Pilot                       | Pilot workspaces on live Meta app; kill switch proven                                                                             | REL-07                                             |
+| M    | Name                        | Exit criteria                                                                                                                     | Tasks                                                                    |
+| ---- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| M0   | Ground + spikes             | AGENTS.md aligned; baseline green; Meta app in development mode; SP-05 recorded (SP-01…04 wait for a public URL, Q-2)             | T-_, SP-_                                                                |
+| M1   | Foundations + plans + roles | Authenticated workspace-scoped API; plans and entitlements enforced; shell + tokens + primitives; test harness with real Postgres | FND-* (incl. FND-19; FND-05 before ENT-01), ENT-01…04, ENT-07, ENT-05/06 |
+| M2   | Data + rules                | All tables migrated; projection rules proven by the catalogue; cross-tenant tests green                                           | DB-_, PRJ-_                                                              |
+| M3   | Read-only inbox             | Real list/thread/counts from seeded or webhook-ingested data in the app; WhatsApp inbound working                                 | API-01…03, 05, 07, META-01…05, UI-01…03, 06                              |
+| M4   | Send + connect              | WhatsApp send/receive end to end, templates, media; connect flows; customer panel                                                 | API-04, 06, 08, META-06…10, UI-04, 05, 07…09                             |
+| M5   | Instagram + hardening       | Instagram inbound/outbound/token refresh; observability, security review, perf, runbooks                                          | META-11…14, REL-*                                                        |
+| M6   | Pilot                       | Pilot workspaces on live Meta app; kill switch proven                                                                             | REL-07                                                                   |
+| Post | Post-pilot                  | Post-pilot only; not a release gate. Coexistence needs the META-09 decision gate (Q-45)                                           | IMP-01…03, MSG-01…02                                                     |
 
-**Critical path:** T-004 (Meta program, external lead time) ∥ ENT-01/02 → FND-05/06 → DB-03 → PRJ-03 → META-02/03/04 → API-02/03 → UI-02/03. Frontend work (FND-09…14, UI-01) can run in parallel with DB/PRJ once `FND-16` exists. Instagram (META-11…14) does not block WhatsApp.
+**Critical path:** T-004 (Meta program, external lead time) ∥ FND-05 → DB-03 → PRJ-03 → META-02/03/04 → API-02/03 → UI-02/03. Parallel branch: FND-05 → ENT-01 → ENT-02 → FND-06 (after FND-19), which must land before API-02/03. Frontend work (FND-09…14, UI-01) can run in parallel with DB/PRJ once `FND-16` exists. Instagram (META-11…14) does not block WhatsApp.
 
 ---
 
@@ -76,8 +77,8 @@
 
 ### SP-04 — Embedded Signup on web and native `M` · deferred until a public HTTPS URL exists (Q-2)
 
-- **Goal:** G18/G19: exact `FB.login` options, `redirect_uri` requirement on code exchange, popup behaviour inside iOS/Android auth sessions, `WA_EMBEDDED_SIGNUP` event shape and ordering.
-- **Done when:** the connect page strategy for native (auth session vs in-app browser) is decided and recorded in `04` §1.
+- **Goal:** G18/G19: exact `FB.login` options, `redirect_uri` requirement on code exchange, whether the Embedded Signup popup works in the system browser on iOS, Android and desktop web, and the `WA_EMBEDDED_SIGNUP` event shape and ordering. Verify the connect handoff of `04` §5.9 (DEC-G) on web and native; it is decided and is not re-decided here.
+- **Done when:** on web, iOS and Android, a real signup started from the SellerDesk setup page reaches `completed`, and the app shows Connected only after the attempt status reads `completed`. A dismissed dialog and a Meta error each end the attempt in the state `04` §5.9 defines (`cancelled` or `failed`). The return link is checked to carry only `attemptId` and `workspaceId`, with no code, token or ticket. Results are recorded in `04` §5.9. Q-FE-14 (`06`) closes only when TA-16, M-09 and the manual web pass also pass (`04` §12).
 
 ### SP-05 — Database role and CI Postgres `S`
 
@@ -91,20 +92,42 @@
 
 ---
 
-## Phase 1a — Plans and entitlements (ENT)
+## Execution order within M1
 
-Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come from `06` Q-35; the mechanism does not wait for them (use placeholder values in tests only).
+M1 tasks sit in two blocks, Phase 1 (ENT) and Phase 1 (FND). The blocks are kept by ID family, so page order is not execution order. Work the tasks in the order below; each task's own block gives its full spec and tests.
 
-### ENT-01 — Billing and plan schema `M` · before FND-05
+1. **FND-01, FND-02, FND-16** (any order), **FND-04** after FND-02, and **FND-03** after SP-05 (M0). FND-03 comes before FND-05 because the FND-05 and ENT-01 tests run on real Postgres.
+2. **FND-05** workspaces and members schema.
+3. **FND-19** roles and permissions registry; must land before FND-06.
+4. **ENT-01** billing and plan schema. It adds `workspaces.billing_account_id` and the `entitlement_overrides.workspace_id` FK, which need FND-05.
+5. **ENT-02** entitlement registry, resolver and enforcement helpers.
+6. **FND-06** `requireAuth` and `requireWorkspace` (needs FND-19 and ENT-02).
+7. **FND-07** workspaces API (needs FND-06 and ENT-02).
+8. **ENT-03** (needs FND-06), **ENT-04** (needs ENT-02) and **ENT-07** (needs ENT-01), in any order.
+9. **FND-08** api-client (after FND-07).
+10. **FND-09, FND-10, FND-11, FND-12** theme and primitives. They have no backend dependency, so they can go at any point before step 11.
+11. **FND-14** query client policy (the FND-13 tests need it), then **FND-13** shell and workspace context (needs FND-07, FND-08, FND-14).
+12. **FND-15** lint boundaries and architecture tests. No dependency; any point.
+13. **FND-17** invitations, members and settings (needs FND-07 and ENT-02).
+14. **FND-18** onboarding and members screens (needs FND-17 and FND-13).
+15. **ENT-05** app plan context (needs FND-13 and ENT-03), then **ENT-06** admin screens (needs ENT-04).
+
+---
+
+## Phase 1 (ENT) — Plans and entitlements
+
+Spec: `07-plans-and-entitlements.md`. Run these tasks in the position given under "Execution order within M1", interleaved with Phase 1 (FND). The plan values (numbers per plan) come from `06` Q-35b. Until then `plansCatalogue.ts` carries dummy dev values, and production must not use them. Tests use their own fixtures and never read the catalogue.
+
+### ENT-01 — Billing and plan schema `M` · after FND-05
 
 - **Spec:** `07` §4. Tables `billing_accounts`, `plans`, `plan_entitlements`, `subscriptions`, `entitlement_overrides`; RLS enabled, no client policy; partial unique indexes (one default plan, one current subscription per account); `unique ... nullsNotDistinct` on overrides.
-- **Do:** Drizzle schema, export from the index, `pnpm db:generate`, review SQL. No raw SQL beyond what the generator emits.
+- **Do:** Drizzle schema, export from the index, `pnpm db:generate`, review SQL. No raw SQL beyond what the generator emits. Add `workspaces.billing_account_id` (`not null`, FK → `billing_accounts`, index) and the `entitlement_overrides.workspace_id` FK → `workspaces(id)` in this migration, because FND-05 has already created `workspaces`. `workspaces` is empty when this runs (rows come only from FND-07, which needs ENT-02), so `not null` needs no backfill.
 - **Tests (real Postgres):** one current subscription per account; one default plan; `(code, version)` unique; override uniqueness with null workspace.
 
 ### ENT-02 — Registry, resolver and enforcement helpers `M`
 
 - **Spec:** `07` §3, §5.1, §5.2.
-- **Do:** key registry and Zod schemas in `@repo/contracts`; `apps/api/src/modules/entitlements/` with `resolveEntitlements`, `assertEntitled`, `assertWithinLimit`, `PlanLimitReachedError` / `FeatureNotInPlanError` mapped to 403 `plan_limit_reached` / `feature_not_in_plan` in the error handler; `ensureBillingAccount(tx, userId)` which creates the account and default-plan subscription if missing; usage counters per key as small repository functions (tenant id first).
+- **Do:** key registry and Zod schemas in `@repo/contracts`; `apps/api/src/modules/entitlements/` with `resolveEntitlements`, `assertEntitled`, `assertWithinLimit` (workspace-keyed), `assertWithinAccountLimit` and `countAccountUsage` (billing-account-keyed, for `workspaces.max` only), `PlanLimitReachedError` / `FeatureNotInPlanError` mapped to 403 `plan_limit_reached` / `feature_not_in_plan` in the error handler; `ensureBillingAccount(tx, userId)` which creates the account and default-plan subscription if missing; usage counters per key as small repository functions (tenant id first).
 - **Tests (real Postgres):** `07` §8 cases 2, 3, 5, 6, 7, 12, 15 (parallel creates, lock order, null/0 limits, overrides, suspended).
 
 ### ENT-03 — Plan read API `S`
@@ -119,7 +142,7 @@ Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come fr
 
 ### ENT-07 — Plan catalogue config and sync script `M` · needs ENT-01
 
-- **Spec:** `07` §4a. Typed, Zod-validated `plans.config.ts` (signup switches, plans, entitlements with `period`/`anchor`, `trialDays`); `pnpm --filter api plans:sync` (dry run by default, `--apply`, `--move-subscribers <code>`); startup validation (registry keys, periods, one default plan, trial plan has `trialDays`). Placeholder numbers until Q-35b.
+- **Spec:** `07` §4a. Typed catalogue `apps/api/src/modules/entitlements/plansCatalogue.ts` (signup switches, plans, entitlements with `period`/`anchor`, `trialDays`). The file already exists with dummy dev values (free, basic, pro). This task adds Zod validation of it, `pnpm --filter @repo/api plans:sync` (dry run by default, `--apply`, `--move-subscribers <code>`) and startup validation (registry keys, periods, one default plan, trial plan has `trialDays`). Production `--apply` requires the Q-35b values (`07` A13).
 - **Tests (real Postgres):** `07` §8 cases 17 and 18; idempotent re-run; a retired plan stays assignable only to existing subscribers.
 
 ### ENT-05 — App plan context and limit prompts `M` · needs FND-13, ENT-03
@@ -134,7 +157,7 @@ Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come fr
 
 ---
 
-## Phase 1 — Foundations (FND)
+## Phase 1 (FND) — Foundations
 
 ### FND-01 — Unify the API error envelope `S`
 
@@ -161,21 +184,22 @@ Spec: `07-plans-and-entitlements.md`. The plan values (numbers per plan) come fr
 
 ### FND-05 — Workspaces and members schema `M`
 
-- **Depends on `ENT-01`:** `workspaces` carries `billing_account_id` (`07` §4). Do ENT-01 first.
+- **Not in this task:** `workspaces.billing_account_id` and its FK (`07` §4) are added by `ENT-01`, which runs after this task, because `billing_accounts` does not exist yet. Do FND-05 first.
 - **Spec:** `02` §1.1. Tables `workspaces`, `workspace_members` (`user_id` FK `users.id`, partial unique on active membership, `removed_at`), RLS enabled (no client policy), composite-FK target `unique (workspace_id, id)`. Reuse the existing Drizzle conventions in `packages/database/src/schema/auth.ts`.
-- **Do:** schema file, export from the index, `pnpm db:generate`, review SQL.
-- **Tests:** constraint tests on real Postgres (one active membership per user per workspace; role check; timezone default).
+- **Audit (moved here from DB-05):** `audit_events` (`02` §1.5) and its append-only trigger, which rejects every UPDATE and DELETE. The trigger is custom SQL from `drizzle-kit generate --custom` (`05` rule 5). DB-06 later replaces the trigger function to add the definer-only purge and adds the retention function. Needs PR-05 (DB role) for the role-level checks.
+- **Do:** schema file, export from the index, `pnpm db:generate`, custom SQL for the audit trigger, review SQL.
+- **Tests:** constraint tests on real Postgres (one active membership per user per workspace; role check; timezone default); an UPDATE and a DELETE on `audit_events` both fail.
 
 ### FND-06 — `requireAuth` and `requireWorkspace` middleware `M`
 
-- **Entitlements:** after membership, `requireWorkspace` rejects with `403 feature_not_in_plan` when the workspace's `inbox.enabled` flag is off for inbox routes (`07` §5.3). The separate suspension write guard does not gate reads. Needs `ENT-02`.
-- **Spec:** `01` §5.1, §6 rules 1–2. `requireAuth`: Better Auth session via `auth.api.getSession` with `disableCookieCache`/`disableRefresh` and `emailVerified` required (copy the admin route behaviour; Q-DB-4). `requireWorkspace`: loads membership + role from `workspace_members` where `removed_at is null`, ignoring any client-supplied id except the path param; non-member/unknown → 404 `workspace_not_found`; `requirePermission(key)` → 403 `forbidden` (permission registry from `FND-19`; no route checks a role name). A platform admin who is not a member gets 404 like any non-member. Inbox-enabled gate via `INBOX_ENABLED_WORKSPACES`.
-- **Tests:** unauthenticated, unverified, non-member, removed member, wrong-role, disabled workspace; headers `Cache-Control: private, no-store`.
+- **Entitlements:** the plan flag `inbox.enabled` is checked per inbox write route (`assertEntitled`, `07` §5.3), not inside `requireWorkspace`, so an off flag returns `403 feature_not_in_plan` on writes while reads stay available. The pilot gate is separate: a workspace outside `INBOX_ENABLED_WORKSPACES` gets `404 workspace_not_found` (`01` §5.1), so the inbox looks absent (`07` A5). The separate suspension write guard does not gate reads. Needs `ENT-02`.
+- **Spec:** `01` §5.1, §6 rules 1–2. `requireAuth`: Better Auth session via `auth.api.getSession` with `disableCookieCache`/`disableRefresh` and `emailVerified` required (copy the admin route behaviour; Q-DB-4). `requireWorkspace`: loads membership + role from `workspace_members` where `removed_at is null`, ignoring any client-supplied id except the path param; non-member/unknown → 404 `workspace_not_found`; `requirePermission(key)` → 403 `forbidden` (permission registry from `FND-19`; no route checks a role name). A platform admin who is not a member gets 404 like any non-member.
+- **Tests:** unauthenticated, unverified, non-member, removed member, wrong-role, pilot gate off (404), plan flag off on a write route (403 `feature_not_in_plan`) while the same workspace's read returns 200; headers `Cache-Control: private, no-store`.
 
 ### FND-07 — Workspaces API `M`
 
-- **Entitlements (`ENT-02`):** `POST /api/workspaces` creates the creator's billing account if missing (default plan subscription), locks it, and calls `assertWithinLimit(workspaces.max)` in the same transaction (`07` §5.1). Lock order account → workspace.
-- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
+- **Entitlements (`ENT-02`):** `POST /api/workspaces` creates the creator's billing account if missing (default plan subscription), locks it, and calls `assertWithinAccountLimit(workspaces.max)`, keyed by `billing_account_id`, in the same transaction (`07` §5.1, §5.2). No workspace row exists yet, so no workspace lock applies. Lock order account → workspace.
+- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction; inserts the `workspace.created` audit row in the same transaction, using the `audit_events` table from FND-05), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
 - **Tests:** create → owner; list only my workspaces; cross-workspace access 404.
 
 ### FND-08 — api-client: centralised auth and errors `S/M`
@@ -260,13 +284,13 @@ All DB tasks: spec in `02` §1; constraint names `<table>_<cols>_unique|_<rule>_
 
 `inbox_conversation_reads` (no default cursor), `conversation_timeline_events` (shares `seq`), `quick_replies`. **Tests:** unique per member/conversation; shortcut format check.
 
-### DB-05 — Receipts, outbox, connect attempts, uploads, audit, erasure `M`
+### DB-05 — Receipts, outbox, connect attempts, uploads, erasure `M`
 
-`inbox_webhook_events` (unique idempotency key, partial drain indexes), `inbox_outbox` (unique `client_message_id`, one send per message), `inbox_connect_attempts` (hash only), `inbox_attachment_uploads`, `audit_events` (no FK to workspace), `inbox_erasure_requests`. **Tests:** drain index usage by `EXPLAIN` in a test; outbox checks; connect ticket single-use update affects one row.
+`inbox_webhook_events` (unique idempotency key, partial drain indexes), `inbox_outbox` (unique `client_message_id`, one send per message), `inbox_connect_attempts` (hash only), `inbox_attachment_uploads`, `inbox_erasure_requests`. (`audit_events` moved to FND-05.) **Tests:** drain index usage by `EXPLAIN` in a test; outbox checks; connect ticket single-use update affects one row.
 
 ### DB-06 — Custom migrations `S`
 
-`pg_trgm` extension + GIN index on `search_text`; audit append-only trigger and restricted retention function (`02` §1.5); **Tests:** API role cannot update, delete or execute retention; scheduler removes only rows older than one year; trigram index present; migration applies on a clean database and is idempotent in CI.
+`pg_trgm` extension + GIN index on `search_text`; restricted retention function and the definer-only exception to the audit trigger that FND-05 created (`02` §1.5); **Tests:** API role cannot update, delete or execute retention; scheduler removes only rows older than one year; trigram index present; migration applies on a clean database and is idempotent in CI.
 
 ### DB-07 — Repository conventions and cross-tenant test kit `S`
 
@@ -306,7 +330,7 @@ Implement `02` §2.1: lock the channel; check all supplied sender references acr
 
 ### PRJ-07 — Timeline query `S`
 
-`02` §2.11: two indexed arms ordered by `seq`, keyset `{ s: seq }`, hydrate the retained `sendAbandoned` message projection for “Not confirmed”, independent of the outbox. **Tests:** catalogue 7 and 36; page boundaries; after the 90-day outbox purge, a fresh page still shows “Not confirmed” and does not offer Retry.
+`02` §2.11: two indexed arms ordered by `seq`, keyset `{ s: seq }`, hydrate the retained `sendAbandoned` message projection for “Delivery unconfirmed”, independent of the outbox. **Tests:** catalogue 7 and 36; page boundaries; after the 90-day outbox purge, a fresh page still shows “Delivery unconfirmed” and does not offer Retry.
 
 ### PRJ-08 — Concurrency and invariants suite `M`
 
@@ -401,8 +425,10 @@ Claim with `SKIP LOCKED`, lease, bounded attempts with backoff, `dead` + metric,
 
 ### META-09 — WhatsApp connect (Embedded Signup) `L` · needs SP-04, PP-5
 
+- **Decision gate (post-pilot history, Q-45):** before this task is built, decide whether WhatsApp history is offered. The 24 h sync start opens only at onboarding and cannot be recovered later, so if history is offered the sync belongs in this flow (IMP-03 extends it). Recorded in `06` before work starts.
+- **Pilot guard (D-20; until IMP-03 ships):** the connect start and `complete` never start a WhatsApp history sync. The server refuses any request that asks for history with 422 `validation_failed`, and the UI does not offer the option. Pilot workspaces onboarded before IMP-03 get no history import. That is the accepted cost of the no-history default. IMP-03 lifts this guard.
 - **Entitlements (`ENT-02`):** `complete` calls `assertEntitled(channel.whatsapp)` and `assertWithinLimit(channels.max)` inside the transaction that creates or reactivates the channel; a refresh never counts (`07` §5.3).
-  Server: `…/channels/whatsapp/connect` (ticket = single-use `state`, 10-minute expiry, hash stored) and `…/complete` (ticket-authenticated; single conditional update to consume; exchange code once, never retried; discover number; subscribe app to WABA and read back; encrypt+store token; health check; create channel `connected`; kick template sync). Page: `apps/expo/src/app/connect/whatsapp.tsx` (hold code and `WA_EMBEDDED_SIGNUP` event, dot-boundary origin check, ticket in URL fragment). **Tests:** replayed ticket → 409; cross-workspace ticket → 409; origin check rejects `evilfacebook.com`; no secrets in logs/URLs.
+  Server: `…/channels/whatsapp/connect` (ticket = single-use `state`, 60-minute expiry, hash stored) and `…/complete` (ticket-authenticated; single conditional update to consume; exchange code once, never retried; discover number; subscribe app to WABA and read back; encrypt+store token; health check; create channel `connected`; kick template sync). Page: `apps/expo/src/app/connect/whatsapp.tsx` (hold code and `WA_EMBEDDED_SIGNUP` event, dot-boundary origin check, ticket in URL fragment). **Tests:** replayed ticket → 409; cross-workspace ticket → 409; ticket used after 60 minutes → 409; origin check rejects `evilfacebook.com`; no secrets in logs/URLs.
 
 ### META-10 — `channelHealth` loop `S`
 
@@ -411,7 +437,8 @@ Read quality/status per channel on a jittered cadence within budgets (Q-META-10)
 ### META-11 — Instagram connect (OAuth) `M` · needs SP-03, PP-3
 
 - **Entitlements (`ENT-02`):** the OAuth callback calls `assertEntitled(channel.instagram)` and `assertWithinLimit(channels.max)` in the channel-creating transaction; an expired `state` fails before any check.
-  `…/channels/instagram/connect` (server-stored single-use `state`, 15-minute expiry) and `GET /integrations/meta/instagram/callback` (validate state, exchange code, long-lived token, read account id/handle, encrypt token + expiry, create/update channel, subscribe fields, redirect to app; reconnect must match the account id; generic failure responses; per-IP rate limit; code never in a persistent URL/log).
+  `…/channels/instagram/connect` (server-stored single-use `state`, 60-minute expiry) and `GET /integrations/meta/instagram/callback` (validate state, exchange code, long-lived token, read account id/handle, encrypt token + expiry, create/update channel, subscribe fields, redirect to app; reconnect must match the account id; generic failure responses; per-IP rate limit; code never in a persistent URL/log).
+- **Tests:** a replayed state, and a state older than 60 minutes, are each refused before any Meta call; failure responses are generic.
 
 ### META-12 — Instagram inbound and `profileFetch` `M`
 
@@ -445,7 +472,7 @@ Inverted list, grouping (60 s), date separators in workspace timezone, bubbles o
 
 ### UI-04 — Composer, send lifecycle, drafts `L`
 
-Composer modes (Reply / Private note), attach menu, quick-reply trigger, send button states, pending/failed/"Not confirmed" handling per `04` §5.4, in-flight store, draft persistence (adapter, cleared on logout/switch), restore rules. **Tests:** TA-07.
+Composer modes (Reply / Private note), attach menu, quick-reply trigger, send button states, pending/failed/"Delivery unconfirmed" handling per `04` §5.4, in-flight store, draft persistence (adapter, cleared on logout/switch), restore rules. **Tests:** TA-07.
 
 ### UI-05 — Customer panel and divider handle `M`
 
@@ -461,7 +488,7 @@ Window banner and expired composer (WhatsApp: template action; Instagram: explan
 
 ### UI-08 — Channel connect screens `M`
 
-Empty-inbox CTAs by role; WhatsApp signup screen wiring (`META-09`), Instagram connect via auth session + return deep link; setup/health states. **Tests:** role-based rendering; ticket handling.
+Empty-inbox CTAs by role; WhatsApp signup screen wiring (`META-09`), Instagram connect via the SellerDesk HTTPS setup page in the system browser and the return link with `attemptId` and `workspaceId` (`04` §5.9); setup/health states. **Tests:** role-based rendering; ticket handling.
 
 ### UI-09 — Attachments, templates, quick replies UI `M`
 
@@ -509,17 +536,64 @@ Staging soak with Meta test assets; enable pilot workspaces via `INBOX_ENABLED_W
 
 ---
 
+## Post-pilot backlog (not in M0–M6)
+
+Not part of the M0–M6 critical path or exit criteria. Start only after REL-07 and after each task's gate. Specs: `01` F7, `03` §B10, §C8, §D6. Meta limits in these tasks are UNVERIFIED until Q-46 closes.
+
+### IMP-01 — Imported-message rules and history import schema `M` · needs PRJ-03, DB-03
+
+- **Goal:** Imported history can never change live state. Define the `imported` marker, the exemptions in the PRJ-02 and PRJ-03 rules, and the planned `inbox_history_imports` table, before any importer exists.
+- **Do:** Add the `imported` marker to inbound writes. Exempt imported rows from the unread, Needs Action, reopen, notification and window-anchor paths (`02` §2.3 to §2.6, by name; the anchor moves only for the newest customer message by provider timestamp). Order imported rows by provider timestamp. Dedupe on the existing inbound key. Create `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent) and mark it "planned, post-pilot" in `02`. No provider calls in this task. **Decide first:** how imported rows sit in the seq-ordered timeline (`02` §2.2, §2.11); the window anchor and unread baseline both read `last_incoming_at` (`02` §2.4 arm B, §2.6); whether imports change preview and `sort_at` (`02` §2.8). Record each decision in `01` F7 and `02`.
+- **Tests:** an imported message never changes unread, Needs Action, status or notifications, and never reopens a resolved or snoozed conversation; an imported newest customer message moves the window anchor only when it is newest by provider timestamp; a duplicate of a live message (workspace, channel, provider message id, part index) is a no-op; a live receipt that matches an imported row promotes it and applies the unread, Needs Action and reopen effects exactly once, and its redelivery is a no-op (`01` F7, `02` §2.3); imported rows sort by provider timestamp and an import never reorders a live message; an interrupted import resumes from its cursor with no duplicate rows; history arriving before or after live messages gives the same final state; imports never consume live send or Graph budgets.
+- **Done when:** the tests above pass on the real Postgres harness (`FND-03`); the decisions are recorded in `01` F7 and `02`.
+
+### IMP-02 — Instagram history import job `M` · needs IMP-01, META-12
+
+- **Goal:** After Instagram connect, import existing DM conversations and the 20 most recent messages per conversation, as a background job (`03` §C8). Threads in Requests inactive for 30 days are excluded.
+- **Do:** Background job started after connect, bounded batches, resumable and idempotent through `inbox_history_imports`. Graph calls stay inside the M2 budgets and do not consume live-traffic budget (`03` §D6). Auth error (190) stops the job and sets `reauthorization_required` (IG7). Imported messages follow IMP-01 exactly.
+- **Tests:** fixture-based pages only, no live Meta (rule 11); crash mid-conversation resumes without duplicates; the 30-day Requests exclusion is applied; an auth error stops the job and flips the channel status; a second full run writes no new rows.
+- **Done when:** the fixture import completes twice with identical rows; the limits stay flagged UNVERIFIED until Q-46 closes.
+
+### IMP-03 — WhatsApp Coexistence: echoes and history sync in onboarding `L` · needs IMP-01, META-09, META-03 · gated by Q-45
+
+- **Goal:** If WhatsApp Coexistence is launched, replies sent from the WhatsApp Business app are visible to the team (echoes), and up to 6 months of eligible one-to-one history is imported during onboarding (`03` §B10). Group chats are excluded.
+- **Do:** Subscribe and process `smb_message_echoes` (W17) in the same release as Coexistence; an echo counts as a seller reply (`02` §2.5) and is never a customer message. Add a seller-consent step to the connect flow, initiate the history sync within 24 h of onboarding, and process history webhooks under IMP-01. Enable for no workspace until the Q-45 outcome is recorded in `06`. This task lifts the META-09 pilot guard (history refused until it ships).
+- **Tests:** an echo updates the last human reply and never sets unread or a customer message; declined consent makes no sync call; group-chat history is dropped; a sync request after the 24 h start is not attempted; fixtures only, no live Meta.
+- **Done when:** fixture tests pass; the Q-45 outcome is recorded; no workspace is enabled before it.
+
+### MSG-01 — Messenger channel: connect (Facebook Login for Business, Page token, subscription) `M` · needs META-01, META-02
+
+- **Goal:** Connect a Facebook Page for Messenger, direct to Meta, after Instagram and WhatsApp (`01` §2). Integration method: Facebook Login for Business, Page access token, Page webhook subscription. Meta details UNVERIFIED until checked against Meta docs.
+- **Do:** Obtain the Page access token, store it encrypted (FND-04, `03` §F), subscribe the app to the Page webhook fields, and create the channel row with the existing status enum. Use the single Graph version and Bearer header (`03` M1). Reuse the channel routes of API-05; uniqueness per `02` §1.2.
+- **Tests:** a replayed or expired connect attempt is rejected; no token in logs or responses; a Page already bound to another workspace is refused without tenant detail; fixtures and Graph mocks only (rule 11).
+- **Done when:** connect works against mocks; live check pending Q-2 and Meta app review.
+
+### MSG-02 — Messenger inbound, send and history import `L` · needs MSG-01, IMP-01
+
+- **Goal:** Messenger conversations work like Instagram: inbound, text send, and post-pilot history import (`03` §C8).
+- **Do:** Map Page messages into the existing inbound pipeline with the W6 dedupe key; apply the server window gate on provider time (`02` §2.6), with the Messenger window length UNVERIFIED; send text through the Graph client with the Page token; run history import as IMP-02 with the 20-message limit (UNVERIFIED).
+- **Tests:** inbound dedupe; a send outside the window is refused before any Graph call; imported history obeys IMP-01; no token in a query string or log.
+- **Done when:** fixture tests pass; live checks pending Q-2.
+
+---
+
 ## Appendix — Task dependency summary
 
 ```text
 T-001 T-002 T-003 ── SP-05 ──► FND-03
 T-004 (Meta program) ─────────► SP-01..04 ──► META-02.., META-09, META-11
 ENT-01 ─► ENT-02 ─► ENT-03 ─► ENT-05; ENT-01 ─► ENT-07; ENT-02 ─► ENT-04 ─► ENT-06
-FND-01,02,04,16 ─► ENT-01 ─► FND-05 ─► FND-19 ─► FND-06 ─► FND-07 ─► FND-17 ─► FND-18
+FND-01,02,04,16 ─► FND-05 ─► ENT-01 ─► ENT-02 ─► FND-06 ─► FND-07 ─► FND-17 ─► FND-18
+FND-19 ─► FND-06
+FND-02 ─► FND-04;  FND-03 ─► FND-05 (its real-Postgres tests)
+FND-06 ─► API-01..08 (every route runs requireWorkspace)
 FND-07 ─► FND-08 ─► FND-13
 FND-05 ─► DB-01..07 ─► PRJ-01..08 ─► API-01..08
 API-01 ─► META-01 ─► META-02 ─► META-03 ─► META-04 ─► META-05 ─► META-06 ─► META-07/08
 META-09 ← SP-04, PP-5     META-10 ← META-09     META-11..14 ← SP-03, PP-3
 FND-09..12 + FND-13,14 + FND-16 ─► UI-01 ─► UI-02 ─► UI-03 ─► UI-04 ─► UI-05..09 ─► UI-10 ─► UI-11
 all ─► REL-01..03,05,06 ─► REL-07      REL-04 is Phase 2 (after pilot)
+Post-pilot (not in M0–M6): PRJ-03, DB-03 ─► IMP-01 ─► IMP-02 (also needs META-12)
+IMP-01, META-09, META-03 ─► IMP-03            (gate: Q-45 recorded before META-09)
+META-01, META-02 ─► MSG-01 ─► MSG-02 (also needs IMP-01)
 ```
