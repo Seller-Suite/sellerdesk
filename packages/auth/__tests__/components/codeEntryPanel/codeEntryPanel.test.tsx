@@ -89,7 +89,7 @@ describe('CodeEntryPanel', () => {
     ).toBeOnTheScreen();
     expect(screen.getByLabelText('Digit 1 of 6')).toHaveProp(
       'className',
-      expect.stringContaining('border-danger')
+      expect.stringContaining('border-destructive')
     );
   });
 

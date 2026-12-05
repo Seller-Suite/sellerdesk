@@ -9,7 +9,7 @@ import { Platform, View } from 'react-native';
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
 import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import { useFonts } from 'expo-font';
-import { Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
+import { ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -23,6 +23,7 @@ import { QueryProvider } from '@/providers/queryProvider';
 import { RootErrorScreen } from '@/screens/rootError';
 import { getNavigationTheme } from '@/theme/navigationTheme';
 import { themeModeStorage } from '@/theme/themeModeStorage';
+import { WorkspaceStack } from '@/workspaces/workspaceStack';
 
 // The home page is where every signed-in session lands: sign-in, sign-up and email verification all end there.
 export const unstable_settings = { anchor: 'home' };
@@ -141,25 +142,11 @@ function RootLayoutContent() {
     <QueryProvider>
       <ApiClientProvider client={apiClient}>
         <ThemeProvider value={getNavigationTheme(mode)}>
-          <Stack
-            screenOptions={{
-              headerBackButtonDisplayMode: 'minimal',
-              headerLargeTitle: true,
-              headerShadowVisible: false,
-            }}
-          >
-            <Stack.Protected guard={access.canUseWorkspace}>
-              <Stack.Screen name="home" options={{ title: 'Home' }} />
-              <Stack.Screen name="index" options={{ title: 'SellerDesk' }} />
-              <Stack.Screen name="account-settings" options={{ title: 'Account settings' }} />
-            </Stack.Protected>
-            <Stack.Protected guard={access.canUseAdmin}>
-              <Stack.Screen name="admin/index" options={{ title: 'Users' }} />
-            </Stack.Protected>
-            <Stack.Protected guard={access.canUseAuth}>
-              <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-            </Stack.Protected>
-          </Stack>
+          <WorkspaceStack
+            access={access}
+            emailVerified={Boolean(user?.emailVerified)}
+            userId={user?.id}
+          />
         </ThemeProvider>
         <ThemedStatusBar />
       </ApiClientProvider>

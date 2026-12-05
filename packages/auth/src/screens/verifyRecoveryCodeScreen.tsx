@@ -32,7 +32,7 @@ export function VerifyRecoveryCodeScreen({
     heading: VERIFY_RECOVERY_COPY.heading,
     submitLabel: VERIFY_RECOVERY_COPY.submitLabel,
     description: (
-      <Text className="text-muted" variant="body">
+      <Text className="text-muted-foreground" variant="body">
         {`${VERIFY_RECOVERY_COPY.descriptionPrefix} ${email}, ${VERIFY_RECOVERY_COPY.descriptionSuffix}`}
       </Text>
     ),

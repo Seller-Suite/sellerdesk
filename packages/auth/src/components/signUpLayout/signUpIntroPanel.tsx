@@ -14,7 +14,7 @@ export type SignUpIntroPanelProps = {
 export function SignUpIntroPanel({ content }: SignUpIntroPanelProps) {
   return (
     <View
-      className="w-full flex-1 justify-between gap-6 rounded-lg bg-surface-selected p-8 xl:px-12"
+      className="w-full flex-1 justify-between gap-6 rounded-lg bg-accent p-8 xl:px-12"
       testID="sign-up-intro"
     >
       <View className="gap-4">
@@ -24,11 +24,11 @@ export function SignUpIntroPanel({ content }: SignUpIntroPanelProps) {
         <Text accessibilityRole="header" className={AUTH_HEADING_CLASSES} variant="display">
           {content.heading}
         </Text>
-        <Text className="text-muted" variant="body">
+        <Text className="text-muted-foreground" variant="body">
           {content.body}
         </Text>
       </View>
-      <View className="w-full rounded-md bg-surface p-2">
+      <View className="w-full rounded-md bg-card p-2">
         <View className="w-full aspect-[488/275] overflow-hidden rounded-sm">
           <AuthArtwork artwork="signUpInboxPreview" />
         </View>
@@ -37,7 +37,7 @@ export function SignUpIntroPanel({ content }: SignUpIntroPanelProps) {
         <Text className="text-foreground" variant="title">
           {content.benefit.title}
         </Text>
-        <Text className="text-muted" variant="bodyCompact">
+        <Text className="text-muted-foreground" variant="bodyCompact">
           {content.benefit.body}
         </Text>
       </View>

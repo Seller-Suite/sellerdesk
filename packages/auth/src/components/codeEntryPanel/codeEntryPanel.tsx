@@ -47,7 +47,7 @@ export function CodeEntryPanel({
       banner={verification.notice ? <Banner tone="error">{verification.notice}</Banner> : undefined}
       footer={
         // The spam reminder is 14/20 on native and 12/16 from lg, matching the Figma frames for each layout.
-        <Text className="text-muted lg:text-caption" variant="bodyCompact">
+        <Text className="text-muted-foreground lg:text-caption" variant="bodyCompact">
           {CODE_SPAM_NOTE}
         </Text>
       }
@@ -76,11 +76,11 @@ export function CodeEntryPanel({
           value={verification.code}
         />
         {statusCopy ? (
-          <Text className="text-danger" variant="bodyCompact">
+          <Text className="text-destructive" variant="bodyCompact">
             {statusCopy.error}
           </Text>
         ) : (
-          <Text className="text-muted" variant="bodyCompact">
+          <Text className="text-muted-foreground" variant="bodyCompact">
             {CODE_EXPIRY_NOTE}
           </Text>
         )}
@@ -93,7 +93,7 @@ export function CodeEntryPanel({
         onPress={isExpired ? verification.resendCode : verification.submitCode}
       />
       {isExpired ? (
-        <Text className="text-muted" variant="bodyCompact">
+        <Text className="text-muted-foreground" variant="bodyCompact">
           {verification.countdown.isRunning
             ? `Resend code in ${formatCountdown(verification.countdown.remainingSeconds)}`
             : CODE_RESEND_AVAILABLE_NOTE}

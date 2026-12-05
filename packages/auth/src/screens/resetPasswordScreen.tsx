@@ -60,7 +60,7 @@ export function ResetPasswordScreen({
       <AuthFormShell
         banner={notice ? <Banner tone="error">{notice}</Banner> : undefined}
         footer={
-          <Text className="text-muted" variant="bodyCompact">
+          <Text className="text-muted-foreground" variant="bodyCompact">
             {RESET_PASSWORD_COPY.sessionNote}
           </Text>
         }
@@ -68,7 +68,7 @@ export function ResetPasswordScreen({
         leading={<BackLink label={RESET_PASSWORD_COPY.backLabel} onPress={onBack} />}
         spacing="loose"
         subtitle={
-          <Text className="text-muted" variant="body">
+          <Text className="text-muted-foreground" variant="body">
             {RESET_PASSWORD_COPY.body}
           </Text>
         }
@@ -79,7 +79,7 @@ export function ResetPasswordScreen({
           render={({ field, fieldState }) => (
             <PasswordField
               autoComplete="new-password"
-              borderToken="controlBorder"
+              borderToken="input"
               disabled={isSubmitting}
               error={fieldState.error?.message}
               hint={RESET_PASSWORD_COPY.passwordHint}
@@ -100,7 +100,7 @@ export function ResetPasswordScreen({
           render={({ field, fieldState }) => (
             <PasswordField
               autoComplete="new-password"
-              borderToken="controlBorder"
+              borderToken="input"
               disabled={isSubmitting}
               error={fieldState.error?.message}
               label={RESET_PASSWORD_COPY.confirmPasswordLabel}
@@ -117,7 +117,7 @@ export function ResetPasswordScreen({
           }}
         />
         <Button
-          borderToken="controlBorder"
+          borderToken="input"
           disabled={isSubmitting}
           label={RESET_PASSWORD_COPY.submit}
           loading={isSubmitting}

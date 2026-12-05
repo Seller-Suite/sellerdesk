@@ -49,7 +49,7 @@ describe('ResetPasswordScreen', () => {
 
     expect(screen.getAllByRole('button', { name: 'Show password' })).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Reset password' }).props.className).toContain(
-      'bg-primary border-control-border'
+      'bg-primary border-input'
     );
   });
 

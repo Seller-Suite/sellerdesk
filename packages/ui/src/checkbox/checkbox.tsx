@@ -45,8 +45,8 @@ export function Checkbox({
   const boxStateClasses = checked
     ? 'bg-primary border-primary'
     : invalid
-      ? 'bg-surface border-danger'
-      : 'bg-surface border-control-border';
+      ? 'bg-card border-destructive'
+      : 'bg-card border-input';
 
   // Flips the checked value and reports it; the parent owns the state.
   function handleToggle() {
@@ -68,7 +68,7 @@ export function Checkbox({
         boxStateClasses
       )}
     >
-      {checked ? <Icon color="onPrimary" icon="check" size={16} /> : null}
+      {checked ? <Icon color="primaryForeground" icon="check" size={16} /> : null}
     </View>
   );
 

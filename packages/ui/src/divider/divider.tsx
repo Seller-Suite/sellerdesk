@@ -20,7 +20,7 @@ export function Divider({ className, label, ...props }: DividerProps) {
       {...props}
     >
       <DividerLine className="flex-1" />
-      <Text className="text-muted lg:text-body" variant="bodyCompact">
+      <Text className="text-muted-foreground lg:text-body" variant="bodyCompact">
         {label}
       </Text>
       <DividerLine className="flex-1" />

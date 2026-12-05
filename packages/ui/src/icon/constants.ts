@@ -1,6 +1,8 @@
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleCheck,
   CircleExclamationPoint,
   EyeOff,
@@ -27,6 +29,8 @@ export const ICON_BY_NAME: Record<IconName, LucideIcon | IconGlyph> = {
   arrowLeft: ArrowLeft,
   check: Check,
   checkCircle: CircleCheck,
+  chevronDown: ChevronDown,
+  chevronUp: ChevronUp,
   close: X,
   eye: EyeGlyph,
   eyeOff: EyeOff,

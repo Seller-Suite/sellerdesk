@@ -1,8 +1,8 @@
 import {
+  BUSINESS_CATEGORY_MAX_LENGTH,
   BUSINESS_DESCRIPTION_MAX_LENGTH,
   BUSINESS_TAX_ID_MAX_LENGTH,
   BUSINESS_WEBSITE_MAX_LENGTH,
-  BusinessCategory,
   COMPANY_EMAIL_PATTERN,
   COUNTRY_CODE_PATTERN,
   CURRENCY_CODE_PATTERN,
@@ -56,8 +56,8 @@ export const workspaces = pgTable(
     check('workspaces_name_length', sql`char_length(${table.name}) between 1 and 120`),
     check('workspaces_status_valid', inList('status', Object.values(WorkspaceStatus))),
     check(
-      'workspaces_business_category_valid',
-      inList('business_category', Object.values(BusinessCategory))
+      'workspaces_business_category_length',
+      sql`char_length(${table.businessCategory}) between 1 and ${sql.raw(String(BUSINESS_CATEGORY_MAX_LENGTH))}`
     ),
     check('workspaces_country_format', matches('country', COUNTRY_CODE_PATTERN)),
     check('workspaces_currency_format', matches('currency', CURRENCY_CODE_PATTERN)),

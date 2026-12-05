@@ -41,7 +41,7 @@ export function TooManyAttemptsView({
     <AuthFormShell
       footer={
         // The note is 14/20 on native and 12/16 from lg, matching the Figma frames for each layout.
-        <Text className="text-muted lg:text-caption" variant="bodyCompact">
+        <Text className="text-muted-foreground lg:text-caption" variant="bodyCompact">
           {TOO_MANY_ATTEMPTS_NOTE}
         </Text>
       }
@@ -49,12 +49,12 @@ export function TooManyAttemptsView({
       leading={<BackLink label={topLinkLabel} onPress={onBackToSignUp ?? onBackToSignIn} />}
       spacing="loose"
       subtitle={
-        <Text className="text-muted" variant="body">
+        <Text className="text-muted-foreground" variant="body">
           {TOO_MANY_ATTEMPTS_SUBTITLE}
         </Text>
       }
     >
-      <Text className="text-danger" variant="bodyCompact">
+      <Text className="text-destructive" variant="bodyCompact">
         {`Try again in ${waitMinutes}. Requesting another code won’t reset this limit.`}
       </Text>
       <Button
@@ -63,7 +63,7 @@ export function TooManyAttemptsView({
         onPress={onRetry}
         variant="primary"
       />
-      <Text className="text-muted" variant="bodyCompact">
+      <Text className="text-muted-foreground" variant="bodyCompact">
         Need help? Contact support.
       </Text>
       <TextLink onPress={onBackToSignIn} underline={false} variant="label">

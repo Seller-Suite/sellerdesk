@@ -35,18 +35,18 @@ describe('Icon', () => {
   });
 
   it('renders a lucide component passed directly at the requested size and colour', async () => {
-    await render(<Icon color="mutedText" icon={Eye} size={24} />);
+    await render(<Icon color="mutedForeground" icon={Eye} size={24} />);
 
     // lucide marks the rendered svg with its icon name, and passes the colour as stroke and the size as width and height.
     const renderedIcon = JSON.stringify(screen.toJSON());
     expect(renderedIcon).toContain('lucide-eye');
-    expect(renderedIcon).toContain(`"stroke":"${lightColors.mutedText}"`);
+    expect(renderedIcon).toContain(`"stroke":"${lightColors.mutedForeground}"`);
     expect(renderedIcon).toContain('"width":24,"height":24');
   });
 
   it('draws the glyph in the requested theme colour token', async () => {
-    await render(<Icon color="mutedText" icon="close" />);
+    await render(<Icon color="mutedForeground" icon="close" />);
 
-    expect(JSON.stringify(screen.toJSON())).toContain(lightColors.mutedText);
+    expect(JSON.stringify(screen.toJSON())).toContain(lightColors.mutedForeground);
   });
 });

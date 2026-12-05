@@ -13,10 +13,10 @@ export function getNavigationTheme(mode: ThemeMode): Theme {
       ...baseTheme.colors,
       primary: palette.primary,
       background: palette.background,
-      card: palette.surface,
-      text: palette.text,
+      card: palette.card,
+      text: palette.foreground,
       border: palette.border,
-      notification: palette.danger,
+      notification: palette.destructive,
     },
   };
 }

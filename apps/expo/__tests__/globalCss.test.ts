@@ -17,7 +17,7 @@ const SINGLE_QUOTED_PATTERN = /'([^']*)'/g;
 const INLINE_CLASS_NAME_PATTERN = /\bclassName="([^"]*)"/g;
 const KNOWN_UI_CLASSES = ['h-11', 'bg-primary'];
 const KNOWN_INLINE_UI_CLASSES = ['lg:text-body', 'min-h-12'];
-const CONDITIONAL_UI_CLASSES = ['lg:text-label', 'placeholder:text-muted'];
+const CONDITIONAL_UI_CLASSES = ['lg:text-label', 'placeholder:text-muted-foreground'];
 const NON_EXISTENT_CLASS = 'sd-not-a-real-class';
 
 // Creates a require function bound to a directory so ids resolve the way Node resolves packages from that folder.

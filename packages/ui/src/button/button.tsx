@@ -26,14 +26,14 @@ export type ButtonProps = Omit<
   loading?: boolean;
   size?: ButtonSize;
   variant?: ButtonVariant;
-  /** Primary outline: primaryEdge (default) or controlBorder, which the recovery frames use in dark mode. */
+  /** Primary outline: primaryEdge (default) or input, which the recovery frames use in dark mode. */
   borderToken?: ButtonBorderToken;
 };
 
 // Picks the enabled fill and outline; only the primary variant has a control-border option.
 function resolveEnabledVariantClasses(variant: ButtonVariant, borderToken: ButtonBorderToken) {
-  return variant === 'primary' && borderToken === 'controlBorder'
-    ? 'bg-primary border-control-border'
+  return variant === 'primary' && borderToken === 'input'
+    ? 'bg-primary border-input'
     : BUTTON_VARIANT_CLASSES[variant];
 }
 
@@ -75,7 +75,7 @@ export function Button({
       <Text
         className={joinClassNames(
           'lg:text-label',
-          disabled ? 'text-muted' : BUTTON_LABEL_CLASSES[variant]
+          disabled ? 'text-muted-foreground' : BUTTON_LABEL_CLASSES[variant]
         )}
         variant="labelLarge"
       >

@@ -69,11 +69,11 @@ describe('Text', () => {
   });
 
   it('drops the default colour when the caller supplies a text colour class', async () => {
-    await render(<Text className="text-on-primary">Coloured</Text>);
+    await render(<Text className="text-primary-foreground">Coloured</Text>);
 
     const className = screen.getByText('Coloured').props.className as string;
 
-    expect(className).toContain('text-on-primary');
+    expect(className).toContain('text-primary-foreground');
     expect(className).not.toContain('text-foreground');
   });
 

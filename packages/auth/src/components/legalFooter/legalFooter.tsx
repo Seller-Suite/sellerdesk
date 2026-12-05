@@ -16,13 +16,16 @@ export function LegalFooter() {
       className="hidden w-full flex-row flex-wrap items-center justify-between gap-4 lg:flex"
       testID="auth-legal-footer"
     >
-      <Text className="text-muted" variant="caption">{`© ${copyrightYear} SellerDesk`}</Text>
+      <Text
+        className="text-muted-foreground"
+        variant="caption"
+      >{`© ${copyrightYear} SellerDesk`}</Text>
       <View className="flex-row flex-wrap gap-4">
         {LEGAL_LINK_LABELS.map((label) => (
           <Text
             accessibilityHint={COMING_SOON_HINT}
             accessibilityRole="link"
-            className="text-muted"
+            className="text-muted-foreground"
             key={label}
             onPress={ignoreInertLinkPress}
             variant="caption"

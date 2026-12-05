@@ -1,4 +1,4 @@
-import { AuditAction, BusinessCategory, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
+import { AuditAction, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
 import { auditEvents, users, workspaceMembers, workspaces } from '@repo/database';
 import { and, eq } from 'drizzle-orm';
 
@@ -90,7 +90,7 @@ describe('workspaces module (real Postgres)', () => {
       const result = await setup().createWorkspace({
         user,
         name: 'Acme',
-        category: BusinessCategory.FASHION_APPAREL,
+        category: 'Clothing & Accessories',
         country: 'IN',
         currency: 'INR',
         description: 'Handloom sarees',
@@ -106,7 +106,7 @@ describe('workspaces module (real Postgres)', () => {
       expect(row).toMatchObject({
         id: result.workspace.id,
         name: 'Acme',
-        businessCategory: 'fashion_apparel',
+        businessCategory: 'Clothing & Accessories',
         country: 'IN',
         currency: 'INR',
         description: 'Handloom sarees',
@@ -121,7 +121,7 @@ describe('workspaces module (real Postgres)', () => {
       await setup().createWorkspace({ user, name: 'Acme', ...BUSINESS_DETAILS });
       const [row] = await testDatabase.db.select().from(workspaces);
       expect(row).toMatchObject({
-        businessCategory: 'other',
+        businessCategory: 'Other',
         country: 'IN',
         currency: 'INR',
         description: null,

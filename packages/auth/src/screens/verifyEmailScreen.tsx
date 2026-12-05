@@ -38,12 +38,12 @@ export function VerifyEmailScreen({
     submitLabel: VERIFY_EMAIL_COPY.submitLabel,
     description: (
       <View>
-        <Text className="text-muted" variant="body">
+        <Text className="text-muted-foreground" variant="body">
           {verification.codeSendFailed
             ? VERIFY_EMAIL_COPY.descriptionFailedPrefix
             : VERIFY_EMAIL_COPY.descriptionPrefix}
         </Text>
-        <Text className="text-muted" variant="body">
+        <Text className="text-muted-foreground" variant="body">
           {email}
         </Text>
       </View>

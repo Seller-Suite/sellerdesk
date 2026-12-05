@@ -13,13 +13,13 @@ export function LoadingScreen() {
     >
       <View
         aria-hidden
-        className="size-12 rounded-full border-4 border-surface-selected border-t-primary motion-safe:animate-spin"
+        className="size-12 rounded-full border-4 border-accent border-t-primary motion-safe:animate-spin"
       />
       <View className="items-center gap-2">
         <Text className="text-center" variant="heading">
           Loading…
         </Text>
-        <Text className="text-center text-muted" variant="body">
+        <Text className="text-center text-muted-foreground" variant="body">
           Please wait a moment.
         </Text>
       </View>

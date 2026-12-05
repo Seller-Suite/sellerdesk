@@ -15,11 +15,11 @@ export const TEXT_VARIANT_CLASSES: Record<TypographyVariant, string> = {
 // Every text colour utility; a className containing one of these suppresses the default colour.
 export const TEXT_COLOR_CLASSES: readonly string[] = [
   'text-foreground',
-  'text-muted',
+  'text-muted-foreground',
   'text-primary',
-  'text-on-primary',
+  'text-primary-foreground',
   'text-success',
   'text-warning',
-  'text-danger',
+  'text-destructive',
   'text-info',
 ];

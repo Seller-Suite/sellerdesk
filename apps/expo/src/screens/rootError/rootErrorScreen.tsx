@@ -20,7 +20,7 @@ export function RootErrorScreen({ error, retry }: RootErrorScreenProps) {
     <Screen contentContainerClassName="justify-center">
       <View accessibilityRole="alert" className="gap-2">
         <Text variant="heading">Something went wrong</Text>
-        <Text className="text-muted">
+        <Text className="text-muted-foreground">
           The app hit an unexpected problem. Try again to reload this screen.
         </Text>
       </View>

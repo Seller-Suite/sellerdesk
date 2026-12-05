@@ -53,7 +53,7 @@ function InboxPreviewArtwork() {
       </View>
       {ARTWORK_INBOX_ROWS.map((row, index) => (
         <View className="flex-row items-center gap-3" key={index}>
-          <View className="size-8 rounded-full bg-surface-selected" />
+          <View className="size-8 rounded-full bg-accent" />
           <View className="flex-1 gap-2">
             <View className={row.titleClass} />
             <View className={ARTWORK_CAPTION_BAR_CLASSES} />
@@ -72,10 +72,10 @@ function ChatToOrderArtwork() {
       className={ARTWORK_FRAME_CLASSES}
       importantForAccessibility="no-hide-descendants"
     >
-      <View className="h-12 w-3/5 rounded-md bg-surface-muted" />
+      <View className="h-12 w-3/5 rounded-md bg-muted" />
       <View className="h-10 w-1/2 self-end rounded-md bg-primary" />
-      <View className="flex-row items-center gap-3 rounded-md bg-surface-selected p-3">
-        <View className="size-12 rounded-sm bg-surface-muted" />
+      <View className="flex-row items-center gap-3 rounded-md bg-accent p-3">
+        <View className="size-12 rounded-sm bg-muted" />
         <View className="flex-1 gap-2">
           <View className="h-3 w-2/3 rounded-full bg-primary" />
           <View className={ARTWORK_CAPTION_BAR_CLASSES} />

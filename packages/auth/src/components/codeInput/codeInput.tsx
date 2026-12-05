@@ -62,7 +62,7 @@ export function CodeInput({
         <TextInput
           accessibilityLabel={`Digit ${index + 1} of ${OTP_LENGTH}`}
           autoComplete={index === 0 ? CODE_INPUT_AUTOCOMPLETE : undefined}
-          borderToken="controlBorder"
+          borderToken="input"
           className="min-w-0 flex-1 max-w-[60px]"
           editable={!disabled}
           invalid={invalid}

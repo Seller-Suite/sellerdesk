@@ -1,8 +1,10 @@
-import { BusinessCategory } from '../src/enums';
+import { BUSINESS_CATEGORY_MAX_LENGTH, BUSINESS_CATEGORY_OPTIONS } from '../src/businessCategories';
+import { COUNTRIES } from '../src/countries';
+import { CURRENCIES } from '../src/currencies';
 import { createWorkspaceInputSchema, WORKSPACE_NAME_MAX_LENGTH } from '../src/inbox';
 import { workspaceBusinessDetailsSchema } from '../src/workspaceDetails';
 
-const REQUIRED = { category: BusinessCategory.FASHION_APPAREL, country: 'IN', currency: 'INR' };
+const REQUIRED = { category: 'Clothing & Accessories', country: 'IN', currency: 'INR' };
 
 describe('workspaceBusinessDetailsSchema', () => {
   it('accepts the required details alone', () => {
@@ -29,7 +31,7 @@ describe('workspaceBusinessDetailsSchema', () => {
   it('normalizes a complete set of details', () => {
     expect(
       workspaceBusinessDetailsSchema.parse({
-        category: 'other',
+        category: '  Handmade candles ',
         country: ' in ',
         currency: 'usd',
         description: '  Handloom sarees ',
@@ -38,7 +40,7 @@ describe('workspaceBusinessDetailsSchema', () => {
         companyEmail: ' Hello@Acme.Example.Test ',
       })
     ).toEqual({
-      category: 'other',
+      category: 'Handmade candles',
       country: 'IN',
       currency: 'USD',
       description: 'Handloom sarees',
@@ -48,17 +50,39 @@ describe('workspaceBusinessDetailsSchema', () => {
     });
   });
 
-  it('rejects an unknown category', () => {
-    expect(
-      workspaceBusinessDetailsSchema.safeParse({ ...REQUIRED, category: 'weapons' }).success
-    ).toBe(false);
+  it('accepts any typed category up to the length limit', () => {
+    const parse = (category: string) =>
+      workspaceBusinessDetailsSchema.safeParse({ ...REQUIRED, category });
+    expect(parse('Handmade candles').success).toBe(true);
+    expect(parse('x'.repeat(BUSINESS_CATEGORY_MAX_LENGTH)).success).toBe(true);
+    expect(parse('x'.repeat(BUSINESS_CATEGORY_MAX_LENGTH + 1)).success).toBe(false);
+    const tooLong = parse('x'.repeat(BUSINESS_CATEGORY_MAX_LENGTH + 1));
+    expect(tooLong.error?.issues[0]?.message).toBe('Use 80 characters or fewer.');
+    expect(parse('   ').error?.issues[0]?.message).toBe('Enter a business category.');
+    expect(parse('   ').success).toBe(false);
   });
 
-  it.each(['IND', 'I', '1N', 'India'])('rejects the country %s', (country) => {
+  it('offers a suggested category list that the schema accepts', () => {
+    for (const category of BUSINESS_CATEGORY_OPTIONS) {
+      expect(workspaceBusinessDetailsSchema.safeParse({ ...REQUIRED, category }).success).toBe(
+        true
+      );
+    }
+  });
+
+  it('lists every ISO country and currency once, each accepted by the schema', () => {
+    expect(COUNTRIES).toHaveLength(249);
+    expect(new Set(COUNTRIES.map((country) => country.code)).size).toBe(COUNTRIES.length);
+    expect(new Set(CURRENCIES.map((currency) => currency.code)).size).toBe(CURRENCIES.length);
+    expect(COUNTRIES.every((country) => /^[A-Z]{2}$/.test(country.code))).toBe(true);
+    expect(CURRENCIES.every((currency) => /^[A-Z]{3}$/.test(currency.code))).toBe(true);
+  });
+
+  it.each(['IND', 'I', '1N', 'India', 'ZZ'])('rejects the country %s', (country) => {
     expect(workspaceBusinessDetailsSchema.safeParse({ ...REQUIRED, country }).success).toBe(false);
   });
 
-  it.each(['RS', 'RUPEE', '1NR'])('rejects the currency %s', (currency) => {
+  it.each(['RS', 'RUPEE', '1NR', 'XYZ'])('rejects the currency %s', (currency) => {
     expect(workspaceBusinessDetailsSchema.safeParse({ ...REQUIRED, currency }).success).toBe(false);
   });
 

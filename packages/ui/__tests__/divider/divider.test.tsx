@@ -25,7 +25,7 @@ describe('Divider', () => {
     const labelClass: string = screen.getByText('or continue with email').props.className;
 
     expect(labelClass).toContain('font-inter text-body-compact');
-    expect(labelClass).toContain('text-muted lg:text-body');
+    expect(labelClass).toContain('text-muted-foreground lg:text-body');
   });
 
   it('hides the decorative lines from assistive technology', async () => {

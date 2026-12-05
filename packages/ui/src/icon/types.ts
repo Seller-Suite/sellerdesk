@@ -8,6 +8,8 @@ export type IconName =
   | 'arrowLeft'
   | 'check'
   | 'checkCircle'
+  | 'chevronDown'
+  | 'chevronUp'
   | 'close'
   | 'eye'
   | 'eyeOff'

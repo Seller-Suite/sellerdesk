@@ -33,16 +33,36 @@ describe('TextInput', () => {
     expect(input).not.toHaveProp('className', expect.stringContaining('h-12'));
   });
 
+  it('keeps the form variant regular-weight and foreground-coloured at every width, on the control border', async () => {
+    await render(<TextInput accessibilityLabel="Business" variant="form" />);
+
+    const className: string = screen.getByLabelText('Business').props.className;
+    expect(className).toContain('h-12 rounded-sm border bg-card px-4 py-2');
+    expect(className).toContain('font-inter text-[16px]');
+    expect(className).toContain('text-foreground');
+    expect(className).toContain('placeholder:text-muted-foreground');
+    expect(className).not.toContain('lg:font-inter-semibold');
+    expect(className).toContain('border-input focus:border-ring');
+  });
+
+  it('lets an explicit border token override the form variant default', async () => {
+    await render(<TextInput accessibilityLabel="Plain" borderToken="border" variant="form" />);
+
+    expect(screen.getByLabelText('Plain').props.className).toContain(
+      'border-border focus:border-ring'
+    );
+  });
+
   it('uses the neutral border and focus classes when valid', async () => {
     await render(<TextInput accessibilityLabel="Name" />);
 
     const className: string = screen.getByLabelText('Name').props.className;
 
-    expect(className).toContain('h-12 rounded-sm border-[0.8px] bg-surface p-2');
+    expect(className).toContain('h-12 rounded-sm border-[0.8px] bg-card p-2');
     expect(className).not.toContain('min-h-12');
-    expect(className).toContain('border-border focus:border-focus');
-    expect(className).toContain('placeholder:text-muted');
-    expect(className).not.toContain('border-danger');
+    expect(className).toContain('border-border focus:border-ring');
+    expect(className).toContain('placeholder:text-muted-foreground');
+    expect(className).not.toContain('border-destructive');
     expect(screen.getByLabelText('Name').props.accessibilityHint).toBeUndefined();
   });
 
@@ -51,7 +71,7 @@ describe('TextInput', () => {
 
     const className: string = screen.getByLabelText('Phone').props.className;
 
-    expect(className).toContain('border-danger focus:border-danger');
+    expect(className).toContain('border-destructive focus:border-destructive');
     expect(className).not.toContain('border-border');
   });
 
@@ -113,23 +133,23 @@ describe('TextInput', () => {
     expect(input.props.accessibilityLabel).toBeUndefined();
   });
 
-  it('uses the control border only when borderToken is controlBorder, and invalid still wins', async () => {
+  it('uses the control border only when borderToken is input, and invalid still wins', async () => {
     await render(
       <>
         <TextInput accessibilityLabel="Default outline" />
-        <TextInput accessibilityLabel="Control outline" borderToken="controlBorder" />
-        <TextInput accessibilityLabel="Invalid control" borderToken="controlBorder" invalid />
+        <TextInput accessibilityLabel="Control outline" borderToken="input" />
+        <TextInput accessibilityLabel="Invalid control" borderToken="input" invalid />
       </>
     );
 
     expect(screen.getByLabelText('Default outline').props.className).toContain(
-      'border-border focus:border-focus'
+      'border-border focus:border-ring'
     );
     const controlClass: string = screen.getByLabelText('Control outline').props.className;
-    expect(controlClass).toContain('border-control-border focus:border-focus');
+    expect(controlClass).toContain('border-input focus:border-ring');
     expect(controlClass).not.toContain('border-border ');
     expect(screen.getByLabelText('Invalid control').props.className).toContain(
-      'border-danger focus:border-danger'
+      'border-destructive focus:border-destructive'
     );
   });
 });

@@ -1,6 +1,7 @@
 import {
   createWorkspaceResponseSchema,
   IDEMPOTENCY_KEY_HEADER,
+  listWorkspacesResponseSchema,
   type CreateWorkspaceRequest,
   type WorkspaceListItem,
 } from '@repo/contracts';
@@ -18,6 +19,19 @@ export type CreateWorkspaceOutcome = {
   /** True when the server recognised the key and returned the workspace from the first attempt. */
   replayed: boolean;
 };
+
+/** Lists the workspaces the signed-in user belongs to; failures throw an ApiError. */
+export async function listWorkspaces(
+  client: ApiClient,
+  { signal }: { signal?: AbortSignal } = {}
+): Promise<WorkspaceListItem[]> {
+  const response = await client.api.workspaces.$get({}, { init: { signal } });
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+  const { workspaces } = listWorkspacesResponseSchema.parse(await response.json());
+  return workspaces;
+}
 
 /** Creates a workspace, sending the idempotency key so a retry cannot create a second one; failures throw an ApiError. */
 export async function createWorkspace(

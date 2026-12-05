@@ -58,7 +58,7 @@ describe('Checkbox', () => {
 
     const json = JSON.stringify(screen.toJSON());
 
-    expect(json).toContain('bg-surface border-control-border');
+    expect(json).toContain('bg-card border-input');
     expect(json).not.toMatch(/\bborder-border\b/);
   });
 
@@ -82,7 +82,7 @@ describe('Checkbox', () => {
     );
 
     // The border sits on the box inside the labelled row, so the check reads the rendered tree.
-    expect(JSON.stringify(screen.toJSON())).toContain('bg-surface border-danger');
+    expect(JSON.stringify(screen.toJSON())).toContain('bg-card border-destructive');
   });
 
   it('prefers an explicit accessibilityLabel over the string label as the control name', async () => {

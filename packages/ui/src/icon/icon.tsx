@@ -18,7 +18,7 @@ export type IconProps = {
 // strokeWidth overrides the stroke of lucide and glyph icons, such as the 1.75 stroke of the Figma brand mark.
 export function Icon({
   accessibilityLabel,
-  color = 'text',
+  color = 'foreground',
   icon,
   size = 20,
   strokeWidth,

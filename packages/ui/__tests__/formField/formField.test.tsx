@@ -6,6 +6,28 @@ import { TextInput } from '../../src/textInput';
 import { FormField } from '../../src/formField/formField';
 
 describe('FormField', () => {
+  it('announces required on the input and hides the visual asterisk from assistive technology', async () => {
+    await render(
+      <FormField label="Business name" required>
+        <TextInput />
+      </FormField>
+    );
+
+    const asterisk = screen.getByText('*', { includeHiddenElements: true });
+    expect(asterisk).toHaveProp('aria-hidden', true);
+    expect(screen.getByLabelText(/^Business name/)).toHaveProp('aria-required', true);
+  });
+
+  it('shows no asterisk by default', async () => {
+    await render(
+      <FormField label="Business name">
+        <TextInput />
+      </FormField>
+    );
+
+    expect(screen.queryByText('*', { includeHiddenElements: true })).toBeNull();
+  });
+
   it('announces validation feedback', async () => {
     await render(
       <FormField error="Enter a valid email" label="Email address">
@@ -48,7 +70,7 @@ describe('FormField', () => {
     expect(labelId).toBeTruthy();
     expect(input.props.accessibilityLabelledBy).toBe(labelId);
     expect(input.props.accessibilityHint).toBe('Enter a valid email');
-    expect(input.props.className).toContain('border-danger');
+    expect(input.props.className).toContain('border-destructive');
   });
 
   it('names the input with the visible label as accessibilityLabel for iOS', async () => {
@@ -84,7 +106,9 @@ describe('FormField', () => {
 
     const input = screen.getByTestId('password');
 
-    expect(screen.getByText('At least 8 characters').props.className).toContain('text-muted');
+    expect(screen.getByText('At least 8 characters').props.className).toContain(
+      'text-muted-foreground'
+    );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(input.props.accessibilityHint).toBe('At least 8 characters');
     expect(input.props.accessibilityLabel).toBe('Password');
@@ -103,10 +127,10 @@ describe('FormField', () => {
     );
 
     expect(screen.getByText('At least 8 characters').props.className).toContain(
-      'text-body-compact text-muted lg:text-caption'
+      'text-body-compact text-muted-foreground lg:text-caption'
     );
     expect(screen.getByRole('alert').props.className).toContain(
-      'text-body-compact text-danger lg:text-caption'
+      'text-body-compact text-destructive lg:text-caption'
     );
     expect(screen.getByText('Password').props.className).toContain(
       'font-inter-semibold text-label'

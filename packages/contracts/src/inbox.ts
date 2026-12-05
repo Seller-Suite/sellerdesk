@@ -52,6 +52,11 @@ export const workspaceListItemSchema = workspaceSchema.extend({
 });
 export type WorkspaceListItem = z.infer<typeof workspaceListItemSchema>;
 
+/** The body of GET /api/workspaces: the workspaces the caller belongs to, with what they may do in each. */
+export const listWorkspacesResponseSchema = z.object({
+  workspaces: z.array(workspaceListItemSchema),
+});
+
 /** The body of a successful POST /api/workspaces: 201 for a new workspace, 200 when a retried key replays one. */
 export const createWorkspaceResponseSchema = z.object({ workspace: workspaceListItemSchema });
 

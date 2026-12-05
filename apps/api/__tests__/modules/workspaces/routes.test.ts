@@ -9,8 +9,8 @@ import type {
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 
 /** The required business details as a client sends them. */
-const DETAILS_BODY = { category: 'other', country: 'IN', currency: 'INR' };
-const DETAILS_PARSED = { category: 'other', country: 'IN', currency: 'INR' };
+const DETAILS_BODY = { category: 'Other', country: 'IN', currency: 'INR' };
+const DETAILS_PARSED = { category: 'Other', country: 'IN', currency: 'INR' };
 
 const OTHER_WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -118,7 +118,7 @@ describe('POST /api/workspaces', () => {
     const { app, dependencies } = setup();
     const response = await postCreate(app, {
       name: 'Acme',
-      category: 'fashion_apparel',
+      category: 'Handmade candles',
       country: ' in ',
       currency: 'inr',
       description: '  Handloom sarees ',
@@ -132,7 +132,7 @@ describe('POST /api/workspaces', () => {
       user: TEST_USER,
       name: 'Acme',
       timezone: undefined,
-      category: 'fashion_apparel',
+      category: 'Handmade candles',
       country: 'IN',
       currency: 'INR',
       description: 'Handloom sarees',
@@ -146,7 +146,10 @@ describe('POST /api/workspaces', () => {
     ['category', { category: undefined }],
     ['country', { country: undefined }],
     ['currency', { currency: undefined }],
-    ['invalid category', { category: 'weapons' }],
+    ['blank category', { category: '   ' }],
+    ['long category', { category: 'x'.repeat(81) }],
+    ['unknown country', { country: 'ZZ' }],
+    ['unknown currency', { currency: 'XYZ' }],
     ['invalid country', { country: 'India' }],
     ['invalid currency', { currency: 'RUPEE' }],
     ['invalid website', { websiteUrl: 'ftp://acme.example.test' }],

@@ -14,7 +14,7 @@ export function Card({ className, elevated = false, ...props }: CardProps) {
   return (
     <View
       className={joinClassNames(
-        'gap-4 rounded-lg border border-border bg-surface p-6',
+        'gap-4 rounded-lg border border-border bg-card p-6',
         elevated ? CARD_SHADOW_CLASSES.elevated : CARD_SHADOW_CLASSES.flat,
         className
       )}

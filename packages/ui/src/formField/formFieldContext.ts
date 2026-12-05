@@ -5,6 +5,7 @@ export type FormFieldContextValue = {
   labelId: string;
   error?: string;
   hint?: string;
+  required: boolean;
 };
 
 // Carries the label text, label id and messages from a FormField to the TextInput inside it.

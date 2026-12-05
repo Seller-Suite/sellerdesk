@@ -15,9 +15,9 @@ describe('Banner', () => {
     const classes = classListOf(banner.props.className);
 
     expect(banner).toHaveTextContent('Could not sign in.');
-    expect(classes).toEqual(expect.arrayContaining(['rounded-sm', 'p-3', 'bg-surface-muted']));
+    expect(classes).toEqual(expect.arrayContaining(['rounded-sm', 'p-3', 'bg-muted']));
     expect(classes.some((name) => name.startsWith('border'))).toBe(false);
-    expect(screen.getByText('Could not sign in.').props.className).toContain('text-danger');
+    expect(screen.getByText('Could not sign in.').props.className).toContain('text-destructive');
     expect(screen.getByText('Could not sign in.').props.className).not.toContain('text-foreground');
   });
 

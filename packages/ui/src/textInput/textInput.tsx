@@ -1,35 +1,35 @@
 import type { ComponentProps, Ref } from 'react';
-import { TextInput as NativeTextInput } from 'react-native';
+import { Platform, TextInput as NativeTextInput } from 'react-native';
 
 import { useFormFieldContext } from '../formField/formFieldContext';
 import { joinClassNames } from '../utils';
 import { useThemeColor } from '../themeColor';
 
 // Chooses the outline classes: invalid wins, then the control-border option, then the default border.
-function resolveRestingBorderClasses(
-  isInvalid: boolean,
-  borderToken: 'border' | 'controlBorder'
-): string {
-  if (isInvalid) return 'border-danger focus:border-danger';
-  return borderToken === 'controlBorder'
-    ? 'border-control-border focus:border-focus'
-    : 'border-border focus:border-focus';
+function resolveRestingBorderClasses(isInvalid: boolean, borderToken: 'border' | 'input'): string {
+  if (isInvalid) return 'border-destructive focus:border-destructive';
+  return borderToken === 'input'
+    ? 'border-input focus:border-ring'
+    : 'border-border focus:border-ring';
 }
 
-// Chooses the size and typography classes: the default field, or the 56px digit box of a verification code.
-function resolveSizeClasses(variant: 'field' | 'digit'): string {
-  return variant === 'digit'
-    ? 'h-14 rounded-sm border bg-surface p-0 text-center font-inter-semibold text-title text-muted placeholder:text-muted'
-    : 'h-12 rounded-sm border-[0.8px] bg-surface p-2 font-inter text-[16px] leading-5 text-muted placeholder:text-muted lg:border lg:font-inter-semibold lg:text-label';
-}
+const SIZE_CLASSES = {
+  digit:
+    'h-14 rounded-sm border bg-card p-0 text-center font-inter-semibold text-title text-muted-foreground placeholder:text-muted-foreground',
+  // Setup-style forms: regular 16px entry text in the foreground colour at every width, with the muted colour kept for the placeholder.
+  form: 'h-12 rounded-sm border bg-card px-4 py-2 font-inter text-[16px] leading-5 text-foreground placeholder:text-muted-foreground',
+  field:
+    'h-12 rounded-sm border-[0.8px] bg-card p-2 font-inter text-[16px] leading-5 text-muted-foreground placeholder:text-muted-foreground lg:border lg:font-inter-semibold lg:text-label',
+} as const;
 
 // The ref is declared explicitly because the native class props do not include it; React 19 passes it as a prop.
 export type TextInputProps = ComponentProps<typeof NativeTextInput> & {
   invalid?: boolean;
-  /** Resting outline: the default border token, or controlBorder for the recovery frames in dark mode. */
-  borderToken?: 'border' | 'controlBorder';
-  /** Size: field is the standard 48px input; digit is the 56px box used for each digit of a code. */
-  variant?: 'field' | 'digit';
+  'aria-required'?: boolean;
+  /** Resting outline: the border token, or input (the default for the form variant, matching the select triggers). */
+  borderToken?: 'border' | 'input';
+  /** Size: field is the standard 48px input; form is the regular-weight 16px entry used in setup forms; digit is the 56px box used for each digit of a code. */
+  variant?: keyof typeof SIZE_CLASSES;
   ref?: Ref<NativeTextInput>;
 };
 
@@ -40,7 +40,8 @@ export function TextInput({
   accessibilityLabel,
   accessibilityLabelledBy,
   accessibilityState,
-  borderToken = 'border',
+  'aria-required': ariaRequired,
+  borderToken,
   className,
   editable = true,
   invalid = false,
@@ -54,10 +55,16 @@ export function TextInput({
   // Inside a FormField the error message is the hint; otherwise a generic invalid hint is used.
   const defaultHint = isInvalid ? (fieldContext?.error ?? 'Invalid entry') : fieldContext?.hint;
 
+  const required = ariaRequired ?? fieldContext?.required;
+  const hint = accessibilityHint ?? defaultHint;
+
   // iOS ignores accessibilityLabelledBy, so the visible FormField label is also passed as the name; a caller's value wins.
   return (
     <NativeTextInput
-      accessibilityHint={accessibilityHint ?? defaultHint}
+      {...{ 'aria-required': required }}
+      accessibilityHint={
+        Platform.OS !== 'web' && required ? ['Required.', hint].filter(Boolean).join(' ') : hint
+      }
       accessibilityLabel={accessibilityLabel ?? fieldContext?.label}
       accessibilityLabelledBy={
         accessibilityLabelledBy ?? (accessibilityLabel == null ? fieldContext?.labelId : undefined)
@@ -67,8 +74,11 @@ export function TextInput({
         disabled: !editable,
       }}
       className={joinClassNames(
-        resolveSizeClasses(variant),
-        resolveRestingBorderClasses(isInvalid, borderToken),
+        SIZE_CLASSES[variant],
+        resolveRestingBorderClasses(
+          isInvalid,
+          borderToken ?? (variant === 'form' ? 'input' : 'border')
+        ),
         !editable && 'opacity-60',
         className
       )}
