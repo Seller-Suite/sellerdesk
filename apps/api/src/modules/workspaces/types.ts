@@ -1,4 +1,4 @@
-import type { WorkspaceListItem, WorkspaceMember } from '@repo/contracts';
+import type { CreateWorkspaceInput, WorkspaceListItem, WorkspaceMember } from '@repo/contracts';
 
 import type {
   SessionUser,
@@ -6,10 +6,8 @@ import type {
   WorkspaceMembershipFinder,
 } from '../../middleware/types';
 
-export type CreateWorkspaceCommand = {
+export type CreateWorkspaceCommand = CreateWorkspaceInput & {
   user: SessionUser;
-  name: string;
-  timezone?: string;
   /** Caller-chosen key that makes a retried create return the first workspace instead of a new one. */
   idempotencyKey?: string;
 };

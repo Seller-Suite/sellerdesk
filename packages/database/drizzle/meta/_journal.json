@@ -57,6 +57,13 @@
       "when": 1796469935105,
       "tag": "0007_confused_yellow_claw",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796471003522,
+      "tag": "0008_loving_the_hood",
+      "breakpoints": true
     }
   ]
 }

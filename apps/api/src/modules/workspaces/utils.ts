@@ -81,8 +81,8 @@ export function createWorkspacesDependencies(
       });
     },
 
-    /** Creates a workspace and makes the caller its owner in one transaction; the audit write is best-effort and a repeated idempotency key returns the first workspace. */
-    async createWorkspace({ user, name, timezone, idempotencyKey }) {
+    /** Creates a workspace with its business details and makes the caller its owner in one transaction; the audit write is best-effort and a repeated idempotency key returns the first workspace. */
+    async createWorkspace({ user, name, timezone, category, idempotencyKey, ...details }) {
       return db.transaction(async (tx) => {
         // Lock the caller's user row so two parallel creates are counted one after the other.
         await tx
@@ -136,7 +136,17 @@ export function createWorkspacesDependencies(
 
         const [workspace] = await tx
           .insert(workspaces)
-          .values({ name, ...(timezone && { timezone }) })
+          .values({
+            name,
+            ...(timezone && { timezone }),
+            businessCategory: category,
+            country: details.country,
+            currency: details.currency,
+            description: details.description,
+            websiteUrl: details.websiteUrl,
+            taxId: details.taxId,
+            companyEmail: details.companyEmail,
+          })
           .returning({ id: workspaces.id, name: workspaces.name, timezone: workspaces.timezone });
         if (!workspace) throw new Error('Workspace insert returned no row.');
 

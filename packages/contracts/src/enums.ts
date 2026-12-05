@@ -11,6 +11,18 @@ export enum WorkspaceRole {
   AGENT = 'agent',
 }
 
+/** The kind of goods a business sells; chosen once during onboarding and kept on the workspace profile. */
+export enum BusinessCategory {
+  FASHION_APPAREL = 'fashion_apparel',
+  BEAUTY_PERSONAL_CARE = 'beauty_personal_care',
+  FOOD_BEVERAGE = 'food_beverage',
+  HOME_DECOR = 'home_decor',
+  JEWELLERY_ACCESSORIES = 'jewellery_accessories',
+  ELECTRONICS = 'electronics',
+  HANDMADE_CRAFTS = 'handmade_crafts',
+  OTHER = 'other',
+}
+
 export enum ConversationStatus {
   OPEN = 'open',
   PENDING = 'pending',

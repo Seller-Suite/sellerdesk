@@ -8,6 +8,10 @@ import type {
 } from '../../../src/modules/workspaces/types';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 
+/** The required business details as a client sends them. */
+const DETAILS_BODY = { category: 'other', country: 'IN', currency: 'INR' };
+const DETAILS_PARSED = { category: 'other', country: 'IN', currency: 'INR' };
+
 const OTHER_WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
 
 const created: WorkspaceListItem = {
@@ -82,31 +86,85 @@ describe('GET /api/workspaces', () => {
 describe('POST /api/workspaces', () => {
   it('creates a workspace for the caller and returns 201 with the owner role', async () => {
     const { app, dependencies } = setup();
-    const response = await postCreate(app, { name: '  Acme  ', timezone: 'Asia/Kolkata' });
+    const response = await postCreate(app, {
+      name: '  Acme  ',
+      ...DETAILS_BODY,
+      timezone: 'Asia/Kolkata',
+    });
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ workspace: created });
     expect(dependencies.createWorkspace).toHaveBeenCalledWith({
       user: TEST_USER,
       name: 'Acme',
+      ...DETAILS_PARSED,
       timezone: 'Asia/Kolkata',
     });
   });
 
   it('leaves the timezone to the server default when none is sent', async () => {
     const { app, dependencies } = setup();
-    await postCreate(app, { name: 'Acme' });
+    await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
 
     expect(dependencies.createWorkspace).toHaveBeenCalledWith({
       user: TEST_USER,
       name: 'Acme',
+      ...DETAILS_PARSED,
       timezone: undefined,
     });
   });
 
+  it('normalizes the business details before creating', async () => {
+    const { app, dependencies } = setup();
+    const response = await postCreate(app, {
+      name: 'Acme',
+      category: 'fashion_apparel',
+      country: ' in ',
+      currency: 'inr',
+      description: '  Handloom sarees ',
+      websiteUrl: ' https://acme.example.test ',
+      taxId: ' 27AAPFU0939F1ZV ',
+      companyEmail: ' Hello@Acme.Example.Test ',
+    });
+
+    expect(response.status).toBe(201);
+    expect(dependencies.createWorkspace).toHaveBeenCalledWith({
+      user: TEST_USER,
+      name: 'Acme',
+      timezone: undefined,
+      category: 'fashion_apparel',
+      country: 'IN',
+      currency: 'INR',
+      description: 'Handloom sarees',
+      websiteUrl: 'https://acme.example.test',
+      taxId: '27AAPFU0939F1ZV',
+      companyEmail: 'hello@acme.example.test',
+    });
+  });
+
+  it.each([
+    ['category', { category: undefined }],
+    ['country', { country: undefined }],
+    ['currency', { currency: undefined }],
+    ['invalid category', { category: 'weapons' }],
+    ['invalid country', { country: 'India' }],
+    ['invalid currency', { currency: 'RUPEE' }],
+    ['invalid website', { websiteUrl: 'ftp://acme.example.test' }],
+    ['invalid company email', { companyEmail: 'nope' }],
+  ])(
+    'returns 422 when the %s is missing or invalid, and creates nothing',
+    async (_label, patch) => {
+      const { app, dependencies } = setup();
+      const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY, ...patch });
+
+      expect(response.status).toBe(422);
+      expect(dependencies.createWorkspace).not.toHaveBeenCalled();
+    }
+  );
+
   it('passes a valid Idempotency-Key to the create command', async () => {
     const { app, dependencies } = setup();
-    await postCreate(app, { name: 'Acme' }, { 'Idempotency-Key': 'req-123' });
+    await postCreate(app, { name: 'Acme', ...DETAILS_BODY }, { 'Idempotency-Key': 'req-123' });
 
     expect(dependencies.createWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({ idempotencyKey: 'req-123' })
@@ -121,7 +179,11 @@ describe('POST /api/workspaces', () => {
         replayed: true,
       })),
     });
-    const response = await postCreate(app, { name: 'Acme' }, { 'Idempotency-Key': 'req-123' });
+    const response = await postCreate(
+      app,
+      { name: 'Acme', ...DETAILS_BODY },
+      { 'Idempotency-Key': 'req-123' }
+    );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ workspace: created });
@@ -131,7 +193,11 @@ describe('POST /api/workspaces', () => {
     'returns 422 validation_failed for the invalid Idempotency-Key %j and creates nothing',
     async (key) => {
       const { app, dependencies } = setup();
-      const response = await postCreate(app, { name: 'Acme' }, { 'Idempotency-Key': key });
+      const response = await postCreate(
+        app,
+        { name: 'Acme', ...DETAILS_BODY },
+        { 'Idempotency-Key': key }
+      );
 
       expect(response.status).toBe(422);
       expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
@@ -143,7 +209,11 @@ describe('POST /api/workspaces', () => {
 
   it('returns 422 validation_failed with field messages and creates nothing', async () => {
     const { app, dependencies } = setup();
-    const response = await postCreate(app, { name: '   ', timezone: 'Mars/Olympus' });
+    const response = await postCreate(app, {
+      name: '   ',
+      ...DETAILS_BODY,
+      timezone: 'Mars/Olympus',
+    });
     const body = (await response.json()) as {
       error: { code: string; fields: Record<string, string> };
     };
@@ -171,7 +241,7 @@ describe('POST /api/workspaces', () => {
         status: 'limit_reached',
       })),
     });
-    const response = await postCreate(app, { name: 'Acme' });
+    const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
 
     expect(response.status).toBe(403);
     expect(((await response.json()) as { error: { code: string } }).error.code).toBe(

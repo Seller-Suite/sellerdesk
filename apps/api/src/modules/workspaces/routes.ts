@@ -38,7 +38,6 @@ export function createWorkspaceRoutes({
         return undefined;
       }),
       async (c) => {
-        const { name, timezone } = c.req.valid('json');
         const idempotencyKey = c.req.header(IDEMPOTENCY_KEY_HEADER);
         if (idempotencyKey !== undefined && !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
           return jsonError(
@@ -50,8 +49,7 @@ export function createWorkspaceRoutes({
         }
         const result = await createWorkspace({
           user: c.get('user'),
-          name,
-          timezone,
+          ...c.req.valid('json'),
           idempotencyKey,
         });
 

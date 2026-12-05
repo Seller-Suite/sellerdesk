@@ -4,6 +4,7 @@ import type { SessionUser } from '../../../src/middleware/types';
 import { createWorkspacesDependencies } from '../../../src/modules/workspaces/utils';
 import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
+import { BUSINESS_DETAILS } from '../../utils/businessDetails';
 
 const getSessionUser = async () => TEST_USER;
 const workspaceRow = { id: WORKSPACE_ID, name: 'Acme', timezone: 'Asia/Kolkata' };
@@ -60,6 +61,7 @@ describe('createWorkspace', () => {
     const result = await dependencies.createWorkspace({
       user: TEST_USER,
       name: 'Acme',
+      ...BUSINESS_DETAILS,
       timezone: 'Asia/Kolkata',
     });
 
@@ -68,7 +70,13 @@ describe('createWorkspace', () => {
       workspace: { id: WORKSPACE_ID, role: 'owner' },
     });
     const inserted = argsOf(calls, 'values').map(([values]) => values);
-    expect(inserted[0]).toEqual({ name: 'Acme', timezone: 'Asia/Kolkata' });
+    expect(inserted[0]).toMatchObject({
+      name: 'Acme',
+      timezone: 'Asia/Kolkata',
+      businessCategory: 'other',
+      country: 'IN',
+      currency: 'INR',
+    });
     expect(inserted[1]).toMatchObject({
       workspaceId: WORKSPACE_ID,
       userId: TEST_USER.id,
@@ -94,10 +102,15 @@ describe('createWorkspace', () => {
       [{ id: MEMBER_ID }],
       undefined,
     ]);
-    await dependencies.createWorkspace({ user: blankName, name: 'Acme' });
+    await dependencies.createWorkspace({ user: blankName, name: 'Acme', ...BUSINESS_DETAILS });
 
     const inserted = argsOf(calls, 'values').map(([values]) => values);
-    expect(inserted[0]).toEqual({ name: 'Acme' });
+    expect(inserted[0]).toMatchObject({
+      name: 'Acme',
+      businessCategory: 'other',
+      country: 'IN',
+      currency: 'INR',
+    });
     expect(inserted[1]).toMatchObject({ displayName: 'Owner' });
   });
 
@@ -110,7 +123,11 @@ describe('createWorkspace', () => {
       [{ id: MEMBER_ID }],
       new Error('permission denied for table audit_events'),
     ]);
-    const result = await dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' });
+    const result = await dependencies.createWorkspace({
+      user: TEST_USER,
+      name: 'Acme',
+      ...BUSINESS_DETAILS,
+    });
 
     expect(result).toMatchObject({ status: 'created', replayed: false });
     expect(consoleError).toHaveBeenCalledTimes(1);
@@ -131,6 +148,7 @@ describe('createWorkspace', () => {
     const result = await dependencies.createWorkspace({
       user: TEST_USER,
       name: 'Acme',
+      ...BUSINESS_DETAILS,
       idempotencyKey: 'req-123',
     });
 
@@ -148,6 +166,7 @@ describe('createWorkspace', () => {
     const result = await dependencies.createWorkspace({
       user: TEST_USER,
       name: 'Acme',
+      ...BUSINESS_DETAILS,
       idempotencyKey: 'req-123',
     });
 
@@ -161,7 +180,11 @@ describe('createWorkspace', () => {
 
   it('stops at the plan limit without inserting anything', async () => {
     const { dependencies, calls } = setup([lockRow, [{ count: 3 }]], 3);
-    const result = await dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' });
+    const result = await dependencies.createWorkspace({
+      user: TEST_USER,
+      name: 'Acme',
+      ...BUSINESS_DETAILS,
+    });
 
     expect(result).toEqual({ status: 'limit_reached' });
     expect(argsOf(calls, 'values')).toEqual([]);
@@ -169,13 +192,21 @@ describe('createWorkspace', () => {
 
   it('does not count owned workspaces when the plan does not limit them', async () => {
     const { dependencies } = setup([lockRow, [workspaceRow], [{ id: MEMBER_ID }], undefined], null);
-    const result = await dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' });
+    const result = await dependencies.createWorkspace({
+      user: TEST_USER,
+      name: 'Acme',
+      ...BUSINESS_DETAILS,
+    });
     expect(result.status).toBe('created');
   });
 
   it('treats a missing count row as zero', async () => {
     const { dependencies } = setup([lockRow, [], [workspaceRow], [{ id: MEMBER_ID }], undefined]);
-    const result = await dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' });
+    const result = await dependencies.createWorkspace({
+      user: TEST_USER,
+      name: 'Acme',
+      ...BUSINESS_DETAILS,
+    });
     expect(result.status).toBe('created');
   });
 
@@ -186,9 +217,9 @@ describe('createWorkspace', () => {
     'fails, so the transaction rolls back, when the %s insert returns no row',
     async (_label, results) => {
       const { dependencies } = setup(results);
-      await expect(dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' })).rejects.toThrow(
-        'returned no row'
-      );
+      await expect(
+        dependencies.createWorkspace({ user: TEST_USER, name: 'Acme', ...BUSINESS_DETAILS })
+      ).rejects.toThrow('returned no row');
     }
   );
 });

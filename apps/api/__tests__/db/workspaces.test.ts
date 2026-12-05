@@ -1,9 +1,10 @@
-import { AuditAction, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
+import { AuditAction, BusinessCategory, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
 import { auditEvents, users, workspaceMembers, workspaces } from '@repo/database';
 import { and, eq } from 'drizzle-orm';
 
 import type { SessionUser } from '../../src/middleware/types';
 import { createWorkspacesDependencies } from '../../src/modules/workspaces/utils';
+import { BUSINESS_DETAILS } from '../utils/businessDetails';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
 describe('workspaces module (real Postgres)', () => {
@@ -45,7 +46,11 @@ describe('workspaces module (real Postgres)', () => {
     it('makes the creator the only owner and writes one audit row', async () => {
       const dependencies = setup();
       const user = await createUser();
-      const result = await dependencies.createWorkspace({ user, name: 'Acme' });
+      const result = await dependencies.createWorkspace({
+        user,
+        name: 'Acme',
+        ...BUSINESS_DETAILS,
+      });
 
       expect(result).toMatchObject({
         status: 'created',
@@ -74,17 +79,80 @@ describe('workspaces module (real Postgres)', () => {
       const result = await setup().createWorkspace({
         user,
         name: 'Acme',
+        ...BUSINESS_DETAILS,
         timezone: 'Europe/London',
       });
       expect(result).toMatchObject({ workspace: { timezone: 'Europe/London' } });
     });
 
+    it('stores the business details on the workspace row', async () => {
+      const user = await createUser();
+      const result = await setup().createWorkspace({
+        user,
+        name: 'Acme',
+        category: BusinessCategory.FASHION_APPAREL,
+        country: 'IN',
+        currency: 'INR',
+        description: 'Handloom sarees',
+        websiteUrl: 'https://acme.example.test',
+        taxId: '27AAPFU0939F1ZV',
+        companyEmail: 'hello@acme.example.test',
+      });
+      expect(result).toMatchObject({ status: 'created' });
+      if (result.status !== 'created') throw new Error('expected a created workspace');
+      expect(result.workspace).not.toHaveProperty('taxId');
+      expect(result.workspace).not.toHaveProperty('companyEmail');
+      const [row] = await testDatabase.db.select().from(workspaces);
+      expect(row).toMatchObject({
+        id: result.workspace.id,
+        name: 'Acme',
+        businessCategory: 'fashion_apparel',
+        country: 'IN',
+        currency: 'INR',
+        description: 'Handloom sarees',
+        websiteUrl: 'https://acme.example.test',
+        taxId: '27AAPFU0939F1ZV',
+        companyEmail: 'hello@acme.example.test',
+      });
+    });
+
+    it('leaves the optional details empty when they are not given', async () => {
+      const user = await createUser();
+      await setup().createWorkspace({ user, name: 'Acme', ...BUSINESS_DETAILS });
+      const [row] = await testDatabase.db.select().from(workspaces);
+      expect(row).toMatchObject({
+        businessCategory: 'other',
+        country: 'IN',
+        currency: 'INR',
+        description: null,
+        websiteUrl: null,
+        taxId: null,
+        companyEmail: null,
+      });
+    });
+
+    it('keeps the tax id and company email out of the audit row', async () => {
+      const user = await createUser();
+      await setup().createWorkspace({
+        user,
+        name: 'Acme',
+        ...BUSINESS_DETAILS,
+        taxId: '27AAPFU0939F1ZV',
+        companyEmail: 'hello@acme.example.test',
+      });
+      const [event] = await testDatabase.db.select().from(auditEvents);
+      expect(JSON.stringify(event)).not.toContain('27AAPFU0939F1ZV');
+      expect(JSON.stringify(event)).not.toContain('hello@acme.example.test');
+    });
+
     it('refuses a creation past the limit and leaves no partial rows', async () => {
       const dependencies = setup(1);
       const user = await createUser();
-      await dependencies.createWorkspace({ user, name: 'First' });
+      await dependencies.createWorkspace({ user, name: 'First', ...BUSINESS_DETAILS });
 
-      expect(await dependencies.createWorkspace({ user, name: 'Second' })).toEqual({
+      expect(
+        await dependencies.createWorkspace({ user, name: 'Second', ...BUSINESS_DETAILS })
+      ).toEqual({
         status: 'limit_reached',
       });
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(1);
@@ -97,11 +165,13 @@ describe('workspaces module (real Postgres)', () => {
       const first = await dependencies.createWorkspace({
         user,
         name: 'First',
+        ...BUSINESS_DETAILS,
         idempotencyKey: 'req-1',
       });
       const retry = await dependencies.createWorkspace({
         user,
         name: 'First',
+        ...BUSINESS_DETAILS,
         idempotencyKey: 'req-1',
       });
 
@@ -119,7 +189,12 @@ describe('workspaces module (real Postgres)', () => {
       const user = await createUser();
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
-          dependencies.createWorkspace({ user, name: 'Once', idempotencyKey: 'req-1' })
+          dependencies.createWorkspace({
+            user,
+            name: 'Once',
+            ...BUSINESS_DETAILS,
+            idempotencyKey: 'req-1',
+          })
         )
       );
 
@@ -131,9 +206,24 @@ describe('workspaces module (real Postgres)', () => {
       const dependencies = setup(3);
       const user = await createUser();
       const other = await createUser();
-      await dependencies.createWorkspace({ user, name: 'A', idempotencyKey: 'req-1' });
-      await dependencies.createWorkspace({ user, name: 'B', idempotencyKey: 'req-2' });
-      await dependencies.createWorkspace({ user: other, name: 'C', idempotencyKey: 'req-1' });
+      await dependencies.createWorkspace({
+        user,
+        name: 'A',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-1',
+      });
+      await dependencies.createWorkspace({
+        user,
+        name: 'B',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-2',
+      });
+      await dependencies.createWorkspace({
+        user: other,
+        name: 'C',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-1',
+      });
 
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(3);
     });
@@ -143,19 +233,24 @@ describe('workspaces module (real Postgres)', () => {
       const first = await createUser();
       const second = await createUser();
 
-      expect((await dependencies.createWorkspace({ user: first, name: 'A' })).status).toBe(
-        'created'
-      );
-      expect((await dependencies.createWorkspace({ user: second, name: 'B' })).status).toBe(
-        'created'
-      );
+      expect(
+        (await dependencies.createWorkspace({ user: first, name: 'A', ...BUSINESS_DETAILS })).status
+      ).toBe('created');
+      expect(
+        (await dependencies.createWorkspace({ user: second, name: 'B', ...BUSINESS_DETAILS }))
+          .status
+      ).toBe('created');
     });
 
     it('does not count workspaces where the user is only an admin', async () => {
       const dependencies = setup(1);
       const user = await createUser();
       const other = await createUser();
-      const owned = await dependencies.createWorkspace({ user: other, name: 'Theirs' });
+      const owned = await dependencies.createWorkspace({
+        user: other,
+        name: 'Theirs',
+        ...BUSINESS_DETAILS,
+      });
       const [ownedWorkspace] = await testDatabase.db.select().from(workspaces);
       await testDatabase.db.insert(workspaceMembers).values({
         workspaceId: ownedWorkspace!.id,
@@ -165,7 +260,9 @@ describe('workspaces module (real Postgres)', () => {
       });
 
       expect(owned.status).toBe('created');
-      expect((await dependencies.createWorkspace({ user, name: 'Mine' })).status).toBe('created');
+      expect(
+        (await dependencies.createWorkspace({ user, name: 'Mine', ...BUSINESS_DETAILS })).status
+      ).toBe('created');
     });
 
     it('allows exactly the limit when many creates arrive at the same moment', async () => {
@@ -174,7 +271,7 @@ describe('workspaces module (real Postgres)', () => {
       const user = await createUser();
       const results = await Promise.all(
         Array.from({ length: 6 }, (_unused, index) =>
-          dependencies.createWorkspace({ user, name: `Parallel ${index}` })
+          dependencies.createWorkspace({ user, name: `Parallel ${index}`, ...BUSINESS_DETAILS })
         )
       );
 
@@ -200,7 +297,7 @@ describe('workspaces module (real Postgres)', () => {
       };
 
       await expect(
-        dependencies.createWorkspace({ user: missingUser, name: 'Acme' })
+        dependencies.createWorkspace({ user: missingUser, name: 'Acme', ...BUSINESS_DETAILS })
       ).rejects.toThrow();
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
       expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(0);
@@ -212,8 +309,8 @@ describe('workspaces module (real Postgres)', () => {
       const dependencies = setup();
       const asha = await createUser();
       const ravi = await createUser('Ravi');
-      await dependencies.createWorkspace({ user: asha, name: 'Ashas shop' });
-      await dependencies.createWorkspace({ user: ravi, name: 'Ravis shop' });
+      await dependencies.createWorkspace({ user: asha, name: 'Ashas shop', ...BUSINESS_DETAILS });
+      await dependencies.createWorkspace({ user: ravi, name: 'Ravis shop', ...BUSINESS_DETAILS });
 
       const list = await dependencies.listWorkspaces(asha.id);
       expect(list.map((workspace) => workspace.name)).toEqual(['Ashas shop']);
@@ -223,8 +320,8 @@ describe('workspaces module (real Postgres)', () => {
     it('stops listing a workspace once the member is removed or the workspace is deleting', async () => {
       const dependencies = setup();
       const user = await createUser();
-      await dependencies.createWorkspace({ user, name: 'One' });
-      await dependencies.createWorkspace({ user, name: 'Two' });
+      await dependencies.createWorkspace({ user, name: 'One', ...BUSINESS_DETAILS });
+      await dependencies.createWorkspace({ user, name: 'Two', ...BUSINESS_DETAILS });
       const [one, two] = await testDatabase.db.select().from(workspaces).orderBy(workspaces.name);
 
       await testDatabase.db
@@ -243,7 +340,11 @@ describe('workspaces module (real Postgres)', () => {
       const dependencies = setup();
       const owner = await createUser();
       const stranger = await createUser('Stranger');
-      const created = await dependencies.createWorkspace({ user: owner, name: 'Acme' });
+      const created = await dependencies.createWorkspace({
+        user: owner,
+        name: 'Acme',
+        ...BUSINESS_DETAILS,
+      });
       if (created.status !== 'created') throw new Error('workspace was not created');
       const workspaceId = created.workspace.id;
 
@@ -275,8 +376,12 @@ describe('workspaces module (real Postgres)', () => {
       const dependencies = setup();
       const owner = await createUser();
       const other = await createUser('Other');
-      const mine = await dependencies.createWorkspace({ user: owner, name: 'Mine' });
-      await dependencies.createWorkspace({ user: other, name: 'Theirs' });
+      const mine = await dependencies.createWorkspace({
+        user: owner,
+        name: 'Mine',
+        ...BUSINESS_DETAILS,
+      });
+      await dependencies.createWorkspace({ user: other, name: 'Theirs', ...BUSINESS_DETAILS });
       if (mine.status !== 'created') throw new Error('workspace was not created');
       const removed = await createUser('Removed');
       await testDatabase.db.insert(workspaceMembers).values({
