@@ -1,5 +1,10 @@
 import { zValidator } from '@hono/zod-validator';
-import { API_ERROR_CODES, createWorkspaceInputSchema } from '@repo/contracts';
+import {
+  API_ERROR_CODES,
+  createWorkspaceInputSchema,
+  IDEMPOTENCY_KEY_HEADER,
+  IDEMPOTENCY_KEY_PATTERN,
+} from '@repo/contracts';
 import { Hono } from 'hono';
 
 import { requireAuth } from '../../middleware/requireAuth';
@@ -8,7 +13,7 @@ import { requirePermission } from '../../middleware/requirePermission';
 import { requireWorkspace } from '../../middleware/requireWorkspace';
 import type { WorkspaceContext } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
-import { IDEMPOTENCY_KEY_HEADER, IDEMPOTENCY_KEY_PATTERN, WORKSPACES_MESSAGES } from './constants';
+import { WORKSPACES_MESSAGES } from './constants';
 import type { WorkspacesDependencies } from './types';
 
 /** Serves the workspace selector, workspace creation and the member list; every route needs a verified session. */

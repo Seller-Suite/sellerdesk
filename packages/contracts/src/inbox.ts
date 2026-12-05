@@ -43,12 +43,17 @@ export const createWorkspaceInputSchema = workspaceBusinessDetailsSchema.extend(
   timezone: z.string().refine(isKnownTimezone, 'Choose a valid timezone.').optional(),
 });
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceInputSchema>;
+/** What a client sends before the server trims and normalizes it. */
+export type CreateWorkspaceRequest = z.input<typeof createWorkspaceInputSchema>;
 
 /** One entry of GET /api/workspaces: the workspace plus what the caller may do in it. */
 export const workspaceListItemSchema = workspaceSchema.extend({
   permissions: z.array(z.enum(PERMISSIONS)),
 });
 export type WorkspaceListItem = z.infer<typeof workspaceListItemSchema>;
+
+/** The body of a successful POST /api/workspaces: 201 for a new workspace, 200 when a retried key replays one. */
+export const createWorkspaceResponseSchema = z.object({ workspace: workspaceListItemSchema });
 
 /** A workspace member as the member list shows it; no email or user id is exposed. */
 export const workspaceMemberSchema = z.object({
