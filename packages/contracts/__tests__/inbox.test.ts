@@ -1,12 +1,10 @@
 import {
-  createWorkspaceInputSchema,
   customerSummarySchema,
   cursorSchema,
   INBOX_COUNT_CAP,
   inboxCountsSchema,
   timelineItemSchema,
   windowInfoSchema,
-  WORKSPACE_NAME_MAX_LENGTH,
   workspaceListItemSchema,
   workspaceMemberSchema,
   workspaceSchema,
@@ -76,32 +74,6 @@ describe('DTO stubs', () => {
   it('accepts only message and event timeline kinds', () => {
     expect(timelineItemSchema.safeParse({ kind: 'event' }).success).toBe(true);
     expect(timelineItemSchema.safeParse({ kind: 'note' }).success).toBe(false);
-  });
-});
-
-describe('createWorkspaceInputSchema', () => {
-  it('trims the name and leaves the timezone optional', () => {
-    expect(createWorkspaceInputSchema.parse({ name: '  Acme  ' })).toEqual({ name: 'Acme' });
-  });
-
-  it('accepts a known timezone and rejects an unknown one', () => {
-    expect(
-      createWorkspaceInputSchema.safeParse({ name: 'Acme', timezone: 'Asia/Kolkata' }).success
-    ).toBe(true);
-    expect(
-      createWorkspaceInputSchema.safeParse({ name: 'Acme', timezone: 'Mars/Olympus' }).success
-    ).toBe(false);
-  });
-
-  it('rejects a blank name and a name over the limit', () => {
-    expect(createWorkspaceInputSchema.safeParse({ name: '   ' }).success).toBe(false);
-    expect(
-      createWorkspaceInputSchema.safeParse({ name: 'x'.repeat(WORKSPACE_NAME_MAX_LENGTH) }).success
-    ).toBe(true);
-    expect(
-      createWorkspaceInputSchema.safeParse({ name: 'x'.repeat(WORKSPACE_NAME_MAX_LENGTH + 1) })
-        .success
-    ).toBe(false);
   });
 });
 

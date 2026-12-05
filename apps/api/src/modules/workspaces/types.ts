@@ -1,4 +1,4 @@
-import type { WorkspaceListItem, WorkspaceMember } from '@repo/contracts';
+import type { CreateWorkspaceInput, WorkspaceListItem, WorkspaceMember } from '@repo/contracts';
 
 import type {
   SessionUser,
@@ -6,7 +6,7 @@ import type {
   WorkspaceMembershipFinder,
 } from '../../middleware/types';
 
-export type CreateWorkspaceCommand = { user: SessionUser; name: string; timezone?: string };
+export type CreateWorkspaceCommand = CreateWorkspaceInput & { user: SessionUser };
 
 export type CreateWorkspaceResult =
   { status: 'created'; workspace: WorkspaceListItem } | { status: 'limit_reached' };

@@ -26,13 +26,48 @@ describe('workspaces schema', () => {
       'name',
       'status',
       'timezone',
+      'business_category',
+      'country',
+      'currency',
+      'description',
+      'website_url',
+      'tax_id',
+      'company_email',
       'created_at',
       'updated_at',
     ]);
     expect(workspaces.status.default).toBe('active');
     expect(workspaces.timezone.default).toBe('Asia/Kolkata');
     expect(workspaces.name.notNull).toBe(true);
+    for (const column of [workspaces.businessCategory, workspaces.country, workspaces.currency]) {
+      expect(column.notNull).toBe(true);
+    }
+    expect(workspaces.businessCategory.default).toBe('other');
+    expect(workspaces.country.default).toBe('IN');
+    expect(workspaces.currency.default).toBe('INR');
+    for (const column of [
+      workspaces.description,
+      workspaces.websiteUrl,
+      workspaces.taxId,
+      workspaces.companyEmail,
+    ]) {
+      expect(column.notNull).toBe(false);
+    }
     expect(config.enableRLS).toBe(true);
+  });
+
+  it('limits the business detail values', () => {
+    expect(renderCheck(workspaces, 'workspaces_business_category_valid')).toContain(
+      `'fashion_apparel'`
+    );
+    expect(renderCheck(workspaces, 'workspaces_country_format')).toContain('[A-Z]{2}');
+    expect(renderCheck(workspaces, 'workspaces_currency_format')).toContain('[A-Z]{3}');
+    expect(renderCheck(workspaces, 'workspaces_description_length')).toContain(
+      'between 1 and 1000'
+    );
+    expect(renderCheck(workspaces, 'workspaces_website_url_format')).toContain('2048');
+    expect(renderCheck(workspaces, 'workspaces_tax_id_length')).toContain('between 1 and 50');
+    expect(renderCheck(workspaces, 'workspaces_company_email_format')).toContain('254');
   });
 
   it('limits the name length and the status values', () => {

@@ -268,4 +268,54 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       ).resolves.toBeDefined();
     });
   });
+
+  describe('workspace business detail columns', () => {
+    it.each([
+      ['category', { businessCategory: 'weapons' }],
+      ['country', { country: 'india' }],
+      ['country length', { country: 'IND' }],
+      ['currency', { currency: 'inr' }],
+      ['currency length', { currency: 'RS' }],
+      ['empty description', { description: '' }],
+      ['long description', { description: 'x'.repeat(1001) }],
+      ['website without scheme', { websiteUrl: 'acme.example.test' }],
+      ['website with spaces', { websiteUrl: 'https://acme example.test' }],
+      ['empty tax id', { taxId: '' }],
+      ['long tax id', { taxId: 'x'.repeat(51) }],
+      ['company email', { companyEmail: 'not-an-email' }],
+    ])('rejects a bad %s', async (_label, values) => {
+      const code = await rejectedPgCode(
+        testDatabase.db.insert(workspaces).values({ name: 'Acme', ...values })
+      );
+      expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
+    });
+
+    it('defaults a bare workspace to category other, India and INR', async () => {
+      const [row] = await testDatabase.db.insert(workspaces).values({ name: 'Acme' }).returning();
+      expect(row).toMatchObject({
+        businessCategory: 'other',
+        country: 'IN',
+        currency: 'INR',
+        description: null,
+        websiteUrl: null,
+        taxId: null,
+        companyEmail: null,
+      });
+    });
+
+    it('accepts valid values', async () => {
+      await expect(
+        testDatabase.db.insert(workspaces).values({
+          name: 'Acme',
+          businessCategory: 'fashion_apparel',
+          country: 'US',
+          currency: 'USD',
+          description: 'Handloom sarees',
+          websiteUrl: 'https://acme.example.test/shop?x=1',
+          taxId: '27AAPFU0939F1ZV',
+          companyEmail: 'hello@acme.example.test',
+        })
+      ).resolves.toBeDefined();
+    });
+  });
 });

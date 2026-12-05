@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { WindowState, WorkspaceRole } from './enums';
 import { PERMISSIONS } from './permissions';
+import { workspaceBusinessDetailsSchema } from './workspaceDetails';
 
 /** Counts are capped, so the largest value a client can see is this cap (docs/unified-inbox/02 §2.10). */
 export const INBOX_COUNT_CAP = 100;
@@ -36,9 +37,9 @@ function isKnownTimezone(value: string) {
   }
 }
 
-/** The body of POST /api/workspaces; the timezone is optional and defaults on the server. */
-export const createWorkspaceInputSchema = z.object({
-  name: z.string().trim().min(1, 'Enter a workspace name.').max(WORKSPACE_NAME_MAX_LENGTH),
+/** The body of POST /api/workspaces: the business name, the business details and an optional timezone. */
+export const createWorkspaceInputSchema = workspaceBusinessDetailsSchema.extend({
+  name: z.string().trim().min(1, 'Enter a business name.').max(WORKSPACE_NAME_MAX_LENGTH),
   timezone: z.string().refine(isKnownTimezone, 'Choose a valid timezone.').optional(),
 });
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceInputSchema>;

@@ -38,8 +38,7 @@ export function createWorkspaceRoutes({
         return undefined;
       }),
       async (c) => {
-        const { name, timezone } = c.req.valid('json');
-        const result = await createWorkspace({ user: c.get('user'), name, timezone });
+        const result = await createWorkspace({ user: c.get('user'), ...c.req.valid('json') });
 
         if (result.status === 'limit_reached') {
           return jsonError(

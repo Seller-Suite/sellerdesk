@@ -75,7 +75,7 @@ export function createWorkspacesDependencies(
     },
 
     /** Creates a workspace, makes the caller its owner and audits it, all in one transaction. */
-    async createWorkspace({ user, name, timezone }) {
+    async createWorkspace({ user, name, timezone, category, ...details }) {
       return db.transaction(async (tx) => {
         // Lock the caller's user row so two parallel creates are counted one after the other.
         await tx
@@ -104,7 +104,17 @@ export function createWorkspacesDependencies(
 
         const [workspace] = await tx
           .insert(workspaces)
-          .values({ name, ...(timezone && { timezone }) })
+          .values({
+            name,
+            ...(timezone && { timezone }),
+            businessCategory: category,
+            country: details.country,
+            currency: details.currency,
+            description: details.description,
+            websiteUrl: details.websiteUrl,
+            taxId: details.taxId,
+            companyEmail: details.companyEmail,
+          })
           .returning({ id: workspaces.id, name: workspaces.name, timezone: workspaces.timezone });
         if (!workspace) throw new Error('Workspace insert returned no row.');
 

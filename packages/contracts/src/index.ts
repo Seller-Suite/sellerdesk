@@ -64,6 +64,7 @@ export {
 export {
   AttachmentKind,
   AuditAction,
+  BusinessCategory,
   ChannelStatus,
   ChannelType,
   ConversationStatus,
@@ -139,3 +140,20 @@ export {
   type WorkspaceListItem,
   type WorkspaceMember,
 } from './inbox';
+export {
+  BUSINESS_DESCRIPTION_MAX_LENGTH,
+  BUSINESS_TAX_ID_MAX_LENGTH,
+  BUSINESS_WEBSITE_MAX_LENGTH,
+  COMPANY_EMAIL_PATTERN,
+  COUNTRY_CODE_MESSAGE,
+  COUNTRY_CODE_PATTERN,
+  CURRENCY_CODE_MESSAGE,
+  CURRENCY_CODE_PATTERN,
+  DEFAULT_BUSINESS_CATEGORY,
+  DEFAULT_BUSINESS_COUNTRY,
+  DEFAULT_BUSINESS_CURRENCY,
+  WEBSITE_URL_MESSAGE,
+  WEBSITE_URL_PATTERN,
+  workspaceBusinessDetailsSchema,
+  type WorkspaceBusinessDetails,
+} from './workspaceDetails';
