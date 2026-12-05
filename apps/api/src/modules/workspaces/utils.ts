@@ -7,7 +7,14 @@ import {
   WorkspaceStatus,
   type WorkspaceListItem,
 } from '@repo/contracts';
-import { auditEvents, users, workspaceMembers, workspaces, type Database } from '@repo/database';
+import {
+  auditEvents,
+  users,
+  workspaceCreationRequests,
+  workspaceMembers,
+  workspaces,
+  type Database,
+} from '@repo/database';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
 import { getWorkspaceLimit } from '../entitlements/utils';
@@ -74,8 +81,8 @@ export function createWorkspacesDependencies(
       });
     },
 
-    /** Creates a workspace, makes the caller its owner and audits it, all in one transaction. */
-    async createWorkspace({ user, name, timezone }) {
+    /** Creates a workspace and makes the caller its owner in one transaction; the audit write is best-effort and a repeated idempotency key returns the first workspace. */
+    async createWorkspace({ user, name, timezone, idempotencyKey }) {
       return db.transaction(async (tx) => {
         // Lock the caller's user row so two parallel creates are counted one after the other.
         await tx
@@ -83,6 +90,31 @@ export function createWorkspacesDependencies(
           .from(users)
           .where(eq(users.id, user.id))
           .for('no key update');
+
+        // A retried request returns its first workspace before the limit is checked, so it uses no extra slot.
+        if (idempotencyKey) {
+          const [existing] = await tx
+            .select({ id: workspaces.id, name: workspaces.name, timezone: workspaces.timezone })
+            .from(workspaceCreationRequests)
+            .innerJoin(workspaces, eq(workspaces.id, workspaceCreationRequests.workspaceId))
+            .where(
+              and(
+                eq(workspaceCreationRequests.userId, user.id),
+                eq(workspaceCreationRequests.idempotencyKey, idempotencyKey)
+              )
+            );
+          if (existing) {
+            return {
+              status: 'created' as const,
+              replayed: true,
+              workspace: {
+                ...existing,
+                role: WorkspaceRole.OWNER,
+                permissions: permissionsForRole(WorkspaceRole.OWNER),
+              },
+            };
+          }
+        }
 
         if (workspaceLimit !== null) {
           const [owned] = await tx
@@ -121,17 +153,31 @@ export function createWorkspacesDependencies(
           .returning({ id: workspaceMembers.id });
         if (!member) throw new Error('Workspace member insert returned no row.');
 
-        await tx.insert(auditEvents).values({
-          workspaceId: workspace.id,
-          actorUserId: user.id,
-          actorMemberId: member.id,
-          action: AuditAction.WORKSPACE_CREATED,
-          targetType: 'workspace',
-          targetId: workspace.id,
-        });
+        if (idempotencyKey) {
+          await tx
+            .insert(workspaceCreationRequests)
+            .values({ userId: user.id, idempotencyKey, workspaceId: workspace.id });
+        }
+
+        // The audit write runs in a savepoint so a failure cannot roll back the workspace.
+        try {
+          await tx.transaction(async (auditTx) => {
+            await auditTx.insert(auditEvents).values({
+              workspaceId: workspace.id,
+              actorUserId: user.id,
+              actorMemberId: member.id,
+              action: AuditAction.WORKSPACE_CREATED,
+              targetType: 'workspace',
+              targetId: workspace.id,
+            });
+          });
+        } catch {
+          console.error('Could not write the workspace.created audit event.');
+        }
 
         return {
           status: 'created' as const,
+          replayed: false,
           workspace: {
             ...workspace,
             role: WorkspaceRole.OWNER,

@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const OVERRIDING_QUERY_PARAMETERS = ['host', 'hostaddr', 'port', 'database', 'dbname'];
 const MIGRATIONS_FOLDER = path.resolve(__dirname, '../../../../packages/database/drizzle');
 
 export type TestDatabase = {
@@ -29,11 +30,17 @@ export function getTestDatabaseUrl(source: Record<string, string | undefined> = 
   if (source.DATABASE_URL && source.DATABASE_URL === url) {
     throw new Error('TEST_DATABASE_URL must not equal DATABASE_URL.');
   }
-  const { hostname } = new URL(url);
-  if (!LOOPBACK_HOSTS.has(hostname)) {
+  const parsed = new URL(url);
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
     throw new Error(
       'TEST_DATABASE_URL must point at a loopback host; tests create and drop databases.'
     );
+  }
+  // The driver lets these query parameters override the URL's host and database.
+  for (const parameter of OVERRIDING_QUERY_PARAMETERS) {
+    if (parsed.searchParams.has(parameter)) {
+      throw new Error(`TEST_DATABASE_URL must not set the "${parameter}" query parameter.`);
+    }
   }
   return url;
 }
@@ -50,7 +57,12 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   const adminUrl = getTestDatabaseUrl();
   const name = `sd_test_${randomBytes(6).toString('hex')}`;
   const admin = createDatabase(adminUrl);
-  await admin.db.execute(sql.raw(`create database "${name}"`));
+  try {
+    await admin.db.execute(sql.raw(`create database "${name}"`));
+  } catch (error) {
+    await admin.close();
+    throw error;
+  }
 
   const url = withDatabaseName(adminUrl, name);
   const database = createDatabase(url);

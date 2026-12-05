@@ -137,4 +137,10 @@ describe('audit events schema', () => {
     expect(rendered).toContain(`'billing.override_removed'`);
     expect(rendered.match(/'/g)).toHaveLength(40);
   });
+
+  it('requires a workspace unless the action is an account-wide billing action', () => {
+    const rendered = renderCheck(auditEvents, 'audit_events_workspace_scoped');
+    expect(rendered).toContain('is not null or');
+    expect(rendered).toContain(`'billing.%'`);
+  });
 });

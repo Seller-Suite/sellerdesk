@@ -4,6 +4,7 @@ import {
   check,
   index,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -31,6 +32,28 @@ export const workspaces = pgTable(
   (table) => [
     check('workspaces_name_length', sql`char_length(${table.name}) between 1 and 120`),
     check('workspaces_status_valid', inList('status', Object.values(WorkspaceStatus))),
+  ]
+).enableRLS();
+
+// Remembers which workspace a caller's idempotency key created, so a retried create returns it.
+export const workspaceCreationRequests = pgTable(
+  'workspace_creation_requests',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    idempotencyKey: text('idempotency_key').notNull(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.idempotencyKey] }),
+    check(
+      'workspace_creation_requests_key_length',
+      sql`char_length(${table.idempotencyKey}) between 1 and 128`
+    ),
   ]
 ).enableRLS();
 

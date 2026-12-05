@@ -6,10 +6,17 @@ import type {
   WorkspaceMembershipFinder,
 } from '../../middleware/types';
 
-export type CreateWorkspaceCommand = { user: SessionUser; name: string; timezone?: string };
+export type CreateWorkspaceCommand = {
+  user: SessionUser;
+  name: string;
+  timezone?: string;
+  /** Caller-chosen key that makes a retried create return the first workspace instead of a new one. */
+  idempotencyKey?: string;
+};
 
 export type CreateWorkspaceResult =
-  { status: 'created'; workspace: WorkspaceListItem } | { status: 'limit_reached' };
+  | { status: 'created'; workspace: WorkspaceListItem; replayed: boolean }
+  | { status: 'limit_reached' };
 
 export type WorkspacesDependencies = {
   getSessionUser: SessionUserReader;

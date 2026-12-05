@@ -69,7 +69,10 @@ function buildAad(context: SecretContext) {
 
 /** Creates a secret box that encrypts with the current key and decrypts with any key in the keyring. */
 export function createSecretBox(keyring: SecretKeyring): SecretBox {
-  const currentKey = keyring.keys.get(keyring.currentKeyId);
+  // Copy the key state so a later change to the keyring cannot desync encrypt from decrypt.
+  const currentKeyId = keyring.currentKeyId;
+  const keys = new Map(keyring.keys);
+  const currentKey = keys.get(currentKeyId);
   if (!currentKey) throw new SecretBoxError('invalid_config');
   const encryptionKey: Buffer = currentKey;
 
@@ -85,7 +88,7 @@ export function createSecretBox(keyring: SecretKeyring): SecretBox {
     const payload = Buffer.concat([ciphertext, cipher.getAuthTag()]);
     return [
       ENVELOPE_VERSION,
-      keyring.currentKeyId,
+      currentKeyId,
       nonce.toString('base64url'),
       payload.toString('base64url'),
     ].join(ENVELOPE_SEPARATOR);
@@ -99,7 +102,7 @@ export function createSecretBox(keyring: SecretKeyring): SecretBox {
       throw new SecretBoxError('invalid_envelope');
     }
     const [, keyId, nonceText, payloadText] = parts as [string, string, string, string];
-    const key = keyring.keys.get(keyId);
+    const key = keys.get(keyId);
     if (!key) throw new SecretBoxError('unknown_key');
 
     const nonce = Buffer.from(nonceText, 'base64url');

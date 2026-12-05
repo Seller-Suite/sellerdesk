@@ -101,6 +101,64 @@ describe('createWorkspace', () => {
     expect(inserted[1]).toMatchObject({ displayName: 'Owner' });
   });
 
+  it('still creates the workspace when the audit write fails', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { dependencies } = setup([
+      lockRow,
+      [{ count: 0 }],
+      [workspaceRow],
+      [{ id: MEMBER_ID }],
+      new Error('permission denied for table audit_events'),
+    ]);
+    const result = await dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' });
+
+    expect(result).toMatchObject({ status: 'created', replayed: false });
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain('permission denied');
+    consoleError.mockRestore();
+  });
+
+  it('records the idempotency key with the new workspace', async () => {
+    const { dependencies, calls } = setup([
+      lockRow,
+      [],
+      [{ count: 0 }],
+      [workspaceRow],
+      [{ id: MEMBER_ID }],
+      undefined,
+      undefined,
+    ]);
+    const result = await dependencies.createWorkspace({
+      user: TEST_USER,
+      name: 'Acme',
+      idempotencyKey: 'req-123',
+    });
+
+    expect(result).toMatchObject({ status: 'created', replayed: false });
+    const inserted = argsOf(calls, 'values').map(([values]) => values);
+    expect(inserted[2]).toEqual({
+      userId: TEST_USER.id,
+      idempotencyKey: 'req-123',
+      workspaceId: WORKSPACE_ID,
+    });
+  });
+
+  it('returns the first workspace for a repeated key without checking the limit or inserting', async () => {
+    const { dependencies, calls } = setup([lockRow, [workspaceRow]], 1);
+    const result = await dependencies.createWorkspace({
+      user: TEST_USER,
+      name: 'Acme',
+      idempotencyKey: 'req-123',
+    });
+
+    expect(result).toMatchObject({
+      status: 'created',
+      replayed: true,
+      workspace: { id: WORKSPACE_ID, role: 'owner' },
+    });
+    expect(argsOf(calls, 'values')).toEqual([]);
+  });
+
   it('stops at the plan limit without inserting anything', async () => {
     const { dependencies, calls } = setup([lockRow, [{ count: 3 }]], 3);
     const result = await dependencies.createWorkspace({ user: TEST_USER, name: 'Acme' });
