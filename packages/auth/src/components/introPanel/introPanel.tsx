@@ -49,8 +49,8 @@ function IntroCopyPanel({
     <View
       className={
         fillHeight
-          ? 'w-full flex-1 justify-between rounded-lg bg-surface-selected p-12'
-          : 'w-full flex-1 gap-8 rounded-lg bg-surface-selected p-12'
+          ? 'w-full flex-1 justify-between rounded-lg bg-accent p-12'
+          : 'w-full flex-1 gap-8 rounded-lg bg-accent p-12'
       }
     >
       <View className="gap-4">
@@ -63,7 +63,7 @@ function IntroCopyPanel({
           {content.heading}
         </Text>
         {content.body ? (
-          <Text className="text-muted" variant="body">
+          <Text className="text-muted-foreground" variant="body">
             {content.body}
           </Text>
         ) : null}
@@ -74,7 +74,7 @@ function IntroCopyPanel({
           <Text className="text-foreground" variant="title">
             {content.benefit.title}
           </Text>
-          <Text className="text-muted" variant="bodyCompact">
+          <Text className="text-muted-foreground" variant="bodyCompact">
             {content.benefit.body}
           </Text>
         </View>

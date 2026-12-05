@@ -73,7 +73,7 @@ describe('createWorkspace', () => {
     expect(inserted[0]).toMatchObject({
       name: 'Acme',
       timezone: 'Asia/Kolkata',
-      businessCategory: 'other',
+      businessCategory: 'Other',
       country: 'IN',
       currency: 'INR',
     });
@@ -107,7 +107,7 @@ describe('createWorkspace', () => {
     const inserted = argsOf(calls, 'values').map(([values]) => values);
     expect(inserted[0]).toMatchObject({
       name: 'Acme',
-      businessCategory: 'other',
+      businessCategory: 'Other',
       country: 'IN',
       currency: 'INR',
     });

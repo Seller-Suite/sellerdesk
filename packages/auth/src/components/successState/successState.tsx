@@ -39,22 +39,22 @@ export function SuccessState({
     <View className={spacingClasses.column}>
       <View
         accessibilityElementsHidden
-        className="size-14 items-center justify-center rounded-full bg-surface-selected"
+        className="size-14 items-center justify-center rounded-full bg-accent"
         importantForAccessibility="no-hide-descendants"
       >
-        <Icon color="text" icon="check" size={24} />
+        <Icon color="foreground" icon="check" size={24} />
       </View>
       <View className={spacingClasses.textBlock}>
         <Text accessibilityRole="header" className={AUTH_HEADING_CLASSES} variant="heading">
           {heading}
         </Text>
-        <Text className="text-muted" variant="body">
+        <Text className="text-muted-foreground" variant="body">
           {body}
         </Text>
       </View>
       <Button label={actionLabel} onPress={onAction} />
       {footnote ? (
-        <Text className="text-muted" variant="bodyCompact">
+        <Text className="text-muted-foreground" variant="bodyCompact">
           {footnote}
         </Text>
       ) : null}

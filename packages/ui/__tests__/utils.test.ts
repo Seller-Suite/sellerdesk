@@ -14,7 +14,9 @@ describe('joinClassNames', () => {
 
 describe('hasAnyClass', () => {
   it('reports a match when one candidate class is present', () => {
-    expect(hasAnyClass('underline text-danger', ['text-primary', 'text-danger'])).toBe(true);
+    expect(hasAnyClass('underline text-destructive', ['text-primary', 'text-destructive'])).toBe(
+      true
+    );
   });
 
   it('reports no match for a missing or unrelated class name', () => {

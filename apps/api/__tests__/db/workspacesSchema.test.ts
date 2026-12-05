@@ -290,7 +290,8 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
 
   describe('workspace business detail columns', () => {
     it.each([
-      ['category', { businessCategory: 'weapons' }],
+      ['empty category', { businessCategory: '' }],
+      ['long category', { businessCategory: 'x'.repeat(81) }],
       ['country', { country: 'india' }],
       ['country length', { country: 'IND' }],
       ['currency', { currency: 'inr' }],
@@ -309,10 +310,10 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
     });
 
-    it('defaults a bare workspace to category other, India and INR', async () => {
+    it('defaults a bare workspace to category Other, India and INR', async () => {
       const [row] = await testDatabase.db.insert(workspaces).values({ name: 'Acme' }).returning();
       expect(row).toMatchObject({
-        businessCategory: 'other',
+        businessCategory: 'Other',
         country: 'IN',
         currency: 'INR',
         description: null,
@@ -326,7 +327,7 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       await expect(
         testDatabase.db.insert(workspaces).values({
           name: 'Acme',
-          businessCategory: 'fashion_apparel',
+          businessCategory: 'Handmade candles',
           country: 'US',
           currency: 'USD',
           description: 'Handloom sarees',

@@ -9,7 +9,7 @@ export function Wordmark() {
     <View className="flex-row items-center gap-2">
       <View className="size-9 items-center justify-center rounded-sm bg-primary">
         <Icon
-          color="onPrimary"
+          color="primaryForeground"
           icon="shoppingBag"
           size={24}
           strokeWidth={BRAND_MARK_STROKE_WIDTH}

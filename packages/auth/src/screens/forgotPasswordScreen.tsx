@@ -51,7 +51,7 @@ export function ForgotPasswordScreen({
       <AuthFormShell
         banner={notice ? <Banner tone="error">{notice}</Banner> : undefined}
         footer={
-          <Text className="text-muted" variant="bodyCompact">
+          <Text className="text-muted-foreground" variant="bodyCompact">
             {FORGOT_PASSWORD_COPY.footnote}
           </Text>
         }
@@ -65,7 +65,7 @@ export function ForgotPasswordScreen({
         }
         spacing="loose"
         subtitle={
-          <Text className="text-muted" variant="body">
+          <Text className="text-muted-foreground" variant="body">
             {FORGOT_PASSWORD_COPY.body}
           </Text>
         }
@@ -83,7 +83,7 @@ export function ForgotPasswordScreen({
                 autoCapitalize="none"
                 autoComplete="email"
                 autoCorrect={false}
-                borderToken="controlBorder"
+                borderToken="input"
                 editable={!isSubmitting}
                 inputMode="email"
                 keyboardType="email-address"
@@ -101,7 +101,7 @@ export function ForgotPasswordScreen({
           }}
         />
         <Button
-          borderToken="controlBorder"
+          borderToken="input"
           disabled={isSubmitting}
           label={FORGOT_PASSWORD_COPY.submit}
           loading={isSubmitting}

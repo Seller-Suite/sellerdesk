@@ -12,6 +12,8 @@ export type FormFieldProps = PropsWithChildren<{
   errorSize?: 'responsive' | 'body';
   hint?: string;
   label: string;
+  /** Marks the field as required with a red asterisk after the label; the asterisk is hidden from assistive technology. */
+  required?: boolean;
   /** Label size: labelLarge (16/19 native) by default, or label (14/19) for the Figma recovery frames. */
   labelVariant?: 'labelLarge' | 'label';
   /** Optional control drawn on the label row, right of the label (for example a Show toggle). */
@@ -28,6 +30,7 @@ export function FormField({
   label,
   labelAccessory,
   labelVariant = 'labelLarge',
+  required = false,
 }: FormFieldProps) {
   const labelId = useId();
   const labelText = (
@@ -37,6 +40,11 @@ export function FormField({
       variant={labelVariant}
     >
       {label}
+      {required ? (
+        <Text aria-hidden className="text-destructive" variant={labelVariant}>
+          {' *'}
+        </Text>
+      ) : null}
     </Text>
   );
 
@@ -55,14 +63,16 @@ export function FormField({
         {error ? (
           <Text
             accessibilityRole="alert"
-            className={errorSize === 'body' ? 'text-danger' : 'text-danger lg:text-caption'}
+            className={
+              errorSize === 'body' ? 'text-destructive' : 'text-destructive lg:text-caption'
+            }
             selectable
             variant="bodyCompact"
           >
             {error}
           </Text>
         ) : hint ? (
-          <Text className="text-muted lg:text-caption" selectable variant="bodyCompact">
+          <Text className="text-muted-foreground lg:text-caption" selectable variant="bodyCompact">
             {hint}
           </Text>
         ) : null}

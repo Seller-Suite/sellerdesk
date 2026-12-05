@@ -19,10 +19,10 @@ describe('LegalFooter', () => {
 
     expect(screen.getByText(`© ${new Date().getFullYear()} SellerDesk`)).toHaveProp(
       'className',
-      expect.stringContaining('text-muted')
+      expect.stringContaining('text-muted-foreground')
     );
     const link = screen.getByRole('link', { name: 'Privacy policy' });
-    expect(link).toHaveProp('className', expect.stringContaining('text-muted'));
+    expect(link).toHaveProp('className', expect.stringContaining('text-muted-foreground'));
     expect(link).not.toHaveProp('className', expect.stringContaining('text-primary'));
   });
 });

@@ -1,6 +1,6 @@
 import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import {
-  BusinessCategory,
+  DEFAULT_BUSINESS_CATEGORY,
   IDEMPOTENCY_KEY_HEADER,
   WorkspaceRole,
   type CreateWorkspaceRequest,
@@ -21,7 +21,7 @@ const WORKSPACE = {
 };
 const INPUT: CreateWorkspaceRequest = {
   name: 'Acme',
-  category: BusinessCategory.OTHER,
+  category: DEFAULT_BUSINESS_CATEGORY,
   country: 'IN',
   currency: 'INR',
 };

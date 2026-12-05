@@ -20,7 +20,7 @@ export function ThemeToggle() {
         onPress={toggleMode}
         testID="theme-toggle"
       >
-        <Icon color="text" icon={THEME_TOGGLE_ICONS[mode]} size={20} />
+        <Icon color="foreground" icon={THEME_TOGGLE_ICONS[mode]} size={20} />
       </Pressable>
     </View>
   );

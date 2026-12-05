@@ -10,10 +10,10 @@ describe('getNavigationTheme', () => {
     expect(colors).toMatchObject({
       primary: lightColors.primary,
       background: lightColors.background,
-      card: lightColors.surface,
-      text: lightColors.text,
+      card: lightColors.card,
+      text: lightColors.foreground,
       border: lightColors.border,
-      notification: lightColors.danger,
+      notification: lightColors.destructive,
     });
   });
 
@@ -24,10 +24,10 @@ describe('getNavigationTheme', () => {
     expect(colors).toMatchObject({
       primary: darkColors.primary,
       background: darkColors.background,
-      card: darkColors.surface,
-      text: darkColors.text,
+      card: darkColors.card,
+      text: darkColors.foreground,
       border: darkColors.border,
-      notification: darkColors.danger,
+      notification: darkColors.destructive,
     });
   });
 });

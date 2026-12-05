@@ -20,7 +20,7 @@ describe('Card', () => {
 
     const className: string = screen.getByLabelText('Flat card').props.className;
 
-    expect(className).toContain('rounded-lg border border-border bg-surface p-6');
+    expect(className).toContain('rounded-lg border border-border bg-card p-6');
     expect(className).toContain('shadow-sm');
     expect(className).not.toContain('shadow-md');
   });

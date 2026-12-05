@@ -8,6 +8,7 @@ export {
 } from './idempotencyKeys';
 export {
   createWorkspace,
+  listWorkspaces,
   type CreateWorkspaceOptions,
   type CreateWorkspaceOutcome,
 } from './workspaces';

@@ -75,7 +75,7 @@ describe('PasswordInput', () => {
 
     expect(input.props.editable).toBe(false);
     expect(input.props.accessibilityState).toEqual({ disabled: true });
-    expect(input.props.className).toContain('border-danger');
+    expect(input.props.className).toContain('border-destructive');
     expect(input.props.className).toMatch(/ font-inter-bold$/);
     expect(StyleSheet.flatten(input.props.style)).toMatchObject({
       color: 'purple',

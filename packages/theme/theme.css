@@ -2,99 +2,122 @@
  * SellerDesk design tokens for Tailwind v4 and NativeWind v5.
  * The TypeScript exports in src/ mirror these values; __tests__/themeCss.test.ts keeps them in sync.
  *
- * Colours: semantic --sd-* variables in :root (light), overridden in a prefers-color-scheme dark block.
+ * Colours: semantic variables named after the Figma tokens (the gluestack names) in :root (light),
+ * overridden in a prefers-color-scheme dark block. docs/unified-inbox/09-pr-roadmap.md D-63 holds the old-to-new map.
  * Web only: theme.web.css adds :root[data-theme] overrides so the in-app Light/Dark toggle can force a theme.
  * Native cannot parse class-qualified :root selectors, so forced themes there use Appearance.setColorScheme.
- * Names follow the Figma palette: surface-muted = raised, surface-selected = selected, foreground = text,
- * primary = accent, and the *-subtle tints are the *-bg colours.
+ * Beware the renamed roles: muted is now a SURFACE (it was the muted text colour, now muted-foreground),
+ * accent is now the selected/subtle surface (it was the primary action colour, now primary),
+ * and card is the old surface. Only the names changed; every value is as before.
  * Utilities (light and dark):
- *   surfaces  bg-background bg-surface bg-surface-muted bg-surface-selected
- *   text      text-foreground text-muted text-primary text-on-primary text-success text-warning text-danger text-info
- *   borders   border-border border-control-border border-primary border-danger border-focus
- *             (border-control-border is for inputs, buttons and the theme toggle; border-border is for cards and dividers)
- *   fills     bg-primary bg-danger-subtle bg-success-subtle bg-warning-subtle bg-info-subtle bg-scrim
+ *   surfaces  bg-background bg-card bg-muted bg-accent bg-secondary
+ *   text      text-foreground text-muted-foreground text-primary text-primary-foreground text-secondary-foreground
+ *             text-success text-warning text-destructive text-info text-white
+ *   borders   border-border border-input border-primary border-destructive border-ring
+ *             (border-input is for inputs, buttons and the theme toggle; border-border is for cards and dividers)
+ *   fills     bg-primary bg-destructive-subtle bg-success-subtle bg-warning-subtle bg-info-subtle bg-overlay
+ *   channels  bg-channel-instagram bg-channel-whatsapp
+ *   kept      canvas and primary-edge have no counterpart in the Figma migration and keep their values.
  * Typography: text-display text-heading text-title text-body text-body-compact text-label text-label-large text-caption
  *   font-inter (400), font-inter-semibold (600), font-inter-bold (700). Native needs one family per weight.
- * Radius: rounded-sm (8) rounded-md (14) rounded-lg (22) rounded-full (9999).
+ * Radius: rounded-sm (8) rounded-md (14) rounded-lg (22) rounded-full (9999; Figma says 999, see D-63).
  * Shadows: shadow-sm shadow-md. Breakpoints: sm 480, md 768, lg 1024, xl 1280.
  * Spacing: 4px base (--spacing), so p-4 is 16px on web and native; the scale is px-based, not rem-based.
  */
 
 :root {
-  --sd-background: #f6f3fc;
-  --sd-canvas: #fcfcff;
-  --sd-surface: #fcfcff;
-  --sd-surface-muted: #f0eff6;
-  --sd-surface-selected: #ede6ff;
-  --sd-foreground: #15132b;
-  --sd-muted: #55536a;
-  --sd-border: #e4e0f0;
-  --sd-control-border: #e4e0f0;
-  --sd-primary: #5429ec;
-  --sd-primary-edge: #e4e0f0;
-  --sd-on-primary: #ffffff;
-  --sd-success: #16803a;
-  --sd-success-subtle: #ede6ff;
-  --sd-warning: #a15c00;
-  --sd-warning-subtle: #fcf6df;
-  --sd-danger: #c52a32;
-  --sd-danger-subtle: #f0eff6;
-  --sd-info: #0047a6;
-  --sd-info-subtle: #cfe8ff;
-  --sd-focus: #818cf8;
-  --sd-scrim: #1412293b;
+  --background: #f6f3fc;
+  --canvas: #fcfcff;
+  --card: #fcfcff;
+  --muted: #f0eff6;
+  --accent: #ede6ff;
+  --foreground: #15132b;
+  --muted-foreground: #55536a;
+  --border: #e4e0f0;
+  --input: #e4e0f0;
+  --primary: #5429ec;
+  --primary-edge: #e4e0f0;
+  --primary-foreground: #ffffff;
+  --success: #16803a;
+  --success-subtle: #ede6ff;
+  --warning: #a15c00;
+  --warning-subtle: #fcf6df;
+  --destructive: #c52a32;
+  --destructive-subtle: #f0eff6;
+  --info: #0047a6;
+  --info-subtle: #cfe8ff;
+  --ring: #818cf8;
+  --overlay: rgb(8% 7% 16% / 23%);
+  --channel-instagram: #9b255c;
+  --channel-whatsapp: #166d3e;
+  --secondary: #f0eff6;
+  --secondary-foreground: #15132b;
+  --white: #ffffff;
+  --text-white: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --sd-background: #100d17;
-    --sd-canvas: #100d17;
-    --sd-surface: #191424;
-    --sd-surface-muted: #211a31;
-    --sd-surface-selected: #2b2045;
-    --sd-foreground: #f6f3fb;
-    --sd-muted: #c0bacb;
-    --sd-border: #35294b;
-    --sd-control-border: #81788f;
-    --sd-primary: #bea8ff;
-    --sd-primary-edge: #bea8ff;
-    --sd-on-primary: #100820;
-    --sd-success: #8ee3ac;
-    --sd-success-subtle: #173528;
-    --sd-warning: #f3d194;
-    --sd-warning-subtle: #372b19;
-    --sd-danger: #ffadb7;
-    --sd-danger-subtle: #391d27;
-    --sd-info: #b6c8ff;
-    --sd-info-subtle: #1e2943;
-    --sd-focus: #bea8ff;
-    --sd-scrim: #100d173b;
+    --background: #100d17;
+    --canvas: #100d17;
+    --card: #191424;
+    --muted: #211a31;
+    --accent: #2b2045;
+    --foreground: #f6f3fb;
+    --muted-foreground: #c0bacb;
+    --border: #35294b;
+    --input: #81788f;
+    --primary: #bea8ff;
+    --primary-edge: #bea8ff;
+    --primary-foreground: #100820;
+    --success: #8ee3ac;
+    --success-subtle: #173528;
+    --warning: #f3d194;
+    --warning-subtle: #372b19;
+    --destructive: #ffadb7;
+    --destructive-subtle: #391d27;
+    --info: #b6c8ff;
+    --info-subtle: #1e2943;
+    --ring: #bea8ff;
+    --overlay: rgb(6.27451% 5.098039% 9.019608% / 23%);
+    --channel-instagram: #9b255c;
+    --channel-whatsapp: #166d3e;
+    --secondary: #211a31;
+    --secondary-foreground: #f6f3fb;
+    --white: #ffffff;
+    --text-white: #ffffff;
   }
 }
 
 @theme inline {
-  --color-background: var(--sd-background);
-  --color-canvas: var(--sd-canvas);
-  --color-surface: var(--sd-surface);
-  --color-surface-muted: var(--sd-surface-muted);
-  --color-surface-selected: var(--sd-surface-selected);
-  --color-foreground: var(--sd-foreground);
-  --color-muted: var(--sd-muted);
-  --color-border: var(--sd-border);
-  --color-control-border: var(--sd-control-border);
-  --color-primary: var(--sd-primary);
-  --color-primary-edge: var(--sd-primary-edge);
-  --color-on-primary: var(--sd-on-primary);
-  --color-success: var(--sd-success);
-  --color-success-subtle: var(--sd-success-subtle);
-  --color-warning: var(--sd-warning);
-  --color-warning-subtle: var(--sd-warning-subtle);
-  --color-danger: var(--sd-danger);
-  --color-danger-subtle: var(--sd-danger-subtle);
-  --color-info: var(--sd-info);
-  --color-info-subtle: var(--sd-info-subtle);
-  --color-focus: var(--sd-focus);
-  --color-scrim: var(--sd-scrim);
+  --color-background: var(--background);
+  --color-canvas: var(--canvas);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-edge: var(--primary-edge);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-destructive: var(--destructive);
+  --color-destructive-subtle: var(--destructive-subtle);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-channel-instagram: var(--channel-instagram);
+  --color-channel-whatsapp: var(--channel-whatsapp);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-white: var(--white);
+  --color-text-white: var(--text-white);
 }
 
 @theme {

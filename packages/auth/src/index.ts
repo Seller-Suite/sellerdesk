@@ -11,6 +11,14 @@ export { SignInScreen } from './screens/signInScreen';
 export { SignUpScreen } from './screens/signUpScreen';
 export { VerifyEmailScreen } from './screens/verifyEmailScreen';
 export { VerifyRecoveryCodeScreen } from './screens/verifyRecoveryCodeScreen';
+export { CreateWorkspaceScreen } from './workspaceSetup';
+export type {
+  WorkspaceSetupError,
+  WorkspaceSetupField,
+  WorkspaceSetupInput,
+  WorkspaceSetupResult,
+  WorkspaceSetupScreenProps,
+} from './workspaceSetup';
 
 export type {
   AccountReadyScreenProps,

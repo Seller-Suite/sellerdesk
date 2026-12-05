@@ -42,7 +42,7 @@ describe('workspaces schema', () => {
     for (const column of [workspaces.businessCategory, workspaces.country, workspaces.currency]) {
       expect(column.notNull).toBe(true);
     }
-    expect(workspaces.businessCategory.default).toBe('other');
+    expect(workspaces.businessCategory.default).toBe('Other');
     expect(workspaces.country.default).toBe('IN');
     expect(workspaces.currency.default).toBe('INR');
     for (const column of [
@@ -57,8 +57,8 @@ describe('workspaces schema', () => {
   });
 
   it('limits the business detail values', () => {
-    expect(renderCheck(workspaces, 'workspaces_business_category_valid')).toContain(
-      `'fashion_apparel'`
+    expect(renderCheck(workspaces, 'workspaces_business_category_length')).toContain(
+      'between 1 and 80'
     );
     expect(renderCheck(workspaces, 'workspaces_country_format')).toContain('[A-Z]{2}');
     expect(renderCheck(workspaces, 'workspaces_currency_format')).toContain('[A-Z]{3}');

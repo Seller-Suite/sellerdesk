@@ -15,12 +15,14 @@ The included instructions cover the facts that are easy to get subtly wrong:
 - the supported Node, pnpm, Expo, and React Native versions
 - the app and package boundaries
 - thin Expo Router files and app-owned screen behavior
-- app-owned Unistyles registration
+- app-owned NativeWind setup (Metro transformer and `global.css`)
 - the package generator and its two package kinds
 - the difference between the normal quality gate and Expo configuration checks
 - why Expo Go and legacy Metro monorepo overrides do not belong here
 
 That means a task can focus on the outcome instead of repeating the repository tour every time.
+
+Project skills the team has pinned live in `.agents/skills`; for UI work, the gluestack-ui-v5 skill there is locked in `skills-lock.json`, and [`AGENTS.md`](../AGENTS.md) section 9 tells agents to read it first.
 
 ## Optional Expo skills
 
@@ -51,8 +53,8 @@ npx @swmansion/argent@latest init -y
 
 A few things are specific to this starter:
 
-- Unistyles includes native code, so point the agent at a development build from `pnpm ios` or
-  `pnpm android`, not Expo Go.
+- Point the agent at a development build from `pnpm ios` or `pnpm android`, not Expo Go, when a
+  task touches native configuration or native modules. NativeWind ships no native code.
 - Give interactive elements a stable `testID` when a task adds them. Argent and Maestro both target
   elements more reliably by identifier than by visible text.
 - The Maestro flow in `apps/expo/.maestro` remains the smoke path that EAS workflows run. Use

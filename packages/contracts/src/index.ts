@@ -65,7 +65,6 @@ export {
 export {
   AttachmentKind,
   AuditAction,
-  BusinessCategory,
   ChannelStatus,
   ChannelType,
   ConversationStatus,
@@ -102,6 +101,7 @@ export {
   cursorSchema,
   createWorkspaceInputSchema,
   createWorkspaceResponseSchema,
+  listWorkspacesResponseSchema,
   customerSummarySchema,
   INBOX_COUNT_CAP,
   inboxChannelSchema,
@@ -147,12 +147,13 @@ export {
   BUSINESS_DESCRIPTION_MAX_LENGTH,
   BUSINESS_TAX_ID_MAX_LENGTH,
   BUSINESS_WEBSITE_MAX_LENGTH,
+  CATEGORY_MESSAGE,
+  CATEGORY_TOO_LONG_MESSAGE,
   COMPANY_EMAIL_PATTERN,
   COUNTRY_CODE_MESSAGE,
   COUNTRY_CODE_PATTERN,
   CURRENCY_CODE_MESSAGE,
   CURRENCY_CODE_PATTERN,
-  DEFAULT_BUSINESS_CATEGORY,
   DEFAULT_BUSINESS_COUNTRY,
   DEFAULT_BUSINESS_CURRENCY,
   WEBSITE_URL_MESSAGE,
@@ -160,3 +161,11 @@ export {
   workspaceBusinessDetailsSchema,
   type WorkspaceBusinessDetails,
 } from './workspaceDetails';
+export {
+  BUSINESS_CATEGORY_MAX_LENGTH,
+  BUSINESS_CATEGORY_OPTIONS,
+  DEFAULT_BUSINESS_CATEGORY,
+} from './businessCategories';
+export { COUNTRIES, type CountryCode } from './countries';
+export { CURRENCIES, type CurrencyCode } from './currencies';
+export { COUNTRY_DEFAULT_CURRENCY } from './countryCurrencies';

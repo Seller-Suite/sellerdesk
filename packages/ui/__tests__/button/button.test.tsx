@@ -70,14 +70,14 @@ describe('Button', () => {
 
     expect(button.props.className).toContain('bg-primary border-primary-edge h-12');
     expect(button.props.className).toContain('rounded-sm');
-    expect(screen.getByText('Primary').props.className).toContain('text-on-primary');
+    expect(screen.getByText('Primary').props.className).toContain('text-primary-foreground');
     expect(screen.getByText('Primary').props.className).toContain(
       'font-inter-semibold text-label-large lg:text-label'
     );
   });
 
   it.each<[ButtonVariant, string, string]>([
-    ['secondary', 'bg-surface border-control-border', 'text-foreground'],
+    ['secondary', 'bg-card border-input', 'text-foreground'],
     ['ghost', 'bg-transparent border-transparent', 'text-primary'],
   ])('applies the %s variant fill and label colour', async (variant, fillClasses, labelClass) => {
     await render(<Button label={`Button ${variant}`} variant={variant} />);
@@ -92,15 +92,15 @@ describe('Button', () => {
     const button = screen.getByRole('button', { name: 'Locked' });
     const label = screen.getByText('Locked');
 
-    expect(button.props.className).toContain('bg-surface-muted border-control-border');
+    expect(button.props.className).toContain('bg-muted border-input');
     expect(button.props.className).not.toMatch(/bg-primary/);
     expect(button.props.className).not.toMatch(/opacity-50/);
-    expect(label.props.className).toContain('text-muted');
-    expect(label.props.className).not.toContain('text-on-primary');
+    expect(label.props.className).toContain('text-muted-foreground');
+    expect(label.props.className).not.toContain('text-primary-foreground');
   });
 
   it.each<[ButtonVariant, string]>([
-    ['secondary', 'bg-surface border-control-border'],
+    ['secondary', 'bg-card border-input'],
     ['ghost', 'bg-transparent border-transparent'],
   ])(
     'keeps the %s fill when disabled, mutes its label and drops opacity',
@@ -111,7 +111,7 @@ describe('Button', () => {
 
       expect(button.props.className).toContain(fillClasses);
       expect(button.props.className).not.toMatch(/opacity-50/);
-      expect(screen.getByText(`Off ${variant}`).props.className).toContain('text-muted');
+      expect(screen.getByText(`Off ${variant}`).props.className).toContain('text-muted-foreground');
     }
   );
 
@@ -122,17 +122,15 @@ describe('Button', () => {
 
     expect(button.props.className).toContain('bg-primary border-primary-edge');
     expect(button.props.className).not.toMatch(/opacity-50/);
-    expect(screen.getByText('Saving').props.className).toContain('text-on-primary');
-    expect(findSpinnerColor(screen.toJSON())).toBe(lightColors.onPrimary);
+    expect(screen.getByText('Saving').props.className).toContain('text-primary-foreground');
+    expect(findSpinnerColor(screen.toJSON())).toBe(lightColors.primaryForeground);
   });
 
   it('uses the muted surface and spinner when disabled and loading together', async () => {
     await render(<Button disabled loading label="Busy" />);
 
-    expect(screen.getByRole('button', { name: 'Busy' }).props.className).toContain(
-      'bg-surface-muted'
-    );
-    expect(findSpinnerColor(screen.toJSON())).toBe(lightColors.mutedText);
+    expect(screen.getByRole('button', { name: 'Busy' }).props.className).toContain('bg-muted');
+    expect(findSpinnerColor(screen.toJSON())).toBe(lightColors.mutedForeground);
   });
 
   it.each<[Parameters<typeof Button>[0]['size'], string]>([
@@ -166,11 +164,11 @@ describe('Button', () => {
     expect(screen.getByRole('button').props.className).toMatch(/bg-primary .* mt-4$/);
   });
 
-  it('outlines the primary button with the control border only when borderToken is controlBorder', async () => {
+  it('outlines the primary button with the control border only when borderToken is input', async () => {
     await render(
       <>
         <Button label="Default edge" />
-        <Button borderToken="controlBorder" label="Control edge" />
+        <Button borderToken="input" label="Control edge" />
       </>
     );
 
@@ -178,7 +176,7 @@ describe('Button', () => {
       'bg-primary border-primary-edge'
     );
     const controlEdge = screen.getByRole('button', { name: 'Control edge' }).props.className;
-    expect(controlEdge).toContain('bg-primary border-control-border');
+    expect(controlEdge).toContain('bg-primary border-input');
     expect(controlEdge).not.toContain('border-primary-edge');
   });
 });

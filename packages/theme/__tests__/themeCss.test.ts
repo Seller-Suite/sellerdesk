@@ -11,30 +11,36 @@ import { fontFamilies, typography, type TypographyVariant } from '../src/typogra
 const themeCss = readFileSync(join(__dirname, '..', 'theme.css'), 'utf8');
 const themeWebCss = readFileSync(join(__dirname, '..', 'theme.web.css'), 'utf8');
 
-// CSS variable that carries each TypeScript colour key (text is exposed as foreground in CSS).
+// CSS variable that carries each TypeScript colour key (the kebab-case form of the key, as named in Figma).
 const CSS_VARIABLE_BY_COLOR_KEY: Record<keyof ThemeColors, string> = {
-  background: 'sd-background',
-  canvas: 'sd-canvas',
-  surface: 'sd-surface',
-  surfaceMuted: 'sd-surface-muted',
-  surfaceSelected: 'sd-surface-selected',
-  text: 'sd-foreground',
-  mutedText: 'sd-muted',
-  border: 'sd-border',
-  controlBorder: 'sd-control-border',
-  primary: 'sd-primary',
-  primaryEdge: 'sd-primary-edge',
-  onPrimary: 'sd-on-primary',
-  success: 'sd-success',
-  successSubtle: 'sd-success-subtle',
-  warning: 'sd-warning',
-  warningSubtle: 'sd-warning-subtle',
-  danger: 'sd-danger',
-  dangerSubtle: 'sd-danger-subtle',
-  info: 'sd-info',
-  infoSubtle: 'sd-info-subtle',
-  focus: 'sd-focus',
-  scrim: 'sd-scrim',
+  background: 'background',
+  canvas: 'canvas',
+  card: 'card',
+  muted: 'muted',
+  accent: 'accent',
+  foreground: 'foreground',
+  mutedForeground: 'muted-foreground',
+  border: 'border',
+  input: 'input',
+  primary: 'primary',
+  primaryEdge: 'primary-edge',
+  primaryForeground: 'primary-foreground',
+  success: 'success',
+  successSubtle: 'success-subtle',
+  warning: 'warning',
+  warningSubtle: 'warning-subtle',
+  destructive: 'destructive',
+  destructiveSubtle: 'destructive-subtle',
+  info: 'info',
+  infoSubtle: 'info-subtle',
+  ring: 'ring',
+  overlay: 'overlay',
+  channelInstagram: 'channel-instagram',
+  channelWhatsapp: 'channel-whatsapp',
+  secondary: 'secondary',
+  secondaryForeground: 'secondary-foreground',
+  white: 'white',
+  textWhite: 'text-white',
 };
 
 // Text size token name in CSS for each typography variant.
@@ -125,10 +131,51 @@ describe('theme.css parity with TypeScript tokens', () => {
 
   it('maps every semantic colour variable to a utility in @theme inline', () => {
     for (const cssName of Object.values(CSS_VARIABLE_BY_COLOR_KEY)) {
-      const utilityName = `color-${cssName.replace(/^sd-/, '')}`;
+      const utilityName = `color-${cssName}`;
 
       expect(inlineTokens[utilityName]).toBe(`var(--${cssName})`);
     }
+  });
+
+  it('keeps every pre-migration colour value under its new name', () => {
+    // Previous token on the left of each comment; only the names changed in the Figma token migration.
+    const lightBefore = {
+      card: '#FCFCFF', // was surface
+      muted: '#F0EFF6', // was surfaceMuted
+      accent: '#EDE6FF', // was surfaceSelected
+      foreground: '#15132B', // was text
+      mutedForeground: '#55536A', // was mutedText
+      input: '#E4E0F0', // was controlBorder
+      primaryForeground: '#FFFFFF', // was onPrimary
+      destructive: '#C52A32', // was danger
+      destructiveSubtle: '#F0EFF6', // was dangerSubtle
+      ring: '#818CF8', // was focus
+    };
+    const darkBefore = {
+      card: '#191424',
+      muted: '#211A31',
+      accent: '#2B2045',
+      foreground: '#F6F3FB',
+      mutedForeground: '#C0BACB',
+      input: '#81788F',
+      primaryForeground: '#100820',
+      destructive: '#FFADB7',
+      destructiveSubtle: '#391D27',
+      ring: '#BEA8FF',
+    };
+
+    expect(lightColors).toMatchObject(lightBefore);
+    expect(darkColors).toMatchObject(darkBefore);
+  });
+
+  it.each([
+    ['light', lightColors],
+    ['dark', darkColors],
+  ] as const)('keeps the %s aliases equal to the roles they repeat', (_mode, colors) => {
+    expect(colors.secondary).toBe(colors.muted);
+    expect(colors.secondaryForeground).toBe(colors.foreground);
+    expect(colors.textWhite).toBe(colors.white);
+    expect(colors.white).toBe('#FFFFFF');
   });
 
   it('matches the radius tokens', () => {

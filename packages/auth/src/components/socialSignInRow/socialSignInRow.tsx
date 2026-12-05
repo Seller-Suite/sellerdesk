@@ -36,8 +36,8 @@ export function SocialSignInRow({
             accessibilityState={{ busy: isPending, disabled: isBlocked }}
             className={
               compact
-                ? 'h-12 flex-1 flex-row items-center justify-center gap-2 rounded-sm border border-border bg-surface px-4 lg:h-14'
-                : 'h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-sm border border-border bg-surface px-4 lg:h-14'
+                ? 'h-12 flex-1 flex-row items-center justify-center gap-2 rounded-sm border border-border bg-card px-4 lg:h-14'
+                : 'h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-sm border border-border bg-card px-4 lg:h-14'
             }
             disabled={isBlocked}
             key={provider}

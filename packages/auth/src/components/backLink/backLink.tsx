@@ -21,7 +21,7 @@ export function BackLink({ hitSlop, label, onPress }: BackLinkProps) {
       hitSlop={hitSlop}
       onPress={onPress}
     >
-      <Icon color="text" icon="arrowLeft" size={BACK_LINK_ARROW_SIZE} />
+      <Icon color="foreground" icon="arrowLeft" size={BACK_LINK_ARROW_SIZE} />
       <Text className="text-primary" variant="label">
         {label}
       </Text>

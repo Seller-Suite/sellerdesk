@@ -55,7 +55,7 @@ describe('CodeInput', () => {
 
     const lastBox = screen.getByLabelText('Digit 6 of 6');
     expect(lastBox).toHaveProp('className', expect.stringContaining('text-title'));
-    expect(lastBox).toHaveProp('className', expect.stringContaining('border-control-border'));
+    expect(lastBox).toHaveProp('className', expect.stringContaining('border-input'));
     expect(lastBox).not.toHaveProp('className', expect.stringContaining('border-border'));
   });
 
@@ -158,7 +158,7 @@ describe('CodeInput', () => {
     await render(<ControlledCodeInput disabled invalid onChange={jest.fn()} />);
 
     const box = screen.getByLabelText('Digit 1 of 6');
-    expect(box).toHaveProp('className', expect.stringContaining('border-danger'));
+    expect(box).toHaveProp('className', expect.stringContaining('border-destructive'));
     expect(box).toHaveProp('editable', false);
   });
 });

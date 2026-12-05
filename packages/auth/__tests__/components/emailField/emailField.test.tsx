@@ -42,7 +42,7 @@ describe('EmailField', () => {
 
     expect(screen.getByLabelText('Email address')).toHaveProp(
       'className',
-      expect.stringContaining('border-danger')
+      expect.stringContaining('border-destructive')
     );
   });
 

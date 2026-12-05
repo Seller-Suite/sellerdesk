@@ -25,16 +25,16 @@ describe('useThemeColor', () => {
   it('returns the dark palette value when the system scheme is dark', async () => {
     mockUseColorScheme.mockReturnValue('dark');
 
-    const { result } = await renderHook(() => useThemeColor('text'));
+    const { result } = await renderHook(() => useThemeColor('foreground'));
 
-    expect(result.current).toBe(darkColors.text);
+    expect(result.current).toBe(darkColors.foreground);
   });
 
   it('falls back to the light palette when the scheme is unknown', async () => {
     mockUseColorScheme.mockReturnValue(null);
 
-    const { result } = await renderHook(() => useThemeColor('mutedText'));
+    const { result } = await renderHook(() => useThemeColor('mutedForeground'));
 
-    expect(result.current).toBe(lightColors.mutedText);
+    expect(result.current).toBe(lightColors.mutedForeground);
   });
 });

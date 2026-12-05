@@ -24,7 +24,7 @@ export function IconButton({
     <Pressable
       accessibilityLabel={accessibilityLabel}
       className={joinClassNames(
-        'items-center justify-center rounded-full border border-control-border bg-surface',
+        'items-center justify-center rounded-full border border-input bg-card',
         ICON_BUTTON_SIZE_CLASSES[size],
         className
       )}

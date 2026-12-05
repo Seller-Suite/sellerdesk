@@ -1,6 +1,6 @@
-import { BusinessCategory, IDEMPOTENCY_KEY_HEADER, WorkspaceRole } from '@repo/contracts';
+import { DEFAULT_BUSINESS_CATEGORY, IDEMPOTENCY_KEY_HEADER, WorkspaceRole } from '@repo/contracts';
 
-import { ApiError, createApiClient, createWorkspace } from '../src';
+import { ApiError, createApiClient, createWorkspace, listWorkspaces } from '../src';
 
 const WORKSPACE = {
   id: '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60',
@@ -9,7 +9,7 @@ const WORKSPACE = {
   role: WorkspaceRole.OWNER,
   permissions: ['inbox.read'],
 };
-const INPUT = { name: 'Acme', category: BusinessCategory.OTHER, country: 'IN', currency: 'INR' };
+const INPUT = { name: 'Acme', category: DEFAULT_BUSINESS_CATEGORY, country: 'IN', currency: 'INR' };
 
 /** Builds a client whose fetch always answers with the given response. */
 function createClient(response: Response) {
@@ -67,5 +67,37 @@ describe('createWorkspace', () => {
   it('rejects a success body that is not a workspace', async () => {
     const { client } = createClient(Response.json({ nope: true }, { status: 201 }));
     await expect(createWorkspace(client, INPUT, { idempotencyKey: 'key-1' })).rejects.toThrow();
+  });
+});
+
+describe('listWorkspaces', () => {
+  it('returns the workspaces the user belongs to', async () => {
+    const { client, fetchMock } = createClient(Response.json({ workspaces: [WORKSPACE] }));
+    await expect(listWorkspaces(client)).resolves.toEqual([WORKSPACE]);
+
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe('http://api.test/api/workspaces');
+    expect(init?.method).toBe('GET');
+  });
+
+  it('returns an empty list for a user with no workspace', async () => {
+    const { client } = createClient(Response.json({ workspaces: [] }));
+    await expect(listWorkspaces(client)).resolves.toEqual([]);
+  });
+
+  it('throws an ApiError for a failed response', async () => {
+    const { client } = createClient(
+      Response.json({ error: { code: 'unauthorized', message: 'Sign in.' } }, { status: 401 })
+    );
+    await expect(listWorkspaces(client)).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+    });
+    await expect(listWorkspaces(client)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('rejects a body that is not a workspace list', async () => {
+    const { client } = createClient(Response.json({ workspaces: [{ id: 1 }] }));
+    await expect(listWorkspaces(client)).rejects.toThrow();
   });
 });

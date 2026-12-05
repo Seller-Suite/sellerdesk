@@ -12,7 +12,7 @@ It is a small rule, but it prevents the monorepo from turning into a knot as the
 
 ## The app owns product decisions
 
-`apps/expo` owns navigation, native configuration, Unistyles registration, and app-wide providers.
+`apps/expo` owns navigation, native configuration, NativeWind setup (Metro transformer and `global.css`), and app-wide providers.
 Expo Router files under `src/app` only connect a URL to a screen. Feature screens live in feature
 packages (for example `@repo/auth`) and the route re-exports them; only app-shell screens such as
 the root error boundary stay under `src/screens`.

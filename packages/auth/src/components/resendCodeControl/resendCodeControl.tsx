@@ -17,7 +17,7 @@ export function ResendCodeControl({
 }: ResendCodeControlProps) {
   if (countdown.isRunning) {
     return (
-      <Text className="text-muted" variant="bodyCompact">
+      <Text className="text-muted-foreground" variant="bodyCompact">
         {`Resend code in ${formatCountdown(countdown.remainingSeconds)}`}
       </Text>
     );

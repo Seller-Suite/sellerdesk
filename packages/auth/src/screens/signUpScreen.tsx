@@ -126,7 +126,7 @@ export function SignUpScreen({
             {isConnectionInterrupted ? SIGN_UP_COPY.connectionHeading : SIGN_UP_COPY.heading}
           </Text>
           {isConnectionInterrupted ? (
-            <Text className="text-muted text-center" variant="body">
+            <Text className="text-muted-foreground text-center" variant="body">
               {SIGN_UP_COPY.connectionBody}
             </Text>
           ) : null}
@@ -195,12 +195,12 @@ export function SignUpScreen({
             }}
           />
         </View>
-        <Text className="w-full text-muted" variant="caption">
+        <Text className="w-full text-muted-foreground" variant="caption">
           {isWide ? SIGN_UP_COPY.termsPrefix : SIGN_UP_COPY.termsPrefixCompact}{' '}
           <Text
             accessibilityHint={COMING_SOON_HINT}
             accessibilityRole="link"
-            className="text-muted"
+            className="text-muted-foreground"
             onPress={ignoreInertLinkPress}
             variant="caption"
           >
@@ -210,7 +210,7 @@ export function SignUpScreen({
           <Text
             accessibilityHint={COMING_SOON_HINT}
             accessibilityRole="link"
-            className="text-muted"
+            className="text-muted-foreground"
             onPress={ignoreInertLinkPress}
             variant="caption"
           >

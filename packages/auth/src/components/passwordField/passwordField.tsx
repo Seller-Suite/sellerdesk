@@ -28,7 +28,7 @@ export type PasswordFieldProps = {
   disabled?: boolean;
   autoComplete?: 'current-password' | 'new-password';
   toggleMode?: PasswordFieldToggleMode;
-  /** Resting outline token: controlBorder for the recovery frames, where the input outline is the control colour in dark mode. */
+  /** Resting outline token: input for the recovery frames, where the input outline is the control colour in dark mode. */
   borderToken?: TextInputProps['borderToken'];
   returnKeyType?: TextInputProps['returnKeyType'];
   onSubmitEditing?: () => void;

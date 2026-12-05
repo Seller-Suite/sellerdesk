@@ -23,10 +23,8 @@ describe('IconButton', () => {
 
     const className: string = screen.getByRole('button', { name: 'Medium' }).props.className;
 
-    expect(className).toContain(
-      'items-center justify-center rounded-full border border-control-border'
-    );
-    expect(className).toContain('bg-surface size-12');
+    expect(className).toContain('items-center justify-center rounded-full border border-input');
+    expect(className).toContain('bg-card size-12');
   });
 
   it('uses the 44px size class for the small size', async () => {

@@ -76,7 +76,7 @@ export function PasswordInput({
           onPress={handleToggleVisibility}
         >
           {toggleMode === 'icon' ? (
-            <Icon color="mutedText" icon={isPasswordVisible ? 'eyeOff' : 'eye'} size={20} />
+            <Icon color="mutedForeground" icon={isPasswordVisible ? 'eyeOff' : 'eye'} size={20} />
           ) : (
             <Text className="text-primary" variant="label">
               {isPasswordVisible ? 'Hide' : 'Show'}
