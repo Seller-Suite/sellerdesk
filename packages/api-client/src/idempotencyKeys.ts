@@ -45,28 +45,35 @@ function stableStringify(value: unknown): string {
 
 export type IdempotentRequestKeys = {
   keyFor: (payload: unknown) => string;
-  reset: () => void;
+  release: (payload: unknown, key: string) => void;
 };
 
 /**
- * Holds one key for one submission. The same payload keeps its key, so a retry after a timeout or a
- * dropped connection is recognised by the server; a changed payload gets a new key.
+ * Holds one key per distinct payload. The same payload keeps its key, so a retry after a timeout or a
+ * dropped connection is recognised by the server; a changed payload gets its own key without discarding
+ * the key of a submission that is still in flight.
  */
 export function createIdempotentRequestKeys(): IdempotentRequestKeys {
-  let current: { fingerprint: string; key: string } | null = null;
+  const keysByFingerprint = new Map<string, string>();
 
   return {
-    /** Returns the key for this payload, creating one when the payload differs from the last one. */
+    /** Returns the key for this payload, creating one the first time the payload is seen. */
     keyFor(payload) {
       const fingerprint = stableStringify(payload);
-      if (!current || current.fingerprint !== fingerprint) {
-        current = { fingerprint, key: createIdempotencyKey() };
+      const existing = keysByFingerprint.get(fingerprint);
+      if (existing) {
+        return existing;
       }
-      return current.key;
+      const key = createIdempotencyKey();
+      keysByFingerprint.set(fingerprint, key);
+      return key;
     },
-    /** Forgets the key once the request has succeeded, so the next submission starts clean. */
-    reset() {
-      current = null;
+    /** Forgets the key of a succeeded submission, and only that key, so other submissions keep theirs. */
+    release(payload, key) {
+      const fingerprint = stableStringify(payload);
+      if (keysByFingerprint.get(fingerprint) === key) {
+        keysByFingerprint.delete(fingerprint);
+      }
     },
   };
 }

@@ -207,4 +207,48 @@ describe('useCreateWorkspace', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.error).toMatchObject({ status: 403, code: 'plan_limit_reached' });
   });
+
+  it('keeps the key of an interrupted submission when another form is submitted meanwhile', async () => {
+    const { result, sentKeys } = await setup([
+      new TypeError('Network request failed'),
+      created(),
+      created(200),
+    ]);
+    const other = { ...INPUT, name: 'Acme Traders' };
+
+    await act(async () => {
+      const first = result.current.mutateAsync(INPUT);
+      await Promise.resolve();
+      await result.current.mutateAsync(other);
+      await jest.advanceTimersByTimeAsync(5000);
+      await first;
+    });
+
+    const keys = sentKeys();
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBe(keys[2]);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it('keeps the key of a failed form when another submission succeeds', async () => {
+    const { result, sentKeys } = await setup([
+      failure(403, 'plan_limit_reached'),
+      created(),
+      created(),
+    ]);
+    const other = { ...INPUT, name: 'Acme Traders' };
+
+    await act(async () => {
+      await result.current.mutateAsync(INPUT).catch(() => undefined);
+    });
+    await act(async () => {
+      await result.current.mutateAsync(other);
+    });
+    await act(async () => {
+      await result.current.mutateAsync(INPUT);
+    });
+
+    const keys = sentKeys();
+    expect(keys[2]).toBe(keys[0]);
+  });
 });

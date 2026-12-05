@@ -67,11 +67,35 @@ describe('createIdempotentRequestKeys', () => {
     expect(keys.keyFor({ extra: { x: 1 }, tags: ['b', 'a'] })).not.toBe(first);
   });
 
-  it('starts a new key after a reset', () => {
+  it('starts a new key after the key is released', () => {
     const keys = createIdempotentRequestKeys();
     const first = keys.keyFor({ name: 'Acme' });
-    keys.reset();
+    keys.release({ name: 'Acme' }, first);
     expect(keys.keyFor({ name: 'Acme' })).not.toBe(first);
+  });
+
+  it('keeps the key of another payload when one is released', () => {
+    const keys = createIdempotentRequestKeys();
+    const first = keys.keyFor({ name: 'A' });
+    const second = keys.keyFor({ name: 'B' });
+    keys.release({ name: 'A' }, first);
+    expect(keys.keyFor({ name: 'B' })).toBe(second);
+  });
+
+  it('keeps the key of a newer submission when a stale key is released', () => {
+    const keys = createIdempotentRequestKeys();
+    const stale = keys.keyFor({ name: 'A' });
+    keys.release({ name: 'A' }, stale);
+    const newer = keys.keyFor({ name: 'A' });
+    keys.release({ name: 'A' }, stale);
+    expect(keys.keyFor({ name: 'A' })).toBe(newer);
+  });
+
+  it('returns the earlier key again when a payload comes back after another one', () => {
+    const keys = createIdempotentRequestKeys();
+    const first = keys.keyFor({ name: 'A' });
+    keys.keyFor({ name: 'B' });
+    expect(keys.keyFor({ name: 'A' })).toBe(first);
   });
 
   it('keeps separate keys per store', () => {
