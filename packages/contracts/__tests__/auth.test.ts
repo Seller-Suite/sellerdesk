@@ -253,7 +253,21 @@ describe('apiErrorSchema', () => {
     expect(apiErrorSchema.parse(body)).toEqual(body);
   });
 
+  it('accepts the optional retry delay and field errors on the error object', () => {
+    const body = {
+      error: {
+        code: 'validation_failed',
+        message: 'Invalid',
+        retryAfterSeconds: 30,
+        fields: { email: 'Enter a valid email address.', limit: 5 },
+      },
+    };
+
+    expect(apiErrorSchema.parse(body)).toEqual(body);
+  });
+
   it('rejects other shapes', () => {
     expect(apiErrorSchema.safeParse({ message: 'nope' }).success).toBe(false);
+    expect(apiErrorSchema.safeParse({ code: 'flat', message: 'nope' }).success).toBe(false);
   });
 });

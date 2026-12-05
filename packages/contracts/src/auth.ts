@@ -137,10 +137,13 @@ export const userSchema = z.object({
 
 export type UserDto = z.infer<typeof userSchema>;
 
+/** Error envelope every API error uses; retryAfterSeconds and fields appear only when the failure carries them. */
 export const apiErrorSchema = z.object({
   error: z.object({
     code: z.string(),
     message: z.string(),
+    retryAfterSeconds: z.number().int().positive().optional(),
+    fields: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 

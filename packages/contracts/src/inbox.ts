@@ -1,0 +1,110 @@
+import { z } from 'zod';
+
+import { WindowState, WorkspaceRole } from './enums';
+import { PERMISSIONS } from './permissions';
+
+/** Counts are capped, so the largest value a client can see is this cap (docs/unified-inbox/02 §2.10). */
+export const INBOX_COUNT_CAP = 100;
+
+/** An opaque keyset page token (base64url); clients pass it back unchanged and never parse it. */
+export const cursorSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[A-Za-z0-9_-]+$/, 'Cursor must be base64url');
+export type Cursor = z.infer<typeof cursorSchema>;
+
+/** A workspace as the selector sees it: the caller's role and the timezone used for dates. */
+export const workspaceSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+  timezone: z.string().min(1),
+  role: z.enum(WorkspaceRole),
+});
+export type Workspace = z.infer<typeof workspaceSchema>;
+
+/** Longest workspace name and member display name accepted (matches the database checks). */
+export const WORKSPACE_NAME_MAX_LENGTH = 120;
+
+/** Reports whether a string is a timezone name the runtime knows, such as Asia/Kolkata. */
+function isKnownTimezone(value: string) {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The body of POST /api/workspaces; the timezone is optional and defaults on the server. */
+export const createWorkspaceInputSchema = z.object({
+  name: z.string().trim().min(1, 'Enter a workspace name.').max(WORKSPACE_NAME_MAX_LENGTH),
+  timezone: z.string().refine(isKnownTimezone, 'Choose a valid timezone.').optional(),
+});
+export type CreateWorkspaceInput = z.infer<typeof createWorkspaceInputSchema>;
+
+/** One entry of GET /api/workspaces: the workspace plus what the caller may do in it. */
+export const workspaceListItemSchema = workspaceSchema.extend({
+  permissions: z.array(z.enum(PERMISSIONS)),
+});
+export type WorkspaceListItem = z.infer<typeof workspaceListItemSchema>;
+
+/** A workspace member as the member list shows it; no email or user id is exposed. */
+export const workspaceMemberSchema = z.object({
+  id: z.uuid(),
+  displayName: z.string().min(1),
+  role: z.enum(WorkspaceRole),
+  joinedAt: z.iso.datetime(),
+});
+export type WorkspaceMember = z.infer<typeof workspaceMemberSchema>;
+
+/** Tab counts for the inbox filters, each capped at INBOX_COUNT_CAP. */
+const inboxCountSchema = z.number().int().min(0).max(INBOX_COUNT_CAP);
+export const inboxCountsSchema = z.object({
+  all: inboxCountSchema,
+  unread: inboxCountSchema,
+  needsAction: inboxCountSchema,
+  resolved: inboxCountSchema,
+  currentMemberId: z.uuid(),
+});
+export type InboxCounts = z.infer<typeof inboxCountsSchema>;
+
+/** The messaging window of a conversation; expiresAt is the effective deadline, or null before any customer message. */
+export const windowInfoSchema = z.object({
+  state: z.enum(WindowState),
+  expiresAt: z.iso.datetime().nullable(),
+});
+export type WindowInfo = z.infer<typeof windowInfoSchema>;
+
+// Stubs: later tasks (API-02 to API-08, META-*) replace each one with its full field list. Only the id is certain today.
+const stubSchema = z.object({ id: z.uuid() });
+
+export const inboxConversationListItemSchema = stubSchema;
+export const inboxConversationDetailSchema = stubSchema;
+export const inboxMessageSchema = stubSchema;
+export const inboxMessageAttachmentSchema = stubSchema;
+export const timelineItemSchema = z.object({ kind: z.enum(['message', 'event']) });
+export const inboxChannelSchema = stubSchema;
+export const sendMessageInputSchema = z.object({ clientMessageId: z.string().min(1) });
+export const sendMessageResultSchema = stubSchema;
+export const channelConnectStartSchema = z.object({ attemptId: z.uuid() });
+export const customerSummarySchema = stubSchema;
+export const quickReplySchema = stubSchema;
+export const whatsAppTemplateSchema = stubSchema;
+export const attachmentUploadSchema = stubSchema;
+export const attachmentSignedUrlSchema = stubSchema;
+
+export type InboxConversationListItem = z.infer<typeof inboxConversationListItemSchema>;
+export type InboxConversationDetail = z.infer<typeof inboxConversationDetailSchema>;
+export type InboxMessage = z.infer<typeof inboxMessageSchema>;
+export type InboxMessageAttachment = z.infer<typeof inboxMessageAttachmentSchema>;
+export type TimelineItem = z.infer<typeof timelineItemSchema>;
+export type InboxChannel = z.infer<typeof inboxChannelSchema>;
+export type SendMessageInput = z.infer<typeof sendMessageInputSchema>;
+export type SendMessageResult = z.infer<typeof sendMessageResultSchema>;
+export type ChannelConnectStart = z.infer<typeof channelConnectStartSchema>;
+export type CustomerSummary = z.infer<typeof customerSummarySchema>;
+export type QuickReply = z.infer<typeof quickReplySchema>;
+export type WhatsAppTemplate = z.infer<typeof whatsAppTemplateSchema>;
+export type AttachmentUpload = z.infer<typeof attachmentUploadSchema>;
+export type AttachmentSignedUrl = z.infer<typeof attachmentSignedUrlSchema>;

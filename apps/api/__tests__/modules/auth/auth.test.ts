@@ -3,6 +3,7 @@ import { createDatabase } from '@repo/database';
 import { createApp } from '../../../src/app';
 import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import { createAuthRouter } from '../../../src/modules/auth/router';
+import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
 
 jest.mock('@repo/database', () => ({
@@ -26,6 +27,13 @@ function setupApp() {
         mailEnabled: false,
         otpGuards: createOtpGuards(createMemoryRateLimiter()),
         findEmailAccount: async () => null,
+      }),
+      workspaceRoutes: createWorkspaceRoutes({
+        getSessionUser: async () => null,
+        findMembership: async () => null,
+        listWorkspaces: async () => [],
+        createWorkspace: async () => ({ status: 'limit_reached' }),
+        listMembers: async () => [],
       }),
     }),
     authHandler,

@@ -34,6 +34,8 @@
 | DB-12 | Workspaces are created self-serve by an authenticated user (creator becomes owner). Members join by emailed invitation (`workspace_invitations`) accepted by a verified account with the same email. The platform `users.role` grants nothing inside a workspace.                                                                                                                                                                                                                                                                                                                    | User answer to Q-5 ("plan all the tables")     |
 | DB-13 | Workspace roles are `owner`, `admin`, `moderator`, `agent`. Routes check permissions from one code table (`08`). A platform admin has no access to workspace content (support is by screen-share call).                                                                                                                                                                                                                                                                                                                                                                              | User answers to Q-39 and Q-41                  |
 
+**SP-05 status (2026-12-05): pending the platform owner.** Nobody has yet checked whether the role in the API's `DATABASE_URL` owns the tables or has `BYPASSRLS`, so DB-4 stays "expected". The owner runs this as the API's role on the target database and records the result here (never read `.env`): `select current_user, r.rolsuper, r.rolbypassrls, (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relowner = r.oid) as owned_public_tables from pg_roles r where r.rolname = current_user;`. `FND-05` tests RLS as a separate non-owner role on a local Postgres and does not depend on the answer. The CI half of SP-05 (plain Postgres service container, no Supabase) is answered by the `FND-03` CI job.
+
 Routes: inbox API routes live under `/api/workspaces/:workspaceId/inbox/...`. Meta webhooks are unscoped: `/webhooks/meta/whatsapp` and `/webhooks/meta/instagram`. The Instagram OAuth callback is `/integrations/meta/instagram/callback`.
 
 ## 1. Table specifications
@@ -50,7 +52,7 @@ Routes: inbox API routes live under `/api/workspaces/:workspaceId/inbox/...`. Me
 
 **Workspace lifecycle (answers Q-5; P0 scope).**
 
-- **Create.** Self-serve and authenticated, limited by the caller's plan (`workspaces.max`, `07`): `POST /api/workspaces` with `{ name, timezone? }` runs one transaction that ensures the caller's billing account, locks it, checks the limit, then inserts the workspace and an `owner` membership for the caller (`display_name` defaults to the user's name). A user may belong to several workspaces. The inbox stays gated by `INBOX_ENABLED_WORKSPACES` until the workspace is enabled, so creation does not expose inbox features by itself.
+- **Create.** Self-serve and authenticated, limited by the caller's plan (`workspaces.max`, `07`): `POST /api/workspaces` with `{ name, timezone? }` runs one transaction that ensures the caller's billing account, locks it, checks the limit, then inserts the workspace and an `owner` membership for the caller (`display_name` defaults to the user's name). A user may belong to several workspaces. Inbox writes are controlled by the plan flag `inbox.enabled` (`07` §5.3), with no separate allowlist.
 - **Select.** `GET /api/workspaces` returns the caller's active memberships. The client stores the last selected workspace id per user on the device and falls back to the first membership; the server never trusts it (every request is checked against the path id).
 - **Invite.** `POST /api/workspaces/:workspaceId/invitations` (`members.invite`) creates the row and sends the email through the existing mail module (`apps/api/src/modules/mail`, Novu; add a `workspaceInvitation` template next to `verification` and `passwordReset`). Re-inviting a pending email replaces the old row (revoke then insert, one transaction). `GET …/invitations` lists pending; `DELETE …/invitations/:invitationId` revokes.
 - **Accept.** `POST /api/workspaces/invitations/accept` with `{ token }` requires a verified session whose email equals the invitation email. It hashes the token, checks not accepted, not revoked and not expired, then in one transaction inserts the membership (or reactivates a soft-removed one by clearing `removed_at`) and stamps `accepted_at`. Wrong email, expired, revoked or unknown token: the same 404 `invitation_invalid`, so tokens cannot be probed. An invited person without an account signs up first (sign-up requires email verification already), then opens the link.
@@ -181,7 +183,7 @@ tx:
   SELECT * FROM inbox_conversations WHERE workspace_id = $w AND id = $c FOR UPDATE      -- the lock
   -- inbound: duplicate check
   if a message with (workspace_id, channel_id, provider_message_id, provider_part_index) exists:
-    if that row is imported (planned, post-pilot; 01 F7): promote it (clear imported, keep its seq); the next two lines are skipped
+    if that row is imported (planned, post-launch; 01 F7): promote it (clear imported, keep its seq); the next two lines are skipped
     else: skip that row
   seq := nextval('inbox_item_seq')                                                       -- after the lock
   INSERT inbox_messages (seq, ...) ON CONFLICT DO NOTHING RETURNING id
@@ -210,7 +212,7 @@ commit
 
 ### 2.3 Inbound rules (inside §2.1, on the locked row)
 
-- Promotion (planned, post-pilot; `01` F7): a live receipt that matches an imported row applies this section once, with the row's existing seq and provider time. It uses `last_incoming_seq = greatest(last_incoming_seq, seq)` and `last_incoming_at = greatest(...)`, so an earlier import cannot move the cursor backward. Imports never apply this section. A repeated live receipt is a no-op.
+- Promotion (planned, post-launch; `01` F7): a live receipt that matches an imported row applies this section once, with the row's existing seq and provider time. It uses `last_incoming_seq = greatest(last_incoming_seq, seq)` and `last_incoming_at = greatest(...)`, so an earlier import cannot move the cursor backward. Imports never apply this section. A repeated live receipt is a no-op.
 - For every inserted public incoming message, set `last_incoming_seq = seq`. Use the provider timestamp as `t`; if it is missing or more than `received_at` plus the clock-skew tolerance, use `received_at` and record the fallback (Q-DB-11). Store `t` as the incoming row's `provider_created_at` and set `last_incoming_at = greatest(last_incoming_at, t)` (or `t` when unset).
 - If `status in ('resolved','snoozed')`: `status = 'open'`, `snoozed_until = null`. The row moves from Resolved back to All, Unread and Needs Action. Add the optional timeline event "Reopened by customer message" (Q-DB-8).
 - Inbound messages are never private. An unsend (`is_deleted`) of an incoming message does not change `last_incoming_*`, unread or the window; it only changes preview and content (§2.8).
@@ -264,7 +266,7 @@ recompute(conv):   -- called inside every write tx, on the locked row
 | `PUT needs-action {value: true}` on resolved       | 422 `validation_failed`, `fields.status`                                                                                |
 | `PUT needs-action {value}` otherwise               | `needs_action_manual = value`; recompute                                                                                |
 
-- A live receipt that promotes an imported row (planned, post-pilot; `01` F7) has the effects of the inbound public message row above, applied once (§2.3).
+- A live receipt that promotes an imported row (planned, post-launch; `01` F7) has the effects of the inbound public message row above, applied once (§2.3).
 - A reply's seq is the seq assigned when the send row was written (DB-7), so it is correct even when Meta accepts the send late. A customer message with a higher seq is still later than the reply, so it sets auto again (test 37).
 - A reply with a lower seq than the incoming message does not answer it: `auto` stays true, because the formula compares seqs and the incoming message is later.
 - No ties exist (strict seq).
@@ -554,7 +556,7 @@ Earlier planning drafts disagreed on the points below. Each bullet gives the cho
 
 **Residual risks**
 
-- **R-SEQ.** Writers serialise per conversation. A single conversation's burst is bounded by one lock. Acceptable at pilot scale [I].
+- **R-SEQ.** Writers serialise per conversation. A single conversation's burst is bounded by one lock. Acceptable at launch scale [I].
 - **R-AMBIG.** Timeouts with no correlation key (Instagram; WhatsApp without the callback echo, SP-02) leave the outcome "Delivery unconfirmed". The user decides whether to resend, which can duplicate. Owner: product. Mitigation: explicit copy and the single-retry rule.
 - **R-RT-1 (Phase 2).** A removed member keeps hint delivery for at most the membership re-check interval (proposal 5 min, Q-DB-3). Content stays API-only.
 - **R-TENANT.** If the API role bypasses RLS (expected, SP-05), a missing `workspace_id` predicate is a cross-tenant read. Mitigation: repository signatures take `workspaceId` first, plus cross-tenant tests (test 71).

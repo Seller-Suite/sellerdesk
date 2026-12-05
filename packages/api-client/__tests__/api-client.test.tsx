@@ -67,4 +67,68 @@ describe('toApiError', () => {
 
     expect(error).toMatchObject({ status: 502, code: 'unknown_error', message: 'Request failed' });
   });
+
+  it('does not read a flat body as the envelope', async () => {
+    const error = await toApiError(
+      Response.json({ code: 'invalid_code', message: 'That code is not correct.' }, { status: 400 })
+    );
+
+    expect(error).toMatchObject({ status: 400, code: 'unknown_error', message: 'Request failed' });
+    expect(error.retryAfterSeconds).toBeUndefined();
+    expect(error.fields).toBeUndefined();
+  });
+
+  it('keeps the retry delay and field errors from the envelope', async () => {
+    const error = await toApiError(
+      Response.json(
+        {
+          error: {
+            code: 'too_many_attempts',
+            message: 'Too many attempts.',
+            retryAfterSeconds: 900,
+            fields: { code: 'Enter the 6-digit code.' },
+          },
+        },
+        { status: 429 }
+      )
+    );
+
+    expect(error).toMatchObject({
+      status: 429,
+      code: 'too_many_attempts',
+      message: 'Too many attempts.',
+      retryAfterSeconds: 900,
+      fields: { code: 'Enter the 6-digit code.' },
+    });
+  });
+});
+
+describe('hc client error handling', () => {
+  it('surfaces the code of a validation error from the envelope', async () => {
+    const fetchMock = createFetchMock(
+      Response.json(
+        {
+          error: {
+            code: 'validation_failed',
+            message: 'Enter a valid email address.',
+            fields: { email: 'Enter a valid email address.' },
+          },
+        },
+        { status: 400 }
+      )
+    );
+    const client = createApiClient('http://api.test', { fetch: fetchMock });
+
+    const response = await client.health.$get();
+    expect(response.ok).toBe(false);
+    const error = await toApiError(response);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 400,
+      code: 'validation_failed',
+      message: 'Enter a valid email address.',
+      fields: { email: 'Enter a valid email address.' },
+    });
+  });
 });

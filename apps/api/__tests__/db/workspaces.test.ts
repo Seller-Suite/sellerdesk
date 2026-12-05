@@ -1,0 +1,249 @@
+import { AuditAction, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
+import { auditEvents, users, workspaceMembers, workspaces } from '@repo/database';
+import { and, eq } from 'drizzle-orm';
+
+import type { SessionUser } from '../../src/middleware/types';
+import { createWorkspacesDependencies } from '../../src/modules/workspaces/utils';
+import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+
+describe('workspaces module (real Postgres)', () => {
+  let testDatabase: TestDatabase;
+  let userCounter = 0;
+
+  beforeAll(async () => {
+    testDatabase = await createTestDatabase();
+  });
+
+  afterAll(async () => {
+    await testDatabase?.dispose();
+  });
+
+  beforeEach(async () => {
+    await testDatabase.truncateAll();
+  });
+
+  /** Builds the dependencies over the test database with the given owned-workspace limit. */
+  function setup(workspaceLimit: number | null = 3) {
+    return createWorkspacesDependencies(testDatabase.db, async () => null, workspaceLimit);
+  }
+
+  /** Inserts a user and returns the session view of it. */
+  async function createUser(name = 'Asha Rao'): Promise<SessionUser> {
+    userCounter += 1;
+    const [user] = await testDatabase.db
+      .insert(users)
+      .values({
+        name,
+        email: `user${userCounter}@example.test`,
+        username: `user_${userCounter}`,
+      })
+      .returning({ id: users.id });
+    return { id: user!.id, name, role: 'user' };
+  }
+
+  describe('createWorkspace', () => {
+    it('makes the creator the only owner and writes one audit row', async () => {
+      const dependencies = setup();
+      const user = await createUser();
+      const result = await dependencies.createWorkspace({ user, name: 'Acme' });
+
+      expect(result).toMatchObject({
+        status: 'created',
+        workspace: { name: 'Acme', timezone: 'Asia/Kolkata', role: 'owner' },
+      });
+      const members = await testDatabase.db.select().from(workspaceMembers);
+      expect(members).toHaveLength(1);
+      expect(members[0]).toMatchObject({
+        userId: user.id,
+        role: WorkspaceRole.OWNER,
+        displayName: 'Asha Rao',
+        removedAt: null,
+      });
+      const events = await testDatabase.db.select().from(auditEvents);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        action: AuditAction.WORKSPACE_CREATED,
+        actorUserId: user.id,
+        actorMemberId: members[0]!.id,
+        metadata: {},
+      });
+    });
+
+    it('stores the requested timezone', async () => {
+      const user = await createUser();
+      const result = await setup().createWorkspace({
+        user,
+        name: 'Acme',
+        timezone: 'Europe/London',
+      });
+      expect(result).toMatchObject({ workspace: { timezone: 'Europe/London' } });
+    });
+
+    it('refuses a creation past the limit and leaves no partial rows', async () => {
+      const dependencies = setup(1);
+      const user = await createUser();
+      await dependencies.createWorkspace({ user, name: 'First' });
+
+      expect(await dependencies.createWorkspace({ user, name: 'Second' })).toEqual({
+        status: 'limit_reached',
+      });
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(1);
+      expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(1);
+    });
+
+    it('lets two different users each create up to the limit', async () => {
+      const dependencies = setup(1);
+      const first = await createUser();
+      const second = await createUser();
+
+      expect((await dependencies.createWorkspace({ user: first, name: 'A' })).status).toBe(
+        'created'
+      );
+      expect((await dependencies.createWorkspace({ user: second, name: 'B' })).status).toBe(
+        'created'
+      );
+    });
+
+    it('does not count workspaces where the user is only an admin', async () => {
+      const dependencies = setup(1);
+      const user = await createUser();
+      const other = await createUser();
+      const owned = await dependencies.createWorkspace({ user: other, name: 'Theirs' });
+      const [ownedWorkspace] = await testDatabase.db.select().from(workspaces);
+      await testDatabase.db.insert(workspaceMembers).values({
+        workspaceId: ownedWorkspace!.id,
+        userId: user.id,
+        role: WorkspaceRole.ADMIN,
+        displayName: 'Admin elsewhere',
+      });
+
+      expect(owned.status).toBe('created');
+      expect((await dependencies.createWorkspace({ user, name: 'Mine' })).status).toBe('created');
+    });
+
+    it('allows exactly the limit when many creates arrive at the same moment', async () => {
+      const limit = 2;
+      const dependencies = setup(limit);
+      const user = await createUser();
+      const results = await Promise.all(
+        Array.from({ length: 6 }, (_unused, index) =>
+          dependencies.createWorkspace({ user, name: `Parallel ${index}` })
+        )
+      );
+
+      expect(results.filter((result) => result.status === 'created')).toHaveLength(limit);
+      expect(results.filter((result) => result.status === 'limit_reached')).toHaveLength(
+        results.length - limit
+      );
+      const owned = await testDatabase.db
+        .select()
+        .from(workspaceMembers)
+        .where(
+          and(eq(workspaceMembers.userId, user.id), eq(workspaceMembers.role, WorkspaceRole.OWNER))
+        );
+      expect(owned).toHaveLength(limit);
+    });
+
+    it('rolls everything back when a later insert fails', async () => {
+      const dependencies = setup();
+      const missingUser: SessionUser = {
+        id: '00000000-0000-4000-8000-000000000000',
+        name: 'Ghost',
+        role: 'user',
+      };
+
+      await expect(
+        dependencies.createWorkspace({ user: missingUser, name: 'Acme' })
+      ).rejects.toThrow();
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(0);
+    });
+  });
+
+  describe('listWorkspaces and findMembership', () => {
+    it('lists only the active memberships of the caller', async () => {
+      const dependencies = setup();
+      const asha = await createUser();
+      const ravi = await createUser('Ravi');
+      await dependencies.createWorkspace({ user: asha, name: 'Ashas shop' });
+      await dependencies.createWorkspace({ user: ravi, name: 'Ravis shop' });
+
+      const list = await dependencies.listWorkspaces(asha.id);
+      expect(list.map((workspace) => workspace.name)).toEqual(['Ashas shop']);
+      expect(list[0]?.permissions).toContain('workspace.owner');
+    });
+
+    it('stops listing a workspace once the member is removed or the workspace is deleting', async () => {
+      const dependencies = setup();
+      const user = await createUser();
+      await dependencies.createWorkspace({ user, name: 'One' });
+      await dependencies.createWorkspace({ user, name: 'Two' });
+      const [one, two] = await testDatabase.db.select().from(workspaces).orderBy(workspaces.name);
+
+      await testDatabase.db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.workspaceId, one!.id));
+      await testDatabase.db
+        .update(workspaces)
+        .set({ status: WorkspaceStatus.DELETING })
+        .where(eq(workspaces.id, two!.id));
+
+      expect(await dependencies.listWorkspaces(user.id)).toEqual([]);
+    });
+
+    it('finds the membership of a member, and nothing for a stranger, a removed member or a deleting workspace', async () => {
+      const dependencies = setup();
+      const owner = await createUser();
+      const stranger = await createUser('Stranger');
+      const created = await dependencies.createWorkspace({ user: owner, name: 'Acme' });
+      if (created.status !== 'created') throw new Error('workspace was not created');
+      const workspaceId = created.workspace.id;
+
+      expect(await dependencies.findMembership(workspaceId, owner.id)).toMatchObject({
+        role: WorkspaceRole.OWNER,
+      });
+      expect(await dependencies.findMembership(workspaceId, stranger.id)).toBeNull();
+
+      await testDatabase.db
+        .update(workspaces)
+        .set({ status: WorkspaceStatus.DELETING })
+        .where(eq(workspaces.id, workspaceId));
+      expect(await dependencies.findMembership(workspaceId, owner.id)).toBeNull();
+
+      await testDatabase.db
+        .update(workspaces)
+        .set({ status: WorkspaceStatus.ACTIVE })
+        .where(eq(workspaces.id, workspaceId));
+      await testDatabase.db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.workspaceId, workspaceId));
+      expect(await dependencies.findMembership(workspaceId, owner.id)).toBeNull();
+    });
+  });
+
+  describe('listMembers', () => {
+    it('lists active members of that workspace only', async () => {
+      const dependencies = setup();
+      const owner = await createUser();
+      const other = await createUser('Other');
+      const mine = await dependencies.createWorkspace({ user: owner, name: 'Mine' });
+      await dependencies.createWorkspace({ user: other, name: 'Theirs' });
+      if (mine.status !== 'created') throw new Error('workspace was not created');
+      const removed = await createUser('Removed');
+      await testDatabase.db.insert(workspaceMembers).values({
+        workspaceId: mine.workspace.id,
+        userId: removed.id,
+        role: WorkspaceRole.AGENT,
+        displayName: 'Removed',
+        removedAt: new Date(),
+      });
+
+      const members = await dependencies.listMembers(mine.workspace.id);
+      expect(members).toHaveLength(1);
+      expect(members[0]).toMatchObject({ displayName: 'Asha Rao', role: 'owner' });
+      expect(Object.keys(members[0]!).sort()).toEqual(['displayName', 'id', 'joinedAt', 'role']);
+    });
+  });
+});

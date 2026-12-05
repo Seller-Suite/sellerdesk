@@ -1,0 +1,61 @@
+import { zValidator } from '@hono/zod-validator';
+import { API_ERROR_CODES, createWorkspaceInputSchema } from '@repo/contracts';
+import { Hono } from 'hono';
+
+import { requireAuth } from '../../middleware/requireAuth';
+import { requireJsonBody } from '../../middleware/requireJsonBody';
+import { requirePermission } from '../../middleware/requirePermission';
+import { requireWorkspace } from '../../middleware/requireWorkspace';
+import type { WorkspaceContext } from '../../middleware/types';
+import { jsonError, toFieldMessages } from '../../middleware/utils';
+import { WORKSPACES_MESSAGES } from './constants';
+import type { WorkspacesDependencies } from './types';
+
+/** Serves the workspace selector, workspace creation and the member list; every route needs a verified session. */
+export function createWorkspaceRoutes({
+  getSessionUser,
+  findMembership,
+  listWorkspaces,
+  createWorkspace,
+  listMembers,
+}: WorkspacesDependencies) {
+  return new Hono<WorkspaceContext>()
+    .use('*', requireAuth(getSessionUser))
+    .get('/', async (c) => c.json({ workspaces: await listWorkspaces(c.get('user').id) }))
+    .post(
+      '/',
+      requireJsonBody,
+      zValidator('json', createWorkspaceInputSchema, (result, c) => {
+        if (!result.success) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            WORKSPACES_MESSAGES.VALIDATION_FAILED,
+            toFieldMessages(result.error.issues)
+          );
+        }
+        return undefined;
+      }),
+      async (c) => {
+        const { name, timezone } = c.req.valid('json');
+        const result = await createWorkspace({ user: c.get('user'), name, timezone });
+
+        if (result.status === 'limit_reached') {
+          return jsonError(
+            c,
+            403,
+            API_ERROR_CODES.PLAN_LIMIT_REACHED,
+            WORKSPACES_MESSAGES.LIMIT_REACHED
+          );
+        }
+        return c.json({ workspace: result.workspace }, 201);
+      }
+    )
+    .get(
+      '/:workspaceId/members',
+      requireWorkspace(findMembership),
+      requirePermission('members.view'),
+      async (c) => c.json({ members: await listMembers(c.get('workspace').workspaceId) })
+    );
+}

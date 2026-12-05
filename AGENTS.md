@@ -10,7 +10,7 @@ Product sources:
 
 - SellerDesk MVP Product Requirements Document v1.0 (provided separately).
 - [SellerDesk UI/UX specification and mockups](https://docs.google.com/document/d/1GXaLuXPNiYMpimvG6o7SMs-Obtl5cSFIuO1DId6Kr6o/edit?tab=t.0).
-- This file incorporates subsequent decisions: Expo-only frontend, Drizzle, Supabase, Bun/Hono direction, four inbox filters, divider-handle customer panel, rounded mobile navigation, no customer-level outstanding balance.
+- This file incorporates subsequent decisions: Expo-only frontend, Drizzle, Supabase, Bun/Hono direction, Meta called directly with Chatwoot as a behavioural reference only, four inbox filters, divider-handle customer panel, rounded mobile navigation, no customer-level outstanding balance.
 
 Mockups are visual references, not executable specifications. Their sample customer information, prices and dates are illustrative. Do not treat every visible button as a confirmed supported capability.
 
@@ -27,12 +27,12 @@ Mockups are visual references, not executable specifications. Their sample custo
 | API client               | Hono RPC with type-only server contract imports                                                                         |
 | Server state             | TanStack Query (React Query)                                                                                            |
 | Auth, storage, real-time | Better Auth for identity and sessions. Supabase Storage and Realtime remain integration options.                        |
-| Messaging                | Chatwoot with official Instagram and WhatsApp integrations                                                              |
+| Messaging                | Meta WhatsApp and Instagram APIs via the `metaNative` adapter; Chatwoot is a reference only                             |
 | Forms and validation     | React Hook Form and Zod (recommended)                                                                                   |
-| Styling and UI           | NativeWind and React Native Reusables (proposed; respect actual repo choices)                                           |
+| Styling and UI           | NativeWind (installed); React Native Reusables proposed; respect actual repo choices                                    |
 | Local state              | React state/context; Zustand only if needed                                                                             |
 | Jobs                     | Separate worker when needed; BullMQ + Redis is a proposed option, not a mandatory MVP dependency                        |
-| Package manager          | Bun is preferred for a new setup; retain existing package manager and lockfile if already established                   |
+| Package manager          | pnpm 10.11.1 with Node 24 for tooling; Bun is the API runtime for `dev` and `start` only. Keep the lockfile             |
 | Deployment               | Static or appropriately hosted Expo web build, native Expo builds, independently deployed Hono API; Docker is an option |
 
 Do not introduce Next.js, Express, NestJS, Prisma or a second web frontend without an explicit architecture decision. Bun is the backend runtime, not a replacement for the React Native runtime. Keep a supported Node.js version available for Expo/Metro/EAS tooling; verify actual tool and dependency compatibility. Do not assume all npm packages work identically on Bun. Check installed versions and official documentation when adding integrations.
@@ -46,7 +46,7 @@ sellerdesk/
 ├── AGENTS.md
 ├── apps/
 │   ├── expo/                     # sole frontend application
-│   │   ├── app/                  # Expo Router route entry points
+│   │   ├── src/app/              # Expo Router route entry points
 │   │   ├── assets/
 │   │   └── app.config.ts          # or existing Expo config
 │   ├── api/                      # Bun + Hono HTTP service
@@ -88,9 +88,9 @@ sellerdesk/
 - `apps/` are executable/deployable units. `packages/` are importable libraries or feature modules. A feature package is not a separate Expo app or micro-frontend.
 - Use workspace package names such as `@repo/inbox`, `@repo/orders`, `@repo/ui`; each has a clear public entry point and explicit dependencies. Do not import another package's private internals via relative paths.
 - Feature packages can contain screens, components, hooks, API adapters and tests. Keep backend business rules in API/domain modules, not client feature packages.
-- Expo Router owns routes, authentication gates, workspace context, layout and navigation. Routes should be thin adapters that import feature screens. For example, `apps/expo/app/(workspace)/orders/index.tsx` can export the screen from `@repo/orders`.
+- Expo Router owns routes, authentication gates, workspace context, layout and navigation. Routes should be thin adapters that import feature screens. For example, `apps/expo/src/app/(workspace)/orders/index.tsx` can export the screen from `@repo/orders`.
 - Share primitives, types, validation and query helpers; avoid a catch-all shared package. Compose cross-feature workflows (e.g. Inbox launching Create Order) at a route, shell or dedicated workflow layer; prevent circular feature dependencies.
-- Keep server-only dependencies, database credentials, Supabase service credentials and Chatwoot credentials out of Expo bundles. Use type-only imports for Hono contract types; export contracts without importing server startup code at runtime.
+- Keep server-only dependencies, database credentials, Supabase service credentials and Meta access tokens and app secrets out of Expo bundles. Use type-only imports for Hono contract types; export contracts without importing server startup code at runtime.
 - Do not require a separate server or build pipeline for every business module. Start as a modular monolith. Split services only for a demonstrated operational need.
 
 Feature package example:
@@ -151,7 +151,7 @@ Hono RPC provides typed transport; TanStack Query handles fetching, caching, mut
 - Centralize auth headers and API errors in `@repo/api-client`. Send the Better Auth session cookie when making authorized requests. Use browser-managed cookies on web and SecureStore on native. Use public API URL configuration only on the client.
 - Throw meaningful errors for non-success API responses; do not cache errors as successful data. Use query/mutation hooks instead of ad hoc fetch effects in screens.
 - Configure native focus and connectivity handling with React Native AppState and an appropriate network-status integration. Use intentional stale times and bounded retry policies; avoid automatically retrying non-idempotent mutations.
-- Realtime can deliver workspace-authorized events after Chatwoot webhook processing and database updates. Update targeted query caches or invalidate affected keys; deduplicate messages and recover missed events on reconnect. Realtime is not a replacement for fetching initial history.
+- Realtime can deliver workspace-authorized events after Meta webhook processing and database updates. Update targeted query caches or invalidate affected keys; deduplicate messages and recover missed events on reconnect. Realtime is not a replacement for fetching initial history.
 - Optimistically update low-risk actions with rollback. For message sending, show pending/sent/failed states and deduplicate retries; for payments and order creation, wait for authoritative server confirmation.
 - Do not use Zustand as a duplicate copy of server data. Keep drafts, modal state, filters and panel preferences local or in small dedicated state stores.
 
@@ -180,7 +180,7 @@ Settings should group business profile, channels/integrations, team/roles, invoi
 ### Layout and filters
 
 - Desktop baseline: left app navigation, conversation list, central chat and right customer-details panel. Preserve the selected white/lavender-purple design language.
-- Only four main inbox filters: **All, Unread, Needs Action, Resolved**. Do not add Open, Pending, Mine or Snoozed as extra main tabs. Channel, assignee/team, labels, priority and dates may be secondary filters where supported. Unread is independent of conversation status. Needs Action is a SellerDesk-defined flag/view; its exact mapping to Chatwoot statuses/labels must be explicitly designed and tested, not guessed. Define whether All includes resolved/snoozed before release.
+- Only four main inbox filters: **All, Unread, Needs Action, Resolved**. Do not add Open, Pending, Mine or Snoozed as extra main tabs. Channel, assignee/team, labels, priority and dates may be secondary filters where supported. Unread is independent of conversation status. Needs Action is a SellerDesk-defined flag/view; it is derived in the conversation projection (customer spoke last plus a manual flag, `docs/unified-inbox/02` §2.5), is not a provider status, and must be tested, not guessed. Define whether All includes resolved/snoozed before release.
 - Search conversations and show channel badge, customer name/avatar, last message, time and unread count. Preserve filters and conversation selection appropriately. Support no-selected-conversation, empty and no-results states.
 - Right panel: selected divider-handle design. Open: full customer panel with single right-facing collapse chevron on divider. Closed: panel entirely hidden, chat expands, single left-facing reopen chevron on right edge. No collapsed icon rail, duplicate icons or extra unrelated controls. Keep header, chat actions, composer, draft and selected conversation unchanged. Provide accessible names, focus and keyboard interaction.
 - On mobile, use the approved rounded navigation and lavender background; tap customer header/details control to open a full-screen profile or suitable sheet. Chat screen is focused and should not waste space on desktop-style permanent columns.
@@ -199,9 +199,9 @@ Settings should group business profile, channels/integrations, team/roles, invoi
 - Enforce Meta messaging-window and template rules server-side. Show an expired-window state with an approved-template action when available; distinguish approved WhatsApp templates from plain canned replies. Do not promise native product cards or PDF attachments on every channel; support compatible links/text/media where permitted.
 - Loading skeleton, empty inbox, no results, disconnected Instagram/WhatsApp with reconnect, network error/retry, permission error, attachment/upload failure and template/send failure must have explicit UI states. Preserve drafts on recoverable errors.
 
-### Chatwoot boundary
+### Meta messaging boundary
 
-Chatwoot is the inbox engine for conversations, messages and supported contact/label/assignment/private-note/canned-response/lifecycle functionality. SellerDesk owns commerce records and UI. Use a provider adapter/server integration instead of scattering Chatwoot requests across components. Map workspace and channel identifiers securely. Decide the source of truth for each entity, retain provider IDs, and avoid two competing writable copies of conversations. If storing projections for query/realtime purposes, synchronize with idempotent webhooks and reconciliation. Verify installed Chatwoot version, edition, API permissions and Instagram/WhatsApp capabilities before building actions. Do not assume its database schema or bypass its API without an explicit decision.
+SellerDesk calls Meta directly (WhatsApp Cloud API and Instagram messaging) from the API, only through the `integrations/metaNative` adapter behind the `InboxProvider` port. SellerDesk owns conversations, messages, contacts and commerce records. Chatwoot is a behavioural reference only: no Chatwoot code, service or database is used. Map workspace and channel identifiers securely, retain provider IDs, verify webhook signatures, keep ingestion idempotent, and enforce Meta messaging-window and template rules server-side. Verify the Graph API version, permissions and Instagram/WhatsApp capabilities before building actions. Inbox behaviour is specified in `docs/unified-inbox/`.
 
 ## 8. Commerce workflows
 
@@ -246,7 +246,7 @@ Chatwoot is the inbox engine for conversations, messages and supported contact/l
 
 - Exact existing repository structure, package manager, Expo SDK and dependency versions; no code repository was inspected when this guide was drafted.
 - Supabase project setup, authentication flows, workspace invitation/role model, RLS policies and secure Realtime event strategy.
-- Chatwoot hosting/version/edition, provider capability matrix, customer identity linking, authoritative conversation data/projection strategy, and mapping of All/Unread/Needs Action/Resolved to provider state.
+- Meta app review and Business Verification timeline, provider capability matrix, customer identity linking and the public HTTPS URL for webhooks (see `docs/unified-inbox/`).
 - Final Create Order modal visual design, stock reservation/confirmation rules, cancellation/return/refund rules, invoice numbering/GST policy, minimum dashboard launch scope and exact team collaboration priority.
 - Native and web design system library/version, deployment targets and compatibility tests for Bun dependencies (especially invoice/PDF, workers and monitoring). Redis/BullMQ and a separate worker should be introduced only if needed.
 

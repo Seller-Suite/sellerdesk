@@ -6,10 +6,7 @@ import type { AuthActionResult } from '../../src/types';
 export const SUCCESS_RESULT: AuthActionResult = { ok: true };
 
 /** Builds a failed action result for an error code, with an optional retry window in seconds. */
-export function failureResult(
-  code: AuthErrorCode | 'NETWORK_ERROR',
-  retryAfterSeconds?: number
-): AuthActionResult {
+export function failureResult(code: AuthErrorCode, retryAfterSeconds?: number): AuthActionResult {
   return { ok: false, error: { code, message: `${code} test failure`, retryAfterSeconds } };
 }
 

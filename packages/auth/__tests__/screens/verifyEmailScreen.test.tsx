@@ -172,7 +172,7 @@ describe('VerifyEmailScreen', () => {
   it('replaces the sent line with a failure notice when the arrival send fails and offers a resend at once', async () => {
     const props = await renderVerifyEmailScreen({
       sendArrivalCode: jest.fn(async (): Promise<AuthActionResult> =>
-        failureResult('NETWORK_ERROR')
+        failureResult(AUTH_ERROR_CODES.NETWORK_ERROR)
       ),
     });
 

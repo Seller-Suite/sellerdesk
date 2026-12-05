@@ -36,9 +36,9 @@ export type PlanCatalogueConfig = {
   plans: PlanCatalogueEntry[];
 };
 
-/** Dummy dev catalogue. Free is the only default; basic and pro have trialDays for trial tests. */
+/** Dummy dev catalogue. Free is the only default; trial, basic and pro have trialDays. Signup uses the trial plan until plan tables exist (D-57). */
 export const PLANS_CATALOGUE: PlanCatalogueConfig = {
-  signup: { initialPlan: 'free' },
+  signup: { initialPlan: 'free', trialPlan: 'trial' },
   plans: [
     {
       code: 'free',
@@ -56,6 +56,24 @@ export const PLANS_CATALOGUE: PlanCatalogueConfig = {
         'inbox.enabled': true,
         'channel.whatsapp': true,
         'channel.instagram': false,
+      },
+    },
+    {
+      code: 'trial',
+      name: 'Trial (dev)',
+      isDefault: false,
+      trialDays: 14,
+      retired: false,
+      entitlements: {
+        'workspaces.max': 3,
+        'members.max': 10,
+        'channels.max': 5,
+        'quickReplies.max': 50,
+        'products.max': 200,
+        'orders.max': { limit: 500, period: 'month', anchor: 'calendar' },
+        'inbox.enabled': true,
+        'channel.whatsapp': true,
+        'channel.instagram': true,
       },
     },
     {

@@ -45,7 +45,7 @@ export function createAuthActions({
           ok: false,
           error: {
             code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-            message: AUTH_ERROR_MESSAGES.INVALID_CREDENTIALS,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CREDENTIALS],
           },
         };
       }

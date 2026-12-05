@@ -77,7 +77,12 @@ function setup({
   environment = env,
 }: { apiKey?: string; rateLimiter?: RateLimiter; environment?: typeof env } = {}) {
   initializeMail(apiKey);
-  const router = createAuthHandler({ db, env: environment, corsOrigins: [origin], rateLimiter });
+  const { authRouter: router } = createAuthHandler({
+    db,
+    env: environment,
+    corsOrigins: [origin],
+    rateLimiter,
+  });
   // The most recent call belongs to this setup; earlier calls come from earlier tests in the same file.
   const betterAuthCalls = jest.mocked(betterAuth).mock.calls;
   const otpCalls = jest.mocked(emailOTP).mock.calls;

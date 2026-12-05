@@ -1,3 +1,4 @@
+import { AUTH_ERROR_CODES } from '@repo/contracts';
 import { act, renderHook } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
@@ -51,7 +52,7 @@ describe('useVerifyEmailFlow', () => {
   });
 
   it('returns the rejection when the code is wrong', async () => {
-    const error = { code: 'INVALID_CODE' as const, message: 'That code is not correct.' };
+    const error = { code: AUTH_ERROR_CODES.INVALID_CODE, message: 'That code is not correct.' };
     const actions = createActions({
       verifyEmailCode: jest.fn(async () => ({ ok: false as const, error })),
     });

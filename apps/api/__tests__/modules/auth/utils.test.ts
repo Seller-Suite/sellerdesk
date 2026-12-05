@@ -1,4 +1,4 @@
-import { AUTH_ERROR_MESSAGES, isUndeliverableEmail } from '@repo/contracts';
+import { AUTH_ERROR_CODES, AUTH_ERROR_MESSAGES, isUndeliverableEmail } from '@repo/contracts';
 
 import { parseEnv } from '../../../src/env';
 import { RETRY_AFTER_HEADER } from '../../../src/middleware/constants';
@@ -6,6 +6,7 @@ import { AUTH_CLIENT_IP_HEADER, DEFAULT_DISPLAY_NAME } from '../../../src/module
 import {
   authErrorResponse,
   createEmailAccountLookup,
+  createSessionUserReader,
   deriveDisplayName,
   generateUsername,
   isDisabledAuthPath,
@@ -23,7 +24,7 @@ jest.mock('drizzle-orm', () => ({
   eq: jest.fn((column: unknown, value: unknown) => ({ column, value })),
 }));
 
-const UNKNOWN_MESSAGE = AUTH_ERROR_MESSAGES.UNKNOWN;
+const UNKNOWN_MESSAGE = AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.UNKNOWN];
 
 /** Builds a validated environment for the social-provider tests. */
 function environmentWith(extra: Record<string, string>) {
@@ -254,30 +255,42 @@ describe('isDisabledAuthPath', () => {
 });
 
 describe('authErrorResponse', () => {
-  it('returns the shared message and status for a code', async () => {
-    const response = authErrorResponse('INVALID_CODE');
+  it('returns the shared message and status for a code inside the error envelope', async () => {
+    const response = authErrorResponse(AUTH_ERROR_CODES.INVALID_CODE);
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      code: 'INVALID_CODE',
-      message: AUTH_ERROR_MESSAGES.INVALID_CODE,
+      error: {
+        code: 'invalid_code',
+        message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CODE],
+      },
     });
   });
 
-  it('includes the retry delay only when one is given', async () => {
-    const throttled = await authErrorResponse('RESEND_TOO_SOON', { retryAfterSeconds: 30 }).json();
-    const plain = await authErrorResponse('RESEND_TOO_SOON').json();
+  it('includes the retry delay inside the error only when one is given', async () => {
+    const throttled = await authErrorResponse(AUTH_ERROR_CODES.RESEND_TOO_SOON, {
+      retryAfterSeconds: 30,
+    }).json();
+    const plain = await authErrorResponse(AUTH_ERROR_CODES.RESEND_TOO_SOON).json();
 
     expect(throttled).toEqual({
-      code: 'RESEND_TOO_SOON',
-      message: AUTH_ERROR_MESSAGES.RESEND_TOO_SOON,
-      retryAfterSeconds: 30,
+      error: {
+        code: 'resend_too_soon',
+        message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.RESEND_TOO_SOON],
+        retryAfterSeconds: 30,
+      },
     });
-    expect(plain).not.toHaveProperty('retryAfterSeconds');
+    expect(plain).toEqual({
+      error: {
+        code: 'resend_too_soon',
+        message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.RESEND_TOO_SOON],
+      },
+    });
+    expect(plain).not.toHaveProperty('error.retryAfterSeconds');
   });
 
   it('lets the caller override the status', () => {
-    expect(authErrorResponse('UNKNOWN', { status: 502 }).status).toBe(502);
+    expect(authErrorResponse(AUTH_ERROR_CODES.UNKNOWN, { status: 502 }).status).toBe(502);
   });
 });
 
@@ -301,15 +314,19 @@ describe('normalizeAuthResponse', () => {
 
     expect(send.status).toBe(429);
     expect(await send.json()).toEqual({
-      code: 'RESEND_TOO_SOON',
-      message: AUTH_ERROR_MESSAGES.RESEND_TOO_SOON,
-      retryAfterSeconds: 30,
+      error: {
+        code: 'resend_too_soon',
+        message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.RESEND_TOO_SOON],
+        retryAfterSeconds: 30,
+      },
     });
     expect(check.status).toBe(429);
     expect(await check.json()).toEqual({
-      code: 'TOO_MANY_ATTEMPTS',
-      message: AUTH_ERROR_MESSAGES.TOO_MANY_ATTEMPTS,
-      retryAfterSeconds: 42,
+      error: {
+        code: 'too_many_attempts',
+        message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS],
+        retryAfterSeconds: 42,
+      },
     });
   });
 
@@ -324,29 +341,42 @@ describe('normalizeAuthResponse', () => {
       );
 
       expect(await response.json()).toEqual({
-        code: 'TOO_MANY_ATTEMPTS',
-        message: AUTH_ERROR_MESSAGES.TOO_MANY_ATTEMPTS,
+        error: {
+          code: 'too_many_attempts',
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS],
+        },
       });
     }
   );
 
+  it('leaves a 429 on a flow-less request as unknown, without a throttle code', async () => {
+    const response = await normalizeAuthResponse(
+      new Response(null, { status: 429, headers: new Headers({ [RETRY_AFTER_HEADER]: '30' }) })
+    );
+
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: { code: 'unknown', message: UNKNOWN_MESSAGE },
+    });
+  });
+
   it.each<[upstreamCode: string, status: number, code: string]>([
-    ['INVALID_OTP', 400, 'INVALID_CODE'],
-    ['OTP_EXPIRED', 400, 'CODE_EXPIRED'],
-    ['INVALID_EMAIL_OR_PASSWORD', 401, 'INVALID_CREDENTIALS'],
-    ['INVALID_USERNAME_OR_PASSWORD', 401, 'INVALID_CREDENTIALS'],
-    ['EMAIL_NOT_VERIFIED', 403, 'EMAIL_NOT_VERIFIED'],
-    ['USER_ALREADY_EXISTS', 409, 'EMAIL_ALREADY_REGISTERED'],
+    ['INVALID_OTP', 400, 'invalid_code'],
+    ['OTP_EXPIRED', 400, 'code_expired'],
+    ['INVALID_EMAIL_OR_PASSWORD', 401, 'invalid_credentials'],
+    ['INVALID_USERNAME_OR_PASSWORD', 401, 'invalid_credentials'],
+    ['EMAIL_NOT_VERIFIED', 403, 'email_not_verified'],
+    ['USER_ALREADY_EXISTS', 409, 'email_already_registered'],
   ])('maps Better Auth %s (status %i) to %s', async (upstreamCode, status, code) => {
     const response = await normalizeAuthResponse(
       Response.json({ code: upstreamCode, message: 'internal detail' }, { status }),
       'sign-in'
     );
-    const body = (await response.json()) as { code: string; message: string };
+    const body = (await response.json()) as { error: { code: string; message: string } };
 
     expect(response.status).toBe(status);
-    expect(body.code).toBe(code);
-    expect(body.message).not.toBe('internal detail');
+    expect(body.error.code).toBe(code);
+    expect(body.error.message).not.toBe('internal detail');
   });
 
   it('keeps unrecognised upstream failures generic and keeps their HTTP status', async () => {
@@ -356,14 +386,18 @@ describe('normalizeAuthResponse', () => {
     );
 
     expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({ code: 'UNKNOWN', message: UNKNOWN_MESSAGE });
+    expect(await response.json()).toEqual({
+      error: { code: 'unknown', message: UNKNOWN_MESSAGE },
+    });
   });
 
   it('answers 500 when an unrecognised reply carries no error status', async () => {
     const response = await normalizeAuthResponse(new Response(null, { status: 302 }), 'sign-in');
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ code: 'UNKNOWN', message: UNKNOWN_MESSAGE });
+    expect(await response.json()).toEqual({
+      error: { code: 'unknown', message: UNKNOWN_MESSAGE },
+    });
   });
 
   it('treats a non-JSON failure body as unknown and keeps a client-error status', async () => {
@@ -373,7 +407,9 @@ describe('normalizeAuthResponse', () => {
     );
 
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ code: 'UNKNOWN', message: UNKNOWN_MESSAGE });
+    expect(await response.json()).toEqual({
+      error: { code: 'unknown', message: UNKNOWN_MESSAGE },
+    });
   });
 
   it.each([
@@ -385,6 +421,36 @@ describe('normalizeAuthResponse', () => {
     const response = await normalizeAuthResponse(build(), 'sign-in');
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ code: 'UNKNOWN', message: UNKNOWN_MESSAGE });
+    expect(await response.json()).toEqual({
+      error: { code: 'unknown', message: UNKNOWN_MESSAGE },
+    });
+  });
+});
+
+describe('createSessionUserReader', () => {
+  const sessionUser = { id: 'user-1', name: 'Asha Rao', role: 'user', emailVerified: true };
+
+  it('reads a fresh session without the cookie cache or a refresh, and returns the verified user', async () => {
+    const getSession = jest.fn(async () => ({ user: sessionUser }));
+    const headers = new Headers({ cookie: 'session=abc' });
+
+    expect(await createSessionUserReader(getSession)(headers)).toEqual({
+      id: 'user-1',
+      name: 'Asha Rao',
+      role: 'user',
+    });
+    expect(getSession).toHaveBeenCalledWith({
+      headers,
+      query: { disableCookieCache: true, disableRefresh: true },
+    });
+  });
+
+  it('returns null for an unverified email', async () => {
+    const getSession = jest.fn(async () => ({ user: { ...sessionUser, emailVerified: false } }));
+    expect(await createSessionUserReader(getSession)(new Headers())).toBeNull();
+  });
+
+  it('returns null when there is no session', async () => {
+    expect(await createSessionUserReader(async () => null)(new Headers())).toBeNull();
   });
 });
