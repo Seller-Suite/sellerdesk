@@ -1,0 +1,11 @@
+export const ENVELOPE_VERSION = 'v1';
+export const ENVELOPE_SEPARATOR = '.';
+export const AAD_SEPARATOR = '|';
+export const CIPHER_ALGORITHM = 'aes-256-gcm';
+export const KEY_BYTES = 32;
+export const NONCE_BYTES = 12;
+export const AUTH_TAG_BYTES = 16;
+export const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+export const BASE64_KEY_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
+export const PREVIOUS_KEYS_SEPARATOR = ',';
+export const PREVIOUS_KEY_PAIR_SEPARATOR = ':';

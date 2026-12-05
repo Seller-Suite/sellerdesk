@@ -135,7 +135,7 @@ describe('useCodeVerification', () => {
 
   it('shows other verify failures as a notice', async () => {
     const { view } = await renderVerification({
-      verifyCode: jest.fn(async () => failureResult('NETWORK_ERROR')),
+      verifyCode: jest.fn(async () => failureResult(AUTH_ERROR_CODES.NETWORK_ERROR)),
     });
     await typeCode(view, SAMPLE_CODE);
     await submit(view);
@@ -290,7 +290,7 @@ describe('useCodeVerification', () => {
   it('shows a failed arrival send as a notice, marks the code as not sent and allows an immediate resend', async () => {
     const { options, settle, view } = await renderWithPendingArrival();
 
-    await settle(failureResult('NETWORK_ERROR'));
+    await settle(failureResult(AUTH_ERROR_CODES.NETWORK_ERROR));
     expect(view.result.current.notice).toBe(AUTH_NETWORK_ERROR_MESSAGE);
     expect(view.result.current.codeSendFailed).toBe(true);
     expect(view.result.current.countdown.isRunning).toBe(false);

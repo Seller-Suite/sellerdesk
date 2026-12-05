@@ -265,7 +265,9 @@ describe('Facebook sign-in and account email', () => {
       cookie
     );
     expect(resend.status).toBe(429);
-    expect(await resend.json()).toMatchObject({ code: 'RESEND_TOO_SOON', retryAfterSeconds: 30 });
+    expect(await resend.json()).toMatchObject({
+      error: { code: 'resend_too_soon', retryAfterSeconds: 30 },
+    });
     await waitFor(() => harness.sent.length === 1);
     expect(harness.sent[0]).toMatchObject({ recipient: { email } });
     expect(harness.tables.user[0]).toMatchObject({ email: EMAIL, emailVerified: false });

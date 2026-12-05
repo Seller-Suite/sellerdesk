@@ -33,7 +33,7 @@
 
 **P0 (the mockup):** Instagram and WhatsApp conversations for a workspace; four tabs (All · Unread · Needs Action · Resolved) with server counts; search and channel/date filters; thread with text/media/template messages; composer with quick replies, attachments, approved-template picker when the WhatsApp window is closed, private notes; per-member unread; resolve/reopen; mark unread; Needs Action flag; customer panel (contact, stats, tags, recent order, notes) with the divider-handle behaviour; channel connect (WhatsApp Embedded Signup, Instagram login), health and reconnect; web, iOS and Android from the one Expo app.
 
-**Not now (P1):** assignment, priority, snooze, labels, push notifications, voice notes, reply-to, message-content search, automations, reports, campaigns, SMS/email, bots, typing indicators, presence. **Messenger/Facebook** is planned after Instagram and WhatsApp (post-pilot; not part of M0–M6): Facebook Login for Business, a Page access token and a Page webhook subscription, direct to Meta (no Chatwoot). History import is post-pilot too (§4, F7).
+**Not now (P1):** assignment, priority, snooze, labels, push notifications, voice notes, reply-to, message-content search, automations, reports, campaigns, SMS/email, bots, typing indicators, presence. **Messenger/Facebook** is planned after Instagram and WhatsApp (post-launch; not part of M0–M6): Facebook Login for Business, a Page access token and a Page webhook subscription, direct to Meta (no Chatwoot). History import is post-launch too (§4, F7).
 
 **Never:** a Chatwoot dashboard, enterprise code, fake presence/read receipts/data, customer outstanding balance, auto-sent order confirmations.
 
@@ -170,7 +170,7 @@ All loops are bounded, idempotent and Postgres-driven: `webhookDrain` (receipts,
 
 **No upstream reconciliation for live traffic.** Meta gives no reconciliation read for sends or statuses, so correctness relies on durable receipts, bounded retries, hold-and-replay for out-of-order statuses, the outbox, and alerting on webhook lag/gaps. Webhook downtime is the main residual risk (see `03`).
 
-### F7 — History import (post-pilot; not part of M0–M6)
+### F7 — History import (post-launch; not part of M0–M6)
 
 Live echoes and historical import are separate capabilities. Nothing here is built. The numbers below are tracked as Q-46 (`03` G32).
 
@@ -190,7 +190,7 @@ An imported message carries an `imported` marker and MUST NOT:
 
 **Live receipt that matches an imported row (decision: promote).** A live receipt whose dedupe key matches an imported row clears the `imported` marker on that row and applies the unread, Needs Action and reopen effects (`02` §2.3, §2.4, §2.5) exactly once, as if it had arrived first. Imports never apply those effects. A repeated live receipt after promotion is a no-op. Both arrival orders then reach the same unread, Needs Action and status state (IMP-01).
 
-Ordering of imported messages uses provider timestamp, not `seq`. `seq` is assigned at write time and would sort history after live messages and wrongly trip `last_incoming_seq > last_read_seq` (`02` §2.4). Dedupe against live messages uses the existing unique inbound key `(workspace_id, channel_id, provider_message_id, provider_part_index)`. Import progress is tracked in a planned table, `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-pilot; not yet in `02`.
+Ordering of imported messages uses provider timestamp, not `seq`. `seq` is assigned at write time and would sort history after live messages and wrongly trip `last_incoming_seq > last_read_seq` (`02` §2.4). Dedupe against live messages uses the existing unique inbound key `(workspace_id, channel_id, provider_message_id, provider_part_index)`. Import progress is tracked in a planned table, `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-launch; not yet in `02`.
 
 Open design points, for IMP-01: how imported rows sit in the seq-ordered timeline (`02` §2.2, §2.11); the window anchor and the unread baseline both read `last_incoming_at` (`02` §2.4, §2.6); preview and `sort_at` (`02` §2.8).
 
@@ -201,7 +201,7 @@ Open design points, for IMP-01: how imported rows sit in the seq-ordered timelin
 ### 5.1 Conventions
 
 - Base `/api`. Workspace is a **path** parameter that is verified against membership on every request; the client value is never trusted.
-- Status rules: a non-member, unknown workspace, workspace not enabled for the inbox pilot (`INBOX_ENABLED_WORKSPACES`), or deleting workspace returns **404 `workspace_not_found`**; a member whose role is too low returns **403 `forbidden`**. A plan limit returns **403 `plan_limit_reached`**, and a write gated by a feature missing from the plan returns **403 `feature_not_in_plan`** (`07` §5.3). Reads are not gated by the plan flag. The plan flag `inbox.enabled` is separate from the pilot gate.
+- Status rules: a non-member, unknown workspace, or deleting workspace returns **404 `workspace_not_found`**; a member whose role is too low returns **403 `forbidden`**. A plan limit returns **403 `plan_limit_reached`**, and a write gated by a feature missing from the plan returns **403 `feature_not_in_plan`** (`07` §5.3). Reads are not gated by the plan flag. Beyond membership and permissions, the plan flag `inbox.enabled` is the only per-workspace access control for the inbox; there is no separate allowlist (`07` §5.3).
 - Error envelope everywhere: `{ "error": { "code", "message", "fields"? } }`. Validation with Zod at every boundary; no internal detail in responses.
 - Pagination is **keyset only**: opaque base64url cursor; default limit 30, max 100. No offset.
 - JSON is camelCase; ids are uuid strings; times are ISO-8601 UTC; money (orders) is integer minor units. Provider ids and `seq` never appear in DTOs.
@@ -282,7 +282,7 @@ Open design points, for IMP-01: how imported rows sit in the seq-ordered timelin
 
 - Meta: `META_APP_ID` · `META_APP_SECRET` · `META_WEBHOOK_VERIFY_TOKEN` · `META_GRAPH_API_VERSION` · `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` (only if Instagram needs a separate app, Q-6).
 - Secrets: `INBOX_SECRETS_ENCRYPTION_KEY` · `INBOX_SECRETS_KEY_ID` · `INBOX_SECRETS_PREVIOUS_KEYS`.
-- Behaviour: `INBOX_ENABLED_WORKSPACES` (`*` or ids; pilot gate) · `INBOX_LOOPS_ENABLED` · `INBOX_WINDOW_SAFETY_MARGIN_SECONDS` (300) · `INBOX_WINDOW_CLOSING_SOON_SECONDS` (7200) · `INBOX_OUTBOX_STALE_AFTER_SECONDS` (120) · `INBOX_WEBHOOK_MAX_BYTES` · `INBOX_SEND_LIMIT_PER_MEMBER_PER_MINUTE` · `INBOX_SEND_LIMIT_PER_WORKSPACE_PER_MINUTE`.
+- Behaviour: `INBOX_LOOPS_ENABLED` · `INBOX_WINDOW_SAFETY_MARGIN_SECONDS` (300) · `INBOX_WINDOW_CLOSING_SOON_SECONDS` (7200) · `INBOX_OUTBOX_STALE_AFTER_SECONDS` (120) · `INBOX_WEBHOOK_MAX_BYTES` · `INBOX_SEND_LIMIT_PER_MEMBER_PER_MINUTE` · `INBOX_SEND_LIMIT_PER_WORKSPACE_PER_MINUTE`.
 - Storage (S3-compatible; endpoint set means R2/MinIO, unset means AWS S3): `STORAGE_BUCKET` · `STORAGE_ENDPOINT` (optional) · `STORAGE_REGION` (`auto` for R2) · `STORAGE_ACCESS_KEY_ID` · `STORAGE_SECRET_ACCESS_KEY` (secret) · `STORAGE_FORCE_PATH_STYLE` (optional) · `INBOX_ATTACHMENT_LIMITS` · `INBOX_SIGNED_URL_TTL_SECONDS` (300) · `INBOX_SIGNED_UPLOAD_URL_TTL_SECONDS` (600).
 - URLs: `PUBLIC_API_URL` · `SELLERDESK_WEB_URL` · `APP_SCHEME` (exists; the template value must be replaced).
 - Client-safe: `EXPO_PUBLIC_API_URL` (exists) · `EXPO_PUBLIC_META_APP_ID` · `EXPO_PUBLIC_WHATSAPP_CONFIG_ID`.

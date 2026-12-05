@@ -36,6 +36,27 @@
       "when": 1796274043688,
       "tag": "0004_remove_auth_rate_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796452327972,
+      "tag": "0005_workspaces_and_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796452335001,
+      "tag": "0006_audit_events_append_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796469935105,
+      "tag": "0007_confused_yellow_claw",
+      "breakpoints": true
     }
   ]
 }

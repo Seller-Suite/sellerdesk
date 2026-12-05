@@ -33,7 +33,7 @@ export type AuthRequestOptions = {
 export type AuthSessionReader = (options: {
   headers: Headers;
   query: { disableCookieCache: true; disableRefresh: true };
-}) => Promise<{ user: { role: string; emailVerified: boolean } } | null>;
+}) => Promise<{ user: { id: string; name: string; role: string; emailVerified: boolean } } | null>;
 
 export type AuthRouterOptions = AuthRequestOptions & {
   auth: { handler: AuthHandler; api: { getSession: AuthSessionReader } };

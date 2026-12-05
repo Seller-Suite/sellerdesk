@@ -195,7 +195,7 @@ Chatwoot's Graph versions per operation: text and template send v13.0 (earlier a
 7. Create the channel row in `connecting`, with its credential row, before subscribing. Then discover the WABA's numbers, match `phone_number_id`, subscribe the app to the WABA `messages` field, and read the subscription back `[CW app/services/whatsapp/embedded_signup_service.rb:11-31; app/services/whatsapp/webhook_setup_service.rb:33-110; verify]`. Echo fields: out of P0 (G5). The ordering means a webhook arriving during signup is routed to a row, not dropped (section H).
 8. Set `connected` only after a health read succeeds (W15). Coexistence (`is_coexistence`) is out of P0 (section H); if it is launched, see §B10.
 
-### B10. WhatsApp Coexistence and history import (post-pilot; not in P0)
+### B10. WhatsApp Coexistence and history import (post-launch; not in P0)
 
 Coexistence is out of P0 (H26). If it is launched, these rules apply:
 
@@ -260,7 +260,7 @@ Coexistence is out of P0 (H26). If it is launched, these rules apply:
 
 - Standard 24 h, with the W10 rule on provider time. Chatwoot extends the window to 7 days when `ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT` is set `[V] [CW app/services/conversations/message_window_service.rb:55-65]`, and does not enforce it on send (DEF-14). Native: 24 h only, no HUMAN_AGENT tag (section H). The policy question stays open as G8 (SP-03).
 
-### C8. History import (post-pilot; not in P0)
+### C8. History import (post-launch; not in P0)
 
 - **Instagram Login.** Existing DM conversations, with details for the 20 most recent messages per conversation. Requests-folder threads inactive for 30 days are excluded. Runs as a background job after connect, under §D6. UNVERIFIED — confirm against Meta docs before relying on the number (G32).
 - **Messenger (Page connection).** Existing Page conversations, with details for the 20 most recent messages per conversation, using the Page access token. Runs as a background job after connect, under §D6. UNVERIFIED — confirm against Meta docs before relying on the number (G32). Messenger is planned after Instagram and WhatsApp, direct to Meta: Facebook Login for Business, Page access token, Page webhook subscription.
@@ -335,7 +335,7 @@ Two separate tables. Sends are asynchronous: the send endpoint writes an outbox 
 | Code                                               | HTTP | When                                                                                                                                                        |
 | -------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `unauthorized`                                     | 401  | No valid Better Auth session (`requireAuth`)                                                                                                                |
-| `workspace_not_found`                              | 404  | Non-member, unknown workspace, pilot gate off (`INBOX_ENABLED_WORKSPACES`) or deleting workspace; the same response for each (`01` §5.1)                    |
+| `workspace_not_found`                              | 404  | Non-member, unknown workspace or deleting workspace; the same response for each (`01` §5.1)                                                                 |
 | `forbidden`                                        | 403  | Active member whose role lacks the required permission (`requirePermission`; `08` §1.3)                                                                     |
 | `plan_limit_reached`                               | 403  | Plan limit used up; `fields` carries `key`, `limit`, `current` (`07`)                                                                                       |
 | `feature_not_in_plan`                              | 403  | Plan does not include the feature (for example `inbox.enabled`); `fields.key` (`07`)                                                                        |
@@ -374,14 +374,14 @@ Receiver responses: §D2.
 - Never logged: message text, phone number, email, handle, name, token, signature, raw payload, webhook path, query string, signed URL.
 - CI canaries: `+15550000001`, `pii-canary@example.test`, and any value prefixed `SYNTHETIC_`. A canary appearing in logs fails CI.
 
-### D6. Imported messages (post-pilot; not in P0)
+### D6. Imported messages (post-launch; not in P0)
 
 Applies to history import (§B10, §C8). The same rules are in `01` F7 and are the acceptance criteria in `05` IMP-01.
 
 - An imported message carries an `imported` marker and MUST NOT: set unread; set or auto-compute Needs Action; reopen a resolved or snoozed conversation; trigger notifications; move the 24 h window anchor unless it is the newest customer message by provider timestamp (W10); or consume send or Graph budgets meant for live traffic (M2).
 - Ordering uses provider timestamp, not `seq` (`02` §2.2).
 - Dedupe uses the W6 key `(workspace_id, channel_id, provider_message_id, provider_part_index)`, shared with live messages. A live receipt that matches an imported row promotes it: it clears the `imported` marker and applies the live effects once, so either arrival order gives the same state (`01` F7, `02` §2.3).
-- Progress is tracked in the planned table `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-pilot; not yet in `02`.
+- Progress is tracked in the planned table `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent). Planned, post-launch; not yet in `02`.
 - Open design points, for IMP-01: see `01` F7.
 
 ## E. Chatwoot defects not to copy
@@ -504,7 +504,7 @@ The upload URL writes to a staging key only. Before committing a validated attac
 | G29 | App mode (development versus live) and test-role limits on messaging                                                                                                                                                                                               | Test plan (PP-1, PP-6)                                     | SP-02                                                   | Test only with app roles and test accounts                                                                                                                     |
 | G30 | Does the Instagram `read` event mean delivered, read, or both?                                                                                                                                                                                                     | Read ticks (IG2, §D3)                                      | SP-03                                                   | Single tick until verified                                                                                                                                     |
 | G31 | Exact `hub.mode` value on the GET handshake; whether the signature covers exactly the raw body and carries no timestamp                                                                                                                                            | W1, W2; replay design (section H)                          | SP-01                                                   | `subscribe`; no timestamp window                                                                                                                               |
-| G32 | Meta history import limits: 20 most recent messages per conversation (Instagram, Messenger); Requests threads inactive 30 days excluded; WhatsApp Coexistence up to 6 months of one-to-one chats with consent, groups excluded, 24 h start; history webhook fields | Post-pilot import scope (§B10, §C8, §D6; `01` F7)          | Meta developer docs check; Q-46 (no spike ID)           | No import ships until verified                                                                                                                                 |
+| G32 | Meta history import limits: 20 most recent messages per conversation (Instagram, Messenger); Requests threads inactive 30 days excluded; WhatsApp Coexistence up to 6 months of one-to-one chats with consent, groups excluded, 24 h start; history webhook fields | Post-launch import scope (§B10, §C8, §D6; `01` F7)         | Meta developer docs check; Q-46 (no spike ID)           | No import ships until verified                                                                                                                                 |
 
 ## H. Decisions
 
@@ -556,8 +556,8 @@ One line each. Each decision is final unless reopened through section I or a spi
 44. Customer links are never automatic from Meta data. A phone match is a suggestion only.
 45. Outbound text containing `{{` or `{%` is rejected with 422 `validation_failed` until Q-META-12 is decided.
 46. Chatwoot's "Unknown (IG: id)" placeholder name is not stored. Display name stays null until the profile resolves (02, IG4).
-47. History import is post-pilot and not part of M0–M6. Imported messages follow §D6. Channel limits are UNVERIFIED (G32, Q-46).
-48. Messenger (Facebook Page) is planned after Instagram and WhatsApp, post-pilot: Facebook Login for Business, Page access token, Page webhook subscription, direct to Meta (no Chatwoot).
+47. History import is post-launch and not part of M0–M6. Imported messages follow §D6. Channel limits are UNVERIFIED (G32, Q-46).
+48. Messenger (Facebook Page) is planned after Instagram and WhatsApp, post-launch: Facebook Login for Business, Page access token, Page webhook subscription, direct to Meta (no Chatwoot).
 
 ## I. Open questions
 

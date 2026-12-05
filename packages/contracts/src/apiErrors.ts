@@ -1,0 +1,33 @@
+/** Stable error codes returned in the `error.code` field of API error envelopes (docs/unified-inbox/01 §5.3). */
+export const API_ERROR_CODES = {
+  UNAUTHORIZED: 'unauthorized',
+  FORBIDDEN: 'forbidden',
+  PLAN_LIMIT_REACHED: 'plan_limit_reached',
+  FEATURE_NOT_IN_PLAN: 'feature_not_in_plan',
+  INVITATION_INVALID: 'invitation_invalid',
+  WORKSPACE_NOT_FOUND: 'workspace_not_found',
+  CONVERSATION_NOT_FOUND: 'conversation_not_found',
+  CHANNEL_NOT_FOUND: 'channel_not_found',
+  ATTACHMENT_NOT_FOUND: 'attachment_not_found',
+  MESSAGE_NOT_FOUND: 'message_not_found',
+  NOT_FOUND: 'not_found',
+  MALFORMED_REQUEST: 'malformed_request',
+  VALIDATION_FAILED: 'validation_failed',
+  PAYLOAD_TOO_LARGE: 'payload_too_large',
+  IDEMPOTENCY_CONFLICT: 'idempotency_conflict',
+  CONNECT_ATTEMPT_INVALID: 'connect_attempt_invalid',
+  WINDOW_EXPIRED: 'window_expired',
+  TEMPLATE_NOT_APPROVED: 'template_not_approved',
+  TEMPLATE_PARAMS_INVALID: 'template_params_invalid',
+  CHANNEL_DISCONNECTED: 'channel_disconnected',
+  ATTACHMENT_TOO_LARGE: 'attachment_too_large',
+  ATTACHMENT_TYPE_UNSUPPORTED: 'attachment_type_unsupported',
+  RATE_LIMITED: 'rate_limited',
+  PROVIDER_UNAVAILABLE: 'provider_unavailable',
+  PROVIDER_REJECTED: 'provider_rejected',
+  UNKNOWN_OUTCOME: 'unknown_outcome',
+  SERVICE_UNAVAILABLE: 'service_unavailable',
+  INTERNAL_ERROR: 'internal_error',
+} as const;
+
+export type ApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES];

@@ -1,3 +1,5 @@
+import { authErrorEnvelopeSchema } from '@repo/contracts';
+
 import { createAuthDispatcher } from '../../../src/modules/auth/authDispatcher';
 import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import type { EmailAccount } from '../../../src/modules/auth/types';
@@ -109,8 +111,10 @@ describe('sign-up', () => {
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
-      code: 'EMAIL_ALREADY_REGISTERED',
-      message: 'An account with this email already exists. Sign in or reset your password.',
+      error: {
+        code: 'email_already_registered',
+        message: 'An account with this email already exists. Sign in or reset your password.',
+      },
     });
     expect(handler).not.toHaveBeenCalled();
   });
@@ -123,7 +127,9 @@ describe('sign-up', () => {
 
     const resend = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
     expect(resend.status).toBe(429);
-    expect(await resend.json()).toMatchObject({ code: 'RESEND_TOO_SOON', retryAfterSeconds: 30 });
+    expect(await resend.json()).toMatchObject({
+      error: { code: 'resend_too_soon', retryAfterSeconds: 30 },
+    });
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
@@ -138,8 +144,7 @@ describe('sign-up', () => {
 
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({
-      code: 'UNKNOWN',
-      message: 'Something went wrong. Please try again.',
+      error: { code: 'unknown', message: 'Something went wrong. Please try again.' },
     });
 
     // A resend still reaches Better Auth (and fails the same way), which shows no cooldown was started.
@@ -156,8 +161,10 @@ describe('sign-up', () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
-      code: 'AUTH_EMAIL_UNAVAILABLE',
-      message: 'Account email is unavailable right now.',
+      error: {
+        code: 'auth_email_unavailable',
+        message: 'Account email is unavailable right now.',
+      },
     });
     expect(handler).not.toHaveBeenCalled();
   });
@@ -171,8 +178,11 @@ describe('sign-up', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      code: 'VALIDATION_ERROR',
-      message: 'Use at least 8 characters, including a letter and number.',
+      error: {
+        code: 'validation_failed',
+        message: 'Use at least 8 characters, including a letter and number.',
+        fields: { password: 'Use at least 8 characters, including a letter and number.' },
+      },
     });
     expect(findEmailAccount).not.toHaveBeenCalled();
     expect(handler).not.toHaveBeenCalled();
@@ -200,10 +210,10 @@ describe('email verification codes', () => {
     const response = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
 
     expect(response.status).toBe(429);
-    const body = (await response.json()) as { code: string; retryAfterSeconds: number };
-    expect(body.code).toBe('RESEND_TOO_SOON');
-    expect(body.retryAfterSeconds).toBeGreaterThan(0);
-    expect(body.retryAfterSeconds).toBeLessThanOrEqual(COOLDOWN_SECONDS);
+    const body = (await response.json()) as { error: { code: string; retryAfterSeconds: number } };
+    expect(body.error.code).toBe('resend_too_soon');
+    expect(body.error.retryAfterSeconds).toBeGreaterThan(0);
+    expect(body.error.retryAfterSeconds).toBeLessThanOrEqual(COOLDOWN_SECONDS);
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
@@ -222,7 +232,9 @@ describe('email verification codes', () => {
 
     const second = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
     expect(second.status).toBe(429);
-    expect(await second.json()).toMatchObject({ code: 'RESEND_TOO_SOON', retryAfterSeconds: 30 });
+    expect(await second.json()).toMatchObject({
+      error: { code: 'resend_too_soon', retryAfterSeconds: 30 },
+    });
   });
 
   it('forwards a resend for an unverified account to Better Auth', async () => {
@@ -259,7 +271,7 @@ describe('email verification codes', () => {
     expect(await forwardedBody()).toEqual({ email: 'asha@example.com', otp: '123456' });
   });
 
-  it('maps a wrong code to INVALID_CODE and an expired code to CODE_EXPIRED', async () => {
+  it('maps a wrong code to invalid_code and an expired code to code_expired', async () => {
     const wrong = setup({
       upstream: upstreamError(400, { code: 'INVALID_OTP', message: 'Invalid OTP' }),
     });
@@ -268,7 +280,7 @@ describe('email verification codes', () => {
       code: '111111',
     });
     expect(wrongResponse.status).toBe(400);
-    expect(await wrongResponse.json()).toMatchObject({ code: 'INVALID_CODE' });
+    expect(await wrongResponse.json()).toMatchObject({ error: { code: 'invalid_code' } });
 
     const expired = setup({
       upstream: upstreamError(400, { code: 'OTP_EXPIRED', message: 'OTP expired' }),
@@ -278,8 +290,7 @@ describe('email verification codes', () => {
       code: '111111',
     });
     expect(await expiredResponse.json()).toMatchObject({
-      code: 'CODE_EXPIRED',
-      message: 'That code has expired. Request a new one.',
+      error: { code: 'code_expired', message: 'That code has expired. Request a new one.' },
     });
   });
 
@@ -297,9 +308,11 @@ describe('email verification codes', () => {
 
     expect(locked.status).toBe(429);
     expect(await locked.json()).toEqual({
-      code: 'TOO_MANY_ATTEMPTS',
-      message: 'Too many attempts. Please wait and try again.',
-      retryAfterSeconds: 900,
+      error: {
+        code: 'too_many_attempts',
+        message: 'Too many attempts. Please wait and try again.',
+        retryAfterSeconds: 900,
+      },
     });
     expect(handler).toHaveBeenCalledTimes(5);
   });
@@ -327,7 +340,7 @@ describe('email verification codes', () => {
     });
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(await response.json()).toMatchObject({ error: { code: 'validation_failed' } });
     expect(handler).not.toHaveBeenCalled();
   });
 });
@@ -346,9 +359,11 @@ describe('code send limits', () => {
     const blocked = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
     expect(blocked.status).toBe(429);
     expect(await blocked.json()).toEqual({
-      code: 'RESEND_TOO_SOON',
-      message: 'Please wait before requesting another code.',
-      retryAfterSeconds: ONE_HOUR_SECONDS - 5 * COOLDOWN_SECONDS,
+      error: {
+        code: 'resend_too_soon',
+        message: 'Please wait before requesting another code.',
+        retryAfterSeconds: ONE_HOUR_SECONDS - 5 * COOLDOWN_SECONDS,
+      },
     });
     expect(handler).toHaveBeenCalledTimes(5);
 
@@ -389,7 +404,9 @@ describe('code send limits', () => {
       password: 'abcdef12',
     });
     expect(signUp.status).toBe(429);
-    expect(await signUp.json()).toMatchObject({ code: 'RESEND_TOO_SOON', retryAfterSeconds: 3450 });
+    expect(await signUp.json()).toMatchObject({
+      error: { code: 'resend_too_soon', retryAfterSeconds: 3450 },
+    });
     expect(handler.mock.calls.length).toBe(handledBefore);
   });
 
@@ -432,7 +449,7 @@ describe('password recovery by code', () => {
     });
 
     expect(response.status).toBe(429);
-    expect(await response.json()).toMatchObject({ code: 'RESEND_TOO_SOON' });
+    expect(await response.json()).toMatchObject({ error: { code: 'resend_too_soon' } });
   });
 
   it('answers 503 for a recovery request when mail is unconfigured', async () => {
@@ -486,8 +503,11 @@ describe('password recovery by code', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      code: 'VALIDATION_ERROR',
-      message: 'Passwords do not match.',
+      error: {
+        code: 'validation_failed',
+        message: 'Passwords do not match.',
+        fields: { confirmPassword: 'Passwords do not match.' },
+      },
     });
     expect(handler).not.toHaveBeenCalled();
   });
@@ -505,7 +525,7 @@ describe('password recovery by code', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('maps a throttled upstream check to TOO_MANY_ATTEMPTS and keeps the upstream retry delay', async () => {
+  it('maps a throttled upstream check to too_many_attempts and keeps the upstream retry delay', async () => {
     const { post } = setup({
       upstream: upstreamError(429, { message: 'Too many requests.' }, { 'X-Retry-After': '42' }),
     });
@@ -516,9 +536,11 @@ describe('password recovery by code', () => {
 
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({
-      code: 'TOO_MANY_ATTEMPTS',
-      message: 'Too many attempts. Please wait and try again.',
-      retryAfterSeconds: 42,
+      error: {
+        code: 'too_many_attempts',
+        message: 'Too many attempts. Please wait and try again.',
+        retryAfterSeconds: 42,
+      },
     });
   });
 
@@ -535,8 +557,7 @@ describe('password recovery by code', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      code: 'UNKNOWN',
-      message: 'Something went wrong. Please try again.',
+      error: { code: 'unknown', message: 'Something went wrong. Please try again.' },
     });
   });
 });
@@ -552,7 +573,7 @@ describe('sign-in and other auth routes', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it('maps wrong credentials to INVALID_CREDENTIALS and unverified accounts to EMAIL_NOT_VERIFIED', async () => {
+  it('maps wrong credentials to invalid_credentials and unverified accounts to email_not_verified', async () => {
     const wrong = setup({
       upstream: upstreamError(401, { code: 'INVALID_EMAIL_OR_PASSWORD', message: 'x' }),
     });
@@ -562,8 +583,7 @@ describe('sign-in and other auth routes', () => {
     });
     expect(wrongResponse.status).toBe(401);
     expect(await wrongResponse.json()).toEqual({
-      code: 'INVALID_CREDENTIALS',
-      message: 'Incorrect email or password.',
+      error: { code: 'invalid_credentials', message: 'Incorrect email or password.' },
     });
 
     const unverified = setup({
@@ -574,10 +594,12 @@ describe('sign-in and other auth routes', () => {
       password: 'abcdef12',
     });
     expect(unverifiedResponse.status).toBe(403);
-    expect(await unverifiedResponse.json()).toMatchObject({ code: 'EMAIL_NOT_VERIFIED' });
+    expect(await unverifiedResponse.json()).toMatchObject({
+      error: { code: 'email_not_verified' },
+    });
   });
 
-  it('maps a throttled sign-in without a retry header to TOO_MANY_ATTEMPTS and omits the delay', async () => {
+  it('maps a throttled sign-in without a retry header to too_many_attempts and omits the delay', async () => {
     const { post } = setup({
       upstream: upstreamError(429, { message: 'Too many requests.' }, { 'X-Retry-After': 'soon' }),
     });
@@ -588,8 +610,10 @@ describe('sign-in and other auth routes', () => {
 
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({
-      code: 'TOO_MANY_ATTEMPTS',
-      message: 'Too many attempts. Please wait and try again.',
+      error: {
+        code: 'too_many_attempts',
+        message: 'Too many attempts. Please wait and try again.',
+      },
     });
   });
 
@@ -603,7 +627,7 @@ describe('sign-in and other auth routes', () => {
     });
 
     expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({ code: 'UNKNOWN' });
+    expect(await response.json()).toMatchObject({ error: { code: 'unknown' } });
   });
 
   it('forwards only provider and callback fields for redirect-based social sign-in', async () => {
@@ -697,6 +721,40 @@ describe('retired and link-based endpoints', () => {
   });
 });
 
+describe('error envelope contract', () => {
+  it('answers a validation failure and a throttle with bodies the shared auth envelope parses unchanged', async () => {
+    const { post } = setup();
+    const invalid = await post('/sign-up/email', {
+      email: 'asha@example.com',
+      password: 'abcdefgh',
+    });
+    expect(invalid.status).toBe(400);
+    const invalidBody = await invalid.json();
+    expect(authErrorEnvelopeSchema.parse(invalidBody)).toEqual(invalidBody);
+    expect(invalidBody).toMatchObject({ error: { fields: { password: expect.any(String) } } });
+
+    await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
+    const throttled = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
+    expect(throttled.status).toBe(429);
+    const throttledBody = await throttled.json();
+    expect(authErrorEnvelopeSchema.parse(throttledBody)).toEqual(throttledBody);
+    expect(throttledBody).toMatchObject({ error: { retryAfterSeconds: expect.any(Number) } });
+  });
+
+  it('keys a body that is not a JSON object under the body field and never forwards it', async () => {
+    const { post, handler } = setup();
+    const response = await post('/sign-up/email', []);
+
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as {
+      error: { code: string; fields: Record<string, string> };
+    };
+    expect(body.error.code).toBe('validation_failed');
+    expect(Object.keys(body.error.fields)).toEqual(['body']);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
 describe('malformed and locked-out code requests', () => {
   it.each([
     ['/email-otp/send-verification-otp', { email: 'not-an-email' }],
@@ -712,7 +770,7 @@ describe('malformed and locked-out code requests', () => {
     const response = await post(path, body);
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(await response.json()).toMatchObject({ error: { code: 'validation_failed' } });
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -727,8 +785,7 @@ describe('malformed and locked-out code requests', () => {
       expect((await check()).status).toBe(400);
     }
     expect(await (await check()).json()).toMatchObject({
-      code: 'TOO_MANY_ATTEMPTS',
-      retryAfterSeconds: 900,
+      error: { code: 'too_many_attempts', retryAfterSeconds: 900 },
     });
     expect(handler).toHaveBeenCalledTimes(5);
   });
@@ -774,8 +831,7 @@ describe('malformed and locked-out code requests', () => {
       expect((await reset()).status).toBe(400);
     }
     expect(await (await reset()).json()).toMatchObject({
-      code: 'TOO_MANY_ATTEMPTS',
-      retryAfterSeconds: 900,
+      error: { code: 'too_many_attempts', retryAfterSeconds: 900 },
     });
     expect(handler).toHaveBeenCalledTimes(5);
   });

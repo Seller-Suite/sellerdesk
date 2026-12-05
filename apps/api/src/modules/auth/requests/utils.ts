@@ -3,7 +3,7 @@ import type { z } from 'zod';
 
 import type { AuthHandler, AuthResponseFlow } from '../types';
 import { authErrorResponse, normalizeAuthResponse } from '../utils';
-import { ERROR_CODES } from './constants';
+import { ERROR_CODES, ROOT_FIELD_KEY } from './constants';
 
 export type ParsedAuthBody<T> = { success: true; data: T } | { success: false; response: Response };
 
@@ -12,7 +12,17 @@ export function emailUnavailable() {
   return authErrorResponse(AUTH_ERROR_CODES.AUTH_EMAIL_UNAVAILABLE);
 }
 
-/** Parses the JSON body with the schema; input that fails the schema becomes a 400 validation response. */
+/** Maps each failing field path to its first issue message; issues without a path are keyed by ROOT_FIELD_KEY. */
+function toFieldMessages(issues: z.ZodError['issues']): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const issue of issues) {
+    const key = issue.path.length > 0 ? issue.path.map(String).join('.') : ROOT_FIELD_KEY;
+    fields[key] ??= issue.message;
+  }
+  return fields;
+}
+
+/** Parses the JSON body with the schema; input that fails the schema becomes a 400 validation envelope with per-field messages. */
 export async function parseAuthRequestBody<T>(
   request: Request,
   schema: z.ZodType<T>
@@ -25,8 +35,11 @@ export async function parseAuthRequestBody<T>(
       success: false,
       response: Response.json(
         {
-          code: ERROR_CODES.VALIDATION_ERROR,
-          message: validated.error.issues[0]?.message ?? 'Invalid input.',
+          error: {
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: validated.error.issues[0]?.message ?? 'Invalid input.',
+            fields: toFieldMessages(validated.error.issues),
+          },
         },
         { status: 400 }
       ),
@@ -51,7 +64,7 @@ export function forwardAuthRequest(request: Request, authHandler: AuthHandler, b
   );
 }
 
-/** Validates the JSON body, forwards only the parsed fields, and optionally normalises the upstream error. */
+/** Validates the JSON body, forwards only the parsed fields, and normalises any upstream failure into the auth error envelope. */
 export async function validateAndHandleAuthRequest<T extends object>(
   request: Request,
   authHandler: AuthHandler,
@@ -64,5 +77,5 @@ export async function validateAndHandleAuthRequest<T extends object>(
   }
 
   const response = await forwardAuthRequest(request, authHandler, parsed.data);
-  return flow ? normalizeAuthResponse(response, flow) : response;
+  return normalizeAuthResponse(response, flow);
 }

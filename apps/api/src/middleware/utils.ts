@@ -1,4 +1,9 @@
-import { MAX_ERROR_CAUSE_DEPTH, SAFE_ERROR_CATEGORIES } from './constants';
+import type { ApiErrorCode } from '@repo/contracts';
+import type { Context } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { ZodError } from 'zod';
+
+import { MAX_ERROR_CAUSE_DEPTH, ROOT_FIELD_KEY, SAFE_ERROR_CATEGORIES } from './constants';
 
 /** Reads only allowlisted error codes from the error and a bounded cause chain. */
 export function getErrorDiagnostic(error: unknown) {
@@ -17,4 +22,25 @@ export function getErrorDiagnostic(error: unknown) {
     cause = 'cause' in cause ? cause.cause : undefined;
   }
   return { category: 'unexpected' };
+}
+
+/** Builds the standard error envelope response; `fields` carries per-field messages when present. */
+export function jsonError(
+  c: Context,
+  status: ContentfulStatusCode,
+  code: ApiErrorCode,
+  message: string,
+  fields?: Record<string, string>
+) {
+  return c.json({ error: { code, message, ...(fields && { fields }) } }, status);
+}
+
+/** Maps each failing field path to its first issue message; issues without a path use ROOT_FIELD_KEY. */
+export function toFieldMessages(issues: ZodError['issues']): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const issue of issues) {
+    const key = issue.path.length > 0 ? issue.path.map(String).join('.') : ROOT_FIELD_KEY;
+    fields[key] ??= issue.message;
+  }
+  return fields;
 }

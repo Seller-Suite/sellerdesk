@@ -5,8 +5,10 @@ import { createApp } from './app';
 import { parseEnv } from './env';
 import { parseCorsOrigins } from './env/utils';
 import { createAuthHandler } from './modules/auth/authHandler';
-import { withAuthClientIp } from './modules/auth/utils';
+import { createSessionUserReader, withAuthClientIp } from './modules/auth/utils';
 import { initializeMail } from './modules/mail';
+import { createWorkspaceRoutes } from './modules/workspaces/routes';
+import { createWorkspacesDependencies } from './modules/workspaces/utils';
 import { createRateLimiter } from './rateLimit/utils';
 import type { BunRequestServer } from './types';
 
@@ -21,8 +23,11 @@ const redis = new Redis(env.REDIS_URL, {
   connectTimeout: 3000,
 });
 const rateLimiter = createRateLimiter(redis, env.REDIS_RATE_LIMIT_PREFIX);
-const authHandler = createAuthHandler({ db, env, corsOrigins, rateLimiter });
-const app = createApp({ corsOrigins, authHandler });
+const { authRouter, getSession } = createAuthHandler({ db, env, corsOrigins, rateLimiter });
+const workspaceRoutes = createWorkspaceRoutes(
+  createWorkspacesDependencies(db, createSessionUserReader(getSession))
+);
+const app = createApp({ corsOrigins, authHandler: authRouter, workspaceRoutes });
 
 export default {
   port: env.API_PORT,

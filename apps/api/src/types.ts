@@ -1,9 +1,11 @@
 import type { createApp } from './app';
-import type { createAuthHandler } from './modules/auth/authHandler';
+import type { createAuthRouter } from './modules/auth/router';
+import type { createWorkspaceRoutes } from './modules/workspaces/routes';
 
 export type AppDependencies = {
   corsOrigins: string[];
-  authHandler: ReturnType<typeof createAuthHandler>;
+  authHandler: ReturnType<typeof createAuthRouter>;
+  workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
 };
 
 export type AppType = ReturnType<typeof createApp>;

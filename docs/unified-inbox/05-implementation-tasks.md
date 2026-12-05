@@ -29,8 +29,8 @@
 | M3   | Read-only inbox             | Real list/thread/counts from seeded or webhook-ingested data in the app; WhatsApp inbound working                                 | API-01…03, 05, 07, META-01…05, UI-01…03, 06                              |
 | M4   | Send + connect              | WhatsApp send/receive end to end, templates, media; connect flows; customer panel                                                 | API-04, 06, 08, META-06…10, UI-04, 05, 07…09                             |
 | M5   | Instagram + hardening       | Instagram inbound/outbound/token refresh; observability, security review, perf, runbooks                                          | META-11…14, REL-*                                                        |
-| M6   | Pilot                       | Pilot workspaces on live Meta app; kill switch proven                                                                             | REL-07                                                                   |
-| Post | Post-pilot                  | Post-pilot only; not a release gate. Coexistence needs the META-09 decision gate (Q-45)                                           | IMP-01…03, MSG-01…02                                                     |
+| M6   | Launch                      | Live Meta app; kill switch proven                                                                                                 | REL-07                                                                   |
+| Post | Post-launch                 | Post-launch only; not a release gate. Coexistence needs the META-09 decision gate (Q-45)                                          | IMP-01…03, MSG-01…02                                                     |
 
 **Critical path:** T-004 (Meta program, external lead time) ∥ FND-05 → DB-03 → PRJ-03 → META-02/03/04 → API-02/03 → UI-02/03. Parallel branch: FND-05 → ENT-01 → ENT-02 → FND-06 (after FND-19), which must land before API-02/03. Frontend work (FND-09…14, UI-01) can run in parallel with DB/PRJ once `FND-16` exists. Instagram (META-11…14) does not block WhatsApp.
 
@@ -192,14 +192,14 @@ Spec: `07-plans-and-entitlements.md`. Run these tasks in the position given unde
 
 ### FND-06 — `requireAuth` and `requireWorkspace` middleware `M`
 
-- **Entitlements:** the plan flag `inbox.enabled` is checked per inbox write route (`assertEntitled`, `07` §5.3), not inside `requireWorkspace`, so an off flag returns `403 feature_not_in_plan` on writes while reads stay available. The pilot gate is separate: a workspace outside `INBOX_ENABLED_WORKSPACES` gets `404 workspace_not_found` (`01` §5.1), so the inbox looks absent (`07` A5). The separate suspension write guard does not gate reads. Needs `ENT-02`.
+- **Entitlements:** the plan flag `inbox.enabled` is checked per inbox write route (`assertEntitled`, `07` §5.3), not inside `requireWorkspace`, so an off flag returns `403 feature_not_in_plan` on writes while reads stay available. The separate suspension write guard does not gate reads. Needs `ENT-02`.
 - **Spec:** `01` §5.1, §6 rules 1–2. `requireAuth`: Better Auth session via `auth.api.getSession` with `disableCookieCache`/`disableRefresh` and `emailVerified` required (copy the admin route behaviour; Q-DB-4). `requireWorkspace`: loads membership + role from `workspace_members` where `removed_at is null`, ignoring any client-supplied id except the path param; non-member/unknown → 404 `workspace_not_found`; `requirePermission(key)` → 403 `forbidden` (permission registry from `FND-19`; no route checks a role name). A platform admin who is not a member gets 404 like any non-member.
-- **Tests:** unauthenticated, unverified, non-member, removed member, wrong-role, pilot gate off (404), plan flag off on a write route (403 `feature_not_in_plan`) while the same workspace's read returns 200; headers `Cache-Control: private, no-store`.
+- **Tests:** unauthenticated, unverified, non-member, removed member, wrong-role, plan flag off on a write route (403 `feature_not_in_plan`) while the same workspace's read returns 200; headers `Cache-Control: private, no-store`.
 
 ### FND-07 — Workspaces API `M`
 
 - **Entitlements (`ENT-02`):** `POST /api/workspaces` creates the creator's billing account if missing (default plan subscription), locks it, and calls `assertWithinAccountLimit(workspaces.max)`, keyed by `billing_account_id`, in the same transaction (`07` §5.1, §5.2). No workspace row exists yet, so no workspace lock applies. Lock order account → workspace.
-- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction; inserts the `workspace.created` audit row in the same transaction, using the `audit_events` table from FND-05), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
+- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction; an optional `Idempotency-Key` header, stored per user in `workspace_creation_requests`, makes a retry return the first workspace with 200 and use no extra limit slot; the `workspace.created` audit row, using the `audit_events` table from FND-05, is written in a savepoint so an audit failure is logged and never rolls the workspace back), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
 - **Tests:** create → owner; list only my workspaces; cross-workspace access 404.
 
 ### FND-08 — api-client: centralised auth and errors `S/M`
@@ -344,7 +344,7 @@ Every route: Zod input/output from `@repo/contracts`, `requireAuth` + `requireWo
 
 ### API-01 — Inbox module skeleton, port, DI, feature flag `M`
 
-`modules/inbox/` layout of `01` §3.2; `provider/inboxProvider.ts` (the port: `sendMessage`, `listTemplates`, `startChannelConnect`, `completeWhatsAppConnect`, `getChannelHealth`, `disconnectChannel`, `downloadAttachment`, `verifyAndParseWebhook`, …) and `providerEvents.ts` (normalised events); a fake provider for tests; wire in `app.ts`; `INBOX_ENABLED_WORKSPACES` gate. **Done when:** modules compile with the fake provider and the architecture lint passes.
+`modules/inbox/` layout of `01` §3.2; `provider/inboxProvider.ts` (the port: `sendMessage`, `listTemplates`, `startChannelConnect`, `completeWhatsAppConnect`, `getChannelHealth`, `disconnectChannel`, `downloadAttachment`, `verifyAndParseWebhook`, …) and `providerEvents.ts` (normalised events); a fake provider for tests; wire in `app.ts`. **Done when:** modules compile with the fake provider and the architecture lint passes.
 
 ### API-02 — Conversations list, counts, detail `M`
 
@@ -425,8 +425,8 @@ Claim with `SKIP LOCKED`, lease, bounded attempts with backoff, `dead` + metric,
 
 ### META-09 — WhatsApp connect (Embedded Signup) `L` · needs SP-04, PP-5
 
-- **Decision gate (post-pilot history, Q-45):** before this task is built, decide whether WhatsApp history is offered. The 24 h sync start opens only at onboarding and cannot be recovered later, so if history is offered the sync belongs in this flow (IMP-03 extends it). Recorded in `06` before work starts.
-- **Pilot guard (D-20; until IMP-03 ships):** the connect start and `complete` never start a WhatsApp history sync. The server refuses any request that asks for history with 422 `validation_failed`, and the UI does not offer the option. Pilot workspaces onboarded before IMP-03 get no history import. That is the accepted cost of the no-history default. IMP-03 lifts this guard.
+- **Decision gate (post-launch history, Q-45):** before this task is built, decide whether WhatsApp history is offered. The 24 h sync start opens only at onboarding and cannot be recovered later, so if history is offered the sync belongs in this flow (IMP-03 extends it). Recorded in `06` before work starts.
+- **Launch guard (D-20; until IMP-03 ships):** the connect start and `complete` never start a WhatsApp history sync. The server refuses any request that asks for history with 422 `validation_failed`, and the UI does not offer the option. Workspaces onboarded before IMP-03 get no history import. That is the accepted cost of the no-history default. IMP-03 lifts this guard.
 - **Entitlements (`ENT-02`):** `complete` calls `assertEntitled(channel.whatsapp)` and `assertWithinLimit(channels.max)` inside the transaction that creates or reactivates the channel; a refresh never counts (`07` §5.3).
   Server: `…/channels/whatsapp/connect` (ticket = single-use `state`, 60-minute expiry, hash stored) and `…/complete` (ticket-authenticated; single conditional update to consume; exchange code once, never retried; discover number; subscribe app to WABA and read back; encrypt+store token; health check; create channel `connected`; kick template sync). Page: `apps/expo/src/app/connect/whatsapp.tsx` (hold code and `WA_EMBEDDED_SIGNUP` event, dot-boundary origin check, ticket in URL fragment). **Tests:** replayed ticket → 409; cross-workspace ticket → 409; ticket used after 60 minutes → 409; origin check rejects `evilfacebook.com`; no secrets in logs/URLs.
 
@@ -528,22 +528,22 @@ Scheduled purge jobs per the agreed retention (Q-13); customer erasure end-to-en
 
 ### REL-06 — Runbooks and alerts `S`
 
-Short runbooks in the repo docs: webhook feed stalled, token expired/reauthorization, outbox stuck, Redis/Storage down, Meta rate limiting, key rotation, data erasure request, kill switch (`INBOX_ENABLED_WORKSPACES`).
+Short runbooks in the repo docs: webhook feed stalled, token expired/reauthorization, outbox stuck, Redis/Storage down, Meta rate limiting, key rotation, data erasure request, kill switch (`INBOX_LOOPS_ENABLED`).
 
-### REL-07 — Pilot rollout `M` · needs PP-2/PP-3 outcome
+### REL-07 — Launch rollout `M` · needs PP-2/PP-3 outcome
 
-Staging soak with Meta test assets; enable pilot workspaces via `INBOX_ENABLED_WORKSPACES`; verify kill switch and rollback; switch the Meta app to live mode only after App Review; monitor the first week against the alert thresholds.
+Staging soak with Meta test assets; verify kill switch and rollback; switch the Meta app to live mode only after App Review; monitor the first week against the alert thresholds.
 
 ---
 
-## Post-pilot backlog (not in M0–M6)
+## Post-launch backlog (not in M0–M6)
 
 Not part of the M0–M6 critical path or exit criteria. Start only after REL-07 and after each task's gate. Specs: `01` F7, `03` §B10, §C8, §D6. Meta limits in these tasks are UNVERIFIED until Q-46 closes.
 
 ### IMP-01 — Imported-message rules and history import schema `M` · needs PRJ-03, DB-03
 
 - **Goal:** Imported history can never change live state. Define the `imported` marker, the exemptions in the PRJ-02 and PRJ-03 rules, and the planned `inbox_history_imports` table, before any importer exists.
-- **Do:** Add the `imported` marker to inbound writes. Exempt imported rows from the unread, Needs Action, reopen, notification and window-anchor paths (`02` §2.3 to §2.6, by name; the anchor moves only for the newest customer message by provider timestamp). Order imported rows by provider timestamp. Dedupe on the existing inbound key. Create `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent) and mark it "planned, post-pilot" in `02`. No provider calls in this task. **Decide first:** how imported rows sit in the seq-ordered timeline (`02` §2.2, §2.11); the window anchor and unread baseline both read `last_incoming_at` (`02` §2.4 arm B, §2.6); whether imports change preview and `sort_at` (`02` §2.8). Record each decision in `01` F7 and `02`.
+- **Do:** Add the `imported` marker to inbound writes. Exempt imported rows from the unread, Needs Action, reopen, notification and window-anchor paths (`02` §2.3 to §2.6, by name; the anchor moves only for the newest customer message by provider timestamp). Order imported rows by provider timestamp. Dedupe on the existing inbound key. Create `inbox_history_imports` (per connection: status, counts, cursor, error; resumable and idempotent) and mark it "planned, post-launch" in `02`. No provider calls in this task. **Decide first:** how imported rows sit in the seq-ordered timeline (`02` §2.2, §2.11); the window anchor and unread baseline both read `last_incoming_at` (`02` §2.4 arm B, §2.6); whether imports change preview and `sort_at` (`02` §2.8). Record each decision in `01` F7 and `02`.
 - **Tests:** an imported message never changes unread, Needs Action, status or notifications, and never reopens a resolved or snoozed conversation; an imported newest customer message moves the window anchor only when it is newest by provider timestamp; a duplicate of a live message (workspace, channel, provider message id, part index) is a no-op; a live receipt that matches an imported row promotes it and applies the unread, Needs Action and reopen effects exactly once, and its redelivery is a no-op (`01` F7, `02` §2.3); imported rows sort by provider timestamp and an import never reorders a live message; an interrupted import resumes from its cursor with no duplicate rows; history arriving before or after live messages gives the same final state; imports never consume live send or Graph budgets.
 - **Done when:** the tests above pass on the real Postgres harness (`FND-03`); the decisions are recorded in `01` F7 and `02`.
 
@@ -557,7 +557,7 @@ Not part of the M0–M6 critical path or exit criteria. Start only after REL-07 
 ### IMP-03 — WhatsApp Coexistence: echoes and history sync in onboarding `L` · needs IMP-01, META-09, META-03 · gated by Q-45
 
 - **Goal:** If WhatsApp Coexistence is launched, replies sent from the WhatsApp Business app are visible to the team (echoes), and up to 6 months of eligible one-to-one history is imported during onboarding (`03` §B10). Group chats are excluded.
-- **Do:** Subscribe and process `smb_message_echoes` (W17) in the same release as Coexistence; an echo counts as a seller reply (`02` §2.5) and is never a customer message. Add a seller-consent step to the connect flow, initiate the history sync within 24 h of onboarding, and process history webhooks under IMP-01. Enable for no workspace until the Q-45 outcome is recorded in `06`. This task lifts the META-09 pilot guard (history refused until it ships).
+- **Do:** Subscribe and process `smb_message_echoes` (W17) in the same release as Coexistence; an echo counts as a seller reply (`02` §2.5) and is never a customer message. Add a seller-consent step to the connect flow, initiate the history sync within 24 h of onboarding, and process history webhooks under IMP-01. Enable for no workspace until the Q-45 outcome is recorded in `06`. This task lifts the META-09 launch guard (history refused until it ships).
 - **Tests:** an echo updates the last human reply and never sets unread or a customer message; declined consent makes no sync call; group-chat history is dropped; a sync request after the 24 h start is not attempted; fixtures only, no live Meta.
 - **Done when:** fixture tests pass; the Q-45 outcome is recorded; no workspace is enabled before it.
 
@@ -570,7 +570,7 @@ Not part of the M0–M6 critical path or exit criteria. Start only after REL-07 
 
 ### MSG-02 — Messenger inbound, send and history import `L` · needs MSG-01, IMP-01
 
-- **Goal:** Messenger conversations work like Instagram: inbound, text send, and post-pilot history import (`03` §C8).
+- **Goal:** Messenger conversations work like Instagram: inbound, text send, and post-launch history import (`03` §C8).
 - **Do:** Map Page messages into the existing inbound pipeline with the W6 dedupe key; apply the server window gate on provider time (`02` §2.6), with the Messenger window length UNVERIFIED; send text through the Graph client with the Page token; run history import as IMP-02 with the 20-message limit (UNVERIFIED).
 - **Tests:** inbound dedupe; a send outside the window is refused before any Graph call; imported history obeys IMP-01; no token in a query string or log.
 - **Done when:** fixture tests pass; live checks pending Q-2.
@@ -592,8 +592,8 @@ FND-05 ─► DB-01..07 ─► PRJ-01..08 ─► API-01..08
 API-01 ─► META-01 ─► META-02 ─► META-03 ─► META-04 ─► META-05 ─► META-06 ─► META-07/08
 META-09 ← SP-04, PP-5     META-10 ← META-09     META-11..14 ← SP-03, PP-3
 FND-09..12 + FND-13,14 + FND-16 ─► UI-01 ─► UI-02 ─► UI-03 ─► UI-04 ─► UI-05..09 ─► UI-10 ─► UI-11
-all ─► REL-01..03,05,06 ─► REL-07      REL-04 is Phase 2 (after pilot)
-Post-pilot (not in M0–M6): PRJ-03, DB-03 ─► IMP-01 ─► IMP-02 (also needs META-12)
+all ─► REL-01..03,05,06 ─► REL-07      REL-04 is Phase 2 (after launch)
+Post-launch (not in M0–M6): PRJ-03, DB-03 ─► IMP-01 ─► IMP-02 (also needs META-12)
 IMP-01, META-09, META-03 ─► IMP-03            (gate: Q-45 recorded before META-09)
 META-01, META-02 ─► MSG-01 ─► MSG-02 (also needs IMP-01)
 ```

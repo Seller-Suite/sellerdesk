@@ -1,2 +1,11 @@
 export { createDatabase, type Database } from './client';
-export { accounts, sessions, users, verifications } from './schema';
+export {
+  accounts,
+  auditEvents,
+  sessions,
+  users,
+  verifications,
+  workspaceCreationRequests,
+  workspaceMembers,
+  workspaces,
+} from './schema';

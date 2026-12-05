@@ -14,6 +14,9 @@ export const ERROR_CODES = {
   VALIDATION_ERROR: AUTH_VALIDATION_ERROR_CODE,
 } as const;
 
+/** Field key for a validation issue that has no path, such as a body that is not a JSON object. */
+export const ROOT_FIELD_KEY = 'body';
+
 const MAX_CALLBACK_LENGTH = 2048;
 
 const LOGIN_PASSWORD = z.string().min(1).max(MAX_PASSWORD_LENGTH);

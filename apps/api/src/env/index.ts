@@ -1,12 +1,21 @@
-import { CREDENTIAL_NAMES, ENV_SCHEMA, SOCIAL_PROVIDER_PREFIXES } from './constants';
+import {
+  CREDENTIAL_NAMES,
+  ENV_SCHEMA,
+  INBOX_OPTIONAL_NAMES,
+  SOCIAL_PROVIDER_PREFIXES,
+} from './constants';
 import type { Env } from './types';
+import { assertInboxEnv } from './utils';
 
 /** Validates and normalizes the API environment at startup. */
 export function parseEnv(source: Record<string, string | undefined>): Env {
   const env = ENV_SCHEMA.parse({
     ...source,
     ...Object.fromEntries(
-      CREDENTIAL_NAMES.map((name) => [name, source[name]?.trim() || undefined])
+      [...CREDENTIAL_NAMES, ...INBOX_OPTIONAL_NAMES].map((name) => [
+        name,
+        source[name]?.trim() || undefined,
+      ])
     ),
   });
   for (const provider of SOCIAL_PROVIDER_PREFIXES) {
@@ -14,5 +23,6 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
       throw new Error(`Configure both ${provider}_CLIENT_ID and ${provider}_CLIENT_SECRET.`);
     }
   }
+  assertInboxEnv(env);
   return env;
 }

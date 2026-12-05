@@ -47,14 +47,14 @@ describe('describeAuthError', () => {
     expect(
       describeAuthError(
         { code: AUTH_ERROR_CODES.INVALID_CODE, message: 'x' },
-        { INVALID_CODE: 'Screen copy' }
+        { [AUTH_ERROR_CODES.INVALID_CODE]: 'Screen copy' }
       )
     ).toBe('Screen copy');
     expect(describeAuthError({ code: AUTH_ERROR_CODES.NETWORK_ERROR, message: 'x' })).toBe(
       AUTH_NETWORK_ERROR_MESSAGE
     );
     expect(describeAuthError({ code: AUTH_ERROR_CODES.UNKNOWN, message: 'x' })).toBe(
-      AUTH_ERROR_MESSAGES.UNKNOWN
+      AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.UNKNOWN]
     );
   });
 });

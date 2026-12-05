@@ -24,6 +24,17 @@ export const SAFE_ERROR_CATEGORIES: ReadonlyMap<string, string> = new Map([
 
 export const RETRY_AFTER_HEADER = 'X-Retry-After';
 export const CORS_METHODS = ['GET', 'POST', 'OPTIONS'];
-export const CORS_ALLOWED_HEADERS = ['Content-Type'];
+export const CORS_ALLOWED_HEADERS = ['Content-Type', 'Idempotency-Key'];
 export const CORS_MAX_AGE_SECONDS = 600;
 export const MAX_ERROR_CAUSE_DEPTH = 5;
+
+export const PRIVATE_CACHE_CONTROL = 'private, no-store';
+export const ROOT_FIELD_KEY = '_';
+export const WORKSPACE_ID_PARAM = 'workspaceId';
+
+export const AUTH_MESSAGES = {
+  UNAUTHORIZED: 'Sign in to continue.',
+  WORKSPACE_NOT_FOUND: 'Workspace not found.',
+  FORBIDDEN: 'You do not have permission to do this.',
+  MALFORMED_REQUEST: 'Send a valid JSON body.',
+} as const;

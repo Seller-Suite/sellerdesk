@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 
 import { OAUTH_PROVIDER_IDS } from '../../constants';
 import { RETRY_AFTER_HEADER } from '../../middleware/constants';
+import type { SessionUserReader } from '../../middleware/types';
 import {
   AUTH_CLIENT_IP_HEADER,
   AUTH_ERROR_STATUS,
@@ -17,7 +18,7 @@ import {
   USERNAME_PREFIX_LENGTH,
   USERNAME_SUFFIX_LENGTH,
 } from './constants';
-import type { AuthEnv, AuthResponseFlow, EmailAccount } from './types';
+import type { AuthEnv, AuthResponseFlow, AuthSessionReader, EmailAccount } from './types';
 
 /** Maps a Facebook profile to user fields, using an unguessable undeliverable placeholder email when Facebook returns none. */
 export function mapFacebookProfileToUser(profile: { id: string; email?: string }) {
@@ -121,7 +122,7 @@ export function isDisabledAuthPath(endpointPath: string) {
   return DISABLED_AUTH_PATHS.includes(normalized) || normalized.startsWith('/reset-password/');
 }
 
-/** Builds the JSON error response for an auth error code, with its shared message and optional retry delay. */
+/** Builds the JSON error envelope for an auth error code, with its shared message and optional retry delay. */
 export function authErrorResponse(
   code: AuthErrorCode,
   {
@@ -131,22 +132,27 @@ export function authErrorResponse(
 ) {
   return Response.json(
     {
-      code,
-      message: AUTH_ERROR_MESSAGES[code],
-      ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
+      error: {
+        code,
+        message: AUTH_ERROR_MESSAGES[code],
+        ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
+      },
     },
     { status }
   );
 }
 
-/** Rewrites a failed Better Auth response into a SellerDesk auth error; successful responses pass through unchanged. */
-export async function normalizeAuthResponse(response: Response, flow: AuthResponseFlow) {
+/**
+ * Rewrites a failed Better Auth response into a SellerDesk auth error; successful responses pass through unchanged.
+ * Without a flow, a 429 is not remapped to a throttle code, so it reads as unknown with its own status.
+ */
+export async function normalizeAuthResponse(response: Response, flow?: AuthResponseFlow) {
   if (response.ok) {
     return response;
   }
 
-  // Better Auth throttles by IP and path with a 429; a send is a cooldown, anything else is an attempt limit.
-  if (response.status === 429) {
+  // Better Auth throttles by IP and path with a 429; on a known flow a send is a cooldown, anything else is an attempt limit.
+  if (response.status === 429 && flow) {
     const code =
       flow === 'send-code' ? AUTH_ERROR_CODES.RESEND_TOO_SOON : AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS;
     return authErrorResponse(code, {
@@ -164,13 +170,14 @@ export async function normalizeAuthResponse(response: Response, flow: AuthRespon
   if (code === AUTH_ERROR_CODES.UNKNOWN) {
     // Unrecognised failures keep their HTTP status and never expose the upstream message.
     return authErrorResponse(code, {
-      status: response.status >= 400 ? response.status : AUTH_ERROR_STATUS.UNKNOWN,
+      status:
+        response.status >= 400 ? response.status : AUTH_ERROR_STATUS[AUTH_ERROR_CODES.UNKNOWN],
     });
   }
   return authErrorResponse(code);
 }
 
-/** Reads the error code from a JSON error body; non-JSON or unexpected bodies yield undefined. */
+/** Reads the error code from Better Auth's own flat JSON error body; non-JSON or unexpected bodies yield undefined. */
 async function readUpstreamErrorCode(response: Response): Promise<string | undefined> {
   const body: unknown = await response.json().catch(() => null);
   return typeof body === 'object' &&
@@ -185,4 +192,17 @@ async function readUpstreamErrorCode(response: Response): Promise<string | undef
 function parseRetryAfter(value: string | null) {
   const seconds = Number(value);
   return value !== null && Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
+}
+
+/** Builds a reader for the current email-verified user; it skips the cookie cache and never refreshes the session. */
+export function createSessionUserReader(getSession: AuthSessionReader): SessionUserReader {
+  return async (headers) => {
+    const session = await getSession({
+      headers,
+      query: { disableCookieCache: true, disableRefresh: true },
+    });
+    return session?.user.emailVerified
+      ? { id: session.user.id, name: session.user.name, role: session.user.role }
+      : null;
+  };
 }

@@ -1,8 +1,8 @@
 import type { AuthErrorCode, SocialProvider } from '@repo/contracts';
 
-/** Error returned by an injected auth action; NETWORK_ERROR means the request never reached the API. */
+/** Error returned by an injected auth action; the network_error code means the request never reached the API. */
 export type AuthActionError = {
-  code: AuthErrorCode | 'NETWORK_ERROR';
+  code: AuthErrorCode;
   message: string;
   retryAfterSeconds?: number;
 };

@@ -52,7 +52,7 @@ describe('useSocialSignIn', () => {
     await act(async () => {
       await result.current.signInWith('google');
     });
-    expect(result.current.error).toBe(AUTH_ERROR_MESSAGES.UNKNOWN);
+    expect(result.current.error).toBe(AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.UNKNOWN]);
 
     await act(async () => {
       await result.current.signInWith('google');

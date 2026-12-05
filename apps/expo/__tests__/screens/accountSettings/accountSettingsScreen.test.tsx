@@ -62,4 +62,29 @@ describe('Account Settings email verification', () => {
     });
     expect(await screen.findByText('new@example.com · Verified')).toBeOnTheScreen();
   });
+
+  it('shows the server message from the error envelope when a code send is refused', async () => {
+    // The client resolves with the API envelope beside the HTTP status, as better-fetch merges it.
+    const refusal = {
+      data: null,
+      error: {
+        error: {
+          code: 'resend_too_soon',
+          message: 'Please wait before requesting another code.',
+          retryAfterSeconds: 30,
+        },
+        status: 429,
+        statusText: 'Too Many Requests',
+      },
+    };
+    jest.mocked(authClient.emailOtp.sendVerificationOtp).mockResolvedValueOnce(refusal);
+
+    await render(<AccountSettingsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
+
+    expect(
+      await screen.findByText('Please wait before requesting another code.')
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Send verification code' })).toBeOnTheScreen();
+  });
 });

@@ -6,7 +6,7 @@ import { createAuthRouter } from './router';
 import type { AuthHandlerOptions, AuthMailer } from './types';
 import { createEmailAccountLookup, resolveSocialProviders } from './utils';
 
-/** Configures Better Auth and mounts its endpoints with SellerDesk's auth routes. */
+/** Configures Better Auth; returns its routes plus the session reader other routes use to check sign-in. */
 export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHandlerOptions) {
   const mailEnabled = isMailEnabled();
   const { configuration, names } = resolveSocialProviders(env);
@@ -32,7 +32,7 @@ export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHan
     trustedOrigins: [...corsOrigins, `${env.APP_SCHEME}://`],
   });
 
-  return createAuthRouter({
+  const authRouter = createAuthRouter({
     auth,
     db,
     socialProviders: names,
@@ -40,4 +40,6 @@ export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHan
     otpGuards: createOtpGuards(rateLimiter),
     findEmailAccount: createEmailAccountLookup(db),
   });
+
+  return { authRouter, getSession: auth.api.getSession };
 }

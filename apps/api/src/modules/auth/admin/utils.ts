@@ -2,6 +2,7 @@ import { users, type Database } from '@repo/database';
 import { desc } from 'drizzle-orm';
 
 import type { AuthSessionReader } from '../types';
+import { createSessionUserReader } from '../utils';
 import type { AdminUsersDependencies } from './types';
 
 /** Connects the admin routes to live session checks and the paginated user query. */
@@ -10,14 +11,7 @@ export function createAdminUsersDependencies(
   getSession: AuthSessionReader
 ): AdminUsersDependencies {
   return {
-    /** Reads the current role from an email-verified session without refreshing it. */
-    async getSessionUser(headers) {
-      const session = await getSession({
-        headers,
-        query: { disableCookieCache: true, disableRefresh: true },
-      });
-      return session?.user.emailVerified ? session.user : null;
-    },
+    getSessionUser: createSessionUserReader(getSession),
 
     /** Returns only the fields needed by the admin user list. */
     async listUsers({ limit, offset }) {

@@ -1,5 +1,5 @@
 import { parseEnv } from '../../src/env';
-import { parseCorsOrigins } from '../../src/env/utils';
+import { isInboxEnabled, parseCorsOrigins } from '../../src/env/utils';
 
 const requiredEnv = {
   REDIS_URL: 'redis://localhost:6379',
@@ -18,6 +18,13 @@ describe('parseEnv', () => {
       NOVU_VERIFICATION_WORKFLOW: 'account-activation',
       NOVU_PASSWORD_RESET_WORKFLOW: 'password-reset',
       CORS_ORIGIN: 'http://localhost:8081',
+      INBOX_LOOPS_ENABLED: false,
+      INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,
+      INBOX_WINDOW_CLOSING_SOON_SECONDS: 7200,
+      INBOX_OUTBOX_STALE_AFTER_SECONDS: 120,
+      STORAGE_FORCE_PATH_STYLE: false,
+      INBOX_SIGNED_URL_TTL_SECONDS: 300,
+      INBOX_SIGNED_UPLOAD_URL_TTL_SECONDS: 600,
     });
   });
 
@@ -53,6 +60,99 @@ describe('parseEnv', () => {
     ['BETTER_AUTH_URL', 'https://example.test/api/auth'],
   ])('rejects an invalid %s', (key, value) => {
     expect(() => parseEnv({ ...requiredEnv, [key]: value })).toThrow();
+  });
+});
+
+const inboxEnabledEnv = {
+  META_APP_ID: 'test-app-id',
+  META_APP_SECRET: 'test-app-secret',
+  META_WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
+  META_GRAPH_API_VERSION: 'v23.0',
+  INBOX_SECRETS_ENCRYPTION_KEY: 'test-key-material',
+  INBOX_SECRETS_KEY_ID: 'k1',
+};
+
+describe('parseEnv inbox names', () => {
+  it('treats blank inbox names as unset', () => {
+    const env = parseEnv({
+      ...requiredEnv,
+      META_APP_ID: '',
+      STORAGE_ENDPOINT: ' ',
+      INBOX_WEBHOOK_MAX_BYTES: '',
+    });
+    expect(env.META_APP_ID).toBeUndefined();
+    expect(env.STORAGE_ENDPOINT).toBeUndefined();
+    expect(env.INBOX_WEBHOOK_MAX_BYTES).toBeUndefined();
+  });
+
+  it('parses configured values', () => {
+    const env = parseEnv({
+      ...requiredEnv,
+      INBOX_LOOPS_ENABLED: 'true',
+      ...inboxEnabledEnv,
+      INBOX_WEBHOOK_MAX_BYTES: '1048576',
+      STORAGE_FORCE_PATH_STYLE: 'true',
+      STORAGE_ENDPOINT: 'https://storage.example.test',
+    });
+    expect(env.INBOX_LOOPS_ENABLED).toBe(true);
+    expect(env.INBOX_WEBHOOK_MAX_BYTES).toBe(1048576);
+    expect(env.STORAGE_FORCE_PATH_STYLE).toBe(true);
+  });
+
+  it('fails visibly when INBOX_LOOPS_ENABLED is set without the required names', () => {
+    expect(() => parseEnv({ ...requiredEnv, INBOX_LOOPS_ENABLED: 'true' })).toThrow(
+      /META_APP_ID, META_APP_SECRET, META_WEBHOOK_VERIFY_TOKEN, META_GRAPH_API_VERSION, INBOX_SECRETS_ENCRYPTION_KEY, INBOX_SECRETS_KEY_ID/
+    );
+  });
+
+  it('names only the missing required names', () => {
+    const { META_APP_SECRET: _omitted, ...partial } = inboxEnabledEnv;
+    expect(() => parseEnv({ ...requiredEnv, ...partial, INBOX_LOOPS_ENABLED: 'true' })).toThrow(
+      /not set: META_APP_SECRET\./
+    );
+  });
+
+  it.each([
+    [{ INBOX_SECRETS_ENCRYPTION_KEY: 'key-only' }],
+    [{ INBOX_SECRETS_KEY_ID: 'k1' }],
+    [{ INSTAGRAM_APP_ID: 'id-only' }],
+    [{ STORAGE_BUCKET: 'bucket-only' }],
+    [{ STORAGE_ACCESS_KEY_ID: 'id', STORAGE_SECRET_ACCESS_KEY: 'secret' }],
+  ])('requires grouped names together: %j', (partial) => {
+    expect(() => parseEnv({ ...requiredEnv, ...partial })).toThrow('together');
+  });
+
+  it('accepts complete groups', () => {
+    expect(() =>
+      parseEnv({
+        ...requiredEnv,
+        INSTAGRAM_APP_ID: 'id',
+        INSTAGRAM_APP_SECRET: 'secret',
+        STORAGE_BUCKET: 'bucket',
+        STORAGE_ACCESS_KEY_ID: 'id',
+        STORAGE_SECRET_ACCESS_KEY: 'secret',
+      })
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['INBOX_LOOPS_ENABLED', 'yes'],
+    ['META_GRAPH_API_VERSION', '23'],
+    ['STORAGE_ENDPOINT', 'not a url'],
+    ['STORAGE_FORCE_PATH_STYLE', '1'],
+    ['INBOX_WINDOW_SAFETY_MARGIN_SECONDS', '-1'],
+    ['INBOX_OUTBOX_STALE_AFTER_SECONDS', '0'],
+    ['INBOX_WEBHOOK_MAX_BYTES', 'abc'],
+    ['PUBLIC_API_URL', 'ftp://example.test'],
+  ])('rejects an invalid %s', (key, value) => {
+    expect(() => parseEnv({ ...requiredEnv, [key]: value })).toThrow();
+  });
+});
+
+describe('inbox env helpers', () => {
+  it('reports the inbox as enabled only when the loops are on', () => {
+    expect(isInboxEnabled({ INBOX_LOOPS_ENABLED: false })).toBe(false);
+    expect(isInboxEnabled({ INBOX_LOOPS_ENABLED: true })).toBe(true);
   });
 });
 

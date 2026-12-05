@@ -1,0 +1,212 @@
+import { WorkspaceRole, type WorkspaceListItem } from '@repo/contracts';
+import { Hono } from 'hono';
+
+import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
+import type {
+  CreateWorkspaceResult,
+  WorkspacesDependencies,
+} from '../../../src/modules/workspaces/types';
+import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
+
+const OTHER_WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
+
+const created: WorkspaceListItem = {
+  id: WORKSPACE_ID,
+  name: 'Acme',
+  timezone: 'Asia/Kolkata',
+  role: WorkspaceRole.OWNER,
+  permissions: ['workspace.owner'],
+};
+
+/** Mounts the workspace routes with stubbed dependencies; override any of them per test. */
+function setup(overrides: Partial<WorkspacesDependencies> = {}) {
+  const dependencies = {
+    getSessionUser: jest.fn(async () => TEST_USER),
+    findMembership: jest.fn(async (workspaceId: string) =>
+      workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role: WorkspaceRole.AGENT } : null
+    ),
+    listWorkspaces: jest.fn(async () => [created]),
+    createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+      status: 'created',
+      workspace: created,
+      replayed: false,
+    })),
+    listMembers: jest.fn(async () => []),
+    ...overrides,
+  };
+  const app = new Hono().route('/api/workspaces', createWorkspaceRoutes(dependencies));
+  return { app, dependencies };
+}
+
+/** Sends a JSON POST to the create route, with optional extra headers. */
+function postCreate(
+  app: ReturnType<typeof setup>['app'],
+  body: unknown,
+  headers: Record<string, string> = {}
+) {
+  return app.request('/api/workspaces', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+describe('workspace routes: authentication', () => {
+  it.each([
+    ['GET', '/api/workspaces'],
+    ['POST', '/api/workspaces'],
+    ['GET', `/api/workspaces/${WORKSPACE_ID}/members`],
+  ])('%s %s returns 401 without a verified session', async (method, path) => {
+    const { app, dependencies } = setup({ getSessionUser: jest.fn(async () => null) });
+    const response = await app.request(path, { method });
+
+    expect(response.status).toBe(401);
+    expect(dependencies.listWorkspaces).not.toHaveBeenCalled();
+    expect(dependencies.createWorkspace).not.toHaveBeenCalled();
+    expect(dependencies.listMembers).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/workspaces', () => {
+  it("lists only the caller's workspaces, privately", async () => {
+    const { app, dependencies } = setup();
+    const response = await app.request('/api/workspaces');
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ workspaces: [created] });
+    expect(dependencies.listWorkspaces).toHaveBeenCalledWith(TEST_USER.id);
+  });
+});
+
+describe('POST /api/workspaces', () => {
+  it('creates a workspace for the caller and returns 201 with the owner role', async () => {
+    const { app, dependencies } = setup();
+    const response = await postCreate(app, { name: '  Acme  ', timezone: 'Asia/Kolkata' });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ workspace: created });
+    expect(dependencies.createWorkspace).toHaveBeenCalledWith({
+      user: TEST_USER,
+      name: 'Acme',
+      timezone: 'Asia/Kolkata',
+    });
+  });
+
+  it('leaves the timezone to the server default when none is sent', async () => {
+    const { app, dependencies } = setup();
+    await postCreate(app, { name: 'Acme' });
+
+    expect(dependencies.createWorkspace).toHaveBeenCalledWith({
+      user: TEST_USER,
+      name: 'Acme',
+      timezone: undefined,
+    });
+  });
+
+  it('passes a valid Idempotency-Key to the create command', async () => {
+    const { app, dependencies } = setup();
+    await postCreate(app, { name: 'Acme' }, { 'Idempotency-Key': 'req-123' });
+
+    expect(dependencies.createWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'req-123' })
+    );
+  });
+
+  it('returns 200 with the first workspace when the key was already used', async () => {
+    const { app } = setup({
+      createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+        status: 'created',
+        workspace: created,
+        replayed: true,
+      })),
+    });
+    const response = await postCreate(app, { name: 'Acme' }, { 'Idempotency-Key': 'req-123' });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ workspace: created });
+  });
+
+  it.each(['', 'has space', 'x'.repeat(129)])(
+    'returns 422 validation_failed for the invalid Idempotency-Key %j and creates nothing',
+    async (key) => {
+      const { app, dependencies } = setup();
+      const response = await postCreate(app, { name: 'Acme' }, { 'Idempotency-Key': key });
+
+      expect(response.status).toBe(422);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+        'validation_failed'
+      );
+      expect(dependencies.createWorkspace).not.toHaveBeenCalled();
+    }
+  );
+
+  it('returns 422 validation_failed with field messages and creates nothing', async () => {
+    const { app, dependencies } = setup();
+    const response = await postCreate(app, { name: '   ', timezone: 'Mars/Olympus' });
+    const body = (await response.json()) as {
+      error: { code: string; fields: Record<string, string> };
+    };
+
+    expect(response.status).toBe(422);
+    expect(body.error.code).toBe('validation_failed');
+    expect(Object.keys(body.error.fields).sort()).toEqual(['name', 'timezone']);
+    expect(dependencies.createWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 malformed_request for a body that is not JSON', async () => {
+    const { app, dependencies } = setup();
+    const response = await postCreate(app, '{not json');
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'malformed_request'
+    );
+    expect(dependencies.createWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('returns 403 plan_limit_reached when the plan allows no more workspaces', async () => {
+    const { app } = setup({
+      createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+        status: 'limit_reached',
+      })),
+    });
+    const response = await postCreate(app, { name: 'Acme' });
+
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'plan_limit_reached'
+    );
+  });
+});
+
+describe('GET /api/workspaces/:workspaceId/members', () => {
+  it('lists members for an active member of that workspace', async () => {
+    const members = [
+      {
+        id: MEMBER_ID,
+        displayName: 'Asha',
+        role: WorkspaceRole.OWNER,
+        joinedAt: '2026-12-05T10:00:00.000Z',
+      },
+    ];
+    const { app, dependencies } = setup({ listMembers: jest.fn(async () => members) });
+    const response = await app.request(`/api/workspaces/${WORKSPACE_ID}/members`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ members });
+    expect(dependencies.findMembership).toHaveBeenCalledWith(WORKSPACE_ID, TEST_USER.id);
+    expect(dependencies.listMembers).toHaveBeenCalledWith(WORKSPACE_ID);
+  });
+
+  it("returns 404 for another workspace and never lists that workspace's members", async () => {
+    const { app, dependencies } = setup();
+    const response = await app.request(`/api/workspaces/${OTHER_WORKSPACE_ID}/members`);
+
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'workspace_not_found'
+    );
+    expect(dependencies.listMembers).not.toHaveBeenCalled();
+  });
+});

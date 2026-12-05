@@ -31,7 +31,7 @@ Roles are fixed names stored on `workspace_members.role`. **Code never checks a 
 | `plan.view`           |   ✓   |   ✓   |     ✓     |   ✓   | plan and usage                                                         |
 | `workspace.owner`     |   ✓   |       |           |       | grant/remove `owner` and `admin`, future workspace deletion            |
 
-The matrix above is the default (Q-43 confirms it). Member listing and own-membership actions (leave) are open to every active member.
+The matrix above is the default (confirmed by the user on 2026-12-05, Q-43). Member listing and own-membership actions (leave) are open to every active member.
 
 ### 1.2 Who can change whose role
 

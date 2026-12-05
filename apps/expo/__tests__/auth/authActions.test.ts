@@ -10,6 +10,11 @@ const CALLBACKS: SocialCallbackUrls = {
   errorCallbackURL: 'https://app.example.test/sign-in',
 };
 
+/** Builds the outcome the Better Auth client resolves with for a failed response: the API envelope beside the HTTP status. */
+function failedOutcome(envelope: object, status: number): AuthRequestOutcome {
+  return { error: { error: envelope, status, statusText: 'Error' } };
+}
+
 // Builds a fake Better Auth client whose calls resolve successfully unless a test overrides them.
 function createFakeClient() {
   return {
@@ -78,7 +83,7 @@ describe('createAuthActions', () => {
         ok: false,
         error: {
           code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-          message: AUTH_ERROR_MESSAGES.INVALID_CREDENTIALS,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CREDENTIALS],
         },
       });
       expect(client.signIn.email).not.toHaveBeenCalled();
@@ -87,13 +92,15 @@ describe('createAuthActions', () => {
 
     it('maps a rejected password to the invalid credentials error', async () => {
       const { client, actions } = setup();
-      client.signIn.email.mockResolvedValueOnce({
-        error: {
-          code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-          message: AUTH_ERROR_MESSAGES.INVALID_CREDENTIALS,
-          status: 401,
-        },
-      });
+      client.signIn.email.mockResolvedValueOnce(
+        failedOutcome(
+          {
+            code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CREDENTIALS],
+          },
+          401
+        )
+      );
 
       const result = await actions.signInWithIdentifier({
         identifier: 'asha@example.com',
@@ -104,20 +111,22 @@ describe('createAuthActions', () => {
         ok: false,
         error: {
           code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-          message: AUTH_ERROR_MESSAGES.INVALID_CREDENTIALS,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CREDENTIALS],
         },
       });
     });
 
     it('passes EMAIL_NOT_VERIFIED through so the screen can route to verification', async () => {
       const { client, actions } = setup();
-      client.signIn.email.mockResolvedValueOnce({
-        error: {
-          code: AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED,
-          message: AUTH_ERROR_MESSAGES.EMAIL_NOT_VERIFIED,
-          status: 403,
-        },
-      });
+      client.signIn.email.mockResolvedValueOnce(
+        failedOutcome(
+          {
+            code: AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED],
+          },
+          403
+        )
+      );
 
       const result = await actions.signInWithIdentifier({
         identifier: 'asha@example.com',
@@ -128,7 +137,7 @@ describe('createAuthActions', () => {
         ok: false,
         error: {
           code: AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED,
-          message: AUTH_ERROR_MESSAGES.EMAIL_NOT_VERIFIED,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED],
         },
       });
     });
@@ -167,13 +176,15 @@ describe('createAuthActions', () => {
 
     it('maps an already registered address to EMAIL_ALREADY_REGISTERED', async () => {
       const { client, actions } = setup();
-      client.$fetch.mockResolvedValueOnce({
-        error: {
-          code: AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED,
-          message: AUTH_ERROR_MESSAGES.EMAIL_ALREADY_REGISTERED,
-          status: 409,
-        },
-      });
+      client.$fetch.mockResolvedValueOnce(
+        failedOutcome(
+          {
+            code: AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED],
+          },
+          409
+        )
+      );
 
       const result = await actions.signUpWithEmail({
         email: 'asha@example.com',
@@ -184,7 +195,7 @@ describe('createAuthActions', () => {
         ok: false,
         error: {
           code: AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED,
-          message: AUTH_ERROR_MESSAGES.EMAIL_ALREADY_REGISTERED,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED],
         },
       });
     });
@@ -200,15 +211,18 @@ describe('createAuthActions', () => {
 
     it('reports a failed social sign-in through the error body', async () => {
       const { client, actions } = setup();
-      client.signIn.social.mockResolvedValueOnce({
-        error: { code: 'UNKNOWN_PROVIDER', message: 'nope', status: 400 },
-      });
+      client.signIn.social.mockResolvedValueOnce(
+        failedOutcome({ code: 'unknown_provider', message: 'nope' }, 400)
+      );
 
       const result = await actions.signInWithSocial('facebook');
 
       expect(result).toEqual({
         ok: false,
-        error: { code: AUTH_ERROR_CODES.UNKNOWN, message: AUTH_ERROR_MESSAGES.UNKNOWN },
+        error: {
+          code: AUTH_ERROR_CODES.UNKNOWN,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.UNKNOWN],
+        },
       });
     });
   });
@@ -226,14 +240,16 @@ describe('createAuthActions', () => {
 
     it('verifies the code and returns the server rate-limit delay when throttled', async () => {
       const { client, actions } = setup();
-      client.emailOtp.verifyEmail.mockResolvedValueOnce({
-        error: {
-          code: AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS,
-          message: AUTH_ERROR_MESSAGES.TOO_MANY_ATTEMPTS,
-          retryAfterSeconds: 60,
-          status: 429,
-        },
-      });
+      client.emailOtp.verifyEmail.mockResolvedValueOnce(
+        failedOutcome(
+          {
+            code: AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS],
+            retryAfterSeconds: 60,
+          },
+          429
+        )
+      );
 
       const result = await actions.verifyEmailCode({
         email: 'asha@example.com',
@@ -248,7 +264,7 @@ describe('createAuthActions', () => {
         ok: false,
         error: {
           code: AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS,
-          message: AUTH_ERROR_MESSAGES.TOO_MANY_ATTEMPTS,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS],
           retryAfterSeconds: 60,
         },
       });
@@ -256,13 +272,15 @@ describe('createAuthActions', () => {
 
     it('maps an expired code to CODE_EXPIRED', async () => {
       const { client, actions } = setup();
-      client.emailOtp.checkVerificationOtp.mockResolvedValueOnce({
-        error: {
-          code: AUTH_ERROR_CODES.CODE_EXPIRED,
-          message: AUTH_ERROR_MESSAGES.CODE_EXPIRED,
-          status: 400,
-        },
-      });
+      client.emailOtp.checkVerificationOtp.mockResolvedValueOnce(
+        failedOutcome(
+          {
+            code: AUTH_ERROR_CODES.CODE_EXPIRED,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.CODE_EXPIRED],
+          },
+          400
+        )
+      );
 
       const result = await actions.checkRecoveryCode({
         email: 'asha@example.com',
@@ -273,7 +291,7 @@ describe('createAuthActions', () => {
         ok: false,
         error: {
           code: AUTH_ERROR_CODES.CODE_EXPIRED,
-          message: AUTH_ERROR_MESSAGES.CODE_EXPIRED,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.CODE_EXPIRED],
         },
       });
     });
@@ -338,7 +356,10 @@ describe('createAuthActions', () => {
 
       expect(result).toEqual({
         ok: false,
-        error: { code: AUTH_ERROR_CODES.UNKNOWN, message: AUTH_ERROR_MESSAGES.UNKNOWN },
+        error: {
+          code: AUTH_ERROR_CODES.UNKNOWN,
+          message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.UNKNOWN],
+        },
       });
     });
   });
