@@ -28,6 +28,6 @@ module.exports = {
     },
   },
   transformIgnorePatterns: [
-    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|standard-navigation|decode-uri-component|nativewind))',
+    'node_modules/(?!(.pnpm|(jest-)?react-native|@gluestack-ui/|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|react-navigation|@react-navigation/.*|standard-navigation|decode-uri-component|nativewind))',
   ],
 };

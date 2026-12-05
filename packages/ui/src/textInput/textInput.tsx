@@ -1,9 +1,45 @@
-import type { ComponentProps, Ref } from 'react';
-import { Platform, TextInput as NativeTextInput } from 'react-native';
+import { createInput } from '@gluestack-ui/core/input/creator';
+import { UIIcon } from '@gluestack-ui/core/icon/creator';
+import type {
+  ComponentProps,
+  ComponentPropsWithRef,
+  ComponentType,
+  PropsWithChildren,
+  Ref,
+} from 'react';
+import { Platform, Pressable, TextInput as NativeTextInput } from 'react-native';
 
 import { useFormFieldContext } from '../formField/formFieldContext';
 import { joinClassNames } from '../utils';
 import { useThemeColor } from '../themeColor';
+
+// Provides gluestack input context without adding a layout box around the field.
+function InputRoot({ children }: PropsWithChildren) {
+  return children;
+}
+
+// Restores editable and the optional-field announcement at the native input boundary.
+function InputHost({
+  'aria-required': required,
+  readOnly,
+  ...props
+}: ComponentPropsWithRef<typeof NativeTextInput> & { 'aria-required'?: boolean }) {
+  return (
+    <NativeTextInput {...props} {...{ 'aria-required': required ?? false }} editable={!readOnly} />
+  );
+}
+
+const GluestackInput = createInput({
+  Root: InputRoot,
+  Input: InputHost,
+  Slot: Pressable,
+  Icon: UIIcon,
+});
+
+// Gluestack forwards the field's native ref, but its declaration types that ref as the props object.
+const GluestackInputField = GluestackInput.Input as ComponentType<
+  ComponentPropsWithRef<typeof NativeTextInput>
+>;
 
 // Chooses the outline classes: invalid wins, then the control-border option, then the default border.
 function resolveRestingBorderClasses(isInvalid: boolean, borderToken: 'border' | 'input'): string {
@@ -56,35 +92,39 @@ export function TextInput({
   const defaultHint = isInvalid ? (fieldContext?.error ?? 'Invalid entry') : fieldContext?.hint;
 
   const required = ariaRequired ?? fieldContext?.required;
+  const label = accessibilityLabel ?? fieldContext?.label;
   const hint = accessibilityHint ?? defaultHint;
 
   // iOS ignores accessibilityLabelledBy, so the visible FormField label is also passed as the name; a caller's value wins.
   return (
-    <NativeTextInput
-      {...{ 'aria-required': required }}
-      accessibilityHint={
-        Platform.OS !== 'web' && required ? ['Required.', hint].filter(Boolean).join(' ') : hint
-      }
-      accessibilityLabel={accessibilityLabel ?? fieldContext?.label}
-      accessibilityLabelledBy={
-        accessibilityLabelledBy ?? (accessibilityLabel == null ? fieldContext?.labelId : undefined)
-      }
-      accessibilityState={{
-        ...accessibilityState,
-        disabled: !editable,
-      }}
-      className={joinClassNames(
-        SIZE_CLASSES[variant],
-        resolveRestingBorderClasses(
-          isInvalid,
-          borderToken ?? (variant === 'form' ? 'input' : 'border')
-        ),
-        !editable && 'opacity-60',
-        className
-      )}
-      editable={editable}
-      selectionColor={selectionColor ?? defaultSelectionColor}
-      {...props}
-    />
+    <GluestackInput isInvalid={isInvalid} isRequired={required}>
+      <GluestackInputField
+        aria-label={label}
+        accessibilityHint={
+          Platform.OS !== 'web' && required ? ['Required.', hint].filter(Boolean).join(' ') : hint
+        }
+        accessibilityLabel={label}
+        accessibilityLabelledBy={
+          accessibilityLabelledBy ??
+          (accessibilityLabel == null ? fieldContext?.labelId : undefined)
+        }
+        accessibilityState={{
+          ...accessibilityState,
+          disabled: !editable,
+        }}
+        className={joinClassNames(
+          SIZE_CLASSES[variant],
+          resolveRestingBorderClasses(
+            isInvalid,
+            borderToken ?? (variant === 'form' ? 'input' : 'border')
+          ),
+          !editable && 'opacity-60',
+          className
+        )}
+        editable={editable}
+        selectionColor={selectionColor ?? defaultSelectionColor}
+        {...props}
+      />
+    </GluestackInput>
   );
 }

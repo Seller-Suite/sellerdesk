@@ -1,5 +1,5 @@
-import { FormField, Icon, Pressable, Text } from '@repo/ui';
-import { Platform, View, type PointerEvent } from 'react-native';
+import { FormField, Icon, Select, Text } from '@repo/ui';
+import { Platform, type PointerEvent } from 'react-native';
 
 import type { SelectOption } from '../../types';
 
@@ -65,8 +65,15 @@ export function SelectField({
 
   return (
     <FormField error={error} label={label} labelVariant="label" required={required}>
-      <View className="gap-2" onPointerDown={keepPressInsideSelect}>
-        <Pressable
+      <Select
+        className="gap-2"
+        isDisabled={disabled}
+        isInvalid={Boolean(error)}
+        isRequired={required}
+        onPointerDown={keepPressInsideSelect}
+        selectedValue={value}
+      >
+        <Select.Trigger
           {...{ 'aria-required': required }}
           accessibilityHint={
             Platform.OS !== 'web' && required
@@ -74,12 +81,12 @@ export function SelectField({
               : error
           }
           accessibilityLabel={label}
-          accessibilityRole="combobox"
+          role="combobox"
           accessibilityState={{ disabled, expanded: isOpen }}
           accessibilityValue={{ text: displayLabel || placeholder }}
           className={`min-h-12 w-full flex-row items-center gap-2 rounded-sm border bg-card px-4 py-2 hover:bg-muted ${error ? 'border-destructive' : 'border-input focus:border-ring'}`}
-          disabled={disabled}
           onPress={() => (isOpen ? closeList() : onOpenChange(true))}
+          tabIndex={0}
           testID={testID}
         >
           {selected?.leading ? <Text variant="bodyCompact">{selected.leading}</Text> : null}
@@ -90,7 +97,7 @@ export function SelectField({
             {displayLabel || placeholder}
           </Text>
           <Icon color="foreground" icon={isOpen ? 'chevronUp' : 'chevronDown'} size={20} />
-        </Pressable>
+        </Select.Trigger>
         {isOpen ? (
           <SelectPanel
             customOptionLabel={customOptionLabel}
@@ -103,7 +110,7 @@ export function SelectField({
             value={value}
           />
         ) : null}
-      </View>
+      </Select>
     </FormField>
   );
 }

@@ -19,6 +19,6 @@ module.exports = {
     },
   },
   transformIgnorePatterns: [
-    'node_modules/(?!(.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*))',
+    'node_modules/(?!(.pnpm|(jest-)?react-native|@gluestack-ui/|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*))',
   ],
 };
