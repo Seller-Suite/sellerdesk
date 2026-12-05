@@ -14,6 +14,8 @@
     "test:coverage": "jest --coverage --runInBand"
   },
   "dependencies": {
+    "@gluestack-ui/core": "5.0.16",
+    "@gluestack-ui/utils": "5.0.6",
     "@repo/theme": "workspace:*",
     "@repo/utils": "workspace:*",
     "lucide-react-native": "^1.87.0"

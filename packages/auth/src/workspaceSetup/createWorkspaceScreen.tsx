@@ -8,6 +8,7 @@ import {
 } from '@repo/contracts';
 import {
   Banner,
+  Box,
   Button,
   FormField,
   Pressable,
@@ -18,7 +19,6 @@ import {
 } from '@repo/ui';
 import { useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { View } from 'react-native';
 
 import { Wordmark } from '../components/brandHeader';
 import { toFieldValidation } from '../utils';
@@ -123,7 +123,7 @@ export function CreateWorkspaceScreen({
   });
 
   const form = (
-    <View
+    <Box
       className="relative z-10 w-full gap-6 rounded-md border border-border bg-card p-4 lg:gap-8 lg:p-8"
       onPointerDown={openSelect ? closeOpenSelect : undefined}
       testID="workspace-setup-form"
@@ -132,7 +132,7 @@ export function CreateWorkspaceScreen({
         {WORKSPACE_SETUP_COPY.heading}
       </Text>
       {notice ? <Banner tone="error">{notice}</Banner> : null}
-      <View className="w-full gap-4 lg:gap-6">
+      <Box className="w-full gap-4 lg:gap-6">
         <Controller
           control={control}
           name="name"
@@ -186,10 +186,8 @@ export function CreateWorkspaceScreen({
           )}
           rules={{ validate: (value) => toFieldValidation(fieldSchemas.category.safeParse(value)) }}
         />
-        <View
-          className={isLocaleListStacked ? 'w-full gap-4' : 'w-full flex-row items-start gap-4'}
-        >
-          <View className={isLocaleListStacked ? 'w-full' : 'min-w-0 flex-1'}>
+        <Box className={isLocaleListStacked ? 'w-full gap-4' : 'w-full flex-row items-start gap-4'}>
+          <Box className={isLocaleListStacked ? 'w-full' : 'min-w-0 flex-1'}>
             <Controller
               control={control}
               name="country"
@@ -215,8 +213,8 @@ export function CreateWorkspaceScreen({
                 validate: (value) => toFieldValidation(fieldSchemas.country.safeParse(value)),
               }}
             />
-          </View>
-          <View className={isLocaleListStacked ? 'w-full' : 'min-w-0 flex-1'}>
+          </Box>
+          <Box className={isLocaleListStacked ? 'w-full' : 'min-w-0 flex-1'}>
             <Controller
               control={control}
               name="currency"
@@ -242,8 +240,8 @@ export function CreateWorkspaceScreen({
                 validate: (value) => toFieldValidation(fieldSchemas.currency.safeParse(value)),
               }}
             />
-          </View>
-        </View>
+          </Box>
+        </Box>
         <CollapsibleSection
           isOpen={isDetailsOpen}
           onToggle={() => setIsDetailsOpen((open) => !open)}
@@ -359,14 +357,14 @@ export function CreateWorkspaceScreen({
             }}
           />
         </CollapsibleSection>
-      </View>
+      </Box>
       <Button
         disabled={isSubmitting}
         label={isNetworkError ? WORKSPACE_SETUP_COPY.retry : WORKSPACE_SETUP_COPY.submit}
         loading={isSubmitting}
         onPress={submitSetup}
       />
-    </View>
+    </Box>
   );
 
   // Transparent layer under the form while a list is open; pressing it closes the list. The form sits above it (z-10).
@@ -387,24 +385,24 @@ export function CreateWorkspaceScreen({
   return (
     <Screen contentContainerClassName="p-4 lg:p-8" testID="workspace-setup-screen">
       {isWide ? (
-        <View className="w-full flex-1 flex-row items-start gap-12" testID="workspace-setup-wide">
+        <Box className="w-full flex-1 flex-row items-start gap-12" testID="workspace-setup-wide">
           {backdrop}
-          <View className="w-[46%] max-w-[600px] gap-12">
+          <Box className="w-[46%] max-w-[600px] gap-12">
             <Wordmark />
             <WelcomePanel isWide />
             <Text className="text-muted-foreground" variant="caption">
               {WORKSPACE_SETUP_COPY.footer}
             </Text>
-          </View>
-          <View className={WORKSPACE_SETUP_FORM_COLUMN_CLASSES}>{form}</View>
-        </View>
+          </Box>
+          <Box className={WORKSPACE_SETUP_FORM_COLUMN_CLASSES}>{form}</Box>
+        </Box>
       ) : (
-        <View className="w-full gap-6" testID="workspace-setup-narrow">
+        <Box className="w-full gap-6" testID="workspace-setup-narrow">
           {backdrop}
           <Wordmark />
           <WelcomePanel isWide={false} />
           {form}
-        </View>
+        </Box>
       )}
     </Screen>
   );

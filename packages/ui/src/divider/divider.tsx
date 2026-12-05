@@ -1,10 +1,8 @@
-import type { ComponentProps } from 'react';
-import { View } from 'react-native';
-
+import { Box, type BoxProps } from '../box';
 import { Text } from '../text';
 import { joinClassNames } from '../utils';
 
-export type DividerProps = ComponentProps<typeof View> & {
+export type DividerProps = BoxProps & {
   label?: string;
 };
 
@@ -15,7 +13,7 @@ export function Divider({ className, label, ...props }: DividerProps) {
   }
 
   return (
-    <View
+    <Box
       className={joinClassNames('h-[23px] flex-row items-center gap-2 lg:gap-4', className)}
       {...props}
     >
@@ -24,14 +22,14 @@ export function Divider({ className, label, ...props }: DividerProps) {
         {label}
       </Text>
       <DividerLine className="flex-1" />
-    </View>
+    </Box>
   );
 }
 
 // Decorative hairline segment; hidden from assistive technology because the label carries the meaning.
-function DividerLine({ className, ...props }: ComponentProps<typeof View>) {
+function DividerLine({ className, ...props }: BoxProps) {
   return (
-    <View
+    <Box
       accessibilityElementsHidden
       className={joinClassNames('h-px bg-border', className)}
       importantForAccessibility="no-hide-descendants"
