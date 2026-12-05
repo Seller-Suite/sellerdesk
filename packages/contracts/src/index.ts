@@ -42,6 +42,7 @@ export {
   type AuthErrorEnvelope,
 } from './authErrors';
 export { API_ERROR_CODES, type ApiErrorCode } from './apiErrors';
+export { IDEMPOTENCY_KEY_HEADER, IDEMPOTENCY_KEY_PATTERN } from './idempotency';
 export {
   LOCKOUT_SECONDS,
   MAX_PASSWORD_LENGTH,
@@ -100,6 +101,7 @@ export {
   channelConnectStartSchema,
   cursorSchema,
   createWorkspaceInputSchema,
+  createWorkspaceResponseSchema,
   customerSummarySchema,
   INBOX_COUNT_CAP,
   inboxChannelSchema,
@@ -122,6 +124,7 @@ export {
   type AttachmentUpload,
   type ChannelConnectStart,
   type CreateWorkspaceInput,
+  type CreateWorkspaceRequest,
   type Cursor,
   type CustomerSummary,
   type InboxChannel,
