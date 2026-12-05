@@ -199,7 +199,7 @@ Spec: `07-plans-and-entitlements.md`. Run these tasks in the position given unde
 ### FND-07 — Workspaces API `M`
 
 - **Entitlements (`ENT-02`):** `POST /api/workspaces` creates the creator's billing account if missing (default plan subscription), locks it, and calls `assertWithinAccountLimit(workspaces.max)`, keyed by `billing_account_id`, in the same transaction (`07` §5.1, §5.2). No workspace row exists yet, so no workspace lock applies. Lock order account → workspace.
-- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction; inserts the `workspace.created` audit row in the same transaction, using the `audit_events` table from FND-05), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
+- **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction; an optional `Idempotency-Key` header, stored per user in `workspace_creation_requests`, makes a retry return the first workspace with 200 and use no extra limit slot; the `workspace.created` audit row, using the `audit_events` table from FND-05, is written in a savepoint so an audit failure is logged and never rolls the workspace back), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
 - **Tests:** create → owner; list only my workspaces; cross-workspace access 404.
 
 ### FND-08 — api-client: centralised auth and errors `S/M`

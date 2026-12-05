@@ -200,11 +200,12 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       const rows = await testDatabase.db.execute<{ relname: string; relrowsecurity: boolean }>(sql`
         select relname, relrowsecurity
         from pg_class
-        where relname in ('workspaces', 'workspace_members', 'audit_events')
+        where relname in ('workspaces', 'workspace_members', 'workspace_creation_requests', 'audit_events')
         order by relname
       `);
       expect(rows.map((row) => [row.relname, row.relrowsecurity])).toEqual([
         ['audit_events', true],
+        ['workspace_creation_requests', true],
         ['workspace_members', true],
         ['workspaces', true],
       ]);
@@ -216,7 +217,11 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
     async function createAuditEvent() {
       const [event] = await testDatabase.db
         .insert(auditEvents)
-        .values({ action: 'workspace.created', targetType: 'workspace' })
+        .values({
+          workspaceId: '00000000-0000-4000-8000-000000000001',
+          action: 'workspace.created',
+          targetType: 'workspace',
+        })
         .returning({ id: auditEvents.id });
       return event!.id;
     }
@@ -256,6 +261,20 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
         testDatabase.db.insert(auditEvents).values({ action: 'made.up', targetType: 'workspace' })
       );
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
+    });
+
+    it('requires a workspace for workspace actions but not for account-wide billing actions', async () => {
+      const code = await rejectedPgCode(
+        testDatabase.db
+          .insert(auditEvents)
+          .values({ action: 'workspace.created', targetType: 'workspace' })
+      );
+      expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
+      await expect(
+        testDatabase.db
+          .insert(auditEvents)
+          .values({ action: 'billing.subscription_assigned', targetType: 'account' })
+      ).resolves.toBeDefined();
     });
 
     it('has no foreign key, so an event can name a workspace that no longer exists', async () => {

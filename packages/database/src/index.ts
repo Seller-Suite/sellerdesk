@@ -5,6 +5,7 @@ export {
   sessions,
   users,
   verifications,
+  workspaceCreationRequests,
   workspaceMembers,
   workspaces,
 } from './schema';

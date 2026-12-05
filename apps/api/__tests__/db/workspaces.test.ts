@@ -159,6 +159,75 @@ describe('workspaces module (real Postgres)', () => {
       expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(1);
     });
 
+    it('returns the first workspace for a repeated key even at the limit, and creates nothing new', async () => {
+      const dependencies = setup(1);
+      const user = await createUser();
+      const first = await dependencies.createWorkspace({
+        user,
+        name: 'First',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-1',
+      });
+      const retry = await dependencies.createWorkspace({
+        user,
+        name: 'First',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-1',
+      });
+
+      expect(first).toMatchObject({ status: 'created', replayed: false });
+      expect(retry).toMatchObject({ status: 'created', replayed: true });
+      if (first.status === 'created' && retry.status === 'created') {
+        expect(retry.workspace.id).toBe(first.workspace.id);
+      }
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(1);
+      expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(1);
+    });
+
+    it('creates one workspace when the same key arrives many times at once', async () => {
+      const dependencies = setup(3);
+      const user = await createUser();
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          dependencies.createWorkspace({
+            user,
+            name: 'Once',
+            ...BUSINESS_DETAILS,
+            idempotencyKey: 'req-1',
+          })
+        )
+      );
+
+      expect(results.every((result) => result.status === 'created')).toBe(true);
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(1);
+    });
+
+    it('lets different keys, and different users with the same key, create their own workspaces', async () => {
+      const dependencies = setup(3);
+      const user = await createUser();
+      const other = await createUser();
+      await dependencies.createWorkspace({
+        user,
+        name: 'A',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-1',
+      });
+      await dependencies.createWorkspace({
+        user,
+        name: 'B',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-2',
+      });
+      await dependencies.createWorkspace({
+        user: other,
+        name: 'C',
+        ...BUSINESS_DETAILS,
+        idempotencyKey: 'req-1',
+      });
+
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(3);
+    });
+
     it('lets two different users each create up to the limit', async () => {
       const dependencies = setup(1);
       const first = await createUser();

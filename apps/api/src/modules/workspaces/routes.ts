@@ -8,7 +8,7 @@ import { requirePermission } from '../../middleware/requirePermission';
 import { requireWorkspace } from '../../middleware/requireWorkspace';
 import type { WorkspaceContext } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
-import { WORKSPACES_MESSAGES } from './constants';
+import { IDEMPOTENCY_KEY_HEADER, IDEMPOTENCY_KEY_PATTERN, WORKSPACES_MESSAGES } from './constants';
 import type { WorkspacesDependencies } from './types';
 
 /** Serves the workspace selector, workspace creation and the member list; every route needs a verified session. */
@@ -38,7 +38,20 @@ export function createWorkspaceRoutes({
         return undefined;
       }),
       async (c) => {
-        const result = await createWorkspace({ user: c.get('user'), ...c.req.valid('json') });
+        const idempotencyKey = c.req.header(IDEMPOTENCY_KEY_HEADER);
+        if (idempotencyKey !== undefined && !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            WORKSPACES_MESSAGES.INVALID_IDEMPOTENCY_KEY
+          );
+        }
+        const result = await createWorkspace({
+          user: c.get('user'),
+          ...c.req.valid('json'),
+          idempotencyKey,
+        });
 
         if (result.status === 'limit_reached') {
           return jsonError(
@@ -48,7 +61,7 @@ export function createWorkspaceRoutes({
             WORKSPACES_MESSAGES.LIMIT_REACHED
           );
         }
-        return c.json({ workspace: result.workspace }, 201);
+        return c.json({ workspace: result.workspace }, result.replayed ? 200 : 201);
       }
     )
     .get(

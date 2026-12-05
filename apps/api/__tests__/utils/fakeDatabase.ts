@@ -12,6 +12,7 @@ type FakeDatabase = {
  * A stand-in for the Drizzle client for database-free tests. Every query builder step is recorded and
  * returns the same builder; awaiting a query resolves to the next queued result. SQL itself is checked
  * by the real-Postgres tests in __tests__/db, so these tests cover the mapping and branching around it.
+ * A queued Error rejects the query instead of resolving it.
  */
 export function createFakeDatabase(results: unknown[]) {
   const queue = [...results];
@@ -24,7 +25,11 @@ export function createFakeDatabase(results: unknown[]) {
       {
         get(_target, property) {
           if (property === 'then') {
-            return (resolve: (value: unknown) => void) => resolve(queue.shift());
+            return (resolve: (value: unknown) => void, reject: (error: unknown) => void) => {
+              const next = queue.shift();
+              if (next instanceof Error) reject(next);
+              else resolve(next);
+            };
           }
           return (...args: unknown[]) => {
             calls.push({ method: String(property), args });

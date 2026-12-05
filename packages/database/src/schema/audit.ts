@@ -23,5 +23,10 @@ export const auditEvents = pgTable(
   (table) => [
     index('audit_events_workspace_occurred_idx').on(table.workspaceId, table.occurredAt.desc()),
     check('audit_events_action_valid', inList('action', Object.values(AuditAction))),
+    // Only account-wide billing actions may omit the workspace; the append-only trigger blocks later fixes.
+    check(
+      'audit_events_workspace_scoped',
+      sql`${table.workspaceId} is not null or ${table.action} like 'billing.%'`
+    ),
   ]
 ).enableRLS();

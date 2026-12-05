@@ -82,4 +82,10 @@ describe('getTestDatabaseUrl', () => {
       getTestDatabaseUrl({ TEST_DATABASE_URL: 'postgresql://u:p@db.example.test:5432/postgres' })
     ).toThrow('loopback');
   });
+
+  it.each(['host', 'database'])('refuses a URL that sets the %s query parameter', (parameter) => {
+    expect(() =>
+      getTestDatabaseUrl({ TEST_DATABASE_URL: `${url}?${parameter}=db.example.test` })
+    ).toThrow(`"${parameter}" query parameter`);
+  });
 });

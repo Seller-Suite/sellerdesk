@@ -106,6 +106,18 @@ describe('secret box', () => {
     expect(rotated.encrypt(PLAINTEXT, CONTEXT).split('.')[1]).toBe('k2');
   });
 
+  it('keeps the key state it was created with when the keyring changes later', () => {
+    const keyring = createSecretKeyring({ encryptionKey: KEY_A, keyId: 'k1' });
+    const box = createSecretBox(keyring);
+    const mutableKeyring = keyring as { currentKeyId: string; keys: Map<string, Buffer> };
+    mutableKeyring.keys.set('k2', Buffer.from(KEY_B, 'base64url'));
+    mutableKeyring.currentKeyId = 'k2';
+
+    const envelope = box.encrypt(PLAINTEXT, CONTEXT);
+    expect(envelope.split('.')[1]).toBe('k1');
+    expect(box.decrypt(envelope, CONTEXT)).toBe(PLAINTEXT);
+  });
+
   it('fails for an unknown key ID', () => {
     const envelope = boxWith(KEY_A, 'k1').encrypt(PLAINTEXT, CONTEXT);
     expect(catchSecretBoxError(() => boxWith(KEY_B, 'k2').decrypt(envelope, CONTEXT)).code).toBe(

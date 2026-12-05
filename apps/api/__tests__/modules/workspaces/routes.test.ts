@@ -30,7 +30,11 @@ function setup(overrides: Partial<WorkspacesDependencies> = {}) {
       workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role: WorkspaceRole.AGENT } : null
     ),
     listWorkspaces: jest.fn(async () => [created]),
-    createWorkspace: jest.fn(async () => ({ status: 'created' as const, workspace: created })),
+    createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+      status: 'created',
+      workspace: created,
+      replayed: false,
+    })),
     listMembers: jest.fn(async () => []),
     ...overrides,
   };
@@ -38,11 +42,15 @@ function setup(overrides: Partial<WorkspacesDependencies> = {}) {
   return { app, dependencies };
 }
 
-/** Sends a JSON POST to the create route. */
-function postCreate(app: ReturnType<typeof setup>['app'], body: unknown) {
+/** Sends a JSON POST to the create route, with optional extra headers. */
+function postCreate(
+  app: ReturnType<typeof setup>['app'],
+  body: unknown,
+  headers: Record<string, string> = {}
+) {
   return app.request('/api/workspaces', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
@@ -150,6 +158,51 @@ describe('POST /api/workspaces', () => {
       const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY, ...patch });
 
       expect(response.status).toBe(422);
+      expect(dependencies.createWorkspace).not.toHaveBeenCalled();
+    }
+  );
+
+  it('passes a valid Idempotency-Key to the create command', async () => {
+    const { app, dependencies } = setup();
+    await postCreate(app, { name: 'Acme', ...DETAILS_BODY }, { 'Idempotency-Key': 'req-123' });
+
+    expect(dependencies.createWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'req-123' })
+    );
+  });
+
+  it('returns 200 with the first workspace when the key was already used', async () => {
+    const { app } = setup({
+      createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+        status: 'created',
+        workspace: created,
+        replayed: true,
+      })),
+    });
+    const response = await postCreate(
+      app,
+      { name: 'Acme', ...DETAILS_BODY },
+      { 'Idempotency-Key': 'req-123' }
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ workspace: created });
+  });
+
+  it.each(['', 'has space', 'x'.repeat(129)])(
+    'returns 422 validation_failed for the invalid Idempotency-Key %j and creates nothing',
+    async (key) => {
+      const { app, dependencies } = setup();
+      const response = await postCreate(
+        app,
+        { name: 'Acme', ...DETAILS_BODY },
+        { 'Idempotency-Key': key }
+      );
+
+      expect(response.status).toBe(422);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+        'validation_failed'
+      );
       expect(dependencies.createWorkspace).not.toHaveBeenCalled();
     }
   );
