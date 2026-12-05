@@ -94,6 +94,20 @@ describe('getDeviceTimezone', () => {
 });
 
 describe('getRegionFromLocale', () => {
+  it('reads the region when Intl.Locale is unavailable', () => {
+    const original = Object.getOwnPropertyDescriptor(Intl, 'Locale')!;
+    Object.defineProperty(Intl, 'Locale', { ...original, value: undefined });
+
+    try {
+      expect(getRegionFromLocale('en-US')).toBe('US');
+      expect(getRegionFromLocale('zh-Hant-tw-u-nu-hanidec')).toBe('TW');
+      expect(getRegionFromLocale('en-u-nu-latn')).toBeUndefined();
+      expect(getRegionFromLocale('en')).toBeUndefined();
+    } finally {
+      Object.defineProperty(Intl, 'Locale', original);
+    }
+  });
+
   it('reads the region of a locale tag', () => {
     expect(getRegionFromLocale('en-IN')).toBe('IN');
     expect(getRegionFromLocale('pt-BR')).toBe('BR');

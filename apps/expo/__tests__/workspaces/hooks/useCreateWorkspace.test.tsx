@@ -50,10 +50,10 @@ async function setup(responses: (Response | Error)[]) {
       <ApiClientProvider client={client}>{children}</ApiClientProvider>
     </QueryClientProvider>
   );
-  const { result } = await renderHook(() => useCreateWorkspace(), { wrapper });
+  const { result } = await renderHook(() => useCreateWorkspace('user-1'), { wrapper });
   const sentKeys = () =>
     fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER));
-  return { result, fetchMock, sentKeys, invalidate };
+  return { result, fetchMock, sentKeys, invalidate, queryClient };
 }
 
 /** A successful create response. */
@@ -79,7 +79,10 @@ describe('useCreateWorkspace', () => {
   });
 
   it('sends a valid idempotency key and refreshes the workspace list on success', async () => {
-    const { result, sentKeys, invalidate } = await setup([created()]);
+    const { result, sentKeys, invalidate, queryClient } = await setup([created()]);
+    const queryKey = [...WORKSPACES_QUERY_KEY, 'user-1'];
+    queryClient.setQueryData(queryKey, []);
+    queryClient.setQueryData([...WORKSPACES_QUERY_KEY, 'user-2'], []);
 
     await act(async () => {
       await result.current.mutateAsync(INPUT);
@@ -87,7 +90,12 @@ describe('useCreateWorkspace', () => {
 
     expect(sentKeys()).toHaveLength(1);
     expect(sentKeys()[0]).toMatch(/^[\x21-\x7E]{1,128}$/);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: WORKSPACES_QUERY_KEY });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey, exact: true });
+    await expect(
+      queryClient.fetchQuery({ queryKey, queryFn: () => Promise.reject(new TypeError('Offline')) })
+    ).rejects.toThrow('Offline');
+    expect(queryClient.getQueryData(queryKey)).toEqual([WORKSPACE]);
+    expect(queryClient.getQueryData([...WORKSPACES_QUERY_KEY, 'user-2'])).toEqual([]);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toMatchObject({ replayed: false });
   });

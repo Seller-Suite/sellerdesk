@@ -1,5 +1,5 @@
 import { createIdempotentRequestKeys, createWorkspace, useApiClient } from '@repo/api-client';
-import type { CreateWorkspaceRequest } from '@repo/contracts';
+import type { CreateWorkspaceRequest, WorkspaceListItem } from '@repo/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
@@ -16,7 +16,7 @@ type CreateWorkspaceSubmission = {
  * submitted and travels with the mutation variables, so every automatic retry reuses it even if another
  * submission has started since. A manual retry of the same form reuses it too, until the create succeeds.
  */
-export function useCreateWorkspace() {
+export function useCreateWorkspace(userId?: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const [requestKeys] = useState(createIdempotentRequestKeys);
@@ -25,9 +25,16 @@ export function useCreateWorkspace() {
     mutationFn: ({ input, idempotencyKey }: CreateWorkspaceSubmission) =>
       createWorkspace(client, input, { idempotencyKey }),
     retry: shouldRetryCreateWorkspace,
-    onSuccess: async (_outcome, { input, idempotencyKey }) => {
+    // Publish the acknowledged workspace even if the subsequent list refresh fails.
+    onSuccess: async ({ workspace }, { input, idempotencyKey }) => {
+      const queryKey = [...WORKSPACES_QUERY_KEY, userId];
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<WorkspaceListItem[]>(queryKey, (current = []) => [
+        ...current.filter(({ id }) => id !== workspace.id),
+        workspace,
+      ]);
       requestKeys.release(input, idempotencyKey);
-      await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey, exact: true });
     },
   });
   const { mutate, mutateAsync } = mutation;

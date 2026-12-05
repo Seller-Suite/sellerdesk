@@ -1,5 +1,5 @@
 import type { ComponentProps, Ref } from 'react';
-import { TextInput as NativeTextInput } from 'react-native';
+import { Platform, TextInput as NativeTextInput } from 'react-native';
 
 import { useFormFieldContext } from '../formField/formFieldContext';
 import { joinClassNames } from '../utils';
@@ -25,6 +25,7 @@ const SIZE_CLASSES = {
 // The ref is declared explicitly because the native class props do not include it; React 19 passes it as a prop.
 export type TextInputProps = ComponentProps<typeof NativeTextInput> & {
   invalid?: boolean;
+  'aria-required'?: boolean;
   /** Resting outline: the border token, or input (the default for the form variant, matching the select triggers). */
   borderToken?: 'border' | 'input';
   /** Size: field is the standard 48px input; form is the regular-weight 16px entry used in setup forms; digit is the 56px box used for each digit of a code. */
@@ -39,6 +40,7 @@ export function TextInput({
   accessibilityLabel,
   accessibilityLabelledBy,
   accessibilityState,
+  'aria-required': ariaRequired,
   borderToken,
   className,
   editable = true,
@@ -53,10 +55,16 @@ export function TextInput({
   // Inside a FormField the error message is the hint; otherwise a generic invalid hint is used.
   const defaultHint = isInvalid ? (fieldContext?.error ?? 'Invalid entry') : fieldContext?.hint;
 
+  const required = ariaRequired ?? fieldContext?.required;
+  const hint = accessibilityHint ?? defaultHint;
+
   // iOS ignores accessibilityLabelledBy, so the visible FormField label is also passed as the name; a caller's value wins.
   return (
     <NativeTextInput
-      accessibilityHint={accessibilityHint ?? defaultHint}
+      {...{ 'aria-required': required }}
+      accessibilityHint={
+        Platform.OS !== 'web' && required ? ['Required.', hint].filter(Boolean).join(' ') : hint
+      }
       accessibilityLabel={accessibilityLabel ?? fieldContext?.label}
       accessibilityLabelledBy={
         accessibilityLabelledBy ?? (accessibilityLabel == null ? fieldContext?.labelId : undefined)

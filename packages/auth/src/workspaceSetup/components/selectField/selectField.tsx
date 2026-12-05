@@ -1,5 +1,5 @@
 import { FormField, Icon, Pressable, Text } from '@repo/ui';
-import { View } from 'react-native';
+import { Platform, View, type PointerEvent } from 'react-native';
 
 import type { SelectOption } from '../../types';
 
@@ -46,6 +46,11 @@ export function SelectField({
   const selected: SelectOption | undefined = options.find((option) => option.value === value);
   const displayLabel = selected?.label ?? value;
 
+  // Keeps presses inside this select from dismissing it through the surrounding form.
+  function keepPressInsideSelect(event: PointerEvent) {
+    event.stopPropagation();
+  }
+
   // Closes the list and tells the form the field was visited.
   function closeList() {
     onOpenChange(false);
@@ -60,9 +65,14 @@ export function SelectField({
 
   return (
     <FormField error={error} label={label} labelVariant="label" required={required}>
-      <View className="gap-2">
+      <View className="gap-2" onPointerDown={keepPressInsideSelect}>
         <Pressable
-          accessibilityHint={error}
+          {...{ 'aria-required': required }}
+          accessibilityHint={
+            Platform.OS !== 'web' && required
+              ? ['Required.', error].filter(Boolean).join(' ')
+              : error
+          }
           accessibilityLabel={label}
           accessibilityRole="combobox"
           accessibilityState={{ disabled, expanded: isOpen }}

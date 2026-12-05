@@ -3,6 +3,7 @@ import { Dimensions } from 'react-native';
 
 import { CreateWorkspaceScreen } from '../../src/workspaceSetup';
 import type { WorkspaceSetupResult, WorkspaceSetupScreenProps } from '../../src/workspaceSetup';
+import { WORKSPACE_SETUP_COPY } from '../../src/workspaceSetup/constants';
 
 /** Sets the window width the layout reads through useWindowDimensions. */
 function setWindowWidth(width: number) {
@@ -27,7 +28,7 @@ async function renderSetupScreen(overrides: Partial<WorkspaceSetupScreenProps> =
 async function fillRequiredFields(name = '  The Linen Boutique ') {
   await fireEvent.changeText(screen.getByLabelText(/^Business name/), name);
   await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
-  await fireEvent.press(screen.getByRole('menuitem', { name: 'Footwear' }));
+  await fireEvent.press(screen.getByRole('option', { name: 'Footwear' }));
 }
 
 describe('CreateWorkspaceScreen', () => {
@@ -109,7 +110,7 @@ describe('CreateWorkspaceScreen', () => {
       screen.getByPlaceholderText('Search or type a category'),
       'Handmade candles'
     );
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'Add “Handmade candles”' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'Add “Handmade candles”' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Create business' }));
 
     await waitFor(() =>
@@ -125,11 +126,11 @@ describe('CreateWorkspaceScreen', () => {
 
     await fireEvent.press(screen.getByRole('combobox', { name: 'Country' }));
     await fireEvent.changeText(screen.getByPlaceholderText('Search countries'), 'united st');
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'United States' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'United States' }));
 
     await fireEvent.press(screen.getByRole('combobox', { name: 'Currency' }));
     await fireEvent.changeText(screen.getByPlaceholderText('Search currencies'), 'usd');
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'USD — US Dollar' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'USD — US Dollar' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Create business' }));
 
     await waitFor(() =>
@@ -144,13 +145,13 @@ describe('CreateWorkspaceScreen', () => {
     await fillRequiredFields();
 
     await fireEvent.press(screen.getByRole('combobox', { name: 'Country' }));
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'United States' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'United States' }));
     expect(screen.getByText('USD — US Dollar')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('combobox', { name: 'Currency' }));
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'EUR — Euro' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'EUR — Euro' }));
     await fireEvent.press(screen.getByRole('combobox', { name: 'Country' }));
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'Japan' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'Japan' }));
     expect(screen.getByText('EUR — Euro')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Create business' }));
@@ -189,6 +190,17 @@ describe('CreateWorkspaceScreen', () => {
     expect(
       screen.queryByTestId('workspace-setup-backdrop', { includeHiddenElements: true })
     ).toBeNull();
+  });
+
+  it('closes an open list when the form heading is pressed', async () => {
+    await renderSetupScreen();
+    await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
+    await fireEvent(
+      screen.getByRole('header', { name: WORKSPACE_SETUP_COPY.heading }),
+      'pointerDown'
+    );
+
+    expect(screen.queryByPlaceholderText('Search or type a category')).toBeNull();
   });
 
   it('closes an open list when another field takes focus', async () => {

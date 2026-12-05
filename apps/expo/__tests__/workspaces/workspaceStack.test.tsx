@@ -35,7 +35,7 @@ const GUEST: RouteAccess = { canUseWorkspace: false, canUseAdmin: false, canUseA
 type Answer = Response | Error | Promise<Response>;
 
 /** Renders the stack with a fetch that answers from a queue, repeating the last answer when it runs out. */
-async function setup(access: RouteAccess, answers: Answer[]) {
+async function setup(access: RouteAccess, answers: Answer[], emailVerified = true) {
   const queue = [...answers];
   const fetchMock = jest.fn(async () => {
     const next = queue.length > 1 ? queue.shift() : queue[0];
@@ -51,7 +51,9 @@ async function setup(access: RouteAccess, answers: Answer[]) {
       <ApiClientProvider client={client}>{children}</ApiClientProvider>
     </QueryClientProvider>
   );
-  await render(<WorkspaceStack access={access} userId="user-1" />, { wrapper });
+  await render(<WorkspaceStack access={access} emailVerified={emailVerified} userId="user-1" />, {
+    wrapper,
+  });
   return { fetchMock, queryClient };
 }
 
@@ -114,6 +116,33 @@ describe('WorkspaceStack', () => {
 
     expect(screen.queryByTestId('workspace-check-failed')).toBeNull();
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
+    await act(async () => queryClient.clear());
+  });
+
+  it('lets an unverified seller reach verification and sign-out without checking membership', async () => {
+    const { fetchMock, queryClient } = await setup(SIGNED_IN, [workspaces([])], false);
+
+    expect(screen.getByText('screen:home')).toBeOnTheScreen();
+    expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
+    expect(screen.queryByText('screen:workspace/create')).toBeNull();
+    expect(screen.queryByText('screen:index')).toBeNull();
+    expect(screen.queryByTestId('workspace-check-loading')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => queryClient.clear());
+  });
+
+  it('offers recovery when a cached empty list fails to refresh', async () => {
+    const { queryClient } = await setup(SIGNED_IN, [
+      workspaces([]),
+      new TypeError('Network request failed'),
+    ]);
+    expect(await screen.findByText('screen:workspace/create')).toBeOnTheScreen();
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+    });
+
+    expect(await screen.findByTestId('workspace-check-failed')).toBeOnTheScreen();
     await act(async () => queryClient.clear());
   });
 

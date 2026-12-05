@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
+import { Platform } from 'react-native';
 
 import { SelectField } from '../../../src/workspaceSetup/components/selectField';
 import { toLabelOptions } from '../../../src/workspaceSetup/utils';
@@ -40,6 +41,15 @@ async function renderSelect(overrides: HarnessProps = {}) {
 }
 
 describe('SelectField', () => {
+  it('does not select an unhighlighted option on Enter', async () => {
+    const { onChange } = await renderSelect({ value: 'Services' });
+    await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
+    await fireEvent(screen.getByPlaceholderText('Search categories'), 'submitEditing');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('Search categories')).toBeOnTheScreen();
+  });
+
   it('shows the placeholder, then the chosen label', async () => {
     await renderSelect();
     expect(screen.getByText('Select a category')).toBeOnTheScreen();
@@ -69,11 +79,11 @@ describe('SelectField', () => {
       disabled: false,
       expanded: true,
     });
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'Services' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'Services' }));
 
     expect(onChange).toHaveBeenCalledWith('Services');
     expect(onBlur).toHaveBeenCalled();
-    expect(screen.queryByRole('menuitem', { name: 'Services' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Services' })).toBeNull();
   });
 
   it('closes without choosing when the trigger is pressed again', async () => {
@@ -90,8 +100,8 @@ describe('SelectField', () => {
     await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
     await fireEvent.changeText(screen.getByPlaceholderText('Search categories'), 'foo');
 
-    expect(screen.getByRole('menuitem', { name: 'Footwear' })).toBeOnTheScreen();
-    expect(screen.queryByRole('menuitem', { name: 'Services' })).toBeNull();
+    expect(screen.getByRole('option', { name: 'Footwear' })).toBeOnTheScreen();
+    expect(screen.queryByRole('option', { name: 'Services' })).toBeNull();
 
     await fireEvent.changeText(screen.getByPlaceholderText('Search categories'), 'zzz');
     expect(screen.getByText('No matches found.')).toBeOnTheScreen();
@@ -105,7 +115,7 @@ describe('SelectField', () => {
     expect(screen.queryByText('Add “footwear”')).toBeNull();
 
     await fireEvent.changeText(screen.getByPlaceholderText('Search categories'), ' Candles ');
-    await fireEvent.press(screen.getByRole('menuitem', { name: 'Add “Candles”' }));
+    await fireEvent.press(screen.getByRole('option', { name: 'Add “Candles”' }));
     expect(onChange).toHaveBeenCalledWith('Candles');
   });
 
@@ -113,7 +123,7 @@ describe('SelectField', () => {
     await renderSelect({ value: 'Footwear' });
     await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
 
-    expect(screen.getByRole('menuitem', { name: 'Footwear' })).toBeSelected();
+    expect(screen.getByRole('option', { name: 'Footwear' })).toBeSelected();
   });
 
   it('closes on Escape from the search box', async () => {
@@ -185,6 +195,33 @@ describe('SelectField', () => {
     expect(onChange).toHaveBeenCalledWith('Food & Beverage');
   });
 
+  it('exposes the same active option to web assistive technology that Enter will select', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      const { onChange } = await renderSelect({ required: true });
+      await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
+      const search = screen.getByPlaceholderText('Search categories');
+      const listId: string = search.props['aria-controls'];
+      expect(listId).toBeTruthy();
+      const list = screen.getByTestId(listId);
+      expect(list).toHaveProp('role', 'listbox');
+      expect(list).toHaveProp('nativeID', listId);
+      expect(search.props['aria-activedescendant']).toBeUndefined();
+      expect(search).toHaveProp('aria-required', false);
+
+      await pressSearchKey('ArrowDown');
+      await pressSearchKey('ArrowDown');
+      expect(screen.getByPlaceholderText('Search categories')).toHaveProp(
+        'aria-activedescendant',
+        screen.getByRole('option', { name: 'Food & Beverage' }).props.nativeID
+      );
+      await fireEvent(search, 'submitEditing');
+      expect(onChange).toHaveBeenCalledWith('Food & Beverage');
+    } finally {
+      platform.restore();
+    }
+  });
+
   it('wraps from the last row back to the first with ArrowDown', async () => {
     const { onChange } = await renderSelect();
     await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
@@ -233,13 +270,13 @@ describe('SelectField', () => {
   it('marks the highlighted row only after the seller navigates or types', async () => {
     await renderSelect();
     await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
-    expect(screen.getByRole('menuitem', { name: 'Footwear' })).not.toHaveProp(
+    expect(screen.getByRole('option', { name: 'Footwear' })).not.toHaveProp(
       'className',
       expect.stringContaining(' bg-muted')
     );
 
     await pressSearchKey('ArrowDown');
-    expect(screen.getByRole('menuitem', { name: 'Footwear' })).toHaveProp(
+    expect(screen.getByRole('option', { name: 'Footwear' })).toHaveProp(
       'className',
       expect.stringContaining(' bg-muted')
     );
@@ -252,8 +289,9 @@ describe('SelectField', () => {
     expect(screen.getByPlaceholderText('Search categories')).toHaveProp('maxLength', 10);
   });
 
-  it('shows a required marker', async () => {
+  it('marks a required trigger visually and for assistive technology', async () => {
     await renderSelect({ required: true });
     expect(screen.getByText('*', { includeHiddenElements: true })).toBeOnTheScreen();
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveProp('aria-required', true);
   });
 });

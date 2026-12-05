@@ -43,6 +43,12 @@ The root Expo Router error boundary renders an app-owned recovery screen and rep
 that adapter when the product selects an observability vendor; keep vendor SDKs out of shared UI and
 avoid exposing raw error messages to users.
 
+### Business category rollout
+
+Migration `0009_blushing_mac_gargan` converts legacy category codes to display labels. Schedule the cutover with workspace creation paused. Drain old API instances and take a database backup before applying the migration. Deploy the updated API and make the updated setup form available before reopening workspace creation. Retire or require refresh of old setup clients, since they can still submit legacy codes as free text to the new API.
+
+Treat the migration as forward-only once the new API has accepted free-text categories. Rolling the API back after that point requires a compatible build or a plan to preserve and reconcile the new data before restoring the old constraint.
+
 ## Packages have one job
 
 `@repo/theme` contains semantic design tokens and the typed light and dark themes. It has no React

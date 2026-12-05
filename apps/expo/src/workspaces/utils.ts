@@ -38,6 +38,12 @@ export function getDeviceTimezone(): string | undefined {
 
 /** Reads the two-letter region out of a locale tag such as en-IN, or undefined when the tag has none or is malformed. */
 export function getRegionFromLocale(localeTag: string): string | undefined {
+  if (typeof Intl.Locale !== 'function') {
+    // The region follows the language and optional script, before variants and extensions.
+    return /^[a-z]{2,8}(?:-[a-z]{4})?-([a-z]{2}|[0-9]{3})(?=-|$)(?:-[a-z0-9]{1,8})*$/i
+      .exec(localeTag)?.[1]
+      ?.toUpperCase();
+  }
   try {
     return new Intl.Locale(localeTag).region;
   } catch {

@@ -22,7 +22,9 @@ The included instructions cover the facts that are easy to get subtly wrong:
 
 That means a task can focus on the outcome instead of repeating the repository tour every time.
 
-Project skills the team has pinned live in `.agents/skills`; for UI work, the gluestack-ui-v5 skill there is locked in `skills-lock.json`, and [`AGENTS.md`](../AGENTS.md) section 9 tells agents to read it first.
+### Project skills
+
+For UI work, read the locally provisioned gluestack-ui-v5 skill in `.agents/skills` and its sub-skills when available. In a fresh checkout without it, follow [section 9 of AGENTS.md](../AGENTS.md#9-ui-implementation-standards) and the official component docs. The [pinned upstream skill source](https://github.com/gluestack/agent-skills/tree/12ba10a0df78a65934d15fb217d9c89df949f826) is available for reference. Q-56 tracks whether to commit the skill files and lockfile.
 
 ## Optional Expo skills
 

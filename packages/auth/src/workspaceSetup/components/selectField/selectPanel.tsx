@@ -1,10 +1,12 @@
 import { Icon, Pressable, Text, TextInput } from '@repo/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
+  Platform,
   ScrollView,
   View,
   type NativeSyntheticEvent,
   type TextInputKeyPressEventData,
+  type ViewProps,
 } from 'react-native';
 
 import { SELECT_LIST_MAX_HEIGHT_CLASS } from '../../constants';
@@ -42,6 +44,7 @@ export function SelectPanel({
   searchPlaceholder,
   value,
 }: SelectPanelProps) {
+  const listId = useId();
   const [query, setQuery] = useState('');
   const [keyboardIndex, setKeyboardIndex] = useState<number>();
   const panelRef = useRef<View>(null);
@@ -57,7 +60,15 @@ export function SelectPanel({
     Math.max(rowCount - 1, 0)
   );
   // The highlight shows once the seller navigates or types, so Enter's target is always visible and a fresh list is not pre-marked.
-  const isActiveVisible = keyboardIndex !== undefined || typedText !== '';
+  const isActiveVisible = rowCount > 0 && (keyboardIndex !== undefined || typedText !== '');
+  const webSearchProps = Platform.OS === 'web' && {
+    'aria-activedescendant': isActiveVisible ? `${listId}-${activeIndex}` : undefined,
+    'aria-autocomplete': 'list',
+    'aria-controls': listId,
+    'aria-expanded': true,
+    blurOnSubmit: false,
+    role: 'combobox' as const,
+  };
 
   useEffect(() => {
     scrollNodeIntoView(panelRef.current);
@@ -75,6 +86,7 @@ export function SelectPanel({
 
   // Chooses the highlighted row's value: the typed custom text first when offered, otherwise the matching option.
   function submitSearch() {
+    if (!isActiveVisible) return;
     const picked =
       canAddCustom && activeIndex === 0 ? typedText : matches[activeIndex - customRowCount]?.value;
     if (picked !== undefined) onSelect(picked);
@@ -99,7 +111,10 @@ export function SelectPanel({
   return (
     <View className="gap-2 rounded-sm border border-input bg-card p-2" ref={panelRef}>
       <TextInput
+        {...webSearchProps}
         accessibilityLabel={searchPlaceholder}
+        aria-required={false}
+        submitBehavior="submit"
         autoCapitalize="none"
         autoCorrect={false}
         autoFocus
@@ -115,12 +130,18 @@ export function SelectPanel({
       <ScrollView
         className={SELECT_LIST_MAX_HEIGHT_CLASS}
         keyboardShouldPersistTaps="handled"
+        nativeID={listId}
         nestedScrollEnabled
+        // React Native Web supports the DOM listbox role, which is absent from RN's Role type.
+        role={Platform.OS === 'web' ? ('listbox' as ViewProps['role']) : undefined}
+        testID={listId}
       >
         {canAddCustom ? (
           <Pressable
-            accessibilityRole="menuitem"
+            accessibilityRole="none"
+            role="option"
             className={`min-h-11 flex-row items-center rounded-sm px-4 py-2 hover:bg-muted ${isActiveVisible && activeIndex === 0 ? 'bg-muted' : ''}`}
+            nativeID={`${listId}-0`}
             onPress={() => onSelect(typedText)}
             ref={(node) => {
               rowRefs.current[0] = node;
@@ -138,10 +159,12 @@ export function SelectPanel({
           return (
             <Pressable
               accessibilityLabel={option.label}
-              accessibilityRole="menuitem"
+              accessibilityRole="none"
+              role="option"
               accessibilityState={{ selected: isSelected }}
               className={`min-h-11 flex-row items-center gap-2 rounded-sm px-4 py-2 hover:bg-muted ${isActive ? 'bg-muted' : isSelected ? 'bg-accent' : ''}`}
               key={option.value}
+              nativeID={`${listId}-${rowIndex}`}
               onPress={() => onSelect(option.value)}
               ref={(node) => {
                 rowRefs.current[rowIndex] = node;

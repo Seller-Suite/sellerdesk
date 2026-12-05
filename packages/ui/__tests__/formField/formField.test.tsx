@@ -6,7 +6,7 @@ import { TextInput } from '../../src/textInput';
 import { FormField } from '../../src/formField/formField';
 
 describe('FormField', () => {
-  it('marks a required field with an asterisk that assistive technology skips', async () => {
+  it('announces required on the input and hides the visual asterisk from assistive technology', async () => {
     await render(
       <FormField label="Business name" required>
         <TextInput />
@@ -15,7 +15,7 @@ describe('FormField', () => {
 
     const asterisk = screen.getByText('*', { includeHiddenElements: true });
     expect(asterisk).toHaveProp('aria-hidden', true);
-    expect(screen.getByLabelText(/^Business name/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Business name/)).toHaveProp('aria-required', true);
   });
 
   it('shows no asterisk by default', async () => {

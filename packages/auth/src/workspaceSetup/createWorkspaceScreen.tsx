@@ -125,6 +125,7 @@ export function CreateWorkspaceScreen({
   const form = (
     <View
       className="relative z-10 w-full gap-6 rounded-md border border-border bg-card p-4 lg:gap-8 lg:p-8"
+      onPointerDown={openSelect ? closeOpenSelect : undefined}
       testID="workspace-setup-form"
     >
       <Text accessibilityRole="header" variant="heading" className="lg:text-display">

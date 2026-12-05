@@ -49,7 +49,7 @@ export function FormField({
   );
 
   return (
-    <FormFieldContext.Provider value={{ label, labelId, error, hint }}>
+    <FormFieldContext.Provider value={{ label, labelId, error, hint, required }}>
       <View className="gap-2">
         {labelAccessory ? (
           <View className="w-full flex-row items-start gap-2">
