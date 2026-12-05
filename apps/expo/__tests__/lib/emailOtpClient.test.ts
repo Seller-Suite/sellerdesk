@@ -67,4 +67,35 @@ describe('SellerDesk email OTP client', () => {
     });
     expect(notify).not.toHaveBeenCalled();
   });
+
+  it('requests an email change code for the replacement address', async () => {
+    const { fetch, notify, emailOtp } = setup();
+    const body = { email: emailCode.email };
+
+    await emailOtp.requestEmailChange(body);
+
+    expect(fetch).toHaveBeenCalledWith('/email-otp/request-email-change', {
+      method: 'POST',
+      body,
+    });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the session only when the email change is confirmed', async () => {
+    const { fetch, notify, emailOtp } = setup();
+    fetch.mockResolvedValueOnce({ data: null, error: { code: 'INVALID_OTP' } });
+
+    await expect(emailOtp.confirmEmailChange(emailCode)).resolves.toMatchObject({
+      error: { code: 'INVALID_OTP' },
+    });
+    expect(notify).not.toHaveBeenCalled();
+
+    await emailOtp.confirmEmailChange(emailCode);
+    expect(fetch).toHaveBeenLastCalledWith('/email-otp/change-email', {
+      method: 'POST',
+      body: emailCode,
+    });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith('$sessionSignal');
+  });
 });

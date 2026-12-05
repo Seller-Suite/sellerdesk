@@ -10,9 +10,11 @@ function createFetchMock(response: Response) {
   return jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () => response);
 }
 
-// Wraps the hook with a query client that does not retry, and an API client that uses the fetch mock.
+// Wraps the hook with the fetch mock and disables query retries and garbage collection timers.
 function createWrapper(fetchMock: ReturnType<typeof createFetchMock>) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
   const apiClient = createApiClient('http://api.test', { fetch: fetchMock });
 
   return function Wrapper({ children }: { children: ReactNode }) {
