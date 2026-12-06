@@ -23,7 +23,7 @@ export function EmailSignInLayout({ children, onBack }: EmailSignInLayoutProps) 
   return (
     <Box className="flex-1 overflow-hidden">
       <ScrollView contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
-        <Box className="mx-auto w-full max-w-sm flex-1 px-7 pb-10 pt-6 lg:max-w-5xl lg:flex-row lg:items-center lg:justify-center lg:gap-12 lg:px-8 lg:py-10 xl:max-w-7xl xl:-translate-x-7 xl:gap-32">
+        <Box className="mx-auto w-full max-w-sm flex-1 px-7 pb-10 pt-15 lg:max-w-5xl lg:flex-row lg:items-center lg:justify-center lg:gap-12 lg:px-8 lg:py-10 xl:max-w-7xl xl:-translate-x-7 xl:gap-32">
           <Box className="hidden w-114 lg:flex">
             <InboxIllustration />
           </Box>
