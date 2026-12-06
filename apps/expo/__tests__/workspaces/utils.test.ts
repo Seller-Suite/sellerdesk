@@ -139,6 +139,32 @@ describe('getDeviceCountry', () => {
     }
   });
 
+  beforeEach(() => {
+    jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      locale: 'en-GB',
+      timeZone: 'UTC',
+    } as Intl.ResolvedDateTimeFormatOptions);
+  });
+
+  it.each([
+    ['Asia/Kolkata', 'IN'],
+    ['Asia/Calcutta', 'IN'],
+    ['America/Toronto', 'CA'],
+    ['America/Vancouver', 'CA'],
+    ['Europe/Paris', 'FR'],
+    ['Europe/Monaco', 'MC'],
+    ['Australia/Perth', 'AU'],
+    ['Pacific/Auckland', 'NZ'],
+  ])('uses %s to suggest %s over a UK browser language', (timeZone, country) => {
+    setBrowserLanguages(['en-GB']);
+    jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      locale: 'en-GB',
+      timeZone,
+    } as Intl.ResolvedDateTimeFormatOptions);
+
+    expect(getDeviceCountry()).toBe(country);
+  });
+
   it('uses the first browser language that carries a known region', () => {
     setBrowserLanguages(['en', 'fr-CA', 'en-US']);
     expect(getDeviceCountry()).toBe('CA');

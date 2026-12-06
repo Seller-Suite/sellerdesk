@@ -3,6 +3,7 @@ import type { WorkspaceSetupError } from '@repo/auth';
 import { COUNTRIES, createWorkspaceInputSchema } from '@repo/contracts';
 
 import {
+  COUNTRY_BY_TIME_ZONE,
   CREATE_WORKSPACE_FALLBACK_MESSAGE,
   CREATE_WORKSPACE_MAX_RETRIES,
   CREATE_WORKSPACE_NETWORK_MESSAGE,
@@ -52,8 +53,7 @@ export function getRegionFromLocale(localeTag: string): string | undefined {
 }
 
 /**
- * Finds the seller's country from the browser or device language settings, the first region that is a known country wins.
- * It reads the language region (en-US means United States), not the physical location: no GPS, IP lookup or permission is used.
+ * Uses the device's geographic time zone as a country hint, then checks browser and device language regions.
  * Returns undefined when no setting carries a usable region, so the setup screen falls back to India.
  */
 export function getDeviceCountry(): string | undefined {
@@ -61,7 +61,10 @@ export function getDeviceCountry(): string | undefined {
   const browserLocales = typeof navigator === 'undefined' ? [] : (navigator.languages ?? []);
   let deviceLocale: string | undefined;
   try {
-    deviceLocale = Intl.DateTimeFormat().resolvedOptions().locale;
+    const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const country = COUNTRY_BY_TIME_ZONE.get(timeZone);
+    if (country && knownCodes.has(country)) return country;
+    deviceLocale = locale;
   } catch {
     deviceLocale = undefined;
   }

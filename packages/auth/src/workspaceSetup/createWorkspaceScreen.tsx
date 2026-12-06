@@ -27,7 +27,7 @@ import { toFieldValidation } from '../utils';
 import { CollapsibleSection } from './components/collapsibleSection';
 import { SelectField } from './components/selectField';
 import { WelcomePanel } from './components/welcomePanel';
-import { WORKSPACE_SETUP_COPY, WORKSPACE_SETUP_FORM_COLUMN_CLASSES } from './constants';
+import { WORKSPACE_SETUP_COPY } from './constants';
 import type {
   SelectName,
   WorkspaceSetupError,
@@ -71,9 +71,6 @@ export function CreateWorkspaceScreen({
   // Once the seller picks a currency themselves, changing the country no longer overwrites it.
   const isCurrencyChosenRef = useRef(false);
   const isWide = useIsWideLayout();
-  // On narrow screens an open country or currency list needs the full width, so the pair stacks while one is open.
-  const isLocaleListStacked =
-    Platform.OS !== 'web' && !isWide && (openSelect === 'country' || openSelect === 'currency');
 
   // Closes any open list; used by the backdrop and when another field takes focus.
   function closeOpenSelect() {
@@ -188,8 +185,8 @@ export function CreateWorkspaceScreen({
           )}
           rules={{ validate: (value) => toFieldValidation(fieldSchemas.category.safeParse(value)) }}
         />
-        <Box className={isLocaleListStacked ? 'w-full gap-4' : 'w-full flex-row items-start gap-4'}>
-          <Box className={isLocaleListStacked ? 'w-full' : 'min-w-0 flex-1'}>
+        <Box className={isWide ? 'w-full flex-row items-start gap-4' : 'w-full flex-col gap-4'}>
+          <Box className={isWide ? 'min-w-0 flex-1' : 'w-full'}>
             <Controller
               control={control}
               name="country"
@@ -216,7 +213,7 @@ export function CreateWorkspaceScreen({
               }}
             />
           </Box>
-          <Box className={isLocaleListStacked ? 'w-full' : 'min-w-0 flex-1'}>
+          <Box className={isWide ? 'min-w-0 flex-1' : 'w-full'}>
             <Controller
               control={control}
               name="currency"
@@ -388,16 +385,18 @@ export function CreateWorkspaceScreen({
   return (
     <Screen contentContainerClassName="p-4 lg:p-8" testID="workspace-setup-screen">
       {isWide ? (
-        <Box className="w-full flex-1 flex-row items-start gap-12" testID="workspace-setup-wide">
+        <Box className="mx-auto w-full max-w-7xl flex-1 gap-6" testID="workspace-setup-wide">
           {backdrop}
-          <Box className="w-[46%] max-w-[600px] gap-12">
-            <Wordmark />
-            <WelcomePanel isWide />
-            <Text className="text-muted-foreground" variant="caption">
-              {WORKSPACE_SETUP_COPY.footer}
-            </Text>
+          <Wordmark />
+          <Box className="w-full flex-row items-stretch gap-6 xl:gap-12">
+            <Box className="w-[46%] max-w-[600px]">
+              <WelcomePanel isWide />
+            </Box>
+            <Box className="z-10 min-w-0 flex-1">{form}</Box>
           </Box>
-          <Box className={WORKSPACE_SETUP_FORM_COLUMN_CLASSES}>{form}</Box>
+          <Text className="text-muted-foreground" variant="caption">
+            {WORKSPACE_SETUP_COPY.footer}
+          </Text>
         </Box>
       ) : (
         <Box className="w-full gap-6" testID="workspace-setup-narrow">
