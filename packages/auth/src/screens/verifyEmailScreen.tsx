@@ -14,6 +14,8 @@ import { resolveVerifyEmailContentKey } from './utils';
 export function VerifyEmailScreen({
   backLabel = VERIFY_EMAIL_COPY.backLabel,
   email,
+  heading = VERIFY_EMAIL_COPY.heading,
+  submitLabel = VERIFY_EMAIL_COPY.submitLabel,
   onBack,
   onPasteFromClipboard,
   onResend,
@@ -34,8 +36,8 @@ export function VerifyEmailScreen({
   // The prefix names a failed arrival send instead of claiming that a code was sent.
   const copy: CodeEntryCopy = {
     backLabel,
-    heading: VERIFY_EMAIL_COPY.heading,
-    submitLabel: VERIFY_EMAIL_COPY.submitLabel,
+    heading,
+    submitLabel,
     description: (
       <View>
         <Text className="text-muted-foreground" variant="body">

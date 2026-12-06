@@ -26,7 +26,7 @@ export type CodeEntryPanelProps = {
   onPasteFromClipboard?: () => void;
 };
 
-// Six-digit code form shared by email verification and password recovery; the expired state turns the action into a new-code request.
+// Six-digit code form shared by email-code flows; the expired state turns the action into a new-code request.
 export function CodeEntryPanel({
   copy,
   onBack,

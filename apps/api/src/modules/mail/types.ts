@@ -4,5 +4,5 @@ export type MailMessage = {
   payload: Record<string, unknown>;
 };
 
-/** Account mail kinds that carry a one-time code: email verification and password recovery. */
-export type AuthMailKind = 'verification' | 'passwordReset';
+/** Account mail kinds that carry a one-time code: email verification and sign-in. */
+export type AuthMailKind = 'verification' | 'signIn';

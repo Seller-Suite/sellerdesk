@@ -1,19 +1,8 @@
 import type { CodeVerification } from '../hooks/useCodeVerification';
 
-import type { AuthContentKey, VerifyEmailContentKey } from './constants';
+import type { VerifyEmailContentKey } from './constants';
 
-/** Picks the Figma frame that matches the code form: lockout, wrong code, expired code, or the screen's default frame. */
-export function resolveCodeEntryContentKey(
-  verification: Pick<CodeVerification, 'lockout' | 'status'>,
-  defaultKey: AuthContentKey
-): AuthContentKey {
-  if (verification.lockout) return 'tooManyAttempts';
-  if (verification.status === 'incorrect') return 'incorrectCode';
-  if (verification.status === 'expired') return 'codeExpired';
-  return defaultKey;
-}
-
-// Picks the verify-email frame for the code form state; its expired, incorrect and throttled frames are kept apart from the recovery-code page.
+// Picks the verify-email frame for the code form state; including the expired, incorrect, and throttled states.
 export function resolveVerifyEmailContentKey(
   verification: Pick<CodeVerification, 'lockout' | 'status'>
 ): VerifyEmailContentKey {

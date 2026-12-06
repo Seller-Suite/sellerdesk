@@ -1,16 +1,10 @@
 import { AUTH_BASE_PATH, PATHS } from './constants';
 import {
-  handleEmailSignIn,
   handleEmailChangeRequest,
   handleEmailChangeConfirmation,
-  handlePasswordChange,
   handleProfileUpdate,
-  handleRecoveryCodeCheck,
-  handleRecoveryCodeRequest,
-  handleRecoveryPasswordReset,
-  handleSignup,
+  handleSignInCode,
   handleSocialAuth,
-  handleUsernameSignIn,
   handleVerificationCodeCheck,
   handleVerificationCodeResend,
 } from './requests/handlers';
@@ -24,17 +18,11 @@ export function createAuthDispatcher(
   options: AuthRequestOptions
 ): AuthHandler {
   const handlers = new Map<string, AuthRequestHandler>([
-    [PATHS.SIGN_UP, handleSignup],
-    [PATHS.SIGN_IN_EMAIL, handleEmailSignIn],
-    [PATHS.SIGN_IN_USERNAME, handleUsernameSignIn],
+    [PATHS.SIGN_IN_CODE, handleSignInCode],
     [PATHS.SIGN_IN_SOCIAL, handleSocialAuth],
     [PATHS.LINK_SOCIAL, handleSocialAuth],
     [PATHS.SEND_VERIFICATION_CODE, handleVerificationCodeResend],
     [PATHS.VERIFY_EMAIL_CODE, handleVerificationCodeCheck],
-    [PATHS.REQUEST_RECOVERY_CODE, handleRecoveryCodeRequest],
-    [PATHS.CHECK_RECOVERY_CODE, handleRecoveryCodeCheck],
-    [PATHS.RESET_PASSWORD_WITH_CODE, handleRecoveryPasswordReset],
-    [PATHS.CHANGE_PASSWORD, handlePasswordChange],
     [PATHS.UPDATE_USER, handleProfileUpdate],
     [PATHS.REQUEST_EMAIL_CHANGE, handleEmailChangeRequest],
     [PATHS.CONFIRM_EMAIL_CHANGE, handleEmailChangeConfirmation],

@@ -11,6 +11,19 @@ export function sellerDeskEmailOtpClient() {
     getActions($fetch, $store) {
       return {
         emailOtp: {
+          // Requests an email code for new or returning users.
+          sendSignInCode(body: EmailInput) {
+            return $fetch<{ success: boolean }>('/email-otp/send-verification-otp', {
+              method: 'POST',
+              body: { ...body, type: 'sign-in' },
+            });
+          },
+          // Establishes the session and refreshes the session store after the cookie is saved.
+          async signIn(body: EmailCodeInput) {
+            const result = await $fetch('/sign-in/email-otp', { method: 'POST', body });
+            if (!result.error) $store.notify('$sessionSignal');
+            return result;
+          },
           // Requests a new verification code for an email address.
           sendVerificationOtp(body: EmailInput) {
             return $fetch<{ success: boolean }>('/email-otp/send-verification-otp', {
@@ -42,27 +55,6 @@ export function sellerDeskEmailOtpClient() {
             });
             if (!result.error) $store.notify('$sessionSignal');
             return result;
-          },
-          // Requests a password recovery code for an email address.
-          requestPasswordReset(body: EmailInput) {
-            return $fetch<{ success: boolean }>('/email-otp/request-password-reset', {
-              method: 'POST',
-              body,
-            });
-          },
-          // Checks a recovery code before password reset.
-          checkVerificationOtp(body: EmailCodeInput) {
-            return $fetch<{ success: boolean }>('/email-otp/check-verification-otp', {
-              method: 'POST',
-              body,
-            });
-          },
-          // Sends both password fields so the dispatcher can validate the confirmation.
-          resetPassword(body: Contracts.ResetPasswordInput) {
-            return $fetch<{ success: boolean }>('/email-otp/reset-password', {
-              method: 'POST',
-              body,
-            });
           },
         },
       };

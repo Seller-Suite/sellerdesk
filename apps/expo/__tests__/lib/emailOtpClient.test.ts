@@ -17,20 +17,20 @@ describe('SellerDesk email OTP client', () => {
     return { fetch, notify, emailOtp };
   }
 
-  it('sends code requests to the verification and recovery endpoints', async () => {
+  it('sends code requests to the verification and sign-in purposes', async () => {
     const { fetch, emailOtp } = setup();
     const body = { email: emailCode.email };
 
     await emailOtp.sendVerificationOtp(body);
-    await emailOtp.requestPasswordReset(body);
+    await emailOtp.sendSignInCode(body);
 
     expect(fetch).toHaveBeenNthCalledWith(1, '/email-otp/send-verification-otp', {
       method: 'POST',
       body,
     });
-    expect(fetch).toHaveBeenNthCalledWith(2, '/email-otp/request-password-reset', {
+    expect(fetch).toHaveBeenNthCalledWith(2, '/email-otp/send-verification-otp', {
       method: 'POST',
-      body,
+      body: { ...body, type: 'sign-in' },
     });
   });
 
@@ -50,22 +50,20 @@ describe('SellerDesk email OTP client', () => {
     expect(notify).toHaveBeenCalledWith('$sessionSignal');
   });
 
-  it('uses the recovery code and forwards both password fields verbatim', async () => {
+  it('refreshes the session only after successful code sign-in', async () => {
     const { fetch, notify, emailOtp } = setup();
-    const reset = { ...emailCode, newPassword: 'example1', confirmPassword: 'different1' };
+    fetch.mockResolvedValueOnce({ data: null, error: { code: 'INVALID_OTP' } });
 
-    await emailOtp.checkVerificationOtp(emailCode);
-    await emailOtp.resetPassword(reset);
+    await emailOtp.signIn(emailCode);
+    expect(notify).not.toHaveBeenCalled();
 
-    expect(fetch).toHaveBeenNthCalledWith(1, '/email-otp/check-verification-otp', {
+    await emailOtp.signIn(emailCode);
+    expect(fetch).toHaveBeenLastCalledWith('/sign-in/email-otp', {
       method: 'POST',
       body: emailCode,
     });
-    expect(fetch).toHaveBeenNthCalledWith(2, '/email-otp/reset-password', {
-      method: 'POST',
-      body: reset,
-    });
-    expect(notify).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith('$sessionSignal');
   });
 
   it('requests an email change code for the replacement address', async () => {

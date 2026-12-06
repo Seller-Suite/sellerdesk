@@ -70,131 +70,11 @@ function upstreamError(status: number, body: object, headers: Record<string, str
   return async () => Response.json(body, { status, headers });
 }
 
-describe('sign-up', () => {
-  it('forwards only normalized sign-up input and derives the display name from the email', async () => {
-    const { post, forwardedBody } = setup();
-    const response = await post('/sign-up/email', {
-      email: 'Asha.Rao@Example.com',
-      password: 'abcdef12',
-      displayName: '',
-      role: 'admin',
-      emailVerified: true,
-      username: 'other-user',
-      callbackURL: 'https://other.example',
-    });
-
-    expect(response.status).toBe(200);
-    expect(await forwardedBody()).toEqual({
-      email: 'asha.rao@example.com',
-      password: 'abcdef12',
-      name: 'Asha Rao',
-    });
-  });
-
-  it('uses a supplied display name', async () => {
-    const { post, forwardedBody } = setup();
-    await post('/sign-up/email', {
-      email: 'asha@example.com',
-      password: 'abcdef12',
-      displayName: ' Asha Rao ',
-    });
-
-    expect(await forwardedBody()).toMatchObject({ name: 'Asha Rao' });
-  });
-
-  it('reports an existing address without creating an account', async () => {
-    const { post, handler } = setup({ account: { emailVerified: false } });
-    const response = await post('/sign-up/email', {
-      email: 'asha@example.com',
-      password: 'abcdef12',
-    });
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: {
-        code: 'email_already_registered',
-        message: 'An account with this email already exists. Sign in or reset your password.',
-      },
-    });
-    expect(handler).not.toHaveBeenCalled();
-  });
-
-  it('starts the resend cooldown once the account and its first code exist', async () => {
-    const { post, handler } = setup();
-    expect(
-      (await post('/sign-up/email', { email: 'asha@example.com', password: 'abcdef12' })).status
-    ).toBe(200);
-
-    const resend = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
-    expect(resend.status).toBe(429);
-    expect(await resend.json()).toMatchObject({
-      error: { code: 'resend_too_soon', retryAfterSeconds: 30 },
-    });
-    expect(handler).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not start the cooldown when Better Auth rejects the sign-up', async () => {
-    const { post } = setup({
-      upstream: upstreamError(422, { code: 'FAILED_TO_CREATE_USER', message: 'x' }),
-    });
-    const response = await post('/sign-up/email', {
-      email: 'asha@example.com',
-      password: 'abcdef12',
-    });
-
-    expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({
-      error: { code: 'unknown', message: 'Something went wrong. Please try again.' },
-    });
-
-    // A resend still reaches Better Auth (and fails the same way), which shows no cooldown was started.
-    const resend = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
-    expect(resend.status).toBe(422);
-  });
-
-  it('answers 503 without calling Better Auth when mail is unconfigured', async () => {
-    const { post, handler } = setup({ mailEnabled: false });
-    const response = await post('/sign-up/email', {
-      email: 'asha@example.com',
-      password: 'abcdef12',
-    });
-
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({
-      error: {
-        code: 'auth_email_unavailable',
-        message: 'Account email is unavailable right now.',
-      },
-    });
-    expect(handler).not.toHaveBeenCalled();
-  });
-
-  it('rejects a weak password before any lookup or forwarding', async () => {
-    const { post, handler, findEmailAccount } = setup();
-    const response = await post('/sign-up/email', {
-      email: 'asha@example.com',
-      password: 'abcdefgh',
-    });
-
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: {
-        code: 'validation_failed',
-        message: 'Use at least 8 characters, including a letter and number.',
-        fields: { password: 'Use at least 8 characters, including a letter and number.' },
-      },
-    });
-    expect(findEmailAccount).not.toHaveBeenCalled();
-    expect(handler).not.toHaveBeenCalled();
-  });
-});
-
 describe('email verification codes', () => {
-  it('resends with the email-verification type regardless of what the client sent', async () => {
+  it('defaults to the email-verification type', async () => {
     const { post, forwardedBody } = setup({ account: { emailVerified: false } });
     const response = await post('/email-otp/send-verification-otp', {
       email: 'Asha@Example.com',
-      type: 'sign-in',
     });
 
     expect(response.status).toBe(200);
@@ -373,43 +253,6 @@ describe('code send limits', () => {
     ).toBe(200);
   });
 
-  it('counts the first code of a sign-up toward the hourly cap', async () => {
-    const { post, advance } = setup();
-    expect(
-      (await post('/sign-up/email', { email: 'asha@example.com', password: 'abcdef12' })).status
-    ).toBe(200);
-    for (let index = 0; index < 4; index += 1) {
-      advance(COOLDOWN_SECONDS);
-      expect(
-        (await post('/email-otp/send-verification-otp', { email: 'asha@example.com' })).status
-      ).toBe(200);
-    }
-
-    advance(COOLDOWN_SECONDS);
-    expect(
-      (await post('/email-otp/send-verification-otp', { email: 'asha@example.com' })).status
-    ).toBe(429);
-  });
-
-  it('refuses a sign-up without calling Better Auth once the address has used its verification sends', async () => {
-    const { post, handler, advance } = setup();
-    for (let index = 0; index < 5; index += 1) {
-      await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
-      advance(COOLDOWN_SECONDS);
-    }
-    const handledBefore = handler.mock.calls.length;
-
-    const signUp = await post('/sign-up/email', {
-      email: 'asha@example.com',
-      password: 'abcdef12',
-    });
-    expect(signUp.status).toBe(429);
-    expect(await signUp.json()).toMatchObject({
-      error: { code: 'resend_too_soon', retryAfterSeconds: 3450 },
-    });
-    expect(handler.mock.calls.length).toBe(handledBefore);
-  });
-
   it('gives each purpose its own hourly budget', async () => {
     const { post, advance } = setup();
     for (let index = 0; index < 5; index += 1) {
@@ -418,194 +261,24 @@ describe('code send limits', () => {
     }
 
     expect(
-      (await post('/email-otp/request-password-reset', { email: 'asha@example.com' })).status
+      (
+        await post('/email-otp/send-verification-otp', {
+          email: 'asha@example.com',
+          type: 'sign-in',
+        })
+      ).status
     ).toBe(200);
   });
 });
 
-describe('password recovery by code', () => {
-  it('answers identically for known and unknown addresses', async () => {
-    // Better Auth returns the same success body whether or not the address has an account.
-    const neutralUpstream = async () => Response.json({ success: true });
-    const known = setup({ upstream: neutralUpstream, account: { emailVerified: true } });
-    const unknown = setup({ upstream: neutralUpstream });
-    const knownResponse = await known.post('/email-otp/request-password-reset', {
-      email: 'asha@example.com',
-    });
-    const unknownResponse = await unknown.post('/email-otp/request-password-reset', {
-      email: 'nobody@example.com',
-    });
-
-    expect(knownResponse.status).toBe(200);
-    expect(unknownResponse.status).toBe(200);
-    expect(await knownResponse.json()).toEqual(await unknownResponse.json());
-  });
-
-  it('refuses a second recovery code inside the cooldown for any address', async () => {
-    const { post } = setup();
-    await post('/email-otp/request-password-reset', { email: 'nobody@example.com' });
-    const response = await post('/email-otp/request-password-reset', {
-      email: 'nobody@example.com',
-    });
-
-    expect(response.status).toBe(429);
-    expect(await response.json()).toMatchObject({ error: { code: 'resend_too_soon' } });
-  });
-
-  it('answers 503 for a recovery request when mail is unconfigured', async () => {
-    const { post, handler } = setup({ mailEnabled: false });
-    expect(
-      (await post('/email-otp/request-password-reset', { email: 'asha@example.com' })).status
-    ).toBe(503);
-    expect(handler).not.toHaveBeenCalled();
-  });
-
-  it('checks a recovery code with the forget-password type', async () => {
-    const { post, forwardedBody } = setup();
-    const response = await post('/email-otp/check-verification-otp', {
-      email: 'asha@example.com',
-      code: '123456',
-    });
-
-    expect(response.status).toBe(200);
-    expect(await forwardedBody()).toEqual({
-      email: 'asha@example.com',
-      type: 'forget-password',
-      otp: '123456',
-    });
-  });
-
-  it('resets the password with the code and forwards only the new password', async () => {
-    const { post, forwardedBody } = setup();
-    const response = await post('/email-otp/reset-password', {
-      email: 'asha@example.com',
-      code: '123456',
-      newPassword: 'ghijkl34',
-      confirmPassword: 'ghijkl34',
-    });
-
-    expect(response.status).toBe(200);
-    expect(await forwardedBody()).toEqual({
-      email: 'asha@example.com',
-      otp: '123456',
-      password: 'ghijkl34',
-    });
-  });
-
-  it('rejects a reset whose confirmation does not match, without spending an attempt', async () => {
-    const { post, handler } = setup();
-    const response = await post('/email-otp/reset-password', {
-      email: 'asha@example.com',
-      code: '123456',
-      newPassword: 'ghijkl34',
-      confirmPassword: 'ghijkl35',
-    });
-
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: {
-        code: 'validation_failed',
-        message: 'Passwords do not match.',
-        fields: { confirmPassword: 'Passwords do not match.' },
-      },
-    });
-    expect(handler).not.toHaveBeenCalled();
-  });
-
-  it('rejects a reset whose new password breaks the policy', async () => {
-    const { post, handler } = setup();
-    const response = await post('/email-otp/reset-password', {
-      email: 'asha@example.com',
-      code: '123456',
-      newPassword: 'abcdefgh',
-      confirmPassword: 'abcdefgh',
-    });
-
-    expect(response.status).toBe(400);
-    expect(handler).not.toHaveBeenCalled();
-  });
-
-  it('maps a throttled upstream check to too_many_attempts and keeps the upstream retry delay', async () => {
-    const { post } = setup({
-      upstream: upstreamError(429, { message: 'Too many requests.' }, { 'X-Retry-After': '42' }),
-    });
-    const response = await post('/email-otp/check-verification-otp', {
-      email: 'asha@example.com',
-      code: '123456',
-    });
-
-    expect(response.status).toBe(429);
-    expect(await response.json()).toEqual({
-      error: {
-        code: 'too_many_attempts',
-        message: 'Too many attempts. Please wait and try again.',
-        retryAfterSeconds: 42,
-      },
-    });
-  });
-
-  it('maps an upstream reset failure to its code without leaking the upstream message', async () => {
-    const { post } = setup({
-      upstream: upstreamError(400, { code: 'PASSWORD_TOO_SHORT', message: 'Internal detail' }),
-    });
-    const response = await post('/email-otp/reset-password', {
-      email: 'asha@example.com',
-      code: '123456',
-      newPassword: 'ghijkl34',
-      confirmPassword: 'ghijkl34',
-    });
-
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: { code: 'unknown', message: 'Something went wrong. Please try again.' },
-    });
-  });
-});
-
 describe('sign-in and other auth routes', () => {
-  it.each([
-    ['/sign-in/email', { email: 'Asha@Example.com', password: 'abcdef12', rememberMe: true }],
-    ['/sign-in/username', { username: 'asha', password: 'abcdef12' }],
-    ['/change-password', { currentPassword: 'abcdef12', newPassword: 'ghijkl34' }],
-  ])('validates and handles %s', async (path, body) => {
-    const { handler, post } = setup();
-    expect((await post(path, body)).status).toBe(200);
-    expect(handler).toHaveBeenCalledTimes(1);
-  });
-
-  it('maps wrong credentials to invalid_credentials and unverified accounts to email_not_verified', async () => {
-    const wrong = setup({
-      upstream: upstreamError(401, { code: 'INVALID_EMAIL_OR_PASSWORD', message: 'x' }),
-    });
-    const wrongResponse = await wrong.post('/sign-in/email', {
-      email: 'asha@example.com',
-      password: 'abcdef12',
-    });
-    expect(wrongResponse.status).toBe(401);
-    expect(await wrongResponse.json()).toEqual({
-      error: { code: 'invalid_credentials', message: 'Incorrect email or password.' },
-    });
-
-    const unverified = setup({
-      upstream: upstreamError(403, { code: 'EMAIL_NOT_VERIFIED', message: 'x' }),
-    });
-    const unverifiedResponse = await unverified.post('/sign-in/username', {
-      username: 'asha',
-      password: 'abcdef12',
-    });
-    expect(unverifiedResponse.status).toBe(403);
-    expect(await unverifiedResponse.json()).toMatchObject({
-      error: { code: 'email_not_verified' },
-    });
-  });
-
   it('maps a throttled sign-in without a retry header to too_many_attempts and omits the delay', async () => {
     const { post } = setup({
       upstream: upstreamError(429, { message: 'Too many requests.' }, { 'X-Retry-After': 'soon' }),
     });
-    const response = await post('/sign-in/email', {
+    const response = await post('/sign-in/email-otp', {
       email: 'asha@example.com',
-      password: 'abcdef12',
+      code: '123456',
     });
 
     expect(response.status).toBe(429);
@@ -621,9 +294,9 @@ describe('sign-in and other auth routes', () => {
     const { post } = setup({
       upstream: async () => new Response('<html>gateway</html>', { status: 502 }),
     });
-    const response = await post('/sign-in/email', {
+    const response = await post('/sign-in/email-otp', {
       email: 'asha@example.com',
-      password: 'abcdef12',
+      code: '123456',
     });
 
     expect(response.status).toBe(502);
@@ -670,7 +343,7 @@ describe('sign-in and other auth routes', () => {
       findEmailAccount: async () => null,
     });
     const response = await dispatch(
-      new Request('https://api.example.com/api/auth/sign-in/email', {
+      new Request('https://api.example.com/api/auth/sign-in/email-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '{',
@@ -696,7 +369,14 @@ describe('retired and link-based endpoints', () => {
     ['POST', '/send-verification-email'],
     ['GET', '/verify-email?token=abc'],
     ['POST', '/request-password-reset'],
-    ['POST', '/sign-in/email-otp'],
+    ['POST', '/sign-up/email'],
+    ['POST', '/sign-in/email'],
+    ['POST', '/sign-in/username'],
+    ['POST', '/change-password'],
+    ['POST', '/set-password'],
+    ['POST', '/email-otp/request-password-reset'],
+    ['POST', '/email-otp/check-verification-otp'],
+    ['POST', '/email-otp/reset-password'],
     ['POST', '/change-email'],
     ['GET', '/delete-user/callback?token=abc'],
     ['GET', '/%E0%A4%A'],
@@ -724,14 +404,14 @@ describe('retired and link-based endpoints', () => {
 describe('error envelope contract', () => {
   it('answers a validation failure and a throttle with bodies the shared auth envelope parses unchanged', async () => {
     const { post } = setup();
-    const invalid = await post('/sign-up/email', {
+    const invalid = await post('/sign-in/email-otp', {
       email: 'asha@example.com',
-      password: 'abcdefgh',
+      code: '1234',
     });
     expect(invalid.status).toBe(400);
     const invalidBody = await invalid.json();
     expect(authErrorEnvelopeSchema.parse(invalidBody)).toEqual(invalidBody);
-    expect(invalidBody).toMatchObject({ error: { fields: { password: expect.any(String) } } });
+    expect(invalidBody).toMatchObject({ error: { fields: { code: expect.any(String) } } });
 
     await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
     const throttled = await post('/email-otp/send-verification-otp', { email: 'asha@example.com' });
@@ -743,7 +423,7 @@ describe('error envelope contract', () => {
 
   it('keys a body that is not a JSON object under the body field and never forwards it', async () => {
     const { post, handler } = setup();
-    const response = await post('/sign-up/email', []);
+    const response = await post('/sign-in/email-otp', []);
 
     expect(response.status).toBe(400);
     const body = (await response.json()) as {
@@ -759,12 +439,7 @@ describe('malformed and locked-out code requests', () => {
   it.each([
     ['/email-otp/send-verification-otp', { email: 'not-an-email' }],
     ['/email-otp/verify-email', { email: 'asha@example.com', code: '12' }],
-    ['/email-otp/request-password-reset', { email: 'not-an-email' }],
-    ['/email-otp/check-verification-otp', { email: 'asha@example.com', code: 'abcdef' }],
-    [
-      '/email-otp/reset-password',
-      { email: 'asha@example.com', code: '123456', newPassword: 'ghijkl34' },
-    ],
+    ['/sign-in/email-otp', { email: 'asha@example.com', code: 'abcdef' }],
   ])('rejects a malformed body on %s with a validation error', async (path, body) => {
     const { post, handler } = setup();
     const response = await post(path, body);
@@ -774,63 +449,16 @@ describe('malformed and locked-out code requests', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('locks recovery code checks after five wrong attempts', async () => {
+  it('locks sign-in code checks after five wrong attempts', async () => {
     const { post, handler } = setup({
       upstream: upstreamError(400, { code: 'INVALID_OTP', message: 'Invalid OTP' }),
     });
-    const check = () =>
-      post('/email-otp/check-verification-otp', { email: 'asha@example.com', code: '111111' });
+    const check = () => post('/sign-in/email-otp', { email: 'asha@example.com', code: '111111' });
 
     for (let index = 0; index < 5; index += 1) {
       expect((await check()).status).toBe(400);
     }
     expect(await (await check()).json()).toMatchObject({
-      error: { code: 'too_many_attempts', retryAfterSeconds: 900 },
-    });
-    expect(handler).toHaveBeenCalledTimes(5);
-  });
-
-  it('still resets after four wrong guesses and one correct check, because the correct check gives its attempt back', async () => {
-    const upstream = async (request: Request) => {
-      const body = (await request.json()) as { otp: string };
-      return body.otp === '123456'
-        ? Response.json({ success: true })
-        : Response.json({ code: 'INVALID_OTP', message: 'Invalid OTP' }, { status: 400 });
-    };
-    const { post } = setup({ upstream });
-    const check = (code: string) =>
-      post('/email-otp/check-verification-otp', { email: 'asha@example.com', code });
-
-    for (let index = 0; index < 4; index += 1) {
-      expect((await check('111111')).status).toBe(400);
-    }
-    expect((await check('123456')).status).toBe(200);
-
-    const reset = await post('/email-otp/reset-password', {
-      email: 'asha@example.com',
-      code: '123456',
-      newPassword: 'ghijkl34',
-      confirmPassword: 'ghijkl34',
-    });
-    expect(reset.status).toBe(200);
-  });
-
-  it('locks code-based resets after five wrong attempts', async () => {
-    const { post, handler } = setup({
-      upstream: upstreamError(400, { code: 'INVALID_OTP', message: 'Invalid OTP' }),
-    });
-    const reset = () =>
-      post('/email-otp/reset-password', {
-        email: 'asha@example.com',
-        code: '111111',
-        newPassword: 'ghijkl34',
-        confirmPassword: 'ghijkl34',
-      });
-
-    for (let index = 0; index < 5; index += 1) {
-      expect((await reset()).status).toBe(400);
-    }
-    expect(await (await reset()).json()).toMatchObject({
       error: { code: 'too_many_attempts', retryAfterSeconds: 900 },
     });
     expect(handler).toHaveBeenCalledTimes(5);

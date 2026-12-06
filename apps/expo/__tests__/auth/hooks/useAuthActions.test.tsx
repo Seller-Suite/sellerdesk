@@ -7,18 +7,11 @@ import { authClient } from '@/lib/authClient';
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     signIn: {
-      email: jest.fn(async () => ({ error: null })),
-      username: jest.fn(async () => ({ error: null })),
       social: jest.fn(async () => ({ error: null })),
     },
     emailOtp: {
-      sendVerificationOtp: jest.fn(async () => ({ error: null })),
-      verifyEmail: jest.fn(async () => ({ error: null })),
-      requestPasswordReset: jest.fn(async () => ({ error: null })),
-      checkVerificationOtp: jest.fn(async () => ({ error: null })),
-      resetPassword: jest.fn(async () => ({ error: null })),
+      sendSignInCode: jest.fn(async () => ({ error: null })),
     },
-    $fetch: jest.fn(async () => ({ error: null })),
   },
 }));
 
@@ -33,9 +26,9 @@ describe('useAuthActions', () => {
   it('binds the actions to the app auth client', async () => {
     const { result } = await renderHook(() => useAuthActions());
 
-    await result.current.sendVerificationCode('asha@example.com');
+    await result.current.sendSignInCode('asha@example.com');
 
-    expect(authClient.emailOtp.sendVerificationOtp).toHaveBeenCalledWith({
+    expect(authClient.emailOtp.sendSignInCode).toHaveBeenCalledWith({
       email: 'asha@example.com',
     });
   });

@@ -24,9 +24,19 @@ describe('auth route table', () => {
     expect(readAuthScreenFiles()).toContain(`${routePath.slice(1)}.tsx`);
   });
 
-  it('has no auth screen file without a route constant', () => {
+  it('keeps legacy auth links as redirects', () => {
     const routedFiles = authRoutes.map(([, routePath]) => `${routePath.slice(1)}.tsx`).sort();
 
-    expect(readAuthScreenFiles()).toEqual(routedFiles);
+    expect(readAuthScreenFiles()).toEqual(
+      [
+        ...routedFiles,
+        'forgot-password.tsx',
+        'password-updated.tsx',
+        'reset-password.tsx',
+        'sign-up.tsx',
+        'verify-email.tsx',
+        'verify-recovery-code.tsx',
+      ].sort()
+    );
   });
 });

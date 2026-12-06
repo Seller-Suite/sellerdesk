@@ -20,7 +20,6 @@ const EXPECTED_ASSET_FILE: Record<AuthArtworkKey, Record<'light' | 'dark', strin
   inboxSearchPreview: { light: 'signUpInboxPreview.png', dark: 'signUpInboxPreview.png' },
   smarterFilteringPreview: { light: 'signUpInboxPreview.png', dark: 'signUpInboxPreview.png' },
   verifyEmailIntro: { light: 'verifyEmailIntroLight.png', dark: 'verifyEmailIntroDark.png' },
-  accountReadyIntro: { light: 'accountReadyIntroLight.png', dark: 'accountReadyIntroDark.png' },
   codeExpiredIntro: { light: 'codeExpiredIntroLight.png', dark: 'codeExpiredIntroDark.png' },
   incorrectCodeIntro: { light: 'incorrectCodeIntroLight.png', dark: 'incorrectCodeIntroDark.png' },
   tooManyAttemptsIntro: {
@@ -37,8 +36,6 @@ describe('AuthArtwork', () => {
     ['signUpInboxPreview', 'dark'],
     ['verifyEmailIntro', 'light'],
     ['verifyEmailIntro', 'dark'],
-    ['accountReadyIntro', 'light'],
-    ['accountReadyIntro', 'dark'],
     ['codeExpiredIntro', 'light'],
     ['codeExpiredIntro', 'dark'],
     ['incorrectCodeIntro', 'light'],

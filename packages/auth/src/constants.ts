@@ -8,7 +8,6 @@ export const AUTH_NETWORK_ERROR_MESSAGE =
 export const COMING_SOON_HINT = 'Coming soon';
 
 /** Figma copy for the wrong email or password banner on sign-in. */
-export const INVALID_CREDENTIALS_MESSAGE = 'The email or password is incorrect. Please try again.';
 
 /** Copy shown on the reset form when the code has expired or is wrong. */
 export const RESET_CODE_INVALID_MESSAGE =

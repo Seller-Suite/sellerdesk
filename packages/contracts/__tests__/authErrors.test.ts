@@ -23,7 +23,7 @@ describe('AUTH_ERROR_CODES and AUTH_ERROR_MESSAGES', () => {
 
   it('uses the exact duplicate-email message', () => {
     expect(AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED]).toBe(
-      'An account with this email already exists. Sign in or reset your password.'
+      'An account with this email already exists.'
     );
   });
 

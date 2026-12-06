@@ -1,112 +1,76 @@
-import {
-  AUTH_ERROR_CODES,
-  LOCKOUT_SECONDS,
-  signInIdentifierSchema,
-  signInSchema,
-  type SignInInput,
-  type SocialProvider,
-} from '@repo/contracts';
-import { Banner, Button, Text, TextLink, useIsWideLayout } from '@repo/ui';
+import { emailAddressSchema, type SocialProvider } from '@repo/contracts';
+import { Banner, Button, Text, useIsWideLayout } from '@repo/ui';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { View } from 'react-native';
 
-import { AuthLayout } from '../components/authLayout';
 import { AUTH_CENTERED_HEADING_CLASSES } from '../components/authFormShell/constants';
-import { EmailField } from '../components/emailField';
-import { PasswordField } from '../components/passwordField';
-import { SocialAndDividerSection } from '../components/socialAndDividerSection';
+import { AuthLayout } from '../components/authLayout';
 import { Wordmark } from '../components/brandHeader';
+import { EmailField } from '../components/emailField';
+import { SocialAndDividerSection } from '../components/socialAndDividerSection';
 import { useSocialSignIn } from '../hooks/useSocialSignIn';
 import type { SignInScreenProps } from '../types';
-import {
-  describeAuthError,
-  formatMinutes,
-  toFieldValidation,
-  wholeMinutesRoundedUp,
-} from '../utils';
-import { INVALID_CREDENTIALS_MESSAGE } from '../constants';
+import { describeAuthError, toFieldValidation } from '../utils';
 
 import { AUTH_SCREEN_CONTENT, SIGN_IN_COPY } from './constants';
+import { VerifyEmailScreen } from './verifyEmailScreen';
 
-/** Failure shown on the sign-in form; credentialsRejected also marks the fields invalid. */
-type SignInNotice = {
-  message: string;
-  credentialsRejected: boolean;
-};
-
-// Sign-in screen: email or username and password, social providers, and the failure, verification and lockout outcomes.
-// Desktop and native differ in copy and in the masthead, so the width decides those; spacing lives on each block.
+/** Sends a sign-in code and keeps the destination address in memory while the user enters it. */
 export function SignInScreen({
-  onCreateAccount,
-  onForgotPassword,
-  onSignIn,
+  onSendCode,
+  onSubmitCode,
   onSignedIn,
+  onPasteFromClipboard,
   onSocialSignIn,
-  onVerificationRequired,
   providers,
 }: SignInScreenProps) {
   const {
     control,
     formState: { isSubmitting },
     handleSubmit,
-  } = useForm<SignInInput>({ defaultValues: { identifier: '', password: '' } });
-  const [notice, setNotice] = useState<SignInNotice>();
+  } = useForm({ defaultValues: { email: '' } });
+  const [notice, setNotice] = useState<string>();
+  const [sentTo, setSentTo] = useState<string>();
   const social = useSocialSignIn(providers, onSocialSignIn);
   const isWide = useIsWideLayout();
-  const bannerMessage = notice?.message ?? social.error;
-  // Credential submit is blocked while a social request is pending, so the two sign-in paths never overlap.
-  const isSocialSignInPending = social.pendingProvider !== undefined;
-  const isCredentialSubmitBlocked = isSubmitting || isSocialSignInPending;
+  const isSubmitBlocked = isSubmitting || social.pendingProvider !== undefined;
+  const bannerMessage = notice ?? social.error;
 
-  // Signs in with the normalised identifier; an unverified email is handed to verification and every other failure is shown on the form.
-  const submitSignIn = handleSubmit(async ({ identifier, password }) => {
-    const parsedIdentifier = signInIdentifierSchema.parse(identifier);
-    const email = parsedIdentifier.method === 'email' ? parsedIdentifier.email : undefined;
-    const normalizedIdentifier =
-      parsedIdentifier.method === 'email' ? parsedIdentifier.email : parsedIdentifier.username;
+  // Opens code entry only after the API accepts the delivery request.
+  const sendCode = handleSubmit(async ({ email }) => {
+    if (isSubmitBlocked) return;
     setNotice(undefined);
-    const result = await onSignIn({ identifier: normalizedIdentifier, password });
-    if (result.ok) {
-      onSignedIn();
-      return;
-    }
-    switch (result.error.code) {
-      case AUTH_ERROR_CODES.INVALID_CREDENTIALS:
-        setNotice({ message: INVALID_CREDENTIALS_MESSAGE, credentialsRejected: true });
-        return;
-      case AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED:
-        if (email) {
-          onVerificationRequired(email);
-          return;
-        }
-        setNotice({ message: describeAuthError(result.error), credentialsRejected: false });
-        return;
-      case AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS: {
-        const waitMinutes = formatMinutes(
-          wholeMinutesRoundedUp(result.error.retryAfterSeconds ?? LOCKOUT_SECONDS)
-        );
-        setNotice({
-          message: `Too many attempts. Try again in ${waitMinutes}.`,
-          credentialsRejected: false,
-        });
-        return;
-      }
-      default:
-        setNotice({ message: describeAuthError(result.error), credentialsRejected: false });
-    }
+    const address = emailAddressSchema.parse(email);
+    const result = await onSendCode(address);
+    if (result.ok) setSentTo(address);
+    else setNotice(describeAuthError(result.error));
   });
 
-  // Starts a social sign-in from a provider button; an earlier form failure is cleared so the provider message is the one shown.
+  /** Starts social sign-in and clears any previously displayed email error. */
   async function selectSocialProvider(provider: SocialProvider) {
     setNotice(undefined);
     await social.signInWith(provider);
   }
 
-  const content = AUTH_SCREEN_CONTENT.signIn;
+  if (sentTo) {
+    return (
+      <VerifyEmailScreen
+        email={sentTo}
+        heading={SIGN_IN_COPY.codeHeading}
+        submitLabel={SIGN_IN_COPY.submitCode}
+        backLabel={SIGN_IN_COPY.changeEmail}
+        onBack={() => setSentTo(undefined)}
+        onResend={() => onSendCode(sentTo)}
+        onVerify={(code) => onSubmitCode({ email: sentTo, code })}
+        onVerified={onSignedIn}
+        onPasteFromClipboard={onPasteFromClipboard}
+      />
+    );
+  }
 
   return (
-    <AuthLayout formWidth="wide" intro={content.intro}>
+    <AuthLayout formWidth="wide" intro={AUTH_SCREEN_CONTENT.signIn.intro}>
       <View className="w-full">
         <View className="w-full items-center gap-6 pb-6">
           {isWide ? (
@@ -119,7 +83,7 @@ export function SignInScreen({
             className={AUTH_CENTERED_HEADING_CLASSES}
             variant="heading"
           >
-            {isWide ? SIGN_IN_COPY.headingWide : SIGN_IN_COPY.headingNarrow}
+            {SIGN_IN_COPY.heading}
           </Text>
         </View>
         <SocialAndDividerSection
@@ -134,78 +98,28 @@ export function SignInScreen({
         ) : null}
         <Controller
           control={control}
-          name="identifier"
+          name="email"
           render={({ field, fieldState }) => (
             <EmailField
-              autoComplete="username"
               disabled={isSubmitting}
               error={fieldState.error?.message}
-              inputMode="text"
-              invalid={notice?.credentialsRejected}
-              label={SIGN_IN_COPY.identifierLabel}
+              label={SIGN_IN_COPY.emailLabel}
               onBlur={field.onBlur}
               onChangeText={field.onChange}
-              returnKeyType="next"
+              onSubmitEditing={isSubmitBlocked ? undefined : sendCode}
+              returnKeyType="go"
               value={field.value}
             />
           )}
-          rules={{
-            validate: (value) => toFieldValidation(signInIdentifierSchema.safeParse(value)),
-          }}
+          rules={{ validate: (value) => toFieldValidation(emailAddressSchema.safeParse(value)) }}
         />
         <View className="w-full pt-6">
-          <Controller
-            control={control}
-            name="password"
-            render={({ field, fieldState }) => (
-              <PasswordField
-                autoComplete="current-password"
-                disabled={isSubmitting}
-                error={fieldState.error?.message}
-                invalid={notice?.credentialsRejected}
-                label={SIGN_IN_COPY.passwordLabel}
-                onBlur={field.onBlur}
-                onChangeText={field.onChange}
-                onSubmitEditing={isCredentialSubmitBlocked ? undefined : submitSignIn}
-                value={field.value}
-              />
-            )}
-            rules={{
-              validate: (value) => toFieldValidation(signInSchema.shape.password.safeParse(value)),
-            }}
+          <Button
+            disabled={isSubmitBlocked}
+            label={SIGN_IN_COPY.sendCode}
+            loading={isSubmitting}
+            onPress={sendCode}
           />
-        </View>
-        <View className="w-full pt-4 pb-4 lg:pt-6 lg:pb-6">
-          <TextLink className="self-end lg:self-start" onPress={onForgotPassword}>
-            {SIGN_IN_COPY.forgotPassword}
-          </TextLink>
-        </View>
-        <Button
-          disabled={isCredentialSubmitBlocked}
-          label={SIGN_IN_COPY.submit}
-          loading={isSubmitting}
-          onPress={submitSignIn}
-        />
-        <View className="w-full items-center pt-6">
-          {isWide ? (
-            <TextLink
-              className="text-center"
-              onPress={onCreateAccount}
-              underline={false}
-              variant="label"
-            >
-              {`${SIGN_IN_COPY.createAccountPrompt} ${SIGN_IN_COPY.createAccountAction}`}
-            </TextLink>
-          ) : (
-            <View className="flex-row flex-wrap items-center justify-center">
-              <Text className="text-foreground" variant="bodyCompact">
-                {`${SIGN_IN_COPY.createAccountPrompt}  `}
-              </Text>
-              <TextLink onPress={onCreateAccount} underline={false} variant="label">
-                {SIGN_IN_COPY.createAccountAction}
-              </TextLink>
-            </View>
-          )}
         </View>
       </View>
     </AuthLayout>

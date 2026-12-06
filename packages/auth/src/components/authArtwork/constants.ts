@@ -5,8 +5,6 @@ import signInIntroLight from '../../../assets/signInIntroLight.png';
 import signUpInboxPreview from '../../../assets/signUpInboxPreview.png';
 import verifyEmailIntroDark from '../../../assets/verifyEmailIntroDark.png';
 import verifyEmailIntroLight from '../../../assets/verifyEmailIntroLight.png';
-import accountReadyIntroDark from '../../../assets/accountReadyIntroDark.png';
-import accountReadyIntroLight from '../../../assets/accountReadyIntroLight.png';
 import codeExpiredIntroDark from '../../../assets/codeExpiredIntroDark.png';
 import codeExpiredIntroLight from '../../../assets/codeExpiredIntroLight.png';
 import incorrectCodeIntroDark from '../../../assets/incorrectCodeIntroDark.png';
@@ -26,7 +24,6 @@ export const AUTH_ARTWORK_SOURCES: Record<AuthArtworkKey, Record<ThemeMode, numb
   smarterFilteringPreview: { light: signUpInboxPreview, dark: signUpInboxPreview },
   // Verification intro panels: each Figma frame is exported per theme at 2x, with its copy included as in the sign-in intro.
   verifyEmailIntro: { light: verifyEmailIntroLight, dark: verifyEmailIntroDark },
-  accountReadyIntro: { light: accountReadyIntroLight, dark: accountReadyIntroDark },
   codeExpiredIntro: { light: codeExpiredIntroLight, dark: codeExpiredIntroDark },
   incorrectCodeIntro: { light: incorrectCodeIntroLight, dark: incorrectCodeIntroDark },
   tooManyAttemptsIntro: { light: tooManyAttemptsIntroLight, dark: tooManyAttemptsIntroDark },

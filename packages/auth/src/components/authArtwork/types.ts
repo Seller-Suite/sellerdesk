@@ -5,7 +5,6 @@ export type AuthArtworkKey =
   | 'inboxSearchPreview'
   | 'smarterFilteringPreview'
   | 'verifyEmailIntro'
-  | 'accountReadyIntro'
   | 'codeExpiredIntro'
   | 'incorrectCodeIntro'
   | 'tooManyAttemptsIntro';
