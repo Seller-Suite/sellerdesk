@@ -9,7 +9,7 @@ import { EmailAuthAction } from '../emailSignInLayout/emailSignInLayout';
 import { SOCIAL_PROVIDER_LABELS } from '../socialSignInRow/constants';
 import { SOCIAL_PROVIDER_LOGOS } from '../socialSignInRow/providerLogos';
 
-/** Shows the email step inside the shared layout: the address field, the send-code action and the social providers. */
+/** Shows the email step with the address field, send-code action and social providers. */
 export function SignInEmailPanel({
   autoFocusEmail = false,
   bannerMessage,
@@ -21,8 +21,8 @@ export function SignInEmailPanel({
   pendingProvider,
 }: SignInEmailPanelProps) {
   return (
-    <Box className="gap-8 lg:gap-3.5">
-      <Box className="gap-3.5 lg:gap-1.5">
+    <Box className="gap-8 lg:gap-5">
+      <Box className="gap-3.5 lg:gap-2">
         <Text
           accessibilityRole="header"
           variant="display"
