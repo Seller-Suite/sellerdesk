@@ -99,7 +99,7 @@ export function SignInEmailPanel({
               key={provider}
               accessibilityLabel={`Continue with ${SOCIAL_PROVIDER_LABELS[provider]}`}
               accessibilityState={{ busy: pendingProvider === provider }}
-              className="size-15 flex-row items-center justify-center gap-2 rounded-full border border-input bg-card lg:h-10 lg:flex-1 lg:rounded-md"
+              className="size-15 flex-row items-center justify-center gap-2 rounded-full border border-input bg-card transition-colors duration-200 hover:bg-muted lg:h-10 lg:flex-1 lg:rounded-md"
               disabled={isSubmitBlocked}
               onPress={() => onSelectProvider(provider)}
             >

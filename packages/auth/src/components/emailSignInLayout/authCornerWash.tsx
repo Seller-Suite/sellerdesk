@@ -33,7 +33,7 @@ function Corner({ shape, id, from, to }: CornerProps) {
 export function AuthCornerWash() {
   return (
     <Box className="pointer-events-none absolute inset-0" aria-hidden>
-      <Box className="absolute left-0 top-0 h-54 w-full lg:h-38 lg:w-62">
+      <Box className="absolute left-0 top-0 h-54 w-full lg:h-56 lg:w-91">
         <Box className="h-full w-full lg:hidden">
           <Corner shape={CORNER_PATHS.nativeUpper} id="authUpperNative" from="canvas" to="accent" />
         </Box>
@@ -41,7 +41,7 @@ export function AuthCornerWash() {
           <Corner shape={CORNER_PATHS.webUpper} id="authUpperWeb" from="canvas" to="accent" />
         </Box>
       </Box>
-      <Box className="absolute bottom-0 left-0 h-37 w-54 lg:h-36 lg:w-60">
+      <Box className="absolute bottom-0 left-0 h-37 w-54 lg:h-53 lg:w-89">
         <Box className="h-full w-full lg:hidden">
           <Corner shape={CORNER_PATHS.nativeLower} id="authLowerNative" from="accent" to="canvas" />
         </Box>

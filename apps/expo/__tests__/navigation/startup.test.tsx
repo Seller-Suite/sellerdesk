@@ -1,8 +1,10 @@
+import { Text, ThemeModeProvider } from '@repo/ui';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { Platform } from 'react-native';
 
 import RootLayout from '@/app/_layout';
+import { AuthShell } from '@/auth/authShell';
 import { authClient } from '@/lib/authClient';
 
 jest.mock('@/lib/authClient', () => ({
@@ -21,6 +23,21 @@ jest.mock('expo-splash-screen', () => ({
   preventAutoHideAsync: jest.fn(),
   hideAsync: jest.fn(),
 }));
+
+it('keeps the shared header and theme toggle visible on a loaded auth page', async () => {
+  await render(
+    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
+      <AuthShell>
+        <Text>Sign-in content</Text>
+      </AuthShell>
+    </ThemeModeProvider>
+  );
+
+  expect(screen.getAllByTestId('auth-brand-header')).toHaveLength(1);
+  expect(screen.getByText('Sign-in content')).toBeOnTheScreen();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Switch to dark theme' }));
+  expect(await screen.findByRole('button', { name: 'Switch to light theme' })).toBeOnTheScreen();
+});
 
 describe('session startup', () => {
   it('renders the generic loader under one shared header on web', async () => {

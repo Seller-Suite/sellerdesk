@@ -57,15 +57,13 @@ describe('SignInScreen', () => {
     expect(screen.getByLabelText('Email address')).toHaveProp('autoFocus', false);
   });
 
-  it('keeps the wordmark and inbox illustration on screen while the form changes', async () => {
+  it('keeps the inbox illustration on screen while the form changes', async () => {
     await renderSignInScreen();
-    expect(screen.getAllByText('SellerDesk')).toHaveLength(1);
     expect(screen.getByText('Unified Inbox', { includeHiddenElements: true })).toBeOnTheScreen();
 
     await sendCode(SAMPLE_EMAIL);
     await screen.findByLabelText('Digit 1 of 6');
 
-    expect(screen.getAllByText('SellerDesk')).toHaveLength(1);
     expect(screen.getByText('Unified Inbox', { includeHiddenElements: true })).toBeOnTheScreen();
   });
 

@@ -7,14 +7,13 @@ import {
 } from '../../../src/components/emailSignInLayout/emailSignInLayout';
 
 describe('EmailSignInLayout', () => {
-  it('shows the wordmark above the form content', async () => {
+  it('renders the form content', async () => {
     await render(
       <EmailSignInLayout>
         <Text>Form content</Text>
       </EmailSignInLayout>
     );
 
-    expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
     expect(screen.getByText('Form content')).toBeOnTheScreen();
   });
 

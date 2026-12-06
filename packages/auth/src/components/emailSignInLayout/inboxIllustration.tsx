@@ -1,92 +1,88 @@
-import { Box, Icon, Text, useResolvedThemeMode, useThemeColor } from '@repo/ui';
+import { Box, Icon, Text, useThemeColor } from '@repo/ui';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
-import { FUTURE_CHANNEL_ICONS, FUTURE_CHANNELS, PREVIEW_CONVERSATIONS } from './constants';
+import { HEADING_FONT_STYLE } from '../../screens/constants';
+import { REVEAL_DELAYS_MS } from '../entranceReveal/constants';
+import { EntranceReveal } from '../entranceReveal/entranceReveal';
+
+import { PREVIEW_CONVERSATIONS } from './constants';
 
 /** Renders the desktop artwork as a static illustration with no interactive or live inbox data. */
 export function InboxIllustration() {
-  const mode = useResolvedThemeMode();
   const connectorStroke = useThemeColor('primary');
 
   return (
     <Box aria-hidden className="w-full items-center">
-      <Box className="flex-row gap-7">
-        <ChannelMark channel="whatsapp" />
-        <ChannelMark channel="instagram" />
-        <ChannelMark channel="messenger" />
-      </Box>
-      <Svg width={160} height={38} viewBox="0 0 160 38">
-        <Path
-          d="M1 0v10q0 10 12 10h134q12 0 12-10V0M80 20v13m-5-5 5 5 5-5"
-          fill="none"
-          stroke={connectorStroke}
-          strokeWidth="1"
-        />
-      </Svg>
-      <Box className="w-76 overflow-hidden rounded-md border border-input bg-card">
-        <Box className="flex-row items-center gap-3 rounded-md bg-muted px-4 py-2">
-          <Box className="h-6 w-7 items-center justify-center rounded-sm bg-accent">
-            <Icon icon="mail" size={16} />
+      <EntranceReveal delayMs={REVEAL_DELAYS_MS.illustration}>
+        <Box className="items-center">
+          <Box className="flex-row gap-10.5">
+            <ChannelMark channel="whatsapp" />
+            <ChannelMark channel="instagram" />
+            <ChannelMark channel="messenger" />
           </Box>
-          <Text variant="body" className="flex-1 text-foreground">
-            Unified Inbox
-          </Text>
-          <Text
-            variant="label"
-            className="min-w-8.5 rounded-full bg-accent px-2 py-0.5 text-center text-primary"
-          >
-            24
-          </Text>
+          <Svg width={237} height={57} viewBox="0 0 160 38">
+            <Path
+              d="M1 0v10q0 10 12 10h134q12 0 12-10V0M80 20v13m-5-5 5 5 5-5"
+              fill="none"
+              stroke={connectorStroke}
+              strokeWidth="1"
+            />
+          </Svg>
         </Box>
-        <Box className="border-t border-border" />
-        <Box className="gap-4 px-7 pb-5 pt-4">
-          {PREVIEW_CONVERSATIONS.map(({ name, initials, message, time, unread }) => (
-            <Box key={name} className="flex-row items-center gap-3">
-              {unread ? <Box className="absolute -left-4 size-2 rounded-full bg-primary" /> : null}
-              <Box className="size-8 items-center justify-center rounded-full bg-accent">
-                <Text variant="caption" className="text-foreground">
-                  {initials}
-                </Text>
-              </Box>
-              <Box className="flex-1">
-                <Box className="flex-row items-center justify-between">
+      </EntranceReveal>
+      <EntranceReveal delayMs={REVEAL_DELAYS_MS.illustrationCard}>
+        <Box className="w-114 overflow-hidden rounded-lg border border-input bg-card">
+          <Box className="flex-row items-center gap-4 rounded-lg bg-muted px-7 py-3.5">
+            <Box className="h-9 w-11 items-center justify-center rounded-sm bg-accent">
+              <Icon icon="mail" size={24} />
+            </Box>
+            <Text variant="heading" className="flex-1 text-foreground" style={HEADING_FONT_STYLE}>
+              Unified Inbox
+            </Text>
+            <Text
+              variant="title"
+              className="min-w-12 rounded-full bg-accent px-3 py-1 text-center text-primary"
+            >
+              24
+            </Text>
+          </Box>
+          <Box className="border-t border-border" />
+          <Box className="gap-6 px-11 pb-6 pt-3.5">
+            {PREVIEW_CONVERSATIONS.map(({ name, initials, message, time, unread }) => (
+              <Box key={name} className="flex-row items-center gap-4">
+                {unread ? (
+                  <Box className="absolute -left-7 size-3.5 rounded-full bg-primary" />
+                ) : null}
+                <Box className="size-12 items-center justify-center rounded-full bg-accent">
                   <Text variant="label" className="text-foreground">
-                    {name}
-                  </Text>
-                  <Text variant="caption" className="text-foreground">
-                    {time}
+                    {initials}
                   </Text>
                 </Box>
-                <Text variant="caption" numberOfLines={1} className="text-foreground">
-                  {message}
-                </Text>
+                <Box className="flex-1">
+                  <Box className="flex-row items-center justify-between">
+                    <Text variant="title" className="text-foreground">
+                      {name}
+                    </Text>
+                    <Text variant="bodyCompact" className="text-foreground">
+                      {time}
+                    </Text>
+                  </Box>
+                  <Text variant="bodyCompact" numberOfLines={1} className="text-foreground">
+                    {message}
+                  </Text>
+                </Box>
               </Box>
+            ))}
+            <Box className="mt-2 h-12 flex-row items-center gap-4 rounded-full border border-input bg-muted px-5">
+              <Icon icon="shoppingCart" size={24} />
+              <Text variant="title" className="flex-1 text-foreground">
+                Create order
+              </Text>
+              <Icon icon="arrowRight" size={24} />
             </Box>
-          ))}
-          <Box className="mt-1 h-8 flex-row items-center gap-2 rounded-full border border-input bg-muted px-3">
-            <Icon icon="shoppingCart" size={16} />
-            <Text variant="caption" className="flex-1 text-foreground">
-              Create order
-            </Text>
-            <Icon icon="arrowRight" size={16} />
           </Box>
         </Box>
-      </Box>
-      {mode === 'dark' ? (
-        <Box className="mt-5 w-full flex-row items-center justify-between rounded-sm border border-border bg-card px-3 py-2.5">
-          <Text variant="caption" className="text-foreground">
-            Future channels
-          </Text>
-          {FUTURE_CHANNELS.map((channel) => (
-            <Box key={channel} className="flex-row items-center gap-1">
-              <Icon icon={FUTURE_CHANNEL_ICONS[channel]} size={16} />
-              <Text variant="caption" className="text-foreground">
-                {channel}
-              </Text>
-            </Box>
-          ))}
-        </Box>
-      ) : null}
+      </EntranceReveal>
     </Box>
   );
 }
@@ -96,8 +92,8 @@ type ChannelMarkProps = { channel: 'whatsapp' | 'instagram' | 'messenger' };
 /** Draws the channel marks inside the tiles at the top of the artwork. */
 function ChannelMark({ channel }: ChannelMarkProps) {
   return (
-    <Box className="size-13 items-center justify-center rounded-md border border-border bg-card">
-      <Svg width={31} height={31} viewBox="0 0 28 28">
+    <Box className="size-19 items-center justify-center rounded-lg border border-border bg-card">
+      <Svg width={46} height={46} viewBox="0 0 28 28">
         {channel === 'whatsapp' ? (
           <>
             <Circle cx={14} cy={13.5} r={12} fill="#58c963" />

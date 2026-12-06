@@ -3,10 +3,7 @@ import { ThemeModeProvider, type ThemeMode, type ThemeModeStorage } from '@repo/
 import type { ReactNode } from 'react';
 
 import { InboxIllustration } from '../../../src/components/emailSignInLayout/inboxIllustration';
-import {
-  FUTURE_CHANNELS,
-  PREVIEW_CONVERSATIONS,
-} from '../../../src/components/emailSignInLayout/constants';
+import { PREVIEW_CONVERSATIONS } from '../../../src/components/emailSignInLayout/constants';
 
 /** Builds a wrapper that shows the given theme mode. */
 function wrapperFor(mode: ThemeMode) {
@@ -44,18 +41,12 @@ describe('InboxIllustration', () => {
     }
   });
 
-  it('omits the future channels strip in the light theme', async () => {
-    await render(<InboxIllustration />, { wrapper: wrapperFor('light') });
+  it.each(['light', 'dark'] as const)(
+    'has no future channels strip in the %s theme',
+    async (mode) => {
+      await render(<InboxIllustration />, { wrapper: wrapperFor(mode) });
 
-    expect(screen.queryByText('Future channels', HIDDEN)).toBeNull();
-  });
-
-  it('shows the future channels strip in the dark theme', async () => {
-    await render(<InboxIllustration />, { wrapper: wrapperFor('dark') });
-
-    expect(await screen.findByText('Future channels', HIDDEN)).toBeOnTheScreen();
-    for (const channel of FUTURE_CHANNELS) {
-      expect(screen.getByText(channel, HIDDEN)).toBeOnTheScreen();
+      expect(screen.queryByText('Future channels', HIDDEN)).toBeNull();
     }
-  });
+  );
 });
