@@ -21,8 +21,8 @@ export function SignInEmailPanel({
   pendingProvider,
 }: SignInEmailPanelProps) {
   return (
-    <Box className="gap-5">
-      <Box className="gap-2">
+    <Box className="gap-8 lg:gap-3.5">
+      <Box className="gap-3.5 lg:gap-1.5">
         <Text
           accessibilityRole="header"
           variant="display"
@@ -84,7 +84,7 @@ export function SignInEmailPanel({
         label={SIGN_IN_COPY.sendCode}
         onPress={onSendCode}
       />
-      <Box className="flex-row items-center gap-4">
+      <Box className="flex-row items-center gap-4 lg:my-2.5">
         <Box className="h-px flex-1 bg-input" />
         <Text variant="caption" className="tracking-widest text-foreground">
           {SIGN_IN_COPY.socialDivider}

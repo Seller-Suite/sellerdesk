@@ -23,3 +23,12 @@ export const PREVIEW_CONVERSATIONS = [
     unread: false,
   },
 ] as const;
+
+/**
+ * Lines that join the three channel tiles to the inbox card: the outer tiles bend in towards the centre and
+ * the Instagram tile drops straight down to the arrow. Copied from the Figma "Channels converge to inbox" vector.
+ */
+export const CONNECTOR_PATH =
+  'M0.75 0C0.75 34.5 0.75 31.5 119.25 31.5M119.25 31.5C237.75 31.5 237.75 34.5 237.75 0M119.25 57V0M126.75 49.5L119.25 57L111.75 49.5';
+export const CONNECTOR_VIEWBOX = '0 0 238.5 58.0607';
+export const CONNECTOR_SIZE = { width: 238.5, height: 58 } as const;

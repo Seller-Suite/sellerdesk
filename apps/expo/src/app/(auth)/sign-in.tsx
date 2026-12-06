@@ -16,7 +16,7 @@ export default function SignInRoute() {
   const { error } = useLocalSearchParams<{ error?: string }>();
 
   return (
-    <View className="flex-1 bg-canvas">
+    <View className="flex-1">
       {error ? (
         <View className="px-4 pt-2">
           <Banner tone="error">{SOCIAL_SIGN_IN_FAILED_MESSAGE}</Banner>

@@ -2,6 +2,7 @@ export { useUsers } from './hooks/useUsers';
 export { AdminUsersScreen } from './screens/adminUsersScreen';
 
 export { BrandHeader, Wordmark } from './components/brandHeader';
+export { AuthCornerWash } from './components/emailSignInLayout/authCornerWash';
 export { SignInScreen } from './screens/signInScreen';
 export { CreateWorkspaceScreen } from './workspaceSetup';
 export type {

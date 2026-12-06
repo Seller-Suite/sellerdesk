@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { AccessibilityInfo, Text } from 'react-native';
 
 import {
   EmailAuthAction,
@@ -55,5 +55,38 @@ describe('EmailAuthAction', () => {
       'accessibilityState',
       expect.objectContaining({ busy: true })
     );
+  });
+});
+
+describe('EmailAuthAction hover fill', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('fills straight away on hover and clears on hover out when reduced motion is on', async () => {
+    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+    await render(<EmailAuthAction label="Send sign-in code" onPress={jest.fn()} />);
+    await act(async () => {});
+    const button = screen.getByRole('button', { name: 'Send sign-in code' });
+    const fill = screen.getByTestId('auth-action-fill');
+
+    await fireEvent(button, 'layout', { nativeEvent: { layout: { width: 200, height: 44 } } });
+    expect(fill).toHaveStyle({ transform: [{ translateX: -200 }] });
+
+    await fireEvent(button, 'hoverIn');
+    expect(fill).toHaveStyle({ transform: [{ translateX: 0 }] });
+
+    await fireEvent(button, 'hoverOut');
+    expect(fill).toHaveStyle({ transform: [{ translateX: -200 }] });
+  });
+
+  it('does not start the fill while disabled', async () => {
+    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+    await render(<EmailAuthAction label="Send sign-in code" onPress={jest.fn()} disabled />);
+    await act(async () => {});
+    const fill = screen.getByTestId('auth-action-fill');
+    const before = JSON.stringify(fill.props.style);
+
+    await fireEvent(screen.getByRole('button', { name: 'Send sign-in code' }), 'hoverIn');
+
+    expect(JSON.stringify(fill.props.style)).toBe(before);
   });
 });

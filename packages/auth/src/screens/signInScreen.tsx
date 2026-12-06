@@ -60,7 +60,7 @@ export function SignInScreen({
   }
 
   return (
-    <EmailSignInLayout onBack={step === 'code' ? changeEmail : onBack}>
+    <EmailSignInLayout onBack={step === 'code' ? undefined : onBack}>
       <FormStepTransition step={step} order={SIGN_IN_STEPS}>
         {(shownStep) =>
           shownStep === 'code' ? (

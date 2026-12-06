@@ -27,7 +27,7 @@ export function Wordmark() {
 export function BrandHeader() {
   return (
     <View
-      className="w-full flex-row items-center justify-between px-4 py-4 lg:px-8 lg:pb-0 lg:pt-8"
+      className="w-full flex-row items-center justify-between px-7 pb-0 pt-17 lg:px-8 lg:pt-8"
       testID="auth-brand-header"
     >
       <Wordmark />

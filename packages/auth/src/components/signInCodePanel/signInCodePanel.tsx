@@ -45,8 +45,8 @@ export function SignInCodePanel({
   }
 
   return (
-    <Box className="gap-5">
-      <Box className="gap-2">
+    <Box className="gap-8 lg:gap-7">
+      <Box className="gap-3.5 lg:gap-1.5">
         <Text
           accessibilityRole="header"
           variant="display"
@@ -62,14 +62,16 @@ export function SignInCodePanel({
           </Text>
         </Text>
       </Box>
-      <CodeInput
-        autoFocus
-        disabled={verification.isVerifying}
-        invalid={verification.status !== 'default'}
-        onChangeValue={verification.changeCode}
-        onSubmitEditing={expired ? undefined : verification.submitCode}
-        value={verification.code}
-      />
+      <Box className="mt-2.5 lg:mt-0">
+        <CodeInput
+          autoFocus
+          disabled={verification.isVerifying}
+          invalid={verification.status !== 'default'}
+          onChangeValue={verification.changeCode}
+          onSubmitEditing={expired ? undefined : verification.submitCode}
+          value={verification.code}
+        />
+      </Box>
       {statusMessage ? <Banner tone="error">{statusMessage}</Banner> : null}
       <EmailAuthAction
         busy={verification.isVerifying}

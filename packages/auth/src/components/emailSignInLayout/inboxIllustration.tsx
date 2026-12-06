@@ -5,7 +5,12 @@ import { HEADING_FONT_STYLE } from '../../screens/constants';
 import { REVEAL_DELAYS_MS } from '../entranceReveal/constants';
 import { EntranceReveal } from '../entranceReveal/entranceReveal';
 
-import { PREVIEW_CONVERSATIONS } from './constants';
+import {
+  CONNECTOR_PATH,
+  CONNECTOR_SIZE,
+  CONNECTOR_VIEWBOX,
+  PREVIEW_CONVERSATIONS,
+} from './constants';
 
 /** Renders the desktop artwork as a static illustration with no interactive or live inbox data. */
 export function InboxIllustration() {
@@ -20,12 +25,18 @@ export function InboxIllustration() {
             <ChannelMark channel="instagram" />
             <ChannelMark channel="messenger" />
           </Box>
-          <Svg width={237} height={57} viewBox="0 0 160 38">
+          <Svg
+            width={CONNECTOR_SIZE.width}
+            height={CONNECTOR_SIZE.height}
+            viewBox={CONNECTOR_VIEWBOX}
+          >
             <Path
-              d="M1 0v10q0 10 12 10h134q12 0 12-10V0M80 20v13m-5-5 5 5 5-5"
+              d={CONNECTOR_PATH}
               fill="none"
               stroke={connectorStroke}
-              strokeWidth="1"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
           </Svg>
         </Box>
