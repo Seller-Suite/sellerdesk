@@ -33,6 +33,8 @@ export type SignInEmailFormValues = { email: string };
 
 /** Props for the email step panel; the screen owns the form state and passes it down. */
 export type SignInEmailPanelProps = {
+  /** Focuses the address field when the panel opens, used after the person returns from the code step. */
+  autoFocusEmail?: boolean;
   control: Control<SignInEmailFormValues>;
   bannerMessage?: string;
   isSubmitBlocked: boolean;

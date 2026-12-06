@@ -31,6 +31,7 @@ export function SignInScreen({
   const [notice, setNotice] = useState<string>();
   const [step, setStep] = useState<SignInStep>('email');
   const [codeEmail, setCodeEmail] = useState('');
+  const [hasReturnedToEmail, setHasReturnedToEmail] = useState(false);
   const social = useSocialSignIn(providers, onSocialSignIn);
   const isSubmitBlocked = isSubmitting || social.pendingProvider !== undefined;
 
@@ -52,8 +53,9 @@ export function SignInScreen({
     await social.signInWith(provider);
   }
 
-  /** Goes back to the email step with the last address still in the field. */
+  /** Goes back to the email step with the last address still in the field and the cursor ready in it. */
   function changeEmail() {
+    setHasReturnedToEmail(true);
     setStep('email');
   }
 
@@ -72,6 +74,7 @@ export function SignInScreen({
             />
           ) : (
             <SignInEmailPanel
+              autoFocusEmail={hasReturnedToEmail}
               bannerMessage={notice ?? social.error}
               control={control}
               isSubmitBlocked={isSubmitBlocked}

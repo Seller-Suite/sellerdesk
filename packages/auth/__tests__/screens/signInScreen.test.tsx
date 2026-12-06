@@ -46,8 +46,15 @@ describe('SignInScreen', () => {
     await sendCode(SAMPLE_EMAIL);
 
     await fireEvent.press(await screen.findByRole('link', { name: 'Change email' }));
-    expect(await screen.findByLabelText('Email address')).toHaveProp('value', SAMPLE_EMAIL);
+    const emailField = await screen.findByLabelText('Email address');
+    expect(emailField).toHaveProp('value', SAMPLE_EMAIL);
+    expect(emailField).toHaveProp('autoFocus', true);
     expect(screen.queryByLabelText('Digit 1 of 6')).toBeNull();
+  });
+
+  it('does not steal focus on first load', async () => {
+    await renderSignInScreen();
+    expect(screen.getByLabelText('Email address')).toHaveProp('autoFocus', false);
   });
 
   it('keeps the wordmark and inbox illustration on screen while the form changes', async () => {

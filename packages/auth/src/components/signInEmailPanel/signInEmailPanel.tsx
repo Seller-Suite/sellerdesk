@@ -11,6 +11,7 @@ import { SOCIAL_PROVIDER_LOGOS } from '../socialSignInRow/providerLogos';
 
 /** Shows the email step inside the shared layout: the address field, the send-code action and the social providers. */
 export function SignInEmailPanel({
+  autoFocusEmail = false,
   bannerMessage,
   control,
   isSubmitBlocked,
@@ -44,6 +45,7 @@ export function SignInEmailPanel({
               <TextInput
                 accessibilityLabel={SIGN_IN_COPY.emailLabel}
                 autoCapitalize="none"
+                autoFocus={autoFocusEmail}
                 autoComplete="email"
                 autoCorrect={false}
                 className="h-12 rounded-md pl-12 lg:h-11 lg:text-label"
