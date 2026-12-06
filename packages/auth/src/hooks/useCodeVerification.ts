@@ -55,6 +55,8 @@ export function useCodeVerification({
   const [lockout, setLockout] = useState<CodeLockout>();
   const [pendingAction, setPendingAction] = useState<'verify' | 'resend'>();
   const lockoutSequence = useRef(0);
+  // Set the instant a request starts, because state updates land a render later and a second press can arrive first.
+  const isRequestInFlight = useRef(false);
   const countdown = useCountdown(RESEND_COOLDOWN_SECONDS);
   const { isRunning: isCountdownRunning, restart: restartCountdown } = countdown;
   const canSubmit = code.length === OTP_LENGTH && pendingAction === undefined;
@@ -106,9 +108,10 @@ export function useCodeVerification({
     [restartCountdown, startLockout]
   );
 
-  // Submits a complete code once; a wrong code keeps the digits so the person can correct them.
+  // Submits a complete code once, even if Enter and a tap land together; a wrong code keeps the digits so the person can correct them.
   const submitCode = useCallback(async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || isRequestInFlight.current) return;
+    isRequestInFlight.current = true;
     setPendingAction('verify');
     setNotice(undefined);
     try {
@@ -119,13 +122,15 @@ export function useCodeVerification({
         applyVerifyError(result.error);
       }
     } finally {
+      isRequestInFlight.current = false;
       setPendingAction(undefined);
     }
   }, [applyVerifyError, canSubmit, code, onVerified, verifyCode]);
 
-  // Requests a new code when the cooldown has ended; success clears the old digits and restarts the cooldown.
+  // Requests a new code when the cooldown has ended and no other request is running; success clears the old digits and restarts the cooldown.
   const requestNewCode = useCallback(async () => {
-    if (pendingAction !== undefined || isCountdownRunning) return;
+    if (pendingAction !== undefined || isCountdownRunning || isRequestInFlight.current) return;
+    isRequestInFlight.current = true;
     setPendingAction('resend');
     setNotice(undefined);
     try {
@@ -138,6 +143,7 @@ export function useCodeVerification({
         applyResendError(result.error);
       }
     } finally {
+      isRequestInFlight.current = false;
       setPendingAction(undefined);
     }
   }, [applyResendError, isCountdownRunning, pendingAction, resendCode, restartCountdown]);

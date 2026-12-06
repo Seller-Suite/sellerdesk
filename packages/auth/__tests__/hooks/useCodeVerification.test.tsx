@@ -250,4 +250,61 @@ describe('useCodeVerification', () => {
     });
     expect(view.result.current.isVerifying).toBe(false);
   });
+
+  it('sends one verification when submit fires twice before the screen re-renders', async () => {
+    const { options, view } = await renderVerification();
+    await typeCode(view, SAMPLE_CODE);
+
+    // Both calls use the same render's handler, as an Enter press and a tap landing in one frame would.
+    const { submitCode } = view.result.current;
+    await act(async () => {
+      await Promise.all([submitCode(), submitCode()]);
+    });
+
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+    expect(options.onVerified).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends one resend when resend fires twice before the screen re-renders', async () => {
+    const { options, view } = await renderVerification();
+    await act(async () => {
+      jest.advanceTimersByTime(RESEND_COOLDOWN_SECONDS * 1000);
+    });
+
+    const { resendCode } = view.result.current;
+    await act(async () => {
+      await Promise.all([resendCode(), resendCode()]);
+    });
+
+    expect(options.resendCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a resend that arrives while a verification is running', async () => {
+    const { options, view } = await renderVerification();
+    await typeCode(view, SAMPLE_CODE);
+    await act(async () => {
+      jest.advanceTimersByTime(RESEND_COOLDOWN_SECONDS * 1000);
+    });
+
+    const { submitCode, resendCode } = view.result.current;
+    await act(async () => {
+      await Promise.all([submitCode(), resendCode()]);
+    });
+
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+    expect(options.resendCode).not.toHaveBeenCalled();
+  });
+
+  it('allows another attempt once a rejected verification finishes', async () => {
+    const { options, view } = await renderVerification({
+      verifyCode: jest.fn(async () => failureResult(AUTH_ERROR_CODES.INVALID_CODE)),
+    });
+    await typeCode(view, SAMPLE_CODE);
+
+    await submit(view);
+    await typeCode(view, SAMPLE_CODE);
+    await submit(view);
+
+    expect(options.verifyCode).toHaveBeenCalledTimes(2);
+  });
 });
