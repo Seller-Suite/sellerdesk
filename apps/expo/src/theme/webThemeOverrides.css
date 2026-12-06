@@ -1,6 +1,14 @@
 /* Web only: forced light/dark overrides, loaded from webThemeOverrides.web.ts. */
 @import '@repo/theme/theme.web.css';
 
+.workspace-select-panel[popover] {
+  position: fixed;
+  right: auto;
+  margin: 0;
+  max-width: none;
+  overflow: visible;
+}
+
 /* Keep the workspace dropdown scrollbar slim and visible in both themes. */
 @media (forced-colors: none) {
   .workspace-select-scrollbar {

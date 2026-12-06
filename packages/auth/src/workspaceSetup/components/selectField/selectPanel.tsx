@@ -13,6 +13,7 @@ import { SELECT_LIST_MAX_HEIGHT_CLASS } from '../../constants';
 import type { SelectOption } from '../../types';
 import { filterOptions, getDefaultActiveIndex, hasExactOption, moveActiveIndex } from '../../utils';
 
+import { SELECT_PANEL_GAP } from './constants';
 import { getSelectPanelPlacement, revealSelectRow, subscribeToSelectDismissal } from './utils';
 
 export type SelectPanelProps = {
@@ -78,6 +79,13 @@ export function SelectPanel({
     const anchor = panel?.parentElement;
     if (!panel || !anchor) return;
 
+    // Lift the panel above ancestor stacking contexts without moving it out of the select's DOM.
+    const usesTopLayer = typeof panel.showPopover === 'function';
+    if (usesTopLayer) {
+      panel.setAttribute('popover', 'manual');
+      panel.showPopover();
+    }
+
     // Repositions the popup as the page or viewport moves, leaving internal list scrolling alone.
     function updatePlacement(event?: Event) {
       if (!anchor || !panel || (event?.target instanceof Node && panel.contains(event.target)))
@@ -90,11 +98,18 @@ export function SelectPanel({
         Number.isFinite(maxListHeight) ? maxListHeight : Infinity
       );
       const preferredHeight = panel.scrollHeight - (list?.clientHeight ?? 0) + listHeight;
-      const measured = getSelectPanelPlacement(
-        anchor.getBoundingClientRect(),
-        window.innerHeight,
-        preferredHeight
-      );
+      const anchorRect = anchor.getBoundingClientRect();
+      const measured = getSelectPanelPlacement(anchorRect, window.innerHeight, preferredHeight);
+      if (usesTopLayer) {
+        panel.style.left = `${anchorRect.left}px`;
+        panel.style.width = `${anchorRect.width}px`;
+        panel.style.top = measured.opensAbove
+          ? 'auto'
+          : `${anchorRect.bottom + SELECT_PANEL_GAP}px`;
+        panel.style.bottom = measured.opensAbove
+          ? `${window.innerHeight - anchorRect.top + SELECT_PANEL_GAP}px`
+          : 'auto';
+      }
       setPlacement((previous) =>
         previous?.opensAbove === measured.opensAbove && previous.maxHeight === measured.maxHeight
           ? previous
@@ -108,6 +123,10 @@ export function SelectPanel({
     return () => {
       window.removeEventListener('resize', updatePlacement);
       window.removeEventListener('scroll', updatePlacement, true);
+      if (usesTopLayer) {
+        panel.hidePopover();
+        panel.removeAttribute('popover');
+      }
     };
   }, [isWeb]);
 
@@ -233,7 +252,7 @@ export function SelectPanel({
 
   return (
     <Box
-      className={`gap-2 rounded-sm border border-input bg-card p-2 ${isWeb ? `absolute left-0 z-20 w-full shadow-md ${isPositioned ? '' : 'invisible'} ${placement?.opensAbove ? 'bottom-full mb-2' : 'top-full mt-2'}` : ''}`}
+      className={`gap-2 rounded-sm border border-input bg-card p-2 ${isWeb ? `workspace-select-panel absolute left-0 z-20 w-full shadow-md ${isPositioned ? '' : 'invisible'} ${placement?.opensAbove ? 'bottom-full mb-2' : 'top-full mt-2'}` : ''}`}
       ref={panelRef}
       style={isWeb && placement ? { maxHeight: placement.maxHeight } : undefined}
     >
