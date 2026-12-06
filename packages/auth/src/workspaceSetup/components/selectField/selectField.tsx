@@ -46,7 +46,7 @@ export function SelectField({
   const selected: SelectOption | undefined = options.find((option) => option.value === value);
   const displayLabel = selected?.label ?? value;
 
-  // Keeps presses inside this select from dismissing it through the surrounding form.
+  // Keeps native presses inside this select from bubbling to the form backdrop.
   function keepPressInsideSelect(event: PointerEvent) {
     event.stopPropagation();
   }
@@ -55,6 +55,11 @@ export function SelectField({
   function closeList() {
     onOpenChange(false);
     onBlur?.();
+  }
+
+  // Dismisses an open list when focus or the pointer leaves its anchor.
+  function dismissList() {
+    onOpenChange(false);
   }
 
   // Stores the chosen value and closes the list.
@@ -70,7 +75,7 @@ export function SelectField({
         isDisabled={disabled}
         isInvalid={Boolean(error)}
         isRequired={required}
-        onPointerDown={keepPressInsideSelect}
+        onPointerDown={Platform.OS === 'web' ? undefined : keepPressInsideSelect}
         selectedValue={value}
       >
         <Select.Trigger
@@ -103,6 +108,7 @@ export function SelectField({
             customOptionLabel={customOptionLabel}
             noMatchesLabel={noMatchesLabel}
             onClose={closeList}
+            onDismiss={dismissList}
             onSelect={chooseValue}
             options={options}
             searchMaxLength={searchMaxLength}

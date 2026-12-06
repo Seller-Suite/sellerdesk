@@ -1,2 +1,37 @@
 /* Web only: forced light/dark overrides, loaded from webThemeOverrides.web.ts. */
 @import '@repo/theme/theme.web.css';
+
+/* Keep the workspace dropdown scrollbar slim and visible in both themes. */
+@media (forced-colors: none) {
+  .workspace-select-scrollbar {
+    --scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 67%, var(--card));
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    .workspace-select-scrollbar::-webkit-scrollbar {
+      width: calc(var(--spacing) * 2);
+    }
+
+    .workspace-select-scrollbar::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .workspace-select-scrollbar::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      background-clip: padding-box;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+    }
+
+    .workspace-select-scrollbar::-webkit-scrollbar-thumb:hover {
+      background-color: var(--muted-foreground);
+    }
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    .workspace-select-scrollbar {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+  }
+}

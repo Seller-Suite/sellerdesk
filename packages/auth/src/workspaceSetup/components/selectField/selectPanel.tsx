@@ -13,13 +13,14 @@ import { SELECT_LIST_MAX_HEIGHT_CLASS } from '../../constants';
 import type { SelectOption } from '../../types';
 import { filterOptions, getDefaultActiveIndex, hasExactOption, moveActiveIndex } from '../../utils';
 
-import { getSelectPanelPlacement, revealSelectRow } from './utils';
+import { getSelectPanelPlacement, revealSelectRow, subscribeToSelectDismissal } from './utils';
 
 export type SelectPanelProps = {
   options: readonly SelectOption[];
   value: string;
   onSelect: (value: string) => void;
   onClose: () => void;
+  onDismiss: () => void;
   searchPlaceholder: string;
   noMatchesLabel: string;
   /** Longest text the search box accepts; set when a typed value is stored as written. */
@@ -33,6 +34,7 @@ export function SelectPanel({
   customOptionLabel,
   noMatchesLabel,
   onClose,
+  onDismiss,
   onSelect,
   options,
   searchMaxLength,
@@ -47,6 +49,7 @@ export function SelectPanel({
   const searchRef = useRef<NativeTextInput>(null);
   const listRef = useRef<View>(null);
   const [placement, setPlacement] = useState<ReturnType<typeof getSelectPanelPlacement>>();
+  const isPositioned = placement !== undefined;
   const rowRefs = useRef<(View | null)[]>([]);
   const matches = filterOptions(options, query);
   const typedText = query.trim();
@@ -100,7 +103,6 @@ export function SelectPanel({
     }
 
     updatePlacement();
-    (searchRef.current as unknown as HTMLInputElement | null)?.focus({ preventScroll: true });
     window.addEventListener('resize', updatePlacement);
     window.addEventListener('scroll', updatePlacement, true);
     return () => {
@@ -108,6 +110,19 @@ export function SelectPanel({
       window.removeEventListener('scroll', updatePlacement, true);
     };
   }, [isWeb]);
+
+  useLayoutEffect(() => {
+    if (!isWeb || !isPositioned) return;
+    (searchRef.current as unknown as HTMLInputElement | null)?.focus({ preventScroll: true });
+  }, [isPositioned, isWeb]);
+
+  useEffect(() => {
+    if (!isWeb) return;
+    const panel = panelRef.current as unknown as HTMLElement | null;
+    const anchor = panel?.parentElement;
+    if (!anchor) return;
+    return subscribeToSelectDismissal(anchor, onDismiss);
+  }, [isWeb, onDismiss]);
 
   useEffect(() => {
     if (!isWeb || !isActiveVisible) return;
@@ -218,7 +233,7 @@ export function SelectPanel({
 
   return (
     <Box
-      className={`gap-2 rounded-sm border border-input bg-card p-2 ${isWeb ? `absolute left-0 z-20 w-full shadow-md ${placement?.opensAbove ? 'bottom-full mb-2' : 'top-full mt-2'}` : ''}`}
+      className={`gap-2 rounded-sm border border-input bg-card p-2 ${isWeb ? `absolute left-0 z-20 w-full shadow-md ${isPositioned ? '' : 'invisible'} ${placement?.opensAbove ? 'bottom-full mb-2' : 'top-full mt-2'}` : ''}`}
       ref={panelRef}
       style={isWeb && placement ? { maxHeight: placement.maxHeight } : undefined}
     >
@@ -243,7 +258,7 @@ export function SelectPanel({
       />
       {isWeb ? (
         <Box
-          className={`${SELECT_LIST_MAX_HEIGHT_CLASS} min-h-0 shrink overflow-y-auto overscroll-contain`}
+          className={`${SELECT_LIST_MAX_HEIGHT_CLASS} workspace-select-scrollbar min-h-0 shrink overflow-y-auto overscroll-contain`}
           nativeID={listId}
           ref={listRef}
           role={listRole}

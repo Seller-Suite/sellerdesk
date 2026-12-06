@@ -127,7 +127,7 @@ export function CreateWorkspaceScreen({
   const form = (
     <Box
       className="relative z-10 w-full gap-6 rounded-md border border-border bg-card p-4 lg:gap-8 lg:p-8"
-      onPointerDown={openSelect ? closeOpenSelect : undefined}
+      onPointerDown={Platform.OS !== 'web' && openSelect ? closeOpenSelect : undefined}
       testID="workspace-setup-form"
     >
       <Text accessibilityRole="header" variant="heading" className="lg:text-display">
@@ -370,19 +370,20 @@ export function CreateWorkspaceScreen({
   );
 
   // Transparent layer under the form while a list is open; pressing it closes the list. The form sits above it (z-10).
-  const backdrop = openSelect ? (
-    <Pressable
-      accessibilityElementsHidden
-      accessibilityLabel="Close list"
-      accessibilityRole="none"
-      className="absolute -inset-8 z-[5]"
-      dimWhenDisabled={false}
-      importantForAccessibility="no-hide-descendants"
-      onPress={closeOpenSelect}
-      tabIndex={-1}
-      testID="workspace-setup-backdrop"
-    />
-  ) : null;
+  const backdrop =
+    Platform.OS !== 'web' && openSelect ? (
+      <Pressable
+        accessibilityElementsHidden
+        accessibilityLabel="Close list"
+        accessibilityRole="none"
+        className="absolute -inset-8 z-[5]"
+        dimWhenDisabled={false}
+        importantForAccessibility="no-hide-descendants"
+        onPress={closeOpenSelect}
+        tabIndex={-1}
+        testID="workspace-setup-backdrop"
+      />
+    ) : null;
 
   return (
     <Screen contentContainerClassName="p-4 lg:p-8" testID="workspace-setup-screen">
