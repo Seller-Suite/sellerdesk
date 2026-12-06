@@ -41,9 +41,14 @@ const GluestackInputField = GluestackInput.Input as ComponentType<
   ComponentPropsWithRef<typeof NativeTextInput>
 >;
 
-// Chooses the outline classes: invalid wins, then the control-border option, then the default border.
-function resolveRestingBorderClasses(isInvalid: boolean, borderToken: 'border' | 'input'): string {
+// Chooses the outline classes: invalid wins, then the code boxes' dark focus ring, then the control-border option, then the default border.
+function resolveRestingBorderClasses(
+  isInvalid: boolean,
+  borderToken: 'border' | 'input',
+  isCodeBox: boolean
+): string {
   if (isInvalid) return 'border-destructive focus:border-destructive';
+  if (isCodeBox) return 'border-input focus:border-[1.5px] focus:border-foreground';
   return borderToken === 'input'
     ? 'border-input focus:border-ring'
     : 'border-border focus:border-ring';
@@ -52,6 +57,8 @@ function resolveRestingBorderClasses(isInvalid: boolean, borderToken: 'border' |
 const SIZE_CLASSES = {
   digit:
     'h-14 rounded-sm border bg-card p-0 text-center font-inter-semibold text-title text-muted-foreground placeholder:text-muted-foreground',
+  // Sign-in code boxes: regular-weight foreground digits, 48px tall on narrow layouts and 50px from lg, with a 1.5px foreground focus outline.
+  code: 'h-12 rounded-sm border bg-card p-0 text-center font-inter text-title text-foreground lg:h-12.5',
   // Setup-style forms: regular 16px entry text in the foreground colour at every width, with the muted colour kept for the placeholder.
   form: 'h-12 rounded-sm border bg-card px-4 py-2 font-inter text-[16px] leading-5 text-foreground placeholder:text-muted-foreground',
   field:
@@ -64,7 +71,7 @@ export type TextInputProps = ComponentProps<typeof NativeTextInput> & {
   'aria-required'?: boolean;
   /** Resting outline: the border token, or input (the default for the form variant, matching the select triggers). */
   borderToken?: 'border' | 'input';
-  /** Size: field is the standard 48px input; form is the regular-weight 16px entry used in setup forms; digit is the 56px box used for each digit of a code. */
+  /** Size: field is the standard 48px input; form is the regular-weight 16px entry used in setup forms; digit is the 56px box used for each digit of a code; code is the sign-in code box. */
   variant?: keyof typeof SIZE_CLASSES;
   ref?: Ref<NativeTextInput>;
 };
@@ -116,7 +123,8 @@ export function TextInput({
           SIZE_CLASSES[variant],
           resolveRestingBorderClasses(
             isInvalid,
-            borderToken ?? (variant === 'form' ? 'input' : 'border')
+            borderToken ?? (variant === 'form' ? 'input' : 'border'),
+            variant === 'code'
           ),
           !editable && 'opacity-60',
           className

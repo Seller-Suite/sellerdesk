@@ -22,7 +22,7 @@ async function renderSignInScreen(overrides: Partial<SignInScreenProps> = {}) {
 /** Enters an address and submits the code request. */
 async function sendCode(email: string) {
   await fireEvent.changeText(screen.getByLabelText('Email address'), email);
-  await fireEvent.press(screen.getByRole('button', { name: 'Send code' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Send sign-in code' }));
 }
 
 describe('SignInScreen', () => {
@@ -31,12 +31,12 @@ describe('SignInScreen', () => {
     expect(screen.queryByLabelText('Password')).toBeNull();
 
     await sendCode(` ${SAMPLE_EMAIL.toUpperCase()} `);
-    expect(await screen.findByText(SAMPLE_EMAIL)).toBeOnTheScreen();
+    expect(await screen.findByText(`${SAMPLE_EMAIL}.`)).toBeOnTheScreen();
     expect(props.onSendCode).toHaveBeenCalledWith(SAMPLE_EMAIL);
     expect(props.onSignedIn).not.toHaveBeenCalled();
 
     await fireEvent.changeText(screen.getByLabelText('Digit 1 of 6'), SAMPLE_CODE);
-    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Verify and sign in' }));
     await waitFor(() => expect(props.onSignedIn).toHaveBeenCalledTimes(1));
     expect(props.onSubmitCode).toHaveBeenCalledWith({ email: SAMPLE_EMAIL, code: SAMPLE_CODE });
   });
@@ -46,7 +46,33 @@ describe('SignInScreen', () => {
     await sendCode(SAMPLE_EMAIL);
 
     await fireEvent.press(await screen.findByRole('link', { name: 'Change email' }));
-    expect(screen.getByLabelText('Email address')).toHaveProp('value', SAMPLE_EMAIL);
+    expect(await screen.findByLabelText('Email address')).toHaveProp('value', SAMPLE_EMAIL);
+    expect(screen.queryByLabelText('Digit 1 of 6')).toBeNull();
+  });
+
+  it('keeps the wordmark and inbox illustration on screen while the form changes', async () => {
+    await renderSignInScreen();
+    expect(screen.getAllByText('SellerDesk')).toHaveLength(1);
+    expect(screen.getByText('Unified Inbox', { includeHiddenElements: true })).toBeOnTheScreen();
+
+    await sendCode(SAMPLE_EMAIL);
+    await screen.findByLabelText('Digit 1 of 6');
+
+    expect(screen.getAllByText('SellerDesk')).toHaveLength(1);
+    expect(screen.getByText('Unified Inbox', { includeHiddenElements: true })).toBeOnTheScreen();
+  });
+
+  it('does not complete sign-in when the code step reports a failure', async () => {
+    const props = await renderSignInScreen({
+      onSubmitCode: jest.fn(async () => failureResult(AUTH_ERROR_CODES.NETWORK_ERROR)),
+    });
+    await sendCode(SAMPLE_EMAIL);
+
+    await fireEvent.changeText(await screen.findByLabelText('Digit 1 of 6'), SAMPLE_CODE);
+    await fireEvent.press(screen.getByRole('button', { name: 'Verify and sign in' }));
+
+    await waitFor(() => expect(props.onSubmitCode).toHaveBeenCalledTimes(1));
+    expect(props.onSignedIn).not.toHaveBeenCalled();
   });
 
   it('keeps the user on email entry if the send request fails', async () => {

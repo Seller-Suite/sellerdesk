@@ -24,6 +24,7 @@ export default function SignInRoute() {
       ) : null}
       <SignInScreen
         providers={providers}
+        onBack={router.canGoBack() ? router.back : undefined}
         onSendCode={actions.sendSignInCode}
         onSubmitCode={actions.submitSignInCode}
         onSocialSignIn={actions.signInWithSocial}

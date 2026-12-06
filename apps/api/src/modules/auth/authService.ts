@@ -108,7 +108,7 @@ export function createAuthService(
       },
     },
     emailVerification: {
-      // Better Auth defaults to the email/password or provider policy for each sign-up.
+      // Better Auth defaults to the email code or provider policy for each new account.
       autoSignInAfterVerification: true,
       /** Refuses a code for an account that is already verified, so a stored code can never sign that account in. */
       beforeEmailVerification: async (user) => {

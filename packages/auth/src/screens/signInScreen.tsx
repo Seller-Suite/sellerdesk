@@ -1,23 +1,21 @@
 import { emailAddressSchema, type SocialProvider } from '@repo/contracts';
-import { Banner, Button, Text, useIsWideLayout } from '@repo/ui';
 import { useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
-import { View } from 'react-native';
+import { useForm } from 'react-hook-form';
 
-import { AUTH_CENTERED_HEADING_CLASSES } from '../components/authFormShell/constants';
-import { AuthLayout } from '../components/authLayout';
-import { Wordmark } from '../components/brandHeader';
-import { EmailField } from '../components/emailField';
-import { SocialAndDividerSection } from '../components/socialAndDividerSection';
+import { EmailSignInLayout } from '../components/emailSignInLayout/emailSignInLayout';
+import { FormStepTransition } from '../components/formStepTransition/formStepTransition';
+import { SignInCodePanel } from '../components/signInCodePanel';
+import { SignInEmailPanel } from '../components/signInEmailPanel';
 import { useSocialSignIn } from '../hooks/useSocialSignIn';
-import type { SignInScreenProps } from '../types';
-import { describeAuthError, toFieldValidation } from '../utils';
+import type { SignInEmailFormValues, SignInScreenProps } from '../types';
+import { describeAuthError } from '../utils';
 
-import { AUTH_SCREEN_CONTENT, SIGN_IN_COPY } from './constants';
-import { VerifyEmailScreen } from './verifyEmailScreen';
+import { SIGN_IN_STEPS } from './constants';
+import type { SignInStep } from './types';
 
-/** Sends a sign-in code and keeps the destination address in memory while the user enters it. */
+/** Runs the whole sign-in flow on one page: the layout stays put while the form panel swaps from email entry to the code step. */
 export function SignInScreen({
+  onBack,
   onSendCode,
   onSubmitCode,
   onSignedIn,
@@ -29,22 +27,23 @@ export function SignInScreen({
     control,
     formState: { isSubmitting },
     handleSubmit,
-  } = useForm({ defaultValues: { email: '' } });
+  } = useForm<SignInEmailFormValues>({ defaultValues: { email: '' } });
   const [notice, setNotice] = useState<string>();
-  const [sentTo, setSentTo] = useState<string>();
+  const [step, setStep] = useState<SignInStep>('email');
+  const [codeEmail, setCodeEmail] = useState('');
   const social = useSocialSignIn(providers, onSocialSignIn);
-  const isWide = useIsWideLayout();
   const isSubmitBlocked = isSubmitting || social.pendingProvider !== undefined;
-  const bannerMessage = notice ?? social.error;
 
-  // Opens code entry only after the API accepts the delivery request.
+  // Opens the code step only after the API accepts the delivery request.
   const sendCode = handleSubmit(async ({ email }) => {
     if (isSubmitBlocked) return;
     setNotice(undefined);
     const address = emailAddressSchema.parse(email);
     const result = await onSendCode(address);
-    if (result.ok) setSentTo(address);
-    else setNotice(describeAuthError(result.error));
+    if (result.ok) {
+      setCodeEmail(address);
+      setStep('code');
+    } else setNotice(describeAuthError(result.error));
   });
 
   /** Starts social sign-in and clears any previously displayed email error. */
@@ -53,75 +52,37 @@ export function SignInScreen({
     await social.signInWith(provider);
   }
 
-  if (sentTo) {
-    return (
-      <VerifyEmailScreen
-        email={sentTo}
-        heading={SIGN_IN_COPY.codeHeading}
-        submitLabel={SIGN_IN_COPY.submitCode}
-        backLabel={SIGN_IN_COPY.changeEmail}
-        onBack={() => setSentTo(undefined)}
-        onResend={() => onSendCode(sentTo)}
-        onVerify={(code) => onSubmitCode({ email: sentTo, code })}
-        onVerified={onSignedIn}
-        onPasteFromClipboard={onPasteFromClipboard}
-      />
-    );
+  /** Goes back to the email step with the last address still in the field. */
+  function changeEmail() {
+    setStep('email');
   }
 
   return (
-    <AuthLayout formWidth="wide" intro={AUTH_SCREEN_CONTENT.signIn.intro}>
-      <View className="w-full">
-        <View className="w-full items-center gap-6 pb-6">
-          {isWide ? (
-            <View className="min-h-11 w-full items-center justify-center">
-              <Wordmark />
-            </View>
-          ) : null}
-          <Text
-            accessibilityRole="header"
-            className={AUTH_CENTERED_HEADING_CLASSES}
-            variant="heading"
-          >
-            {SIGN_IN_COPY.heading}
-          </Text>
-        </View>
-        <SocialAndDividerSection
-          disabled={isSubmitting}
-          onSelectProvider={selectSocialProvider}
-          pendingProvider={social.pendingProvider}
-        />
-        {bannerMessage ? (
-          <View className="w-full pb-6">
-            <Banner tone="error">{bannerMessage}</Banner>
-          </View>
-        ) : null}
-        <Controller
-          control={control}
-          name="email"
-          render={({ field, fieldState }) => (
-            <EmailField
-              disabled={isSubmitting}
-              error={fieldState.error?.message}
-              label={SIGN_IN_COPY.emailLabel}
-              onBlur={field.onBlur}
-              onChangeText={field.onChange}
-              onSubmitEditing={isSubmitBlocked ? undefined : sendCode}
-              returnKeyType="go"
-              value={field.value}
+    <EmailSignInLayout onBack={step === 'code' ? changeEmail : onBack}>
+      <FormStepTransition step={step} order={SIGN_IN_STEPS}>
+        {(shownStep) =>
+          shownStep === 'code' ? (
+            <SignInCodePanel
+              email={codeEmail}
+              onChangeEmail={changeEmail}
+              onResend={() => onSendCode(codeEmail)}
+              onVerify={(code) => onSubmitCode({ email: codeEmail, code })}
+              onSignedIn={onSignedIn}
+              onPasteFromClipboard={onPasteFromClipboard}
             />
-          )}
-          rules={{ validate: (value) => toFieldValidation(emailAddressSchema.safeParse(value)) }}
-        />
-        <View className="w-full pt-6">
-          <Button
-            disabled={isSubmitBlocked}
-            label={SIGN_IN_COPY.sendCode}
-            loading={isSubmitting}
-            onPress={sendCode}
-          />
-        </View>
-      </View>
-    </AuthLayout>
+          ) : (
+            <SignInEmailPanel
+              bannerMessage={notice ?? social.error}
+              control={control}
+              isSubmitBlocked={isSubmitBlocked}
+              isSubmitting={isSubmitting}
+              onSelectProvider={selectSocialProvider}
+              onSendCode={sendCode}
+              pendingProvider={social.pendingProvider}
+            />
+          )
+        }
+      </FormStepTransition>
+    </EmailSignInLayout>
   );
 }

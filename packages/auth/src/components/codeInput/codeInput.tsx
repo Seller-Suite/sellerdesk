@@ -3,7 +3,7 @@ import { TextInput } from '@repo/ui';
 import { useRef } from 'react';
 import { View, type TextInput as NativeTextInput } from 'react-native';
 
-import { CODE_INPUT_AUTOCOMPLETE, CODE_INPUT_PLACEHOLDER } from './constants';
+import { CODE_INPUT_AUTOCOMPLETE } from './constants';
 import { removeDigitAt, resolveIncomingText, writeDigitsAt } from './utils';
 
 export type CodeInputProps = {
@@ -12,10 +12,13 @@ export type CodeInputProps = {
   onSubmitEditing?: () => void;
   invalid?: boolean;
   disabled?: boolean;
+  /** Focuses the first box when the code step opens. */
+  autoFocus?: boolean;
 };
 
 // Six digit boxes for a verification code: typing advances, pasting or autofill fills several boxes, and Backspace steps back.
 export function CodeInput({
+  autoFocus = false,
   disabled = false,
   invalid = false,
   onChangeValue,
@@ -57,13 +60,18 @@ export function CodeInput({
   }
 
   return (
-    <View accessibilityLabel="Verification code" className="w-full flex-row gap-2" role="group">
+    <View
+      accessibilityLabel="Verification code"
+      className="w-full flex-row gap-2 lg:gap-3"
+      role="group"
+    >
       {boxIndexes.map((index) => (
         <TextInput
           accessibilityLabel={`Digit ${index + 1} of ${OTP_LENGTH}`}
           autoComplete={index === 0 ? CODE_INPUT_AUTOCOMPLETE : undefined}
+          autoFocus={autoFocus && index === 0}
           borderToken="input"
-          className="min-w-0 flex-1 max-w-[60px]"
+          className="min-w-0 flex-1"
           editable={!disabled}
           invalid={invalid}
           inputMode="numeric"
@@ -71,7 +79,6 @@ export function CodeInput({
           keyboardType="number-pad"
           maxLength={OTP_LENGTH}
           onChangeText={(text) => handleBoxChangeText(index, text)}
-          placeholder={CODE_INPUT_PLACEHOLDER}
           onKeyPress={(event) => handleBoxKeyPress(index, event.nativeEvent.key)}
           onSubmitEditing={onSubmitEditing}
           ref={(node) => {
@@ -81,7 +88,7 @@ export function CodeInput({
           selectTextOnFocus
           textContentType={index === 0 ? 'oneTimeCode' : undefined}
           value={value.charAt(index)}
-          variant="digit"
+          variant="code"
         />
       ))}
     </View>

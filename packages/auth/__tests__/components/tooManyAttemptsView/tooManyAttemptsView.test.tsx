@@ -53,38 +53,34 @@ describe('TooManyAttemptsView', () => {
   });
 
   it('uses a custom label for the top back link when one is given', async () => {
-    const onBackToSignUp = jest.fn();
-    await render(
-      <TooManyAttemptsView
-        onBackToSignIn={jest.fn()}
-        onBackToSignUp={onBackToSignUp}
-        onRetry={jest.fn()}
-        retryAfterSeconds={900}
-        topLinkLabel="Back to forgot password"
-      />
-    );
-
-    await fireEvent.press(screen.getByRole('link', { name: 'Back to forgot password' }));
-    expect(onBackToSignUp).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('link', { name: 'Back to sign up' })).toBeNull();
-  });
-
-  it('offers a back-to-sign-up link at the top and a back-to-sign-in link under the help line, and shows support as plain text', async () => {
     const onBackToSignIn = jest.fn();
-    const onBackToSignUp = jest.fn();
     await render(
       <TooManyAttemptsView
         onBackToSignIn={onBackToSignIn}
-        onBackToSignUp={onBackToSignUp}
+        onRetry={jest.fn()}
+        retryAfterSeconds={900}
+        topLinkLabel="Change email"
+      />
+    );
+
+    await fireEvent.press(screen.getByRole('link', { name: 'Change email' }));
+    expect(onBackToSignIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a back-to-sign-in link at the top and under the help line, and shows support as plain text', async () => {
+    const onBackToSignIn = jest.fn();
+    await render(
+      <TooManyAttemptsView
+        onBackToSignIn={onBackToSignIn}
         onRetry={jest.fn()}
         retryAfterSeconds={900}
       />
     );
 
-    await fireEvent.press(screen.getByRole('link', { name: 'Back to sign up' }));
-    expect(onBackToSignUp).toHaveBeenCalledTimes(1);
-    await fireEvent.press(screen.getByRole('link', { name: 'Back to sign in' }));
-    expect(onBackToSignIn).toHaveBeenCalledTimes(1);
+    const backLinks = screen.getAllByRole('link', { name: 'Back to sign in' });
+    expect(backLinks).toHaveLength(2);
+    for (const backLink of backLinks) await fireEvent.press(backLink);
+    expect(onBackToSignIn).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Need help? Contact support.')).toBeOnTheScreen();
     expect(screen.queryByRole('link', { name: 'Contact support.' })).toBeNull();
   });

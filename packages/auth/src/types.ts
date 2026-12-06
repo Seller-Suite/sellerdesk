@@ -1,4 +1,5 @@
 import type { AuthErrorCode, SocialProvider } from '@repo/contracts';
+import type { Control } from 'react-hook-form';
 
 /** Error returned by an injected auth action; the network_error code means the request never reached the API. */
 export type AuthActionError = {
@@ -20,25 +21,32 @@ export type SocialSignInProps = {
 };
 
 export type SignInScreenProps = SocialSignInProps & {
+  onBack?: () => void;
   onSendCode: (email: string) => Promise<AuthActionResult>;
   onSubmitCode: (input: { email: string; code: string }) => Promise<AuthActionResult>;
   onSignedIn: () => void;
   onPasteFromClipboard?: PasteFromClipboard;
 };
 
-export type VerifyEmailScreenProps = {
+/** Form values held by the email step. */
+export type SignInEmailFormValues = { email: string };
+
+/** Props for the email step panel; the screen owns the form state and passes it down. */
+export type SignInEmailPanelProps = {
+  control: Control<SignInEmailFormValues>;
+  bannerMessage?: string;
+  isSubmitBlocked: boolean;
+  isSubmitting: boolean;
+  onSelectProvider: (provider: SocialProvider) => void;
+  onSendCode: () => void;
+  pendingProvider?: SocialProvider;
+};
+
+export type SignInCodePanelProps = {
   email: string;
-  heading?: string;
-  submitLabel?: string;
-  onVerify: (code: string) => Promise<AuthActionResult>;
+  onChangeEmail: () => void;
   onResend: () => Promise<AuthActionResult>;
-  onBack: () => void;
-  /** Opens sign-in from the lockout view; when omitted the lockout's sign-in link uses onBack. */
-  onSignIn?: () => void;
-  onVerified: () => void;
+  onVerify: (code: string) => Promise<AuthActionResult>;
+  onSignedIn: () => void;
   onPasteFromClipboard?: PasteFromClipboard;
-  /** Sends the code requested when the screen opens after sign-in found the account unverified; omitted when the sign-up step already sent one. */
-  sendArrivalCode?: () => Promise<AuthActionResult>;
-  /** Label for the back link and the lockout's top link, chosen by the route for the screen that opened verification; defaults to the sign-up label. */
-  backLabel?: string;
 };

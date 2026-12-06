@@ -24,19 +24,7 @@ describe('auth route table', () => {
     expect(readAuthScreenFiles()).toContain(`${routePath.slice(1)}.tsx`);
   });
 
-  it('keeps legacy auth links as redirects', () => {
-    const routedFiles = authRoutes.map(([, routePath]) => `${routePath.slice(1)}.tsx`).sort();
-
-    expect(readAuthScreenFiles()).toEqual(
-      [
-        ...routedFiles,
-        'forgot-password.tsx',
-        'password-updated.tsx',
-        'reset-password.tsx',
-        'sign-up.tsx',
-        'verify-email.tsx',
-        'verify-recovery-code.tsx',
-      ].sort()
-    );
+  it('keeps sign-in as the only screen in the auth route group', () => {
+    expect(readAuthScreenFiles()).toEqual(['sign-in.tsx']);
   });
 });

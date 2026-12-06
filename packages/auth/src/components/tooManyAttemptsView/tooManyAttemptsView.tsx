@@ -9,16 +9,13 @@ import {
   TOO_MANY_ATTEMPTS_BACK_LABEL,
   TOO_MANY_ATTEMPTS_HEADING,
   TOO_MANY_ATTEMPTS_NOTE,
-  TOO_MANY_ATTEMPTS_SIGN_UP_LABEL,
   TOO_MANY_ATTEMPTS_SUBTITLE,
 } from './constants';
 
 export type TooManyAttemptsViewProps = {
   retryAfterSeconds: number;
   onBackToSignIn: () => void;
-  /** Handler for the top back link; falls back to onBackToSignIn when the flow has no sign-up step to return to. */
-  onBackToSignUp?: () => void;
-  /** Label for the top back link; defaults to the sign-up label used by email verification. */
+  /** Label for the top back link. */
   topLinkLabel?: string;
   onRetry: () => void;
 };
@@ -26,9 +23,8 @@ export type TooManyAttemptsViewProps = {
 // Lockout panel: states the wait in whole minutes, and a retry button that counts down live and enables when the lock ends.
 export function TooManyAttemptsView({
   onBackToSignIn,
-  onBackToSignUp,
   onRetry,
-  topLinkLabel = TOO_MANY_ATTEMPTS_SIGN_UP_LABEL,
+  topLinkLabel = TOO_MANY_ATTEMPTS_BACK_LABEL,
   retryAfterSeconds,
 }: TooManyAttemptsViewProps) {
   const countdown = useCountdown(retryAfterSeconds);
@@ -46,7 +42,7 @@ export function TooManyAttemptsView({
         </Text>
       }
       heading={TOO_MANY_ATTEMPTS_HEADING}
-      leading={<BackLink label={topLinkLabel} onPress={onBackToSignUp ?? onBackToSignIn} />}
+      leading={<BackLink label={topLinkLabel} onPress={onBackToSignIn} />}
       spacing="loose"
       subtitle={
         <Text className="text-muted-foreground" variant="body">

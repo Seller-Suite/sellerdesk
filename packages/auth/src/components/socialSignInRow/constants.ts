@@ -28,6 +28,3 @@ export const SOCIAL_PROVIDER_LABELS: Record<SocialProvider, string> = {
   google: 'Google',
   facebook: 'Facebook',
 };
-
-/** Divider label between the provider buttons and the email form. */
-export const SOCIAL_DIVIDER_LABEL = 'or continue with email';
