@@ -83,7 +83,7 @@ export function generateUsername(name: string) {
   return `${prefix}_${suffix}`;
 }
 
-/** Derives a display name from the part of the email before "@" when the sign-up form supplies none. */
+/** Derives a display name from the part of the email before "@" when sign-in supplies none. */
 export function deriveDisplayName(email: string) {
   const localPart = email.split('@')[0] ?? '';
   const name = localPart

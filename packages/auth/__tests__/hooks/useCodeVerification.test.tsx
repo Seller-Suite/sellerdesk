@@ -1,13 +1,11 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { AUTH_ERROR_CODES, LOCKOUT_SECONDS, RESEND_COOLDOWN_SECONDS } from '@repo/contracts';
 
-import { AUTH_NETWORK_ERROR_MESSAGE } from '../../src/constants';
 import {
   useCodeVerification,
   type CodeVerification,
   type CodeVerificationOptions,
 } from '../../src/hooks/useCodeVerification';
-import type { AuthActionResult } from '../../src/types';
 import { failureResult, SAMPLE_CODE, SUCCESS_RESULT } from '../utils/authFixtures';
 
 type ResultView = { result: { current: CodeVerification } };
@@ -22,25 +20,6 @@ async function renderVerification(overrides: Partial<CodeVerificationOptions> = 
   };
   const view: ResultView = await renderHook(() => useCodeVerification(options));
   return { options, view };
-}
-
-/** Renders the verification hook with an arrival code request that stays pending until the test settles it through settle. */
-async function renderWithPendingArrival(overrides: Partial<CodeVerificationOptions> = {}) {
-  let settleArrival: (result: AuthActionResult) => void = () => undefined;
-  const sendArrivalCode = jest.fn(
-    () =>
-      new Promise<AuthActionResult>((resolve) => {
-        settleArrival = resolve;
-      })
-  );
-  const { options, view } = await renderVerification({ sendArrivalCode, ...overrides });
-  // Settles the pending arrival request with the given outcome and waits for the state update.
-  const settle = async (result: AuthActionResult) => {
-    await act(async () => {
-      settleArrival(result);
-    });
-  };
-  return { options, sendArrivalCode, settle, view };
 }
 
 /** Types a code into the hook and waits for the state update. */
@@ -272,58 +251,60 @@ describe('useCodeVerification', () => {
     expect(view.result.current.isVerifying).toBe(false);
   });
 
-  it('sends the arrival code once and starts the cooldown only after it succeeds', async () => {
-    const { sendArrivalCode, settle, view } = await renderWithPendingArrival();
-    expect(view.result.current.countdown.isRunning).toBe(false);
-    expect(view.result.current.isResending).toBe(true);
+  it('sends one verification when submit fires twice before the screen re-renders', async () => {
+    const { options, view } = await renderVerification();
+    await typeCode(view, SAMPLE_CODE);
 
-    await settle({ ok: true });
+    // Both calls use the same render's handler, as an Enter press and a tap landing in one frame would.
+    const { submitCode } = view.result.current;
+    await act(async () => {
+      await Promise.all([submitCode(), submitCode()]);
+    });
 
-    expect(sendArrivalCode).toHaveBeenCalledTimes(1);
-    expect(view.result.current.countdown.isRunning).toBe(true);
-    expect(view.result.current.countdown.remainingSeconds).toBe(RESEND_COOLDOWN_SECONDS);
-    expect(view.result.current.codeSendFailed).toBe(false);
-    expect(view.result.current.isResending).toBe(false);
-    expect(view.result.current.notice).toBeUndefined();
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+    expect(options.onVerified).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a failed arrival send as a notice, marks the code as not sent and allows an immediate resend', async () => {
-    const { options, settle, view } = await renderWithPendingArrival();
+  it('sends one resend when resend fires twice before the screen re-renders', async () => {
+    const { options, view } = await renderVerification();
+    await act(async () => {
+      jest.advanceTimersByTime(RESEND_COOLDOWN_SECONDS * 1000);
+    });
 
-    await settle(failureResult(AUTH_ERROR_CODES.NETWORK_ERROR));
-    expect(view.result.current.notice).toBe(AUTH_NETWORK_ERROR_MESSAGE);
-    expect(view.result.current.codeSendFailed).toBe(true);
-    expect(view.result.current.countdown.isRunning).toBe(false);
+    const { resendCode } = view.result.current;
+    await act(async () => {
+      await Promise.all([resendCode(), resendCode()]);
+    });
 
-    await resend(view);
     expect(options.resendCode).toHaveBeenCalledTimes(1);
-    expect(view.result.current.codeSendFailed).toBe(false);
-    expect(view.result.current.countdown.isRunning).toBe(true);
   });
 
-  it('restarts the cooldown from the server window when the arrival send is too soon', async () => {
-    const { settle, view } = await renderWithPendingArrival();
+  it('ignores a resend that arrives while a verification is running', async () => {
+    const { options, view } = await renderVerification();
+    await typeCode(view, SAMPLE_CODE);
+    await act(async () => {
+      jest.advanceTimersByTime(RESEND_COOLDOWN_SECONDS * 1000);
+    });
 
-    await settle(failureResult(AUTH_ERROR_CODES.RESEND_TOO_SOON, 45));
+    const { submitCode, resendCode } = view.result.current;
+    await act(async () => {
+      await Promise.all([submitCode(), resendCode()]);
+    });
 
-    expect(view.result.current.countdown.remainingSeconds).toBe(45);
-    expect(view.result.current.codeSendFailed).toBe(true);
-  });
-
-  it('locks the form when the arrival send is throttled', async () => {
-    const { settle, view } = await renderWithPendingArrival();
-
-    await settle(failureResult(AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS, 300));
-
-    expect(view.result.current.lockout?.retryAfterSeconds).toBe(300);
-  });
-
-  it('ignores resend requests while the arrival code request is pending', async () => {
-    const { options, view } = await renderWithPendingArrival();
-
-    await resend(view);
-
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
     expect(options.resendCode).not.toHaveBeenCalled();
-    expect(view.result.current.isResending).toBe(true);
+  });
+
+  it('allows another attempt once a rejected verification finishes', async () => {
+    const { options, view } = await renderVerification({
+      verifyCode: jest.fn(async () => failureResult(AUTH_ERROR_CODES.INVALID_CODE)),
+    });
+    await typeCode(view, SAMPLE_CODE);
+
+    await submit(view);
+    await typeCode(view, SAMPLE_CODE);
+    await submit(view);
+
+    expect(options.verifyCode).toHaveBeenCalledTimes(2);
   });
 });

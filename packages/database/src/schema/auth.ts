@@ -59,6 +59,7 @@ export const accounts = pgTable(
     accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true }),
     refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true }),
     scope: text('scope'),
+    // Better Auth validates this nullable field even with password sign-in disabled.
     password: text('password'),
     ...authTimestamps(),
   },

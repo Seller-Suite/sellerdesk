@@ -41,15 +41,15 @@ describe('toAuthActionError', () => {
       toAuthActionError(
         clientErrorFor(
           {
-            code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CREDENTIALS],
+            code: AUTH_ERROR_CODES.INVALID_CODE,
+            message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CODE],
           },
-          401
+          400
         )
       )
     ).toEqual({
-      code: AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-      message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CREDENTIALS],
+      code: AUTH_ERROR_CODES.INVALID_CODE,
+      message: AUTH_ERROR_MESSAGES[AUTH_ERROR_CODES.INVALID_CODE],
     });
   });
 

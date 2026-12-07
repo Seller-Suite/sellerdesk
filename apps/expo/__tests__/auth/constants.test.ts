@@ -24,9 +24,7 @@ describe('auth route table', () => {
     expect(readAuthScreenFiles()).toContain(`${routePath.slice(1)}.tsx`);
   });
 
-  it('has no auth screen file without a route constant', () => {
-    const routedFiles = authRoutes.map(([, routePath]) => `${routePath.slice(1)}.tsx`).sort();
-
-    expect(readAuthScreenFiles()).toEqual(routedFiles);
+  it('keeps sign-in as the only screen in the auth route group', () => {
+    expect(readAuthScreenFiles()).toEqual(['sign-in.tsx']);
   });
 });

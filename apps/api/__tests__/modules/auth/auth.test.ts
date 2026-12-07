@@ -51,10 +51,10 @@ describe('auth routing', () => {
   it('passes auth requests through and permits cookies for the web app', async () => {
     const { app, authHandler } = setupApp();
 
-    const result = await app.request('/api/auth/sign-in/email', {
+    const result = await app.request('/api/auth/sign-in/email-otp', {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'asha@example.com', password: 'Abcdef1!' }),
+      body: JSON.stringify({ email: 'asha@example.com', code: '123456' }),
     });
 
     expect(result.status).toBe(200);

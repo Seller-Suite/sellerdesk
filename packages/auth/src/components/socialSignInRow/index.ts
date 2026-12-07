@@ -1,4 +1,3 @@
-export { SocialSignInRow, type SocialSignInRowProps } from './socialSignInRow';
 export {
   GoogleLogo,
   FacebookLogo,

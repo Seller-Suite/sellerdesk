@@ -47,7 +47,7 @@ import {
 const CATEGORY_OPTIONS = toLabelOptions(BUSINESS_CATEGORY_OPTIONS);
 const fieldSchemas = createWorkspaceInputSchema.shape;
 
-// Business setup screen shown once after sign-up: name, category, country and currency, plus optional details.
+// Business setup screen shown once after a new account's first sign-in: name, category, country and currency, plus optional details.
 // The app supplies the create action; the screen validates with the contract schema and shows server answers on the fields.
 export function CreateWorkspaceScreen({
   initialCountry,

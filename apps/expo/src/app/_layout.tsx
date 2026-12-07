@@ -25,7 +25,7 @@ import { getNavigationTheme } from '@/theme/navigationTheme';
 import { themeModeStorage } from '@/theme/themeModeStorage';
 import { WorkspaceStack } from '@/workspaces/workspaceStack';
 
-// The home page is where every signed-in session lands: sign-in, sign-up and email verification all end there.
+// Home is the landing route once an authenticated session is available.
 export const unstable_settings = { anchor: 'home' };
 
 // Keep the native splash visible until the initial route or retry screen is ready.

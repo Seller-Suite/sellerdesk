@@ -41,12 +41,12 @@ describe('CodeInput', () => {
     expect(screen.getByLabelText('Digit 6 of 6')).toBeOnTheScreen();
   });
 
-  it('shows the dash placeholder in empty boxes and sizes every box with the shared box classes', async () => {
+  it('leaves empty boxes blank and sizes every box with the shared box classes', async () => {
     await render(<ControlledCodeInput onChange={jest.fn()} />);
 
     const firstBox = screen.getByLabelText('Digit 1 of 6');
-    expect(firstBox).toHaveProp('placeholder', '–');
-    expect(firstBox).toHaveProp('className', expect.stringContaining('h-14'));
+    expect(firstBox.props.placeholder).toBeUndefined();
+    expect(firstBox).toHaveProp('className', expect.stringContaining('h-12'));
     expect(firstBox).toHaveProp('className', expect.stringContaining('flex-1'));
   });
 

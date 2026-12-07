@@ -11,7 +11,6 @@ export const AUTH_ERROR_CODES = {
   CODE_EXPIRED: 'code_expired',
   TOO_MANY_ATTEMPTS: 'too_many_attempts',
   RESEND_TOO_SOON: 'resend_too_soon',
-  INVALID_CREDENTIALS: 'invalid_credentials',
   EMAIL_NOT_VERIFIED: 'email_not_verified',
   AUTH_EMAIL_UNAVAILABLE: 'auth_email_unavailable',
   NETWORK_ERROR: 'network_error',
@@ -28,13 +27,11 @@ export const AUTH_VALIDATION_ERROR_CODE = API_ERROR_CODES.VALIDATION_FAILED;
  * TOO_MANY_ATTEMPTS also covers short IP throttles, so its text states no duration; retryAfterSeconds carries the wait.
  */
 export const AUTH_ERROR_MESSAGES: Record<AuthErrorCode, string> = {
-  [AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED]:
-    'An account with this email already exists. Sign in or reset your password.',
+  [AUTH_ERROR_CODES.EMAIL_ALREADY_REGISTERED]: 'An account with this email already exists.',
   [AUTH_ERROR_CODES.INVALID_CODE]: 'That code is not correct. Check it and try again.',
   [AUTH_ERROR_CODES.CODE_EXPIRED]: 'That code has expired. Request a new one.',
   [AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS]: 'Too many attempts. Please wait and try again.',
   [AUTH_ERROR_CODES.RESEND_TOO_SOON]: 'Please wait before requesting another code.',
-  [AUTH_ERROR_CODES.INVALID_CREDENTIALS]: 'Incorrect email or password.',
   [AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED]: 'Verify your email to continue.',
   [AUTH_ERROR_CODES.AUTH_EMAIL_UNAVAILABLE]: 'Account email is unavailable right now.',
   [AUTH_ERROR_CODES.NETWORK_ERROR]: 'Check your connection and try again.',

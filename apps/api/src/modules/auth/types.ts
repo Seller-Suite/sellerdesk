@@ -18,7 +18,7 @@ export type AuthMailer = (
 export type AuthHandler = (request: Request) => Promise<Response>;
 
 /** Which kind of auth call produced a response; decides how throttling and error codes are reported. */
-export type AuthResponseFlow = 'sign-up' | 'sign-in' | 'send-code' | 'verify-code';
+export type AuthResponseFlow = 'send-code' | 'verify-code';
 
 /** The part of an account that the code handlers need: whether its email has been verified. */
 export type EmailAccount = { emailVerified: boolean };
@@ -26,7 +26,7 @@ export type EmailAccount = { emailVerified: boolean };
 export type AuthRequestOptions = {
   mailEnabled: boolean;
   otpGuards: OtpGuards;
-  /** Finds the account that uses an address, or null when none does; sign-up and code resends read it. */
+  /** Finds the account that uses an address, or null when none does; verification code resends read it. */
   findEmailAccount: (email: string) => Promise<EmailAccount | null>;
 };
 
@@ -48,7 +48,6 @@ export type AuthEnv = Pick<
   | 'BETTER_AUTH_SECRET'
   | 'APP_SCHEME'
   | 'NOVU_VERIFICATION_WORKFLOW'
-  | 'NOVU_PASSWORD_RESET_WORKFLOW'
   | `${Uppercase<OAuthProviderId>}_CLIENT_ID`
   | `${Uppercase<OAuthProviderId>}_CLIENT_SECRET`
 >;

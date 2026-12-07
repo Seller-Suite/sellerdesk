@@ -1,13 +1,5 @@
 import { expo } from '@better-auth/expo';
-import {
-  emailAddressSchema,
-  MIN_PASSWORD_LENGTH,
-  newPasswordSchema,
-  OTP_EXPIRY_SECONDS,
-  OTP_LENGTH,
-  passwordRequirements,
-  UserRole,
-} from '@repo/contracts';
+import { emailAddressSchema, OTP_EXPIRY_SECONDS, OTP_LENGTH, UserRole } from '@repo/contracts';
 import * as database from '@repo/database';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
@@ -115,14 +107,8 @@ export function createAuthService(
         },
       },
     },
-    emailAndPassword: {
-      enabled: true,
-      requireEmailVerification: true,
-      minPasswordLength: MIN_PASSWORD_LENGTH,
-      revokeSessionsOnPasswordReset: true,
-    },
     emailVerification: {
-      // Better Auth defaults to the email/password or provider policy for each sign-up.
+      // Better Auth defaults to the email code or provider policy for each new account.
       autoSignInAfterVerification: true,
       /** Refuses a code for an account that is already verified, so a stored code can never sign that account in. */
       beforeEmailVerification: async (user) => {
@@ -143,7 +129,6 @@ export function createAuthService(
         // Codes are stored as a keyed HMAC, so reading the verifications table does not reveal a live code.
         storeOTP: { hash: hashOtp },
         resendStrategy: 'rotate',
-        disableSignUp: true,
         overrideDefaultEmailVerification: true,
         changeEmail: { enabled: true },
         // Better Auth stores a code before this hook runs, even for a verified account. This hook only decides whether mail goes out;
@@ -167,13 +152,14 @@ export function createAuthService(
             }
 
             const account = await ctx?.context.internalAdapter.findUserByEmail(email);
-            if (
-              !account ||
-              (type === OTP_PURPOSE.EMAIL_VERIFICATION && account.user.emailVerified)
-            ) {
+            if (type === OTP_PURPOSE.SIGN_IN) {
+              const id = account?.user.id ?? (await hashOtp(`sign-in:${email}`));
+              await sendMail?.(mailKind, { id, email }, otp);
               return;
             }
-            await sendMail?.(mailKind, { id: account.user.id, email: account.user.email }, otp);
+            if (account && !account.user.emailVerified) {
+              await sendMail?.(mailKind, { id: account.user.id, email: account.user.email }, otp);
+            }
           } catch {
             // Logs a fixed message only: no address, code or provider detail.
             console.error('Could not dispatch the one-time code email.');
@@ -182,7 +168,7 @@ export function createAuthService(
       }),
     ],
     hooks: {
-      // Applies the password policy and restricts email verification for Facebook accounts.
+      // Protects unverified Facebook accounts and limits email replacement requests.
       before: createAuthMiddleware(async (context) => {
         const isEmailChangeRequest = context.path === PATHS.REQUEST_EMAIL_CHANGE;
         if (isEmailChangeRequest || context.path === PATHS.CONFIRM_EMAIL_CHANGE) {
@@ -208,13 +194,13 @@ export function createAuthService(
           }
         }
 
-        const isCodeReset = context.path === PATHS.RESET_PASSWORD_WITH_CODE;
-        const isRecoveryRequest = context.path === PATHS.REQUEST_RECOVERY_CODE;
-        const isRecovery =
-          isRecoveryRequest || isCodeReset || context.path === PATHS.CHECK_RECOVERY_CODE;
+        const isSignIn = context.path === PATHS.SIGN_IN_CODE;
+        const isSignInSend =
+          context.path === PATHS.SEND_VERIFICATION_CODE &&
+          context.body?.type === OTP_PURPOSE.SIGN_IN;
         const isVerification = context.path === PATHS.VERIFY_EMAIL_CODE;
         const email: unknown = context.body?.email;
-        if ((isRecovery || isVerification) && typeof email === 'string') {
+        if ((isSignIn || isSignInSend || isVerification) && typeof email === 'string') {
           const account = await context.context.internalAdapter.findUserByEmail(
             email.toLowerCase(),
             {
@@ -227,8 +213,8 @@ export function createAuthService(
             account.accounts.some(({ providerId }) => providerId === 'facebook')
           ) {
             // The mailbox alone cannot grant access to a Facebook user's workspace.
-            if (isRecoveryRequest) return context.json({ success: true });
-            if (isRecovery) throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
+            if (isSignInSend) return context.json({ success: true });
+            if (isSignIn) throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
             const session = await getAuthoritativeSessionFromCtx(context);
             if (session?.user.id !== account.user.id) {
               throw APIError.from('BAD_REQUEST', OTP_INVALID_ERROR);
@@ -236,12 +222,6 @@ export function createAuthService(
           }
         }
 
-        const changingPassword = isCodeReset || context.path === PATHS.CHANGE_PASSWORD;
-        const newPassword = isCodeReset ? context.body?.password : context.body?.newPassword;
-
-        if (changingPassword && !newPasswordSchema.safeParse(newPassword).success) {
-          throw new APIError('BAD_REQUEST', { message: passwordRequirements });
-        }
         return undefined;
       }),
     },

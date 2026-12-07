@@ -71,6 +71,20 @@
       "when": 1796480552823,
       "tag": "0009_blushing_mac_gargan",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796539794460,
+      "tag": "0010_absent_sheva_callister",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796553557382,
+      "tag": "0011_restore_auth_account_password",
+      "breakpoints": true
     }
   ]
 }

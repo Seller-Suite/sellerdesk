@@ -4,7 +4,7 @@ import { Stack, ThemeProvider } from 'expo-router';
 import { AuthShell } from '@/auth/authShell';
 import { getAuthNavigationTheme } from '@/theme/navigationTheme';
 
-// Opens the auth group on sign-in so screens reached by a direct link still have a base screen to return to. Verify-email's Back names its origin instead of relying on this history.
+// Opens the auth group on the shared sign-in screen.
 export const unstable_settings = {
   initialRouteName: 'sign-in',
 };

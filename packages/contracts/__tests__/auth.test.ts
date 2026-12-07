@@ -2,26 +2,15 @@ import {
   apiErrorSchema,
   emailAddressSchema,
   INVALID_EMAIL_MESSAGE,
-  INVALID_IDENTIFIER_MESSAGE,
   isUndeliverableEmail,
-  newPasswordSchema,
-  PASSWORD_MAX_LENGTH_MESSAGE,
-  PASSWORD_MISMATCH_MESSAGE,
-  PASSWORD_POLICY_MESSAGE,
-  passwordRequirements,
-  resetPasswordSchema,
-  signInSchema,
-  signUpSchema,
   socialProviders,
   verificationCodeSchema,
   verifyEmailCodeSchema,
-  verifyRecoveryCodeSchema,
   VERIFICATION_CODE_MESSAGE,
   authEmailSchema,
   userSchema,
   usernameSchema,
   UserRole,
-  MIN_PASSWORD_LENGTH,
   OTP_LENGTH,
 } from '../src';
 
@@ -32,38 +21,6 @@ function firstIssueMessage(result: {
 }) {
   return result.success ? undefined : result.error?.issues[0]?.message;
 }
-
-describe('newPasswordSchema', () => {
-  it('accepts exactly eight characters with a letter and a number', () => {
-    expect(newPasswordSchema.safeParse('abcdef12').success).toBe(true);
-  });
-
-  it('accepts a password at the maximum length', () => {
-    expect(newPasswordSchema.safeParse(`a1${'b'.repeat(126)}`).success).toBe(true);
-  });
-
-  it.each([
-    ['too short', 'abc1234'],
-    ['missing a digit', 'abcdefgh'],
-    ['missing a letter', '12345678'],
-    ['only emoji and digits', '1234😀😀😀😀'],
-  ])('rejects a password that is %s with the policy message', (_label, password) => {
-    expect(firstIssueMessage(newPasswordSchema.safeParse(password))).toBe(
-      'Use at least 8 characters, including a letter and number.'
-    );
-  });
-
-  it('rejects a password over 128 characters with the length message', () => {
-    expect(firstIssueMessage(newPasswordSchema.safeParse(`a1${'b'.repeat(127)}`))).toBe(
-      PASSWORD_MAX_LENGTH_MESSAGE
-    );
-  });
-
-  it('exports the policy message under the legacy name', () => {
-    expect(passwordRequirements).toBe(PASSWORD_POLICY_MESSAGE);
-    expect(MIN_PASSWORD_LENGTH).toBe(8);
-  });
-});
 
 describe('emailAddressSchema and authEmailSchema', () => {
   it('normalizes the email and reports the shared invalid-email message', () => {
@@ -107,73 +64,6 @@ describe('usernameSchema', () => {
   });
 });
 
-describe('signInSchema', () => {
-  it('routes an email identifier to the email method', () => {
-    expect(signInSchema.parse({ identifier: ' Asha@Example.com ', password: 'x' })).toEqual({
-      identifier: { method: 'email', email: 'asha@example.com' },
-      password: 'x',
-    });
-  });
-
-  it('routes a non-email identifier to the username method', () => {
-    expect(signInSchema.parse({ identifier: 'Asha_01', password: 'x' })).toEqual({
-      identifier: { method: 'username', username: 'asha_01' },
-      password: 'x',
-    });
-  });
-
-  it('reports the email message for an identifier with an invalid email', () => {
-    expect(firstIssueMessage(signInSchema.safeParse({ identifier: 'a@', password: 'x' }))).toBe(
-      INVALID_EMAIL_MESSAGE
-    );
-  });
-
-  it('reports the identifier message when the identifier is neither a valid email nor username', () => {
-    expect(
-      firstIssueMessage(signInSchema.safeParse({ identifier: 'no spaces', password: 'x' }))
-    ).toBe(INVALID_IDENTIFIER_MESSAGE);
-  });
-
-  it('requires both fields', () => {
-    expect(firstIssueMessage(signInSchema.safeParse({ identifier: '', password: 'x' }))).toBe(
-      'Enter your email or username.'
-    );
-    expect(firstIssueMessage(signInSchema.safeParse({ identifier: 'asha', password: '' }))).toBe(
-      'Enter your password.'
-    );
-  });
-});
-
-describe('signUpSchema', () => {
-  it('accepts email and password without a display name', () => {
-    expect(signUpSchema.parse({ email: 'Asha@Example.com', password: 'abcdef12' })).toEqual({
-      email: 'asha@example.com',
-      password: 'abcdef12',
-    });
-  });
-
-  it('keeps a trimmed optional display name', () => {
-    expect(
-      signUpSchema.parse({ email: 'asha@example.com', password: 'abcdef12', displayName: ' Asha ' })
-    ).toMatchObject({ displayName: 'Asha' });
-  });
-
-  it('rejects an overlong display name and a weak password', () => {
-    expect(
-      firstIssueMessage(
-        signUpSchema.safeParse({
-          email: 'asha@example.com',
-          password: 'abcdef12',
-          displayName: 'a'.repeat(101),
-        })
-      )
-    ).toBe('Name is too long');
-    expect(
-      firstIssueMessage(signUpSchema.safeParse({ email: 'asha@example.com', password: 'abcdefgh' }))
-    ).toBe(PASSWORD_POLICY_MESSAGE);
-  });
-});
-
 describe('verification code schemas', () => {
   it('accepts exactly six digits and trims surrounding spaces', () => {
     expect(OTP_LENGTH).toBe(6);
@@ -189,39 +79,6 @@ describe('verification code schemas', () => {
   it('pairs the email with the code for verification and recovery', () => {
     const input = { email: 'asha@example.com', code: '654321' };
     expect(verifyEmailCodeSchema.parse(input)).toEqual(input);
-    expect(verifyRecoveryCodeSchema.parse(input)).toEqual(input);
-  });
-});
-
-describe('resetPasswordSchema', () => {
-  const base = {
-    email: 'asha@example.com',
-    code: '123456',
-    newPassword: 'abcdef12',
-    confirmPassword: 'abcdef12',
-  };
-
-  it('accepts a matching password and confirmation', () => {
-    expect(resetPasswordSchema.parse(base)).toEqual(base);
-  });
-
-  it('rejects a confirmation that does not match, pointing at the confirmation field', () => {
-    const result = resetPasswordSchema.safeParse({ ...base, confirmPassword: 'abcdef13' });
-    expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.message).toBe(PASSWORD_MISMATCH_MESSAGE);
-    expect(result.error?.issues[0]?.path).toEqual(['confirmPassword']);
-  });
-
-  it('rejects a new password that breaks the policy', () => {
-    expect(
-      firstIssueMessage(
-        resetPasswordSchema.safeParse({
-          ...base,
-          newPassword: 'abcdefgh',
-          confirmPassword: 'abcdefgh',
-        })
-      )
-    ).toBe(PASSWORD_POLICY_MESSAGE);
   });
 });
 

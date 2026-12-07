@@ -86,7 +86,6 @@ export const ENV_SCHEMA = z.object({
     .default('expo-turbo-starter'),
   NOVU_API_KEY: OPTIONAL_CREDENTIAL,
   NOVU_VERIFICATION_WORKFLOW: z.string().trim().min(1).default('account-activation'),
-  NOVU_PASSWORD_RESET_WORKFLOW: z.string().trim().min(1).default('password-reset'),
   GOOGLE_CLIENT_ID: OPTIONAL_CREDENTIAL,
   GOOGLE_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
   FACEBOOK_CLIENT_ID: OPTIONAL_CREDENTIAL,

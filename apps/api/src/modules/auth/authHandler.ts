@@ -14,10 +14,7 @@ export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHan
   const sendAuthMail: AuthMailer | undefined = mailEnabled
     ? (kind, recipient, code) =>
         sendMail({
-          workflow:
-            kind === 'verification'
-              ? env.NOVU_VERIFICATION_WORKFLOW
-              : env.NOVU_PASSWORD_RESET_WORKFLOW,
+          workflow: env.NOVU_VERIFICATION_WORKFLOW,
           recipient,
           payload: buildAuthCodeMailPayload(kind, code),
         })
