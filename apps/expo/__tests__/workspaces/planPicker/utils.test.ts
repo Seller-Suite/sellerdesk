@@ -1,19 +1,28 @@
-import { ENFORCED_LIMIT_KEYS } from '@repo/contracts';
+import { LIMIT_ENTITLEMENT_KEYS } from '@repo/contracts';
 
-import { PLAN_LIMIT_NOUNS } from '@/workspaces/planPicker/constants';
+import { PLAN_FEATURE_ROWS } from '@/workspaces/planPicker/constants';
 import {
   formatLimitPhrase,
+  formatPlanAmount,
   formatPlanPrice,
-  getEnforcedLimitPhrases,
+  getPlanLimitPhrase,
 } from '@/workspaces/planPicker/utils';
 
 const WORKSPACE_NOUN = { singular: 'workspace', plural: 'workspaces' };
 
-describe('PLAN_LIMIT_NOUNS', () => {
-  it('gives every enforced limit a noun, so an enforced limit can never be silently dropped from the cards', () => {
-    for (const key of ENFORCED_LIMIT_KEYS) {
-      expect(PLAN_LIMIT_NOUNS[key]).not.toBeNull();
-    }
+describe('PLAN_FEATURE_ROWS', () => {
+  it('names only real limit keys, each once', () => {
+    const keys = PLAN_FEATURE_ROWS.map((row) => row.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const key of keys) expect(LIMIT_ENTITLEMENT_KEYS).toContain(key);
+  });
+});
+
+describe('formatPlanAmount', () => {
+  it('shows a zero price as free and omits the per-month suffix', () => {
+    expect(formatPlanAmount(0, 'INR')).toBe('Free');
+    expect(formatPlanAmount(99900, 'INR')).toBe('₹999');
+    expect(formatPlanAmount(2900, 'USD')).toBe('$29');
   });
 });
 
@@ -65,28 +74,37 @@ describe('formatLimitPhrase', () => {
   });
 });
 
-describe('getEnforcedLimitPhrases', () => {
-  it('describes the enforced workspace limit with its count', () => {
-    expect(getEnforcedLimitPhrases({ 'workspaces.max': 3 })).toEqual(['3 workspaces']);
-    expect(getEnforcedLimitPhrases({ 'workspaces.max': 1 })).toEqual(['1 workspace']);
-  });
-
-  it('describes a null workspace limit as unlimited', () => {
-    expect(getEnforcedLimitPhrases({ 'workspaces.max': null })).toEqual(['Unlimited workspaces']);
-  });
-
-  it('leaves out members, products and orders even when their values are present', () => {
+describe('formatLimitPhrase with a custom unlimited wording', () => {
+  it("uses the noun's own unlimited text when it has one", () => {
     expect(
-      getEnforcedLimitPhrases({
-        'workspaces.max': 2,
-        'members.max': 9,
-        'products.max': null,
-        'orders.max': 100,
+      formatLimitPhrase(null, {
+        singular: 'active product',
+        plural: 'active products',
+        unlimited: 'Unlimited products',
       })
-    ).toEqual(['2 workspaces']);
+    ).toBe('Unlimited products');
+  });
+});
+
+describe('getPlanLimitPhrase', () => {
+  it('describes each comparison row with its count and noun', () => {
+    const limits = { 'products.max': 20, 'workspaces.max': 1, 'members.max': 3, 'orders.max': 50 };
+    expect(getPlanLimitPhrase(limits, 'products.max')).toBe('20 active products');
+    expect(getPlanLimitPhrase(limits, 'workspaces.max')).toBe('1 workspace');
+    expect(getPlanLimitPhrase(limits, 'members.max')).toBe('3 members');
+    expect(getPlanLimitPhrase(limits, 'orders.max')).toBe('50 orders/month');
   });
 
-  it('describes nothing when the workspace limit is missing', () => {
-    expect(getEnforcedLimitPhrases({ 'members.max': 9 })).toEqual([]);
+  it('describes a null limit as unlimited', () => {
+    expect(getPlanLimitPhrase({ 'products.max': null, 'orders.max': null }, 'products.max')).toBe(
+      'Unlimited products'
+    );
+    expect(getPlanLimitPhrase({ 'products.max': null, 'orders.max': null }, 'orders.max')).toBe(
+      'Unlimited orders'
+    );
+  });
+
+  it('returns undefined when the plan does not state the limit', () => {
+    expect(getPlanLimitPhrase({}, 'members.max')).toBeUndefined();
   });
 });

@@ -43,6 +43,8 @@ export type WorkspaceSetupScreenProps = {
   onCreated?: () => void;
   submitLabel?: string;
   progress?: ReactNode;
+  /** Replaces the light/dark toggle at the right of the header, such as a theme button with an account button. */
+  headerActions?: ReactNode;
 };
 
 /** The selects on the setup form; only one list is open at a time. */

@@ -13,7 +13,7 @@ export const INR_BILLING_COUNTRY = 'IN';
 /** The plan every billing account starts on. It is free and assigned by the server, never chosen. */
 export const DEFAULT_PLAN_CODE = PlanCode.BASIC;
 
-/** Limits the server enforces today; the plan screens show only these so no unenforced promise is made. */
+/** Limits the server enforces today. The onboarding plan comparison also lists the unenforced limits (products, members, orders), so this is not a display filter. */
 export const ENFORCED_LIMIT_KEYS: readonly LimitEntitlementKey[] = ['workspaces.max'];
 
 /** Limit values by entitlement key: an integer of 0 or more, or null for "not counted". */

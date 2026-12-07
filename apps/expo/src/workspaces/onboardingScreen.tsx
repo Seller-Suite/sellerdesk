@@ -1,7 +1,7 @@
 import {
-  BrandHeader,
   CreateWorkspaceScreen,
   EntranceReveal,
+  Wordmark,
   type WorkspaceSetupInput,
 } from '@repo/auth';
 import { DEFAULT_PLAN_CODE, getBillingCurrency, PLAN_CATALOGUE } from '@repo/contracts';
@@ -9,10 +9,11 @@ import { Banner, Box, Button, Screen, Text } from '@repo/ui';
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, type View, Platform } from 'react-native';
 
+import { CHOOSE_PLAN_HEADING } from './constants';
 import { useWorkspaceSetup } from './hooks/useWorkspaceSetup';
+import { OnboardingHeaderActions } from './onboardingHeaderActions';
 import { OnboardingProgress } from './onboardingProgress';
 import { PlanPicker } from './planPicker/planPicker';
-import { REVIEW_PLAN_HEADING } from './constants';
 import { focusStepHeading, getDeviceCountry } from './utils';
 
 // Where the single create action stands: idle until pressed, creating while the request runs, and created once the
@@ -20,7 +21,14 @@ import { focusStepHeading, getDeviceCountry } from './utils';
 type CreatePhase = 'idle' | 'creating' | 'created';
 
 /** Keeps the business form while the plan step is open, and creates the workspace on the default plan only after review. Plan prices follow the country and currency on the current draft. */
-export function OnboardingScreen({ userId }: { userId?: string }) {
+export function OnboardingScreen({
+  userId,
+  onSignOut,
+}: {
+  userId?: string;
+  /** Signs the seller out from the header account button; resolves true on success. */
+  onSignOut: () => Promise<boolean>;
+}) {
   const [initialCountry] = useState(getDeviceCountry);
   const [draft, setDraft] = useState<WorkspaceSetupInput>();
   const [phase, setPhase] = useState<CreatePhase>('idle');
@@ -45,7 +53,7 @@ export function OnboardingScreen({ userId }: { userId?: string }) {
 
   // Moves focus to the plan step heading whenever that step opens.
   useEffect(() => {
-    if (draft) focusStepHeading(headingRef.current, REVIEW_PLAN_HEADING);
+    if (draft) focusStepHeading(headingRef.current, CHOOSE_PLAN_HEADING);
   }, [draft]);
 
   /** Advances with validated business details and leaves the form mounted for Back. */
@@ -80,41 +88,42 @@ export function OnboardingScreen({ userId }: { userId?: string }) {
           onCreateWorkspace={reviewPlan}
           submitLabel="Continue"
           progress={<OnboardingProgress step={1} />}
+          headerActions={<OnboardingHeaderActions onSignOut={onSignOut} />}
         />
       </Box>
       {draft ? (
         <Box className="flex-1">
-          <BrandHeader />
           <Screen contentContainerClassName="mx-auto w-full max-w-7xl p-4 lg:p-8">
             <EntranceReveal>
-              <Box className="gap-5">
+              <Box className="gap-4 lg:gap-6">
+                <Box className="flex-row items-center justify-between">
+                  <Wordmark />
+                  <OnboardingHeaderActions onSignOut={onSignOut} />
+                </Box>
                 <OnboardingProgress step={2} />
                 <Box ref={headingRef} tabIndex={-1}>
-                  <Text
-                    accessibilityRole="header"
-                    variant="heading"
-                    className="lg:text-center lg:text-display"
-                  >
-                    {REVIEW_PLAN_HEADING}
+                  <Text accessibilityRole="header" className="lg:text-center" variant="display">
+                    {CHOOSE_PLAN_HEADING}
                   </Text>
                 </Box>
-                <Text className="text-muted-foreground lg:text-center">
-                  Every account starts on {defaultPlan.name}. Other plans are coming soon.
-                </Text>
                 <PlanPicker billingCurrency={getBillingCurrency(draft)} />
                 {error ? <Banner tone="error">{error}</Banner> : null}
-                <Button
-                  label={`Create workspace on ${defaultPlan.name}`}
-                  loading={phase === 'creating'}
-                  disabled={isLocked}
-                  onPress={() => void createOnDefaultPlan()}
-                />
-                <Button
-                  variant="ghost"
-                  label="Back to business setup"
-                  disabled={isLocked}
-                  onPress={() => setDraft(undefined)}
-                />
+                <Box className="flex-col-reverse gap-2 lg:flex-row lg:justify-end lg:gap-4">
+                  <Button
+                    className="lg:w-60"
+                    variant="ghost"
+                    label="Back to business setup"
+                    disabled={isLocked}
+                    onPress={() => setDraft(undefined)}
+                  />
+                  <Button
+                    className="lg:w-75"
+                    label={`Create workspace on ${defaultPlan.name}`}
+                    loading={phase === 'creating'}
+                    disabled={isLocked}
+                    onPress={() => void createOnDefaultPlan()}
+                  />
+                </Box>
               </Box>
             </EntranceReveal>
           </Screen>

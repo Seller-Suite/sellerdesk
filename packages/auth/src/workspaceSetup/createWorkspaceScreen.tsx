@@ -56,6 +56,7 @@ export function CreateWorkspaceScreen({
   onCreated,
   submitLabel = WORKSPACE_SETUP_COPY.submit,
   progress,
+  headerActions,
 }: WorkspaceSetupScreenProps) {
   const {
     control,
@@ -392,25 +393,25 @@ export function CreateWorkspaceScreen({
           {backdrop}
           <Box className="flex-row items-center justify-between">
             <Wordmark />
-            {progress ? <ThemeToggle /> : null}
+            {headerActions ?? (progress ? <ThemeToggle /> : null)}
           </Box>
           {progress}
-          <Box className="w-full flex-row items-stretch gap-6 xl:gap-12">
-            <Box className="w-[46%] max-w-[600px]">
+          <Box className="w-full flex-row items-center gap-6 xl:gap-12">
+            <Box className="w-[46%] max-w-[600px] gap-8 self-stretch">
               <WelcomePanel isWide />
+              <Text className="text-muted-foreground" variant="caption">
+                {WORKSPACE_SETUP_COPY.footer}
+              </Text>
             </Box>
             <Box className="z-10 min-w-0 flex-1">{form}</Box>
           </Box>
-          <Text className="text-muted-foreground" variant="caption">
-            {WORKSPACE_SETUP_COPY.footer}
-          </Text>
         </Box>
       ) : (
         <Box className="w-full gap-6" testID="workspace-setup-narrow">
           {backdrop}
           <Box className="flex-row items-center justify-between">
             <Wordmark />
-            {progress ? <ThemeToggle /> : null}
+            {headerActions ?? (progress ? <ThemeToggle /> : null)}
           </Box>
           {progress}
           <WelcomePanel isWide={false} />

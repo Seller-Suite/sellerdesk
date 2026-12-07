@@ -14,12 +14,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { OnboardingScreen } from '@/workspaces/onboardingScreen';
-import { formatPlanPrice } from '@/workspaces/planPicker/utils';
+import { formatPlanAmount } from '@/workspaces/planPicker/utils';
 
 const USER_ID = 'seller-1';
 const DEFAULT_PLAN_NAME = PLAN_CATALOGUE[DEFAULT_PLAN_CODE].name;
 const CREATE_BUTTON_NAME = `Create workspace on ${DEFAULT_PLAN_NAME}`;
-const REVIEW_HEADING = 'Review your plan';
+const CHOOSE_PLAN_HEADING = 'Choose a plan';
 
 // The symbol a non-free price must start with in each currency, so the plan step cannot show the wrong currency.
 const PRICE_SYMBOL_PATTERN: Record<BillingCurrency, RegExp> = { INR: /^₹/, USD: /^\$/ };
@@ -54,7 +54,7 @@ function createFetchMock(respond: () => Response): FetchMock {
 }
 
 /** Renders the onboarding screen for a signed-in seller, with the API client backed by the fetch mock. */
-async function renderOnboarding(fetchMock: FetchMock) {
+async function renderOnboarding(fetchMock: FetchMock, onSignOut = jest.fn(async () => true)) {
   const client = createApiClient('http://api.test', { fetch: fetchMock });
   const storage = { read: async () => null, write: async () => undefined };
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -62,7 +62,7 @@ async function renderOnboarding(fetchMock: FetchMock) {
     <ThemeModeProvider storage={storage}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={client}>
-          <OnboardingScreen userId={USER_ID} />
+          <OnboardingScreen onSignOut={onSignOut} userId={USER_ID} />
         </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
@@ -85,7 +85,7 @@ async function reviewPlanFor(name: string, details?: BusinessDetails) {
   await fireEvent.press(screen.getByRole('option', { name: 'Footwear' }));
   if (details) await chooseBusinessDetails(details);
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-  return screen.findByRole('header', { name: REVIEW_HEADING });
+  return screen.findByRole('header', { name: CHOOSE_PLAN_HEADING });
 }
 
 describe('OnboardingScreen', () => {
@@ -114,20 +114,83 @@ describe('OnboardingScreen', () => {
     queryClient.clear();
   });
 
-  it('shows Basic as your plan and the other plans as coming soon, with no trial copy and no selection', async () => {
+  it('shows the plan step with Basic selected, the Figma heading and no subtitle, trial or billed-in copy', async () => {
     const queryClient = await renderOnboarding(
       createFetchMock(() => Response.json({}, { status: 500 }))
     );
 
     await reviewPlanFor('Linen Boutique');
 
-    expect(screen.getByText('Your plan')).toBeOnTheScreen();
-    expect(screen.getAllByText('Coming soon')).toHaveLength(PLAN_CODES_IN_ORDER.length - 1);
-    expect(screen.queryByRole('radio')).toBeNull();
-    expect(screen.queryByText(/trial|free for|, then/i)).toBeNull();
+    expect(screen.getByTestId(`plan-card-${DEFAULT_PLAN_CODE}`)).toBeOnTheScreen();
     expect(
-      screen.getByText(`Every account starts on ${DEFAULT_PLAN_NAME}. Other plans are coming soon.`)
+      within(screen.getByTestId(`plan-card-${DEFAULT_PLAN_CODE}`)).getByText('Selected')
     ).toBeOnTheScreen();
+    expect(screen.getAllByTestId(/^plan-card-/)).toHaveLength(PLAN_CODES_IN_ORDER.length);
+    expect(
+      screen.queryByText(/trial|, then|billed in|coming soon|Every account starts/i)
+    ).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to business setup' })).toBeOnTheScreen();
+    queryClient.clear();
+  });
+
+  it('opens a coming-soon dialog for Growth and sends nothing, so Basic is still what gets created', async () => {
+    const fetchMock = createFetchMock(() =>
+      Response.json({ workspace: WORKSPACE }, { status: 201 })
+    );
+    const queryClient = await renderOnboarding(fetchMock);
+
+    await reviewPlanFor('Linen Boutique');
+    await fireEvent.press(
+      within(screen.getByTestId(`plan-card-${PlanCode.GROWTH}`)).getByRole('radio', {
+        name: 'Growth',
+      })
+    );
+
+    expect(
+      within(screen.getByTestId('plan-coming-soon-dialog')).getByText('Coming soon')
+    ).toBeOnTheScreen();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Got it' }));
+    await fireEvent.press(screen.getByRole('button', { name: CREATE_BUTTON_NAME }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).not.toHaveProperty('planCode');
+    queryClient.clear();
+  });
+
+  it('marks step 1 as current on the business step and step 2 as current, with step 1 done, on the plan step', async () => {
+    const queryClient = await renderOnboarding(
+      createFetchMock(() => Response.json({}, { status: 500 }))
+    );
+
+    expect(screen.getByRole('progressbar', { name: 'Onboarding progress' })).toHaveProp(
+      'accessibilityValue',
+      expect.objectContaining({ now: 1, text: 'Step 1 of 2: Set up your business' })
+    );
+    expect(screen.queryByText('Review your plan')).toBeNull();
+
+    await reviewPlanFor('Linen Boutique');
+
+    expect(screen.getAllByRole('progressbar', { name: 'Onboarding progress' }).at(-1)).toHaveProp(
+      'accessibilityValue',
+      expect.objectContaining({ now: 2, text: 'Step 2 of 2: Choose a plan' })
+    );
+    queryClient.clear();
+  });
+
+  it('signs out from the account button on the plan step, and keeps the dialog with a message when it fails', async () => {
+    const onSignOut = jest.fn(async () => false);
+    const queryClient = await renderOnboarding(
+      createFetchMock(() => Response.json({}, { status: 500 })),
+      onSignOut
+    );
+    await reviewPlanFor('Linen Boutique');
+
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Account' }).at(-1)!);
+    await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
+
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Could not sign out. Please try again.')).toBeOnTheScreen();
     queryClient.clear();
   });
 
@@ -140,13 +203,16 @@ describe('OnboardingScreen', () => {
 
       await reviewPlanFor('Linen Boutique', { country, currency });
 
-      expect(screen.getByText(`Billed in ${billingCurrency}`)).toBeOnTheScreen();
       const growthCard = screen.getByTestId(`plan-card-${PlanCode.GROWTH}`);
       const growthPrice = getPlanPrice(PLAN_CATALOGUE[PlanCode.GROWTH], billingCurrency);
       expect(
-        within(growthCard).getByText(formatPlanPrice(growthPrice, billingCurrency))
+        within(growthCard).getByText(formatPlanAmount(growthPrice, billingCurrency), {
+          exact: false,
+        })
       ).toBeOnTheScreen();
-      expect(within(growthCard).getByText(PRICE_SYMBOL_PATTERN[billingCurrency])).toBeOnTheScreen();
+      expect(
+        within(growthCard).getByText(PRICE_SYMBOL_PATTERN[billingCurrency], { exact: false })
+      ).toBeOnTheScreen();
       queryClient.clear();
     }
   );
@@ -158,18 +224,25 @@ describe('OnboardingScreen', () => {
     const queryClient = await renderOnboarding(fetchMock);
 
     await reviewPlanFor('Linen Boutique');
-    expect(screen.getByText('Billed in INR')).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId(`plan-card-${PlanCode.GROWTH}`)).getByText(
+        PRICE_SYMBOL_PATTERN.INR,
+        {
+          exact: false,
+        }
+      )
+    ).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back to business setup' }));
     await chooseBusinessDetails({ country: 'United States', currency: 'USD — US Dollar' });
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('header', { name: REVIEW_HEADING })).toBeOnTheScreen();
+    expect(await screen.findByRole('header', { name: CHOOSE_PLAN_HEADING })).toBeOnTheScreen();
 
-    expect(screen.getByText('Billed in USD')).toBeOnTheScreen();
-    expect(screen.queryByText('Billed in INR')).toBeNull();
     const growthCard = screen.getByTestId(`plan-card-${PlanCode.GROWTH}`);
-    expect(within(growthCard).queryByText(PRICE_SYMBOL_PATTERN.INR)).toBeNull();
-    expect(within(growthCard).getByText(PRICE_SYMBOL_PATTERN.USD)).toBeOnTheScreen();
+    expect(within(growthCard).queryByText(PRICE_SYMBOL_PATTERN.INR, { exact: false })).toBeNull();
+    expect(
+      within(growthCard).getByText(PRICE_SYMBOL_PATTERN.USD, { exact: false })
+    ).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('button', { name: CREATE_BUTTON_NAME }));
 
@@ -196,7 +269,7 @@ describe('OnboardingScreen', () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('header', { name: REVIEW_HEADING })).toBeOnTheScreen();
+    expect(await screen.findByRole('header', { name: CHOOSE_PLAN_HEADING })).toBeOnTheScreen();
     queryClient.clear();
   });
 
@@ -220,7 +293,7 @@ describe('OnboardingScreen', () => {
     expect(await screen.findByText('Your plan allows 1 workspace.')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: CREATE_BUTTON_NAME })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back to business setup' })).not.toBeDisabled();
-    expect(screen.getByRole('header', { name: REVIEW_HEADING })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: CHOOSE_PLAN_HEADING })).toBeOnTheScreen();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     queryClient.clear();
   });
@@ -253,7 +326,7 @@ describe('OnboardingScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Back to business setup' }));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('header', { name: REVIEW_HEADING })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: CHOOSE_PLAN_HEADING })).toBeOnTheScreen();
     queryClient.clear();
   });
 });

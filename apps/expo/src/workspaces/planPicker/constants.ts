@@ -1,18 +1,12 @@
-import type { BillingCurrency, LimitEntitlementKey } from '@repo/contracts';
+import type { BillingCurrency } from '@repo/contracts';
 
-import type { PlanLimitNoun } from './types';
+import type { PlanFeatureRow } from './types';
 
-/** Status labels on a plan card: the plan the account gets, or a plan that cannot be bought yet. */
-export const PLAN_STATUS_LABELS = {
-  yourPlan: 'Your plan',
-  comingSoon: 'Coming soon',
-} as const;
-
-/** Price wording: the zero price, the per-month suffix and the note on a price not yet confirmed. */
+/** Price wording: the zero price, the per-month suffix and the badge on a price not yet confirmed. */
 export const PLAN_PRICE_COPY = {
   free: 'Free',
   perMonth: '/month',
-  proposed: 'Proposed price',
+  proposed: 'Proposed',
 } as const;
 
 /** The locale each billing currency is formatted in, so INR uses Indian digit grouping and USD uses US formatting. */
@@ -21,21 +15,52 @@ export const PLAN_PRICE_LOCALES: Record<BillingCurrency, string> = {
   USD: 'en-US',
 };
 
-/** The line on the plan step that names the currency the account is billed in. */
-export const PLAN_BILLED_IN_COPY: Record<BillingCurrency, string> = {
-  INR: 'Billed in INR',
-  USD: 'Billed in USD',
-};
+/** The rows of the plan comparison, in display order; each plan shows its own value for the same limit. */
+export const PLAN_FEATURE_ROWS: readonly PlanFeatureRow[] = [
+  {
+    key: 'products.max',
+    icon: 'package',
+    title: 'Product catalog',
+    description: 'How many active products you can list',
+    noun: {
+      singular: 'active product',
+      plural: 'active products',
+      unlimited: 'Unlimited products',
+    },
+  },
+  {
+    key: 'workspaces.max',
+    icon: 'layers',
+    title: 'Workspaces',
+    description: 'How many workspaces you can create',
+    noun: { singular: 'workspace', plural: 'workspaces' },
+  },
+  {
+    key: 'members.max',
+    icon: 'users',
+    title: 'Team members',
+    description: 'How many members you can add',
+    noun: { singular: 'member', plural: 'members' },
+  },
+  {
+    key: 'orders.max',
+    icon: 'shoppingCart',
+    title: 'Order limit',
+    description: 'How many orders you can manage',
+    noun: { singular: 'order/month', plural: 'orders/month', unlimited: 'Unlimited orders' },
+  },
+];
 
-/**
- * The noun each limit is described with on a plan card. Every limit key has an entry, so a new key must be decided
- * here; null means the card does not describe that limit yet, and only a noun is ever shown.
- */
-export const PLAN_LIMIT_NOUNS: Record<LimitEntitlementKey, PlanLimitNoun | null> = {
-  'workspaces.max': { singular: 'workspace', plural: 'workspaces' },
-  'members.max': null,
-  'channels.max': null,
-  'quickReplies.max': null,
-  'products.max': null,
-  'orders.max': null,
-};
+/** Accessible name of the plan choice group. */
+export const PLAN_GROUP_LABEL = 'Plans';
+
+/** Words on the dialog that explains a plan cannot be chosen yet. */
+export const PLAN_COMING_SOON_COPY = {
+  title: 'Coming soon',
+  action: 'Got it',
+  message: (planName: string) =>
+    `The ${planName} plan is coming soon. You can continue on Basic for now.`,
+} as const;
+
+/** Text on the selected-plan badge of the narrow layout. */
+export const PLAN_SELECTED_LABEL = 'Selected';

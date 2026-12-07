@@ -14,7 +14,7 @@ export function WelcomePanel({ isWide }: WelcomePanelProps) {
   if (isWide) {
     return (
       <View
-        className="w-full flex-1 items-center gap-6 rounded-lg bg-accent p-8 xl:px-12"
+        className="w-full flex-1 items-center gap-6 rounded-md bg-accent p-8 xl:px-12"
         testID="workspace-setup-welcome"
       >
         <View className="w-full gap-4">

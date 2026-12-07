@@ -21,6 +21,7 @@ export type IconName =
   | 'mail'
   | 'messageCircle'
   | 'moon'
+  | 'package'
   | 'search'
   | 'send'
   | 'shoppingBag'

@@ -1,54 +1,53 @@
-import {
-  type BillingCurrency,
-  DEFAULT_PLAN_CODE,
-  getPlanPrice,
-  type PlanDefinition,
-} from '@repo/contracts';
-import { Box, Text } from '@repo/ui';
+import { type BillingCurrency, getPlanPrice, type PlanDefinition } from '@repo/contracts';
+import { Box, Icon, Pressable, Text } from '@repo/ui';
 
-import { PLAN_PRICE_COPY, PLAN_STATUS_LABELS } from './constants';
-import { formatPlanPrice, getEnforcedLimitPhrases } from './utils';
+import { PLAN_PRICE_COPY } from './constants';
+import { PlanFeatureValues } from './planFeatureValues';
+import { formatPlanAmount } from './utils';
 
 type PlanCardProps = {
   plan: PlanDefinition;
   billingCurrency: BillingCurrency;
+  isSelected: boolean;
+  onSelect: (plan: PlanDefinition) => void;
 };
 
-/** Shows one plan as read-only information: its status, price in the billing currency and enforced limits. Nothing on the card can be pressed. */
-export function PlanCard({ plan, billingCurrency }: PlanCardProps) {
-  const isYourPlan = plan.code === DEFAULT_PLAN_CODE;
-  const statusLabel = isYourPlan ? PLAN_STATUS_LABELS.yourPlan : PLAN_STATUS_LABELS.comingSoon;
-  const limitPhrases = getEnforcedLimitPhrases(plan.limits);
+/** Shows one plan as a pressable column for wide screens: name, a check when selected or a Proposed badge, price and the comparison values. */
+export function PlanCard({ plan, billingCurrency, isSelected, onSelect }: PlanCardProps) {
+  const priceMinor = getPlanPrice(plan, billingCurrency);
 
   return (
-    <Box
-      className={`flex-1 gap-4 rounded-md border bg-card p-4 lg:p-6 ${isYourPlan ? 'border-primary' : 'border-border'}`}
+    <Pressable
+      accessibilityLabel={plan.name}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: isSelected }}
+      className={`min-w-0 flex-1 rounded-md bg-card ${isSelected ? 'border-2 border-primary p-[23px]' : 'border border-border p-6'}`}
+      dimWhenDisabled={false}
+      onPress={() => onSelect(plan)}
       testID={`plan-card-${plan.code}`}
     >
-      <Box className="flex-row items-center justify-between gap-3">
-        <Text variant="heading">{plan.name}</Text>
-        <Text
-          variant="caption"
-          className={`rounded-sm px-2 py-1 ${isYourPlan ? 'bg-accent text-foreground' : 'bg-muted text-muted-foreground'}`}
-        >
-          {statusLabel}
+      <Box className="h-47.5 gap-6">
+        <Box className="flex-row items-center justify-between gap-2">
+          <Text variant="heading">{plan.name}</Text>
+          {isSelected ? (
+            <Box className="size-7 items-center justify-center rounded-full bg-primary">
+              <Icon color="primaryForeground" icon="check" size={16} />
+            </Box>
+          ) : null}
+          {!isSelected && plan.proposedPrice ? (
+            <Box className="rounded-md bg-accent px-2 py-1">
+              <Text className="text-primary" variant="label">
+                {PLAN_PRICE_COPY.proposed}
+              </Text>
+            </Box>
+          ) : null}
+        </Box>
+        <Text variant="display">
+          {formatPlanAmount(priceMinor, billingCurrency)}
+          {priceMinor === 0 ? null : <Text variant="title">{PLAN_PRICE_COPY.perMonth}</Text>}
         </Text>
       </Box>
-      <Box className="gap-1">
-        <Text variant="heading">
-          {formatPlanPrice(getPlanPrice(plan, billingCurrency), billingCurrency)}
-        </Text>
-        {plan.proposedPrice ? (
-          <Text variant="caption" className="text-muted-foreground">
-            {PLAN_PRICE_COPY.proposed}
-          </Text>
-        ) : null}
-      </Box>
-      <Box className="gap-1">
-        {limitPhrases.map((phrase) => (
-          <Text key={phrase}>{phrase}</Text>
-        ))}
-      </Box>
-    </Box>
+      <PlanFeatureValues plan={plan} />
+    </Pressable>
   );
 }
