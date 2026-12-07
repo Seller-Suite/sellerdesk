@@ -43,8 +43,21 @@ export {
   type LimitEntitlementKey,
 } from './entitlements';
 export {
+  DEFAULT_PLAN_CODE,
+  ENFORCED_LIMIT_KEYS,
+  getPlanDefinition,
+  isPlanCode,
+  PLAN_CATALOGUE,
+  PLAN_CODES_IN_ORDER,
+  PLAN_CURRENCY,
+  planLimitsSchema,
+  type PlanDefinition,
+  type PlanLimits,
+} from './plans';
+export {
   AttachmentKind,
   AuditAction,
+  BillingAccountStatus,
   ChannelStatus,
   ChannelType,
   ConversationStatus,
@@ -56,6 +69,10 @@ export {
   MessageOrigin,
   NeedsActionReason,
   OutboxStatus,
+  PlanCode,
+  SubscriptionEndedReason,
+  SubscriptionSource,
+  SubscriptionStatus,
   TimelineEventType,
   UserRole,
   WebhookEventStatus,

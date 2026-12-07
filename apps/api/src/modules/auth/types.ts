@@ -65,5 +65,7 @@ export type AuthServiceOptions = {
   trustedOrigins: string[];
   rateLimiter: RateLimiter;
   sendMail?: AuthMailer;
+  /** Creates the new user's billing account and free subscription; a failure is logged and never blocks sign-in. */
+  provisionBillingAccount?: (userId: string) => Promise<void>;
   socialProviders?: BetterAuthOptions['socialProviders'];
 };

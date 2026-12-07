@@ -1,6 +1,6 @@
 import { PgDialect, getTableConfig } from 'drizzle-orm/pg-core';
 
-import { auditEvents, users, workspaceMembers, workspaces } from '../src/schema';
+import { auditEvents, billingAccounts, users, workspaceMembers, workspaces } from '../src/schema';
 import { inList } from '../src/schema/utils';
 
 /** Renders a check constraint to SQL text so its content can be asserted. */
@@ -23,6 +23,7 @@ describe('workspaces schema', () => {
     expect(config.name).toBe('workspaces');
     expect(config.columns.map((column) => column.name)).toEqual([
       'id',
+      'billing_account_id',
       'name',
       'status',
       'timezone',
@@ -39,6 +40,7 @@ describe('workspaces schema', () => {
     expect(workspaces.status.default).toBe('active');
     expect(workspaces.timezone.default).toBe('Asia/Kolkata');
     expect(workspaces.name.notNull).toBe(true);
+    expect(workspaces.billingAccountId.notNull).toBe(true);
     for (const column of [workspaces.businessCategory, workspaces.country, workspaces.currency]) {
       expect(column.notNull).toBe(true);
     }
@@ -68,6 +70,17 @@ describe('workspaces schema', () => {
     expect(renderCheck(workspaces, 'workspaces_website_url_format')).toContain('2048');
     expect(renderCheck(workspaces, 'workspaces_tax_id_length')).toContain('between 1 and 50');
     expect(renderCheck(workspaces, 'workspaces_company_email_format')).toContain('254');
+  });
+
+  it('references the billing account with a restricting foreign key and indexes the column', () => {
+    const foreignKeys = config.foreignKeys.map((foreignKey) => ({
+      table: foreignKey.reference().foreignTable,
+      onDelete: foreignKey.onDelete,
+    }));
+    expect(foreignKeys).toEqual([{ table: billingAccounts, onDelete: 'restrict' }]);
+    expect(config.indexes.map((index) => index.config.name)).toContain(
+      'workspaces_billing_account_id_idx'
+    );
   });
 
   it('limits the name length and the status values', () => {

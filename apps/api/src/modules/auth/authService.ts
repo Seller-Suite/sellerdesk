@@ -49,7 +49,7 @@ export function createDrizzleAuthAdapter(db: database.Database) {
 /** Configures Better Auth with SellerDesk's data adapter and security policies. */
 export function createAuthService(
   adapter: BetterAuthOptions['database'],
-  { sendMail, rateLimiter, secret, ...options }: AuthServiceOptions
+  { sendMail, rateLimiter, secret, provisionBillingAccount, ...options }: AuthServiceOptions
 ) {
   const hashOtp = createOtpHasher(secret);
   const otpGuards = createOtpGuards(rateLimiter);
@@ -103,6 +103,15 @@ export function createAuthService(
           /** Assigns a server-generated username to each new user. */
           before: async (user) => {
             return { data: { ...user, username: generateUsername(user.name) } };
+          },
+          /** Gives each new user a billing account on the free plan; a failure is logged and workspace creation retries it. */
+          after: async (user) => {
+            try {
+              await provisionBillingAccount?.(user.id);
+            } catch {
+              // Logs a fixed message only: no address, id or database detail.
+              console.error('Could not create the billing account for a new user.');
+            }
           },
         },
       },

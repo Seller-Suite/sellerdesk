@@ -20,3 +20,5 @@ export type {
   SignInScreenProps,
   SocialSignInProps,
 } from './types';
+
+export { EntranceReveal } from './components/entranceReveal/entranceReveal';

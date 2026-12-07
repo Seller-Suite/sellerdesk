@@ -1,18 +1,8 @@
-import { CreateWorkspaceScreen } from '@repo/auth';
-import { useState } from 'react';
-
 import { authClient } from '@/lib/authClient';
-import { useWorkspaceSetup } from '@/workspaces/hooks/useWorkspaceSetup';
-import { getDeviceCountry } from '@/workspaces/utils';
+import { OnboardingScreen } from '@/workspaces/onboardingScreen';
 
-/** First-run business setup; once the workspace exists the workspace gate in the root layout leads on to home. */
+/** Hosts both business setup and the plan review step in the existing onboarding route. */
 export default function CreateWorkspaceRoute() {
   const { data } = authClient.useSession();
-  const { createWorkspace } = useWorkspaceSetup(data?.user.id);
-  // Read once so the country does not change under the seller while the form is open.
-  const [initialCountry] = useState(getDeviceCountry);
-
-  return (
-    <CreateWorkspaceScreen initialCountry={initialCountry} onCreateWorkspace={createWorkspace} />
-  );
+  return <OnboardingScreen key={data?.user.id} userId={data?.user.id} />;
 }

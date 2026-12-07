@@ -1,11 +1,21 @@
 import { AuditAction, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
-import { auditEvents, users, workspaceMembers, workspaces } from '@repo/database';
+import {
+  auditEvents,
+  users,
+  workspaceCreationRequests,
+  workspaceMembers,
+  workspaces,
+} from '@repo/database';
 import { and, eq } from 'drizzle-orm';
 
 import type { SessionUser } from '../../src/middleware/types';
 import { createWorkspacesDependencies } from '../../src/modules/workspaces/utils';
+import { setCurrentPlanLimits } from '../utils/billingFixtures';
 import { BUSINESS_DETAILS } from '../utils/businessDetails';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+
+/** The workspace limit a test user gets unless a test sets its own. */
+const TEST_WORKSPACE_LIMIT = 3;
 
 describe('workspaces module (real Postgres)', () => {
   let testDatabase: TestDatabase;
@@ -23,13 +33,16 @@ describe('workspaces module (real Postgres)', () => {
     await testDatabase.truncateAll();
   });
 
-  /** Builds the dependencies over the test database with the given owned-workspace limit. */
-  function setup(workspaceLimit: number | null = 3) {
-    return createWorkspacesDependencies(testDatabase.db, async () => null, workspaceLimit);
+  /** Builds the dependencies over the test database; each user's limit comes from its own billing account. */
+  function setup() {
+    return createWorkspacesDependencies(testDatabase.db, async () => null);
   }
 
-  /** Inserts a user and returns the session view of it. */
-  async function createUser(name = 'Asha Rao'): Promise<SessionUser> {
+  /** Inserts a user, sets the workspace limit on its billing account, and returns the session view of it. */
+  async function createUser(
+    name = 'Asha Rao',
+    workspaceLimit: number | null = TEST_WORKSPACE_LIMIT
+  ): Promise<SessionUser> {
     userCounter += 1;
     const [user] = await testDatabase.db
       .insert(users)
@@ -39,6 +52,7 @@ describe('workspaces module (real Postgres)', () => {
         username: `user_${userCounter}`,
       })
       .returning({ id: users.id });
+    await setCurrentPlanLimits(testDatabase.db, user!.id, { 'workspaces.max': workspaceLimit });
     return { id: user!.id, name, role: 'user' };
   }
 
@@ -146,8 +160,8 @@ describe('workspaces module (real Postgres)', () => {
     });
 
     it('refuses a creation past the limit and leaves no partial rows', async () => {
-      const dependencies = setup(1);
-      const user = await createUser();
+      const dependencies = setup();
+      const user = await createUser('Asha Rao', 1);
       await dependencies.createWorkspace({ user, name: 'First', ...BUSINESS_DETAILS });
 
       expect(
@@ -160,8 +174,8 @@ describe('workspaces module (real Postgres)', () => {
     });
 
     it('returns the first workspace for a repeated key even at the limit, and creates nothing new', async () => {
-      const dependencies = setup(1);
-      const user = await createUser();
+      const dependencies = setup();
+      const user = await createUser('Asha Rao', 1);
       const first = await dependencies.createWorkspace({
         user,
         name: 'First',
@@ -185,7 +199,7 @@ describe('workspaces module (real Postgres)', () => {
     });
 
     it('creates one workspace when the same key arrives many times at once', async () => {
-      const dependencies = setup(3);
+      const dependencies = setup();
       const user = await createUser();
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
@@ -203,7 +217,7 @@ describe('workspaces module (real Postgres)', () => {
     });
 
     it('lets different keys, and different users with the same key, create their own workspaces', async () => {
-      const dependencies = setup(3);
+      const dependencies = setup();
       const user = await createUser();
       const other = await createUser();
       await dependencies.createWorkspace({
@@ -229,9 +243,9 @@ describe('workspaces module (real Postgres)', () => {
     });
 
     it('lets two different users each create up to the limit', async () => {
-      const dependencies = setup(1);
-      const first = await createUser();
-      const second = await createUser();
+      const dependencies = setup();
+      const first = await createUser('Asha Rao', 1);
+      const second = await createUser('Asha Rao', 1);
 
       expect(
         (await dependencies.createWorkspace({ user: first, name: 'A', ...BUSINESS_DETAILS })).status
@@ -243,8 +257,8 @@ describe('workspaces module (real Postgres)', () => {
     });
 
     it('does not count workspaces where the user is only an admin', async () => {
-      const dependencies = setup(1);
-      const user = await createUser();
+      const dependencies = setup();
+      const user = await createUser('Asha Rao', 1);
       const other = await createUser();
       const owned = await dependencies.createWorkspace({
         user: other,
@@ -267,8 +281,8 @@ describe('workspaces module (real Postgres)', () => {
 
     it('allows exactly the limit when many creates arrive at the same moment', async () => {
       const limit = 2;
-      const dependencies = setup(limit);
-      const user = await createUser();
+      const dependencies = setup();
+      const user = await createUser('Asha Rao', limit);
       const results = await Promise.all(
         Array.from({ length: 6 }, (_unused, index) =>
           dependencies.createWorkspace({ user, name: `Parallel ${index}`, ...BUSINESS_DETAILS })
@@ -288,7 +302,7 @@ describe('workspaces module (real Postgres)', () => {
       expect(owned).toHaveLength(limit);
     });
 
-    it('rolls everything back when a later insert fails', async () => {
+    it('rolls everything back when the caller is not a known user', async () => {
       const dependencies = setup();
       const missingUser: SessionUser = {
         id: '00000000-0000-4000-8000-000000000000',
@@ -300,6 +314,26 @@ describe('workspaces module (real Postgres)', () => {
         dependencies.createWorkspace({ user: missingUser, name: 'Acme', ...BUSINESS_DETAILS })
       ).rejects.toThrow();
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(0);
+    });
+
+    it('rolls back the workspace and the member when a later write fails', async () => {
+      const dependencies = setup();
+      const user = await createUser();
+
+      // The key is one character over the 128 the table allows. A direct call skips the route's Zod check,
+      // so the database refuses it only after the workspace and the member have been written.
+      await expect(
+        dependencies.createWorkspace({
+          user,
+          name: 'Acme',
+          ...BUSINESS_DETAILS,
+          idempotencyKey: 'x'.repeat(129),
+        })
+      ).rejects.toThrow();
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(workspaceMembers)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(workspaceCreationRequests)).toHaveLength(0);
       expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(0);
     });
   });

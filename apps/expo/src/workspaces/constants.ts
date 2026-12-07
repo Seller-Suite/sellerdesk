@@ -12,6 +12,9 @@ export const CREATE_WORKSPACE_FALLBACK_MESSAGE =
 export const CREATE_WORKSPACE_NETWORK_MESSAGE =
   'We couldn’t reach SellerDesk. Check your connection and try again.';
 
+/** Heading of the onboarding step that reviews the plan before the workspace is created. */
+export const REVIEW_PLAN_HEADING = 'Review your plan';
+
 /** Form fields the server may attach a validation message to. */
 export const WORKSPACE_SETUP_FIELDS = [
   'name',

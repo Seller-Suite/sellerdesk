@@ -83,7 +83,33 @@ describe('GET /api/workspaces', () => {
   });
 });
 
+describe('GET /api/workspaces/plans', () => {
+  it('no longer exists: plans are never listed or chosen through the API', async () => {
+    const { app } = setup();
+    const response = await app.request('/api/workspaces/plans');
+    expect(response.status).toBe(404);
+  });
+});
+
 describe('POST /api/workspaces', () => {
+  it.each(['growth', 'pro', 'unknown'])(
+    'ignores a client-supplied plan code "%s" instead of acting on it',
+    async (planCode) => {
+      const { app, dependencies } = setup();
+      const response = await postCreate(app, {
+        name: 'Acme',
+        ...DETAILS_BODY,
+        timezone: 'Asia/Kolkata',
+        planCode,
+      });
+      expect(response.status).toBe(201);
+      expect(dependencies.createWorkspace).toHaveBeenCalledTimes(1);
+      expect(dependencies.createWorkspace).toHaveBeenCalledWith(
+        expect.not.objectContaining({ planCode })
+      );
+    }
+  );
+
   it('creates a workspace for the caller and returns 201 with the owner role', async () => {
     const { app, dependencies } = setup();
     const response = await postCreate(app, {

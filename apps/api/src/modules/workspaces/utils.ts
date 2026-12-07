@@ -9,7 +9,6 @@ import {
 } from '@repo/contracts';
 import {
   auditEvents,
-  users,
   workspaceCreationRequests,
   workspaceMembers,
   workspaces,
@@ -17,7 +16,7 @@ import {
 } from '@repo/database';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
-import { getWorkspaceLimit } from '../entitlements/utils';
+import { ensureBillingAccount, getWorkspaceLimit, lockBillingAccount } from '../entitlements/utils';
 import { DEFAULT_OWNER_DISPLAY_NAME, MEMBERS_LIST_LIMIT } from './constants';
 import type { WorkspacesDependencies } from './types';
 
@@ -29,11 +28,10 @@ function toWorkspaceRole(role: string) {
   return role;
 }
 
-/** Connects the workspace routes to the database; the creation limit comes from the signup plan. */
+/** Connects the workspace routes to the database; creation resolves the plan limit under the billing account lock. */
 export function createWorkspacesDependencies(
   db: Database,
-  getSessionUser: WorkspacesDependencies['getSessionUser'],
-  workspaceLimit: number | null = getWorkspaceLimit()
+  getSessionUser: WorkspacesDependencies['getSessionUser']
 ): WorkspacesDependencies {
   return {
     getSessionUser,
@@ -84,12 +82,9 @@ export function createWorkspacesDependencies(
     /** Creates a workspace with its business details and makes the caller its owner in one transaction; the audit write is best-effort and a repeated idempotency key returns the first workspace. */
     async createWorkspace({ user, name, timezone, category, idempotencyKey, ...details }) {
       return db.transaction(async (tx) => {
-        // Lock the caller's user row so two parallel creates are counted one after the other.
-        await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.id, user.id))
-          .for('no key update');
+        // Lock the caller's billing account so two parallel creates are counted one after the other.
+        const billingAccountId = await ensureBillingAccount(tx, user.id);
+        const { status: accountStatus } = await lockBillingAccount(tx, billingAccountId);
 
         // A retried request returns its first workspace before the limit is checked, so it uses no extra slot.
         if (idempotencyKey) {
@@ -116,20 +111,18 @@ export function createWorkspacesDependencies(
           }
         }
 
+        const workspaceLimit = await getWorkspaceLimit(tx, billingAccountId, accountStatus);
         if (workspaceLimit !== null) {
-          const [owned] = await tx
+          const [held] = await tx
             .select({ count: sql<number>`count(*)::int` })
-            .from(workspaceMembers)
-            .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+            .from(workspaces)
             .where(
               and(
-                eq(workspaceMembers.userId, user.id),
-                eq(workspaceMembers.role, WorkspaceRole.OWNER),
-                isNull(workspaceMembers.removedAt),
+                eq(workspaces.billingAccountId, billingAccountId),
                 eq(workspaces.status, WorkspaceStatus.ACTIVE)
               )
             );
-          if ((owned?.count ?? 0) >= workspaceLimit) {
+          if ((held?.count ?? 0) >= workspaceLimit) {
             return { status: 'limit_reached' as const };
           }
         }
@@ -137,6 +130,7 @@ export function createWorkspacesDependencies(
         const [workspace] = await tx
           .insert(workspaces)
           .values({
+            billingAccountId,
             name,
             ...(timezone && { timezone }),
             businessCategory: category,

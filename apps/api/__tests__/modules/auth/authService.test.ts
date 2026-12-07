@@ -29,7 +29,7 @@ type Row = Record<string, unknown>;
 type SentMail = { kind: string; recipient: { id: string; email: string }; code: string };
 
 /** Builds the real auth instance on an in-memory adapter, captures mail, and puts the dispatcher in front of it. */
-function createHarness() {
+function createHarness(provisionBillingAccount?: (userId: string) => Promise<void>) {
   const tables: Record<'user' | 'session' | 'account' | 'verification', Row[]> = {
     user: [],
     session: [],
@@ -54,6 +54,7 @@ function createHarness() {
     trustedOrigins: [BASE_URL],
     rateLimiter,
     sendMail,
+    provisionBillingAccount,
     socialProviders: resolveSocialProviders({
       BETTER_AUTH_URL: BASE_URL,
       BETTER_AUTH_SECRET: SECRET,
@@ -531,5 +532,50 @@ describe('passwordless email sign-in', () => {
     expect((await signIn(harness.sent[1]!.code)).status).toBe(200);
     expect(harness.tables.user).toHaveLength(1);
     expect(harness.tables.user[0]?.id).toBe(account?.id);
+  });
+
+  /** Runs the passwordless sign-in flow for the shared test address and returns the sign-in response. */
+  async function signInWithCode(harness: Harness) {
+    const sentBefore = harness.sent.length;
+    await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+      email: EMAIL,
+      type: 'sign-in',
+    });
+    await waitFor(() => harness.sent.length === sentBefore + 1);
+    return postJson(harness.dispatch, '/sign-in/email-otp', {
+      email: EMAIL,
+      code: harness.sent[sentBefore]!.code,
+    });
+  }
+
+  it('provisions the billing account once for a new user and not again on the next sign-in', async () => {
+    const provision = jest.fn(async (_userId: string) => undefined);
+    const harness = createHarness(provision);
+
+    expect((await signInWithCode(harness)).status).toBe(200);
+    await waitFor(() => provision.mock.calls.length === 1);
+    expect(provision).toHaveBeenCalledWith(harness.tables.user[0]?.id);
+
+    harness.advanceSeconds(30);
+    expect((await signInWithCode(harness)).status).toBe(200);
+    expect(provision).toHaveBeenCalledTimes(1);
+  });
+
+  it('still signs the user in when provisioning fails, logging only a fixed message', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const provision = jest.fn(async (_userId: string) => {
+      throw new Error('connection refused to db.internal with password hunter2');
+    });
+    const harness = createHarness(provision);
+
+    const response = await signInWithCode(harness);
+    await waitFor(() => provision.mock.calls.length === 1);
+
+    expect(response.status).toBe(200);
+    expect(sessionCookies(response)).toContain('better-auth.session_token');
+    expect(harness.tables.session).toHaveLength(1);
+    expect(consoleError).toHaveBeenCalledWith('Could not create the billing account for a new user.');
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain('hunter2');
+    consoleError.mockRestore();
   });
 });
