@@ -128,7 +128,7 @@ Spec: `07-plans-and-entitlements.md`. Run these tasks in the position given unde
 
 - **Spec (reduced by D-64):** `07` §3, §5.1, §5.2 (P0 part).
 - **Do:** `PlanCode`, `PLAN_CATALOGUE`, `DEFAULT_PLAN_CODE` and `ENFORCED_LIMIT_KEYS` in `@repo/contracts` (`packages/contracts/src/plans.ts`), with `planLimitsSchema`; remove `apps/api/src/modules/entitlements/plansCatalogue.ts`. In `apps/api/src/modules/entitlements/`: `ensureBillingAccount(tx, userId)` (creates the account and a current `basic` subscription with its limits snapshot when missing); `assertWithinAccountLimit(tx, billingAccountId, 'workspaces.max')` and `countAccountUsage` (active workspaces by `billing_account_id`; a suspended account is refused); `PlanLimitReachedError` mapped to 403 `plan_limit_reached`; a typed internal error for a missing key, an unknown `plan_code` or no current subscription (A24). DEFERRED: `resolveEntitlements`, `assertEntitled` and `FeatureNotInPlanError`, `assertWithinLimit`, the per-key usage counters, and overrides.
-- **Tests (real Postgres):** `07` §8 cases 2, 3, 5, 6 and 22 to 27 (parallel creates, lock order, null and 0 limits, sign-up hook, per-account count, fail closed, suspended). Overrides (cases 7 and 12) are DEFERRED.
+- **Tests (real Postgres):** `07` §8 cases 2, 3, 5, 6 and 22 to 27 (parallel creates, lock order, null and 0 limits, first-workspace billing creation, per-account count, fail closed, suspended). Overrides (cases 7 and 12) are DEFERRED.
 
 ### ENT-03 — Plan read API `S`
 
@@ -208,9 +208,9 @@ Spec: `07-plans-and-entitlements.md`. Run these tasks in the position given unde
 
 ### FND-07 — Workspaces API `M`
 
-- **Entitlements (`ENT-01`, `ENT-02`, D-64):** the sign-up hook has already created the creator's billing account and Basic subscription. `POST /api/workspaces` runs `ensureBillingAccount` again as a safety net, locks the account row `FOR UPDATE`, calls `assertWithinAccountLimit(workspaces.max)` against the current subscription's snapshot, and inserts the workspace with `billing_account_id` in the same transaction (`07` §5.1, §5.2). The body has no `planCode`. No workspace row exists yet, so no workspace lock applies. Lock order account → workspace.
+- **Entitlements (`ENT-01`, `ENT-02`, D-64):** there is no sign-up hook. `POST /api/workspaces` runs `ensureBillingAccount` first, which creates the creator's billing account and Basic subscription when they are missing, in the same transaction as the workspace. It then locks the account row `FOR UPDATE`, calls `assertWithinAccountLimit(workspaces.max)` against the current subscription's snapshot, and inserts the workspace with `billing_account_id` in the same transaction (`07` §5.1, §5.2). The body has no `planCode`. No workspace row exists yet, so no workspace lock applies. Lock order account → workspace.
 - **Do:** `GET /api/workspaces` (selector, includes `timezone`, `role`), `POST /api/workspaces` (self-serve create; creator becomes owner, one transaction; an optional `Idempotency-Key` header, stored per user in `workspace_creation_requests`, makes a retry return the first workspace with 200 and use no extra limit slot; the `workspace.created` audit row, using the `audit_events` table from FND-05, is written in a savepoint so an audit failure is logged and never rolls the workspace back), `GET …/members`. Zod schemas in `@repo/contracts`. Invariant: at least one active owner (service-level, transaction locking the workspace row). Invitations, role changes and settings are FND-17.
-- **Tests:** create → owner; list only my workspaces; cross-workspace access 404; `07` §8 cases 22 to 27 (sign-up hook, `workspaces.max`, no `planCode`, fail closed, suspended) (D-64).
+- **Tests:** create → owner; list only my workspaces; cross-workspace access 404; `07` §8 cases 22 to 27 (first-workspace billing creation, `workspaces.max`, no `planCode`, fail closed, suspended) (D-64).
 
 ### FND-08 — api-client: centralised auth and errors `S/M`
 

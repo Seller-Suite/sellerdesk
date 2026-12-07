@@ -165,7 +165,7 @@ export enum SubscriptionStatus {
   PAST_DUE = 'past_due',
 }
 
-/** Who wrote a subscription row: SellerDesk itself at sign-up, or a payment gateway webhook. */
+/** Who wrote a subscription row: SellerDesk itself when the billing account is created, or a payment gateway webhook. */
 export enum SubscriptionSource {
   SYSTEM = 'system',
   GATEWAY = 'gateway',

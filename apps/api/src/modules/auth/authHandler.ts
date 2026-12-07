@@ -1,4 +1,3 @@
-import { ensureBillingAccount } from '../entitlements/utils';
 import { isMailEnabled, sendMail } from '../mail';
 import { buildAuthCodeMailPayload } from '../mail/templates';
 import { createAuthService, createDrizzleAuthAdapter } from './authService';
@@ -25,9 +24,6 @@ export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHan
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     rateLimiter,
-    provisionBillingAccount: async (userId) => {
-      await ensureBillingAccount(db, userId);
-    },
     socialProviders: configuration,
     ...(sendAuthMail && { sendMail: sendAuthMail }),
     trustedOrigins: [...corsOrigins, `${env.APP_SCHEME}://`],
