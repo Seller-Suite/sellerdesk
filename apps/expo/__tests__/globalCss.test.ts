@@ -15,8 +15,8 @@ const UI_SOURCE_ROOT = nodePath.resolve(APP_ROOT, '..', '..', 'packages', 'ui', 
 const CLASS_CONSTANT_PATTERN = /export const \w*CLASSES?\b[^=]*=([\s\S]*?);/g;
 const SINGLE_QUOTED_PATTERN = /'([^']*)'/g;
 const INLINE_CLASS_NAME_PATTERN = /\bclassName="([^"]*)"/g;
-const KNOWN_UI_CLASSES = ['h-11', 'bg-primary'];
-const KNOWN_INLINE_UI_CLASSES = ['lg:text-body', 'min-h-12'];
+const KNOWN_UI_CLASSES = ['size-4', 'bg-primary'];
+const KNOWN_INLINE_UI_CLASSES = ['motion-safe:animate-spin', 'min-h-12'];
 const CONDITIONAL_UI_CLASSES = ['lg:text-label', 'placeholder:text-muted-foreground'];
 const NON_EXISTENT_CLASS = 'sd-not-a-real-class';
 

@@ -1,6 +1,5 @@
 import { createDatabase } from '@repo/database';
 import { betterAuth } from 'better-auth';
-import { createAuthMiddleware } from 'better-auth/api';
 import { emailOTP } from 'better-auth/plugins';
 
 import { parseEnv } from '../../../src/env';
@@ -109,15 +108,10 @@ function codeSenderOf(otpOptions: EmailOtpOptions): SendVerificationOtp {
 }
 
 describe('auth configuration', () => {
-  it('requires a verified email, applies the password policy, and revokes other sessions on reset', () => {
+  it('keeps verification configured without enabling passwords', () => {
     const { options } = setup();
 
-    expect(options.emailAndPassword).toEqual({
-      enabled: true,
-      requireEmailVerification: true,
-      minPasswordLength: 8,
-      revokeSessionsOnPasswordReset: true,
-    });
+    expect(options.emailAndPassword).toBeUndefined();
     expect(options.emailVerification).toEqual({
       autoSignInAfterVerification: true,
       beforeEmailVerification: expect.any(Function),
@@ -133,7 +127,6 @@ describe('auth configuration', () => {
       allowedAttempts: 10,
       storeOTP: { hash: expect.any(Function) },
       resendStrategy: 'rotate',
-      disableSignUp: true,
       overrideDefaultEmailVerification: true,
       changeEmail: { enabled: true },
     });
@@ -145,7 +138,7 @@ describe('auth configuration', () => {
     expect(options.advanced?.backgroundTasks?.handler).toEqual(expect.any(Function));
   });
 
-  it('turns off the link-based and passwordless endpoints', () => {
+  it('turns off the link-based and password endpoints', () => {
     const { options } = setup();
 
     expect(options.disabledPaths).toEqual(
@@ -155,7 +148,7 @@ describe('auth configuration', () => {
         '/request-password-reset',
         '/reset-password',
         '/forget-password/email-otp',
-        '/sign-in/email-otp',
+        '/sign-in/email',
         '/change-email',
         '/delete-user/callback',
       ])
@@ -195,36 +188,6 @@ describe('auth configuration', () => {
       data: { username: expect.stringMatching(/^user_/) },
     });
     await expect(update({ ...user, username: 'override' }, null)).resolves.toEqual({ data: user });
-  });
-});
-
-describe('password policy hook', () => {
-  it('applies the shared policy to code resets and password changes, and leaves other paths alone', async () => {
-    setup();
-    const before = jest.mocked(createAuthMiddleware).mock.calls[0]?.[0];
-    if (typeof before !== 'function') throw new Error('Expected the auth middleware.');
-    const run = (input: object) => before(input as Parameters<typeof before>[0]);
-
-    // A code reset reads the new password from the `password` field.
-    await expect(
-      run({ path: '/email-otp/reset-password', body: { password: 'abcdefgh' } })
-    ).rejects.toThrow();
-    await expect(
-      run({ path: '/email-otp/reset-password', body: { newPassword: 'ghijkl34' } })
-    ).rejects.toThrow();
-    await expect(
-      run({ path: '/email-otp/reset-password', body: { password: 'ghijkl34' } })
-    ).resolves.toBeUndefined();
-
-    await expect(
-      run({ path: '/change-password', body: { newPassword: 'abcdefgh' } })
-    ).rejects.toThrow();
-    await expect(run({ path: '/change-password', body: undefined })).rejects.toThrow();
-    await expect(
-      run({ path: '/change-password', body: { newPassword: 'ghijkl34' } })
-    ).resolves.toBeUndefined();
-
-    await expect(run({ path: '/get-session' })).resolves.toBeUndefined();
   });
 });
 
@@ -276,23 +239,20 @@ describe('code email dispatch', () => {
     );
   });
 
-  it('mails a password reset code to a verified account through the reset workflow', async () => {
+  it('mails a sign-in code to a verified account through the configured workflow', async () => {
     const { otpOptions } = setup({ apiKey: 'test-novu-key' });
     const { context } = accountContext({ user: { ...user, emailVerified: true } });
 
-    await codeSenderOf(otpOptions)(
-      { email: user.email, otp: '654321', type: 'forget-password' },
-      context
-    );
+    await codeSenderOf(otpOptions)({ email: user.email, otp: '654321', type: 'sign-in' }, context);
 
     expect(fetchSpy.mock.calls[0]?.[1]?.body).toEqual(
       JSON.stringify({
-        name: env.NOVU_PASSWORD_RESET_WORKFLOW,
+        name: env.NOVU_VERIFICATION_WORKFLOW,
         to: { subscriberId: user.id, email: user.email },
         payload: {
           code: '654321',
-          subject: 'Your SellerDesk password reset code',
-          text: 'Your SellerDesk password reset code is 654321. It expires in 10 minutes.',
+          subject: 'Your SellerDesk sign-in code',
+          text: 'Your SellerDesk sign-in code is 654321. It expires in 10 minutes.',
         },
       })
     );
@@ -315,7 +275,7 @@ describe('code email dispatch', () => {
     const { context } = accountContext(null);
 
     await codeSenderOf(otpOptions)(
-      { email: 'nobody@example.test', otp: '123456', type: 'forget-password' },
+      { email: 'nobody@example.test', otp: '123456', type: 'email-verification' },
       context
     );
 
@@ -326,7 +286,10 @@ describe('code email dispatch', () => {
     const { otpOptions } = setup({ apiKey: 'test-novu-key' });
     const { findUserByEmail, context } = accountContext({ user });
 
-    await codeSenderOf(otpOptions)({ email: user.email, otp: '123456', type: 'sign-in' }, context);
+    await codeSenderOf(otpOptions)(
+      { email: user.email, otp: '123456', type: 'forget-password' },
+      context
+    );
 
     expect(findUserByEmail).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();

@@ -5,7 +5,6 @@ import {
   describeAuthError,
   formatCountdown,
   formatMinutes,
-  ignoreInertLinkPress,
   sanitizeCodeDigits,
   toFieldValidation,
   wholeMinutesRoundedUp,
@@ -72,11 +71,5 @@ describe('toFieldValidation', () => {
 
   it('falls back to a generic message when no issue is reported', () => {
     expect(toFieldValidation({ success: false })).toBe('Enter a valid value.');
-  });
-});
-
-describe('ignoreInertLinkPress', () => {
-  it('can be pressed without throwing or returning a value', () => {
-    expect(ignoreInertLinkPress()).toBeUndefined();
   });
 });

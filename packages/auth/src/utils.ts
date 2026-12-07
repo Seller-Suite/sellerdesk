@@ -56,11 +56,6 @@ export function toFieldValidation(result: {
   return result.success ? true : (result.error?.issues[0]?.message ?? 'Enter a valid value.');
 }
 
-/** Press handler for links whose destination pages do not exist yet; it intentionally does nothing. */
-export function ignoreInertLinkPress(): void {
-  // Placeholder: the Terms, Privacy, Help and Contact pages are not built yet.
-}
-
 /** Banner text for a social provider with no sign-in configured; it points the person to email sign-in. */
 export function describeProviderUnavailable(provider: SocialProvider): string {
   return `${SOCIAL_PROVIDER_LABELS[provider]} sign-in isn’t available yet. Use your email instead.`;

@@ -50,7 +50,7 @@ describe('OTP limit policies', () => {
 
 describe('buildOtpLimitKey', () => {
   it('combines the purpose and the address so each purpose has its own budget', () => {
-    expect(buildOtpLimitKey(OTP_PURPOSE.PASSWORD_RECOVERY, email)).toBe(`forget-password:${email}`);
+    expect(buildOtpLimitKey(OTP_PURPOSE.SIGN_IN, email)).toBe(`sign-in:${email}`);
     expect(buildOtpLimitKey(OTP_PURPOSE.EMAIL_VERIFICATION, email)).toBe(
       `email-verification:${email}`
     );
@@ -85,45 +85,9 @@ describe('createOtpGuards', () => {
   it('counts a code entry under the attempt scope with the lockout rule', async () => {
     const { consume, limiter } = recordingLimiter();
 
-    await createOtpGuards(limiter).reserveAttempt(OTP_PURPOSE.PASSWORD_RECOVERY, email);
+    await createOtpGuards(limiter).reserveAttempt(OTP_PURPOSE.SIGN_IN, email);
 
-    expect(consume).toHaveBeenCalledWith(
-      OTP_ATTEMPT_SCOPE,
-      `forget-password:${email}`,
-      OTP_ATTEMPT_RULE
-    );
-  });
-
-  it('returns a released attempt under the attempt scope with the lockout rule', async () => {
-    const { refund, limiter } = recordingLimiter();
-
-    await createOtpGuards(limiter).releaseAttempt(OTP_PURPOSE.PASSWORD_RECOVERY, email);
-
-    expect(refund).toHaveBeenCalledWith(
-      OTP_ATTEMPT_SCOPE,
-      `forget-password:${email}`,
-      OTP_ATTEMPT_RULE
-    );
-  });
-
-  it('lets a correct check hand back its attempt, so the lockout counts only wrong guesses', async () => {
-    let now = 0;
-    const guards = createOtpGuards(createMemoryRateLimiter(() => now));
-    const purpose = OTP_PURPOSE.PASSWORD_RECOVERY;
-
-    for (let index = 0; index < OTP_MAX_ATTEMPTS; index += 1) {
-      await guards.reserveAttempt(purpose, email);
-    }
-    await guards.releaseAttempt(purpose, email);
-
-    expect(await guards.reserveAttempt(purpose, email)).toEqual({
-      allowed: true,
-      retryAfter: null,
-    });
-    expect(await guards.reserveAttempt(purpose, email)).toEqual({
-      allowed: false,
-      retryAfter: LOCKOUT_SECONDS,
-    });
+    expect(consume).toHaveBeenCalledWith(OTP_ATTEMPT_SCOPE, `sign-in:${email}`, OTP_ATTEMPT_RULE);
   });
 
   it('allows one code request per cooldown for each address and purpose', async () => {
@@ -138,7 +102,7 @@ describe('createOtpGuards', () => {
       allowed: false,
       retryAfter: RESEND_COOLDOWN_SECONDS,
     });
-    expect(await guards.reserveResend(OTP_PURPOSE.PASSWORD_RECOVERY, email)).toEqual({
+    expect(await guards.reserveResend(OTP_PURPOSE.SIGN_IN, email)).toEqual({
       allowed: true,
       retryAfter: null,
     });
@@ -153,8 +117,7 @@ describe('createOtpGuards', () => {
   it('locks an address for the full lockout after five wrong attempts, without touching other addresses', async () => {
     let now = 0;
     const guards = createOtpGuards(createMemoryRateLimiter(() => now));
-    const attempt = (address: string) =>
-      guards.reserveAttempt(OTP_PURPOSE.PASSWORD_RECOVERY, address);
+    const attempt = (address: string) => guards.reserveAttempt(OTP_PURPOSE.SIGN_IN, address);
 
     for (let index = 0; index < OTP_MAX_ATTEMPTS; index += 1) {
       expect(await attempt(email)).toEqual({ allowed: true, retryAfter: null });
@@ -186,7 +149,7 @@ describe('createOtpGuards', () => {
       allowed: false,
       retryAfter: 3000,
     });
-    expect(await send(OTP_PURPOSE.PASSWORD_RECOVERY)).toEqual({ allowed: true, retryAfter: null });
+    expect(await send(OTP_PURPOSE.SIGN_IN)).toEqual({ allowed: true, retryAfter: null });
 
     now += 3000 * 1000;
     expect(await send(OTP_PURPOSE.EMAIL_VERIFICATION)).toEqual({ allowed: true, retryAfter: null });

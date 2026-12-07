@@ -16,7 +16,6 @@ describe('parseEnv', () => {
       API_PORT: 3001,
       REDIS_RATE_LIMIT_PREFIX: 'sellerdesk:rate-limit',
       NOVU_VERIFICATION_WORKFLOW: 'account-activation',
-      NOVU_PASSWORD_RESET_WORKFLOW: 'password-reset',
       CORS_ORIGIN: 'http://localhost:8081',
       INBOX_LOOPS_ENABLED: false,
       INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,

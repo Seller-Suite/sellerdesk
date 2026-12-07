@@ -3,14 +3,14 @@ import { LOCKOUT_SECONDS, RESEND_COOLDOWN_SECONDS } from '@repo/contracts';
 /** Code-entry attempts allowed per address and purpose within one lockout window. */
 export const OTP_MAX_ATTEMPTS = 5;
 
-/** Code emails one address may receive per purpose in each hour; a sign-up's first code counts toward it. */
+/** Code emails one address may receive per purpose in each hour. */
 export const OTP_HOURLY_SEND_LIMIT = 5;
 
 /** Purposes a code can serve; the values match the types Better Auth's email-otp plugin uses. */
 export const OTP_PURPOSE = {
   EMAIL_VERIFICATION: 'email-verification',
   EMAIL_CHANGE: 'change-email',
-  PASSWORD_RECOVERY: 'forget-password',
+  SIGN_IN: 'sign-in',
 } as const;
 
 export const OTP_COOLDOWN_SCOPE = 'auth-otp-cooldown';

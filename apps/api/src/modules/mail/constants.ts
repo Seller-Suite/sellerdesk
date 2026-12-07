@@ -19,8 +19,8 @@ export const AUTH_CODE_MAIL_COPY: Record<AuthMailKind, { subject: string; lead: 
     subject: 'Your SellerDesk verification code',
     lead: 'Your SellerDesk verification code is',
   },
-  passwordReset: {
-    subject: 'Your SellerDesk password reset code',
-    lead: 'Your SellerDesk password reset code is',
+  signIn: {
+    subject: 'Your SellerDesk sign-in code',
+    lead: 'Your SellerDesk sign-in code is',
   },
 };

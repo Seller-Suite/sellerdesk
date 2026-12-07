@@ -18,7 +18,7 @@ export type AuthFormShellProps = {
   footer?: ReactNode;
 };
 
-// Maps the spacing option to the outer column classes so sign-in and sign-up stay at 16px.
+// Maps the spacing option to the outer column classes so the standard layout stays at 16px.
 function resolveShellClasses(spacing: AuthFormSpacing): string {
   if (spacing === 'compact') return 'w-full gap-4';
   if (spacing === 'loose') return 'w-full gap-6';

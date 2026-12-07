@@ -235,7 +235,7 @@ describe('isDisabledAuthPath', () => {
     '/reset-password/',
     '//reset-password',
     '/%72eset-password',
-    '/sign-in/email-otp',
+    '/sign-in/email',
     '/change-email',
     '/delete-user/callback',
   ])('refuses %s', (endpointPath) => {
@@ -246,7 +246,7 @@ describe('isDisabledAuthPath', () => {
     expect(isDisabledAuthPath('/%E0%A4%A')).toBe(true);
   });
 
-  it.each(['/sign-in/email', '/email-otp/verify-email', '/get-session', '/reset-passwords'])(
+  it.each(['/sign-in/email-otp', '/email-otp/verify-email', '/get-session', '/reset-passwords'])(
     'allows %s',
     (endpointPath) => {
       expect(isDisabledAuthPath(endpointPath)).toBe(false);
@@ -298,7 +298,7 @@ describe('normalizeAuthResponse', () => {
   it('passes successful responses through unchanged', async () => {
     const success = Response.json({ token: 'session-token' });
 
-    expect(await normalizeAuthResponse(success, 'sign-in')).toBe(success);
+    expect(await normalizeAuthResponse(success, 'verify-code')).toBe(success);
   });
 
   it('turns a throttled send into a cooldown and a throttled check into an attempt lockout', async () => {
@@ -337,7 +337,7 @@ describe('normalizeAuthResponse', () => {
         value === undefined ? undefined : new Headers({ [RETRY_AFTER_HEADER]: value });
       const response = await normalizeAuthResponse(
         new Response(null, { status: 429, headers }),
-        'sign-in'
+        'verify-code'
       );
 
       expect(await response.json()).toEqual({
@@ -363,14 +363,12 @@ describe('normalizeAuthResponse', () => {
   it.each<[upstreamCode: string, status: number, code: string]>([
     ['INVALID_OTP', 400, 'invalid_code'],
     ['OTP_EXPIRED', 400, 'code_expired'],
-    ['INVALID_EMAIL_OR_PASSWORD', 401, 'invalid_credentials'],
-    ['INVALID_USERNAME_OR_PASSWORD', 401, 'invalid_credentials'],
     ['EMAIL_NOT_VERIFIED', 403, 'email_not_verified'],
     ['USER_ALREADY_EXISTS', 409, 'email_already_registered'],
   ])('maps Better Auth %s (status %i) to %s', async (upstreamCode, status, code) => {
     const response = await normalizeAuthResponse(
       Response.json({ code: upstreamCode, message: 'internal detail' }, { status }),
-      'sign-in'
+      'verify-code'
     );
     const body = (await response.json()) as { error: { code: string; message: string } };
 
@@ -382,7 +380,7 @@ describe('normalizeAuthResponse', () => {
   it('keeps unrecognised upstream failures generic and keeps their HTTP status', async () => {
     const response = await normalizeAuthResponse(
       Response.json({ code: 'SOMETHING_NEW', message: 'secret detail' }, { status: 422 }),
-      'sign-up'
+      'verify-code'
     );
 
     expect(response.status).toBe(422);
@@ -392,7 +390,10 @@ describe('normalizeAuthResponse', () => {
   });
 
   it('answers 500 when an unrecognised reply carries no error status', async () => {
-    const response = await normalizeAuthResponse(new Response(null, { status: 302 }), 'sign-in');
+    const response = await normalizeAuthResponse(
+      new Response(null, { status: 302 }),
+      'verify-code'
+    );
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({
@@ -403,7 +404,7 @@ describe('normalizeAuthResponse', () => {
   it('treats a non-JSON failure body as unknown and keeps a client-error status', async () => {
     const response = await normalizeAuthResponse(
       new Response('<html>gateway</html>', { status: 502 }),
-      'sign-in'
+      'verify-code'
     );
 
     expect(response.status).toBe(502);
@@ -418,7 +419,7 @@ describe('normalizeAuthResponse', () => {
     ['an inherited object key', () => Response.json({ code: 'toString' }, { status: 400 })],
     ['another inherited object key', () => Response.json({ code: 'constructor' }, { status: 400 })],
   ])('treats %s as an unknown error', async (_label, build) => {
-    const response = await normalizeAuthResponse(build(), 'sign-in');
+    const response = await normalizeAuthResponse(build(), 'verify-code');
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({

@@ -22,7 +22,6 @@ jest.mock('@repo/database', () => ({
 const BASE_URL = 'http://localhost:3001';
 const SECRET = 'test-secret-with-at-least-32-characters';
 const EMAIL = 'asha@example.com';
-const PASSWORD = 'abcdef12';
 const VERIFICATION_IDENTIFIER = `email-verification-otp-${EMAIL}`;
 const TIMEOUT_MARKER = 'timed out';
 
@@ -60,7 +59,6 @@ function createHarness() {
       BETTER_AUTH_SECRET: SECRET,
       APP_SCHEME: 'sellerdesk',
       NOVU_VERIFICATION_WORKFLOW: 'verification',
-      NOVU_PASSWORD_RESET_WORKFLOW: 'password-reset',
       FACEBOOK_CLIENT_ID: 'facebook-app',
       FACEBOOK_CLIENT_SECRET: 'facebook-secret',
     }).configuration,
@@ -127,16 +125,21 @@ async function waitFor(condition: () => boolean) {
   throw new Error('Background work did not finish in time.');
 }
 
-/** Signs an address up through the dispatcher and returns the code Better Auth mailed to it. */
-async function signUp(harness: Harness, email = EMAIL) {
-  const response = await postJson(harness.dispatch, '/sign-up/email', {
-    email,
-    password: PASSWORD,
-    displayName: 'Asha Rao',
+/** Seeds a legacy unverified email account and retrieves its verification code. */
+async function sendLegacyVerification(harness: Harness) {
+  const user = await harness.auth.$context.then(({ internalAdapter }) =>
+    internalAdapter.createUser(
+      { email: EMAIL, name: 'Asha Rao', emailVerified: false },
+      { method: 'email-otp' }
+    )
+  );
+  expect(user).toBeTruthy();
+  const response = await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+    email: EMAIL,
   });
   expect(response.status).toBe(200);
-  await waitFor(() => harness.sent.some((mail) => mail.recipient.email === email));
-  return harness.sent.find((mail) => mail.recipient.email === email)?.code ?? '';
+  await waitFor(() => harness.sent.length === 1);
+  return harness.sent[0]?.code ?? '';
 }
 
 /** Creates a browser session through the real OAuth callback with mocked Facebook endpoints. */
@@ -207,28 +210,40 @@ describe('Facebook sign-in and account email', () => {
 
   it('keeps an existing email account separate from an unverified Facebook identity', async () => {
     const harness = createHarness();
-    const code = await signUp(harness);
+    const code = await sendLegacyVerification(harness);
     await postJson(harness.auth.handler, '/email-otp/verify-email', { email: EMAIL, otp: code });
     const signIn = await signInWithFacebook(harness);
 
     expect(signIn.headers.get('location')).toContain('error=account_not_linked');
     expect(sessionCookies(signIn)).toBe('');
-    expect(harness.tables.account.map((account) => account.providerId)).toEqual(['credential']);
+    expect(harness.tables.account.map((account) => account.providerId)).toEqual([]);
   });
 
-  it('needs the Facebook session to verify its current address and blocks unverified recovery', async () => {
+  it('needs the Facebook session to verify its current address and blocks mailbox-only sign-in', async () => {
     const harness = createHarness();
     const cookie = sessionCookies(await signInWithFacebook(harness));
-    const recover = await postJson(harness.dispatch, '/email-otp/request-password-reset', {
+    const sendSignIn = await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
       email: EMAIL,
+      type: 'sign-in',
     });
-    expect(recover.status).toBe(200);
+    expect(sendSignIn.status).toBe(200);
     expect(
-      harness.tables.verification.some((row) => String(row.identifier).includes('forget-password'))
+      harness.tables.verification.some((row) => String(row.identifier).includes('sign-in-otp'))
     ).toBe(false);
     await postJson(harness.dispatch, '/email-otp/send-verification-otp', { email: EMAIL }, cookie);
     await waitFor(() => harness.sent.length === 1);
     const input = { email: EMAIL, code: harness.sent[0]?.code };
+
+    const signInCode = await harness.auth.api.createVerificationOTP({
+      body: { email: EMAIL, type: 'sign-in' },
+    });
+    const signIn = await postJson(harness.dispatch, '/sign-in/email-otp', {
+      email: EMAIL,
+      code: signInCode,
+    });
+    expect(signIn.status).toBe(400);
+    expect(sessionCookies(signIn)).toBe('');
+    expect(harness.tables.account[0]?.providerId).toBe('facebook');
 
     const guest = await postJson(harness.dispatch, '/email-otp/verify-email', input);
     expect(guest.status).toBe(400);
@@ -297,7 +312,7 @@ describe('Facebook sign-in and account email', () => {
 describe('code storage', () => {
   it('stores each code as a keyed hash, never as the code or as an unkeyed digest of it', async () => {
     const harness = createHarness();
-    const code = await signUp(harness);
+    const code = await sendLegacyVerification(harness);
 
     const row = harness.tables.verification.find(
       (item) => item.identifier === VERIFICATION_IDENTIFIER
@@ -314,7 +329,7 @@ describe('code storage', () => {
 describe('verification and sign-in', () => {
   it('verifies an unverified account with its code and signs it in', async () => {
     const harness = createHarness();
-    const code = await signUp(harness);
+    const code = await sendLegacyVerification(harness);
 
     const response = await postJson(harness.auth.handler, '/email-otp/verify-email', {
       email: EMAIL,
@@ -332,7 +347,7 @@ describe('verification and sign-in', () => {
 
   it('refuses a stored code for an already verified account and creates no session', async () => {
     const harness = createHarness();
-    const code = await signUp(harness);
+    const code = await sendLegacyVerification(harness);
     await postJson(harness.auth.handler, '/email-otp/verify-email', { email: EMAIL, otp: code });
     const sessionsBefore = harness.tables.session.length;
 
@@ -354,7 +369,7 @@ describe('verification and sign-in', () => {
 
   it('does not store a verification code when a verified account asks for one, and answers like an unknown address', async () => {
     const harness = createHarness();
-    const code = await signUp(harness);
+    const code = await sendLegacyVerification(harness);
     await postJson(harness.auth.handler, '/email-otp/verify-email', { email: EMAIL, otp: code });
     harness.advanceSeconds(30);
     const mailBefore = harness.sent.length;
@@ -376,14 +391,16 @@ describe('verification and sign-in', () => {
 });
 
 describe('mail delivery', () => {
-  it('answers a recovery request before the mail send finishes, so response time cannot reveal the account', async () => {
+  it('answers a sign-in code request before the mail send finishes, so response time cannot reveal the account', async () => {
     const harness = createHarness();
-    await signUp(harness);
     const release = harness.holdMail();
 
     try {
       const response = await Promise.race([
-        postJson(harness.dispatch, '/email-otp/request-password-reset', { email: EMAIL }),
+        postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+          email: EMAIL,
+          type: 'sign-in',
+        }),
         new Promise<typeof TIMEOUT_MARKER>((resolve) =>
           setTimeout(() => resolve(TIMEOUT_MARKER), 1000)
         ),
@@ -395,7 +412,7 @@ describe('mail delivery', () => {
     } finally {
       release();
     }
-    await waitFor(() => harness.sent.some((mail) => mail.kind === 'passwordReset'));
+    await waitFor(() => harness.sent.some((mail) => mail.kind === 'signIn'));
   });
 
   it('keeps a failed mail send out of the response and out of the logs', async () => {
@@ -404,10 +421,9 @@ describe('mail delivery', () => {
       const harness = createHarness();
       harness.setMailFailure(true);
 
-      const response = await postJson(harness.dispatch, '/sign-up/email', {
+      const response = await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
         email: EMAIL,
-        password: PASSWORD,
-        displayName: 'Asha Rao',
+        type: 'sign-in',
       });
       expect(response.status).toBe(200);
       await waitFor(() => error.mock.calls.length > 0);
@@ -423,7 +439,9 @@ describe('mail delivery', () => {
 describe('endpoints Better Auth itself refuses', () => {
   it.each([
     ['GET', '/verify-email?token=abc'],
-    ['POST', '/sign-in/email-otp'],
+    ['POST', '/sign-up/email'],
+    ['POST', '/sign-in/email'],
+    ['POST', '/email-otp/reset-password'],
     ['POST', '/send-verification-email'],
     ['POST', '/request-password-reset'],
     ['GET', `/email-otp/get-verification-otp?email=${EMAIL}&type=email-verification`],
@@ -440,5 +458,78 @@ describe('endpoints Better Auth itself refuses', () => {
     );
 
     expect(response.status).toBe(404);
+  });
+});
+
+describe('passwordless email sign-in', () => {
+  it('signs in a legacy unverified email account under its existing identity', async () => {
+    const harness = createHarness();
+    const verificationCode = await sendLegacyVerification(harness);
+    const existing = harness.tables.user[0];
+    const wrongPurpose = await postJson(harness.dispatch, '/sign-in/email-otp', {
+      email: EMAIL,
+      code: verificationCode,
+    });
+    expect(wrongPurpose.status).toBe(400);
+    expect(harness.tables.session).toHaveLength(0);
+
+    const send = await postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+      email: EMAIL,
+      type: 'sign-in',
+    });
+    expect(send.status).toBe(200);
+    await waitFor(() => harness.sent.length === 2);
+    const signedIn = await postJson(harness.dispatch, '/sign-in/email-otp', {
+      email: EMAIL,
+      code: harness.sent[1]!.code,
+    });
+
+    expect(signedIn.status).toBe(200);
+    expect(harness.tables.user).toHaveLength(1);
+    expect(harness.tables.user[0]).toMatchObject({
+      id: existing?.id,
+      name: 'Asha Rao',
+      emailVerified: true,
+    });
+  });
+
+  it('creates a verified account only after code confirmation and reuses it on the next sign-in', async () => {
+    const harness = createHarness();
+    const send = () =>
+      postJson(harness.dispatch, '/email-otp/send-verification-otp', {
+        email: EMAIL,
+        type: 'sign-in',
+      });
+    const signIn = (code: string) =>
+      postJson(harness.dispatch, '/sign-in/email-otp', {
+        email: EMAIL,
+        code,
+        role: 'admin',
+        name: 'Untrusted name',
+      });
+
+    expect((await send()).status).toBe(200);
+    expect(harness.tables.user).toHaveLength(0);
+    await waitFor(() => harness.sent.length === 1);
+    const firstCode = harness.sent[0]!.code;
+    const firstSignIn = await signIn(firstCode);
+    expect(firstSignIn.status).toBe(200);
+    expect(sessionCookies(firstSignIn)).toContain('better-auth.session_token');
+    const account = harness.tables.user[0];
+    expect(account).toMatchObject({
+      email: EMAIL,
+      emailVerified: true,
+      role: 'user',
+      name: 'Asha',
+    });
+    expect(harness.tables.account).toHaveLength(0);
+    expect((await signIn(firstCode)).status).toBe(400);
+
+    harness.advanceSeconds(30);
+    expect((await send()).status).toBe(200);
+    await waitFor(() => harness.sent.length === 2);
+    expect((await signIn(harness.sent[1]!.code)).status).toBe(200);
+    expect(harness.tables.user).toHaveLength(1);
+    expect(harness.tables.user[0]?.id).toBe(account?.id);
   });
 });

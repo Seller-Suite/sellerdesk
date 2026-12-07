@@ -15,6 +15,3 @@ export const SAMPLE_CODE = '482916';
 
 /** Email address used across screen tests; it is an example placeholder, not a real account. */
 export const SAMPLE_EMAIL = 'asha@example.com';
-
-/** Password that satisfies the shared password policy; a test value, not a real credential. */
-export const SAMPLE_PASSWORD = 'Passw0rd1';

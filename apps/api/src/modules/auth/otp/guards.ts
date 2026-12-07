@@ -43,15 +43,6 @@ export function createOtpGuards(rateLimiter: RateLimiter) {
         OTP_ATTEMPT_RULE
       );
     },
-
-    /** Returns one attempt that a correct code check did not use, so only wrong guesses count toward the lockout. */
-    releaseAttempt(purpose: OtpPurpose, email: string) {
-      return rateLimiter.refund(
-        OTP_ATTEMPT_SCOPE,
-        buildOtpLimitKey(purpose, email),
-        OTP_ATTEMPT_RULE
-      );
-    },
   };
 }
 

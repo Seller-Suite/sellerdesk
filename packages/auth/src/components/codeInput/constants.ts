@@ -5,6 +5,3 @@ export const CODE_INPUT_AUTOCOMPLETE = Platform.select<'one-time-code' | 'sms-ot
   web: 'one-time-code',
   default: 'sms-otp',
 });
-
-// Placeholder shown in an empty box, in the muted text colour from the text field.
-export const CODE_INPUT_PLACEHOLDER = '–';

@@ -9,15 +9,15 @@ export type WelcomePanelProps = {
   isWide: boolean;
 };
 
-// Lavender welcome card beside (or above) the form: a greeting and the storefront illustration.
+// Shows the storefront in a wide artwork frame on desktop and a compact banner on narrow screens.
 export function WelcomePanel({ isWide }: WelcomePanelProps) {
   if (isWide) {
     return (
       <View
-        className="min-h-[700px] w-full items-center justify-center gap-6 rounded-md bg-accent p-8"
+        className="w-full flex-1 items-center gap-6 rounded-lg bg-accent p-8 xl:px-12"
         testID="workspace-setup-welcome"
       >
-        <View className="w-full gap-6">
+        <View className="w-full gap-4">
           <Text accessibilityRole="header" variant="display">
             {WORKSPACE_SETUP_COPY.welcomeHeading}
           </Text>
@@ -25,13 +25,15 @@ export function WelcomePanel({ isWide }: WelcomePanelProps) {
             {WORKSPACE_SETUP_COPY.welcomeBody}
           </Text>
         </View>
-        <View className="aspect-[648/415] w-full max-w-[536px]">
-          <Image
-            accessibilityLabel={WORKSPACE_SETUP_COPY.illustrationLabel}
-            resizeMode="contain"
-            source={storefrontIllustration}
-            style={ILLUSTRATION_FILL_STYLE}
-          />
+        <View className="w-full grow justify-center">
+          <View className="aspect-[488/275] w-full">
+            <Image
+              accessibilityLabel={WORKSPACE_SETUP_COPY.illustrationLabel}
+              resizeMode="contain"
+              source={storefrontIllustration}
+              style={ILLUSTRATION_FILL_STYLE}
+            />
+          </View>
         </View>
       </View>
     );

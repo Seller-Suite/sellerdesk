@@ -1,1 +1,0 @@
-export { LegalFooter } from './legalFooter';

@@ -64,7 +64,3 @@ export const REGIONAL_INDICATOR_A = 0x1f1e6;
 
 // The illustration fills its sized wrapper; a className width does not reach the native Image on web, so the fill is a style.
 export const ILLUSTRATION_FILL_STYLE = { width: '100%', height: '100%' } as const;
-
-// Wide layout: the form card sits at a fixed offset beside the welcome panel (roughly centred against the 700px welcome panel),
-// so opening a list grows the card downward instead of moving the card and the panel.
-export const WORKSPACE_SETUP_FORM_COLUMN_CLASSES = 'z-10 min-w-0 flex-1 pt-[168px]';
