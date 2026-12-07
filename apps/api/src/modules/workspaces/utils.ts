@@ -1,5 +1,6 @@
 import {
   AuditAction,
+  getBillingCurrency,
   isWorkspaceRole,
   permissionsForRole,
   WORKSPACE_NAME_MAX_LENGTH,
@@ -83,7 +84,11 @@ export function createWorkspacesDependencies(
     async createWorkspace({ user, name, timezone, category, idempotencyKey, ...details }) {
       return db.transaction(async (tx) => {
         // Lock the caller's billing account so two parallel creates are counted one after the other.
-        const billingAccountId = await ensureBillingAccount(tx, user.id);
+        const billingAccountId = await ensureBillingAccount(
+          tx,
+          user.id,
+          getBillingCurrency({ country: details.country, currency: details.currency })
+        );
         const { status: accountStatus } = await lockBillingAccount(tx, billingAccountId);
 
         // A retried request returns its first workspace before the limit is checked, so it uses no extra slot.

@@ -18,16 +18,35 @@ describe('PLAN_LIMIT_NOUNS', () => {
 });
 
 describe('formatPlanPrice', () => {
-  it('shows a zero price as free', () => {
-    expect(formatPlanPrice(0)).toBe('Free');
+  it('shows a zero price as free in either billing currency', () => {
+    expect(formatPlanPrice(0, 'INR')).toBe('Free');
+    expect(formatPlanPrice(0, 'USD')).toBe('Free');
   });
 
   it('formats whole rupees from paise without decimals', () => {
-    expect(formatPlanPrice(50000)).toBe('₹500/month');
+    expect(formatPlanPrice(50000, 'INR')).toBe('₹500/month');
   });
 
-  it('keeps paise when the amount has them', () => {
-    expect(formatPlanPrice(12345)).toBe('₹123.45/month');
+  it('keeps paise when the rupee amount has them', () => {
+    expect(formatPlanPrice(12345, 'INR')).toBe('₹123.45/month');
+  });
+
+  it('groups rupees the Indian way, using the en-IN locale', () => {
+    expect(formatPlanPrice(249900, 'INR')).toBe('₹2,499/month');
+    expect(formatPlanPrice(10000000, 'INR')).toBe('₹1,00,000/month');
+  });
+
+  it('formats whole dollars from cents without decimals', () => {
+    expect(formatPlanPrice(1200, 'USD')).toBe('$12/month');
+  });
+
+  it('keeps cents when the dollar amount has them', () => {
+    expect(formatPlanPrice(1250, 'USD')).toBe('$12.50/month');
+  });
+
+  it('groups dollars the US way, using the en-US locale', () => {
+    expect(formatPlanPrice(290000, 'USD')).toBe('$2,900/month');
+    expect(formatPlanPrice(10000000, 'USD')).toBe('$100,000/month');
   });
 });
 

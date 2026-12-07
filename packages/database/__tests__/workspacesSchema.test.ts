@@ -1,6 +1,13 @@
 import { PgDialect, getTableConfig } from 'drizzle-orm/pg-core';
 
-import { auditEvents, billingAccounts, users, workspaceMembers, workspaces } from '../src/schema';
+import {
+  auditEvents,
+  billingAccounts,
+  subscriptions,
+  users,
+  workspaceMembers,
+  workspaces,
+} from '../src/schema';
 import { inList } from '../src/schema/utils';
 
 /** Renders a check constraint to SQL text so its content can be asserted. */
@@ -190,5 +197,23 @@ describe('audit events schema', () => {
     const rendered = renderCheck(auditEvents, 'audit_events_workspace_scoped');
     expect(rendered).toContain('is not null or');
     expect(rendered).toContain(`'billing.%'`);
+  });
+});
+
+describe('billing accounts and subscriptions currency schema', () => {
+  it('requires a currency on the account and a price and currency on each subscription', () => {
+    expect(billingAccounts.currency.notNull).toBe(true);
+    expect(subscriptions.priceMinor.notNull).toBe(true);
+    expect(subscriptions.currency.notNull).toBe(true);
+  });
+
+  it('only accepts INR or USD as a currency and a non-negative price', () => {
+    expect(renderCheck(billingAccounts, 'billing_accounts_currency_valid')).toBe(
+      `"currency" in ('INR', 'USD')`
+    );
+    expect(renderCheck(subscriptions, 'subscriptions_currency_valid')).toBe(
+      `"currency" in ('INR', 'USD')`
+    );
+    expect(renderCheck(subscriptions, 'subscriptions_price_minor_valid')).toContain('>= 0');
   });
 });

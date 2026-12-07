@@ -4,7 +4,7 @@ import {
   EntranceReveal,
   type WorkspaceSetupInput,
 } from '@repo/auth';
-import { DEFAULT_PLAN_CODE, PLAN_CATALOGUE } from '@repo/contracts';
+import { DEFAULT_PLAN_CODE, getBillingCurrency, PLAN_CATALOGUE } from '@repo/contracts';
 import { Banner, Box, Button, Screen, Text } from '@repo/ui';
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, type View, Platform } from 'react-native';
@@ -19,7 +19,7 @@ import { focusStepHeading, getDeviceCountry } from './utils';
 // server returns the workspace. Only idle accepts a press, so a created workspace can never be created again here.
 type CreatePhase = 'idle' | 'creating' | 'created';
 
-/** Keeps the business form while the plan step is open, and creates the workspace on the default plan only after review. */
+/** Keeps the business form while the plan step is open, and creates the workspace on the default plan only after review. Plan prices follow the country and currency on the current draft. */
 export function OnboardingScreen({ userId }: { userId?: string }) {
   const [initialCountry] = useState(getDeviceCountry);
   const [draft, setDraft] = useState<WorkspaceSetupInput>();
@@ -101,7 +101,7 @@ export function OnboardingScreen({ userId }: { userId?: string }) {
                 <Text className="text-muted-foreground lg:text-center">
                   Every account starts on {defaultPlan.name}. Other plans are coming soon.
                 </Text>
-                <PlanPicker />
+                <PlanPicker billingCurrency={getBillingCurrency(draft)} />
                 {error ? <Banner tone="error">{error}</Banner> : null}
                 <Button
                   label={`Create workspace on ${defaultPlan.name}`}

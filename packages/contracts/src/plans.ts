@@ -3,8 +3,12 @@ import { z } from 'zod';
 import { LIMIT_ENTITLEMENT_KEYS, type LimitEntitlementKey } from './entitlements';
 import { PlanCode } from './enums';
 
-/** The currency every plan price is quoted in. */
-export const PLAN_CURRENCY = 'INR';
+/** The only currencies SellerDesk bills in; a seller's own business currency can be any ISO currency. */
+export const BILLING_CURRENCIES = ['INR', 'USD'] as const;
+export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
+
+/** The country whose sellers are billed in INR; every other country is billed in USD. */
+export const INR_BILLING_COUNTRY = 'IN';
 
 /** The plan every billing account starts on. It is free and assigned by the server, never chosen. */
 export const DEFAULT_PLAN_CODE = PlanCode.BASIC;
@@ -19,11 +23,11 @@ export const planLimitsSchema = z.partialRecord(
 );
 export type PlanLimits = z.infer<typeof planLimitsSchema>;
 
-/** One plan's commercial terms. Prices are integer paise; `proposedPrice` flags a value not yet confirmed. */
+/** One plan's commercial terms. Prices are integer minor units (paise or cents) per month in each billing currency; `proposedPrice` flags a value not yet confirmed. */
 export type PlanDefinition = {
   code: PlanCode;
   name: string;
-  priceMinor: number;
+  prices: Record<BillingCurrency, number>;
   proposedPrice: boolean;
   purchaseEnabled: boolean;
   limits: PlanLimits;
@@ -31,14 +35,14 @@ export type PlanDefinition = {
 
 /**
  * The only plan catalogue. The server snapshots a plan's limits into each subscription, and the plan screens read the
- * same values. The numbers are dummy until docs/unified-inbox/06 Q-35b. `orders.max` counts orders per calendar month
+ * same values. The numbers, including every USD price, are dummy until docs/unified-inbox/06 Q-35b. `orders.max` counts orders per calendar month
  * and is not enforced yet.
  */
 export const PLAN_CATALOGUE: Readonly<Record<PlanCode, PlanDefinition>> = {
   [PlanCode.BASIC]: {
     code: PlanCode.BASIC,
     name: 'Basic',
-    priceMinor: 0,
+    prices: { INR: 0, USD: 0 },
     proposedPrice: false,
     purchaseEnabled: false,
     limits: { 'workspaces.max': 1, 'members.max': 1, 'products.max': 20, 'orders.max': 50 },
@@ -46,7 +50,7 @@ export const PLAN_CATALOGUE: Readonly<Record<PlanCode, PlanDefinition>> = {
   [PlanCode.GROWTH]: {
     code: PlanCode.GROWTH,
     name: 'Growth',
-    priceMinor: 99900,
+    prices: { INR: 99900, USD: 1200 },
     proposedPrice: false,
     purchaseEnabled: false,
     limits: { 'workspaces.max': 2, 'members.max': 3, 'products.max': null, 'orders.max': 500 },
@@ -54,7 +58,7 @@ export const PLAN_CATALOGUE: Readonly<Record<PlanCode, PlanDefinition>> = {
   [PlanCode.PRO]: {
     code: PlanCode.PRO,
     name: 'Pro',
-    priceMinor: 249900,
+    prices: { INR: 249900, USD: 2900 },
     proposedPrice: true,
     purchaseEnabled: false,
     limits: { 'workspaces.max': 5, 'members.max': null, 'products.max': null, 'orders.max': null },
@@ -76,4 +80,20 @@ export function isPlanCode(value: unknown): value is PlanCode {
 /** Looks up a plan's terms, or undefined for a code the catalogue does not hold. */
 export function getPlanDefinition(code: string): PlanDefinition | undefined {
   return isPlanCode(code) ? PLAN_CATALOGUE[code] : undefined;
+}
+
+/** Picks the billing currency from the seller's chosen country and currency: INR for India or an INR business, otherwise USD. */
+export function getBillingCurrency({
+  country,
+  currency,
+}: {
+  country: string;
+  currency: string;
+}): BillingCurrency {
+  return country === INR_BILLING_COUNTRY || currency === 'INR' ? 'INR' : 'USD';
+}
+
+/** Returns a plan's monthly price in minor units for a billing currency. */
+export function getPlanPrice(plan: PlanDefinition, currency: BillingCurrency) {
+  return plan.prices[currency];
 }

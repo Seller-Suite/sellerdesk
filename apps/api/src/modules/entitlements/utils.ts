@@ -2,9 +2,11 @@ import {
   BillingAccountStatus,
   DEFAULT_PLAN_CODE,
   getPlanDefinition,
+  getPlanPrice,
   PLAN_CATALOGUE,
   planLimitsSchema,
   SubscriptionSource,
+  type BillingCurrency,
   type LimitEntitlementKey,
   type PlanCode,
   type PlanLimits,
@@ -15,8 +17,12 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { PlanConfigurationError } from './errors';
 import type { DatabaseExecutor } from './types';
 
-/** Returns the id of the user's billing account, creating it with a free default subscription when missing. */
-export async function ensureBillingAccount(executor: DatabaseExecutor, userId: string) {
+/** Returns the id of the user's billing account, creating it in the given currency with a free default subscription when missing; an existing account keeps its currency. */
+export async function ensureBillingAccount(
+  executor: DatabaseExecutor,
+  userId: string,
+  currency: BillingCurrency
+) {
   const [existing] = await executor
     .select({ id: billingAccounts.id })
     .from(billingAccounts)
@@ -27,7 +33,7 @@ export async function ensureBillingAccount(executor: DatabaseExecutor, userId: s
   return executor.transaction(async (tx) => {
     const [created] = await tx
       .insert(billingAccounts)
-      .values({ ownerUserId: userId })
+      .values({ ownerUserId: userId, currency })
       .onConflictDoNothing({
         target: billingAccounts.ownerUserId,
         where: sql`${billingAccounts.ownerUserId} is not null`,
@@ -49,6 +55,8 @@ export async function ensureBillingAccount(executor: DatabaseExecutor, userId: s
       planCode: DEFAULT_PLAN_CODE,
       source: SubscriptionSource.SYSTEM,
       limits: PLAN_CATALOGUE[DEFAULT_PLAN_CODE].limits,
+      priceMinor: getPlanPrice(PLAN_CATALOGUE[DEFAULT_PLAN_CODE], currency),
+      currency,
     });
     return created.id;
   });
@@ -79,7 +87,9 @@ export async function getCurrentSubscription(
   const [subscription] = await executor
     .select({ planCode: subscriptions.planCode, limits: subscriptions.limits })
     .from(subscriptions)
-    .where(and(eq(subscriptions.billingAccountId, billingAccountId), isNull(subscriptions.endedAt)));
+    .where(
+      and(eq(subscriptions.billingAccountId, billingAccountId), isNull(subscriptions.endedAt))
+    );
   if (!subscription) throw new PlanConfigurationError('The billing account has no subscription.');
 
   const plan = getPlanDefinition(subscription.planCode);

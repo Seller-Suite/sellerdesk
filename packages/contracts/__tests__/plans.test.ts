@@ -1,7 +1,10 @@
 import {
   DEFAULT_PLAN_CODE,
+  BILLING_CURRENCIES,
   ENFORCED_LIMIT_KEYS,
+  getBillingCurrency,
   getPlanDefinition,
+  getPlanPrice,
   isPlanCode,
   LIMIT_ENTITLEMENT_KEYS,
   PLAN_CATALOGUE,
@@ -27,14 +30,18 @@ describe('plan catalogue', () => {
 
   it('makes the default plan free and never purchasable, because the server assigns it', () => {
     const plan = PLAN_CATALOGUE[DEFAULT_PLAN_CODE];
-    expect(plan.priceMinor).toBe(0);
+    for (const currency of BILLING_CURRENCIES) expect(getPlanPrice(plan, currency)).toBe(0);
     expect(plan.purchaseEnabled).toBe(false);
   });
 
-  it('gives every plan integer paise prices and valid limits', () => {
+  it('prices every plan in every billing currency as a non-negative integer of minor units', () => {
     for (const plan of Object.values(PLAN_CATALOGUE)) {
-      expect(Number.isInteger(plan.priceMinor)).toBe(true);
-      expect(plan.priceMinor).toBeGreaterThanOrEqual(0);
+      expect(Object.keys(plan.prices).sort()).toEqual([...BILLING_CURRENCIES].sort());
+      for (const currency of BILLING_CURRENCIES) {
+        const price = getPlanPrice(plan, currency);
+        expect(Number.isInteger(price)).toBe(true);
+        expect(price).toBeGreaterThanOrEqual(0);
+      }
       expect(planLimitsSchema.safeParse(plan.limits).success).toBe(true);
     }
   });
@@ -53,6 +60,24 @@ describe('plan catalogue', () => {
         expect(LIMIT_ENTITLEMENT_KEYS).toContain(key);
       }
     }
+  });
+});
+
+describe('billing currency', () => {
+  it.each([
+    ['IN', 'INR', 'INR'],
+    ['IN', 'USD', 'INR'],
+    ['IN', 'EUR', 'INR'],
+    ['GB', 'INR', 'INR'],
+    ['US', 'USD', 'USD'],
+    ['GB', 'GBP', 'USD'],
+    ['AE', 'AED', 'USD'],
+  ])('bills a %s business selling in %s in %s', (country, currency, expected) => {
+    expect(getBillingCurrency({ country, currency })).toBe(expected);
+  });
+
+  it('only ever returns a currency SellerDesk bills in', () => {
+    expect(BILLING_CURRENCIES).toEqual(['INR', 'USD']);
   });
 });
 

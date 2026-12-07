@@ -16,33 +16,44 @@ const ACCOUNT_ID = '22222222-2222-4222-8222-222222222222';
 describe('ensureBillingAccount', () => {
   it('returns the existing account without writing anything', async () => {
     const { db, calls } = createFakeDatabase([[{ id: ACCOUNT_ID }]]);
-    expect(await ensureBillingAccount(db, USER_ID)).toBe(ACCOUNT_ID);
+    expect(await ensureBillingAccount(db, USER_ID, 'INR')).toBe(ACCOUNT_ID);
     expect(argsOf(calls, 'values')).toEqual([]);
   });
 
   it('creates the account and a free system subscription that snapshots the plan limits', async () => {
     const { db, calls } = createFakeDatabase([[], [{ id: ACCOUNT_ID }], undefined]);
-    expect(await ensureBillingAccount(db, USER_ID)).toBe(ACCOUNT_ID);
+    expect(await ensureBillingAccount(db, USER_ID, 'INR')).toBe(ACCOUNT_ID);
 
     const [account, subscription] = argsOf(calls, 'values').map(([values]) => values);
-    expect(account).toEqual({ ownerUserId: USER_ID });
+    expect(account).toEqual({ ownerUserId: USER_ID, currency: 'INR' });
     expect(subscription).toEqual({
       billingAccountId: ACCOUNT_ID,
       planCode: PlanCode.BASIC,
       source: 'system',
       limits: PLAN_CATALOGUE[PlanCode.BASIC].limits,
+      priceMinor: 0,
+      currency: 'INR',
     });
+  });
+
+  it('creates the account and its subscription in the given billing currency', async () => {
+    const { db, calls } = createFakeDatabase([[], [{ id: ACCOUNT_ID }], undefined]);
+    await ensureBillingAccount(db, USER_ID, 'USD');
+
+    const [account, subscription] = argsOf(calls, 'values').map(([values]) => values);
+    expect(account).toEqual({ ownerUserId: USER_ID, currency: 'USD' });
+    expect(subscription).toMatchObject({ priceMinor: 0, currency: 'USD' });
   });
 
   it('reads the winner back when a concurrent call created the account first', async () => {
     const { db, calls } = createFakeDatabase([[], [], [{ id: ACCOUNT_ID }]]);
-    expect(await ensureBillingAccount(db, USER_ID)).toBe(ACCOUNT_ID);
+    expect(await ensureBillingAccount(db, USER_ID, 'INR')).toBe(ACCOUNT_ID);
     expect(argsOf(calls, 'values')).toHaveLength(1);
   });
 
   it('fails when the account can neither be created nor found', async () => {
     const { db } = createFakeDatabase([[], [], []]);
-    await expect(ensureBillingAccount(db, USER_ID)).rejects.toThrow(PlanConfigurationError);
+    await expect(ensureBillingAccount(db, USER_ID, 'INR')).rejects.toThrow(PlanConfigurationError);
   });
 });
 

@@ -43,14 +43,18 @@ export {
   type LimitEntitlementKey,
 } from './entitlements';
 export {
+  BILLING_CURRENCIES,
   DEFAULT_PLAN_CODE,
   ENFORCED_LIMIT_KEYS,
+  getBillingCurrency,
   getPlanDefinition,
+  getPlanPrice,
+  INR_BILLING_COUNTRY,
   isPlanCode,
   PLAN_CATALOGUE,
   PLAN_CODES_IN_ORDER,
-  PLAN_CURRENCY,
   planLimitsSchema,
+  type BillingCurrency,
   type PlanDefinition,
   type PlanLimits,
 } from './plans';

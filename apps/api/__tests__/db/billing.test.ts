@@ -1,4 +1,5 @@
 import {
+  BILLING_CURRENCIES,
   BillingAccountStatus,
   PLAN_CATALOGUE,
   PlanCode,
@@ -48,7 +49,7 @@ describe('billing module (real Postgres)', () => {
     return { id: user!.id, name, role: 'user' };
   }
 
-  /** Builds a valid current subscription row for the account; each test overrides only the field it checks. */
+  /** Builds a valid current subscription row for the account, priced free in INR; each test overrides only the field it checks. */
   function subscriptionValues(
     billingAccountId: string,
     overrides: Partial<typeof subscriptions.$inferInsert> = {}
@@ -58,23 +59,31 @@ describe('billing module (real Postgres)', () => {
       planCode: PlanCode.BASIC,
       source: SubscriptionSource.SYSTEM,
       limits: PLAN_CATALOGUE[PlanCode.BASIC].limits,
+      priceMinor: 0,
+      currency: 'INR',
       ...overrides,
     };
   }
 
-  /** Runs createWorkspace over the test database for the given user with the standard business details. */
-  function createWorkspaceFor(user: SessionUser, name: string) {
+  /** Runs createWorkspace for the given user billed by the given country and business currency; defaults to the standard test business. */
+  function createWorkspaceFor(
+    user: SessionUser,
+    name: string,
+    { country, currency }: { country: string; currency: string } = BUSINESS_DETAILS
+  ) {
     return createWorkspacesDependencies(testDatabase.db, async () => null).createWorkspace({
       user,
       name,
       ...BUSINESS_DETAILS,
+      country,
+      currency,
     });
   }
 
   describe('ensureBillingAccount', () => {
     it('creates one billing account with one current Basic subscription from the system', async () => {
       const user = await createUser();
-      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id);
+      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
 
       const accounts = await testDatabase.db.select().from(billingAccounts);
       expect(accounts).toEqual([
@@ -82,6 +91,7 @@ describe('billing module (real Postgres)', () => {
           id: billingAccountId,
           ownerUserId: user.id,
           status: BillingAccountStatus.ACTIVE,
+          currency: 'INR',
         }),
       ]);
       const rows = await testDatabase.db.select().from(subscriptions);
@@ -94,24 +104,74 @@ describe('billing module (real Postgres)', () => {
         providerSubscriptionId: null,
         endedAt: null,
         endedReason: null,
+        priceMinor: 0,
+        currency: 'INR',
       });
       expect(rows[0]?.limits).toEqual(PLAN_CATALOGUE[PlanCode.BASIC].limits);
     });
 
+    it.each(BILLING_CURRENCIES)(
+      'stores the %s currency on the account and a free Basic subscription in that currency',
+      async (currency) => {
+        const user = await createUser();
+        const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id, currency);
+
+        const [account] = await testDatabase.db
+          .select()
+          .from(billingAccounts)
+          .where(eq(billingAccounts.id, billingAccountId));
+        expect(account).toMatchObject({ ownerUserId: user.id, currency });
+        const rows = await testDatabase.db.select().from(subscriptions);
+        expect(rows).toEqual([
+          expect.objectContaining({
+            billingAccountId,
+            planCode: PlanCode.BASIC,
+            priceMinor: 0,
+            currency,
+          }),
+        ]);
+      }
+    );
+
     it('returns the same account and adds no rows when called again', async () => {
       const user = await createUser();
-      const first = await ensureBillingAccount(testDatabase.db, user.id);
-      const second = await ensureBillingAccount(testDatabase.db, user.id);
+      const first = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
+      const second = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
 
       expect(second).toBe(first);
       expect(await testDatabase.db.select().from(billingAccounts)).toHaveLength(1);
       expect(await testDatabase.db.select().from(subscriptions)).toHaveLength(1);
     });
 
+    it.each([
+      ['INR', 'USD'],
+      ['USD', 'INR'],
+    ] as const)(
+      'keeps the %s currency when called again with %s',
+      async (firstCurrency, laterCurrency) => {
+        const user = await createUser();
+        const first = await ensureBillingAccount(testDatabase.db, user.id, firstCurrency);
+        const second = await ensureBillingAccount(testDatabase.db, user.id, laterCurrency);
+
+        // The later currency is ignored: the account and its only subscription keep the first currency.
+        expect(second).toBe(first);
+        expect(await testDatabase.db.select().from(billingAccounts)).toEqual([
+          expect.objectContaining({ id: first, currency: firstCurrency }),
+        ]);
+        expect(await testDatabase.db.select().from(subscriptions)).toEqual([
+          expect.objectContaining({
+            billingAccountId: first,
+            priceMinor: 0,
+            currency: firstCurrency,
+          }),
+        ]);
+      }
+    );
+
     it('creates one account and one subscription when called ten times at once', async () => {
       const user = await createUser();
       const ids = await Promise.all(
-        Array.from({ length: 10 }, () => ensureBillingAccount(testDatabase.db, user.id))
+        Array.from({ length: 10 }, () => ensureBillingAccount(testDatabase.db, user.id, 'INR'))
       );
 
       expect(new Set(ids).size).toBe(1);
@@ -177,6 +237,59 @@ describe('billing module (real Postgres)', () => {
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
     });
 
+    it.each(['GBP', 'inr'])(
+      'rejects a billing account in the currency %s, which is not INR or USD',
+      async (currency) => {
+        const code = await rejectedPgCode(
+          testDatabase.db.insert(billingAccounts).values({ currency })
+        );
+        expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
+      }
+    );
+
+    it.each(['GBP', 'inr'])(
+      'rejects a subscription priced in the currency %s, which is not INR or USD',
+      async (currency) => {
+        const billingAccountId = await insertBillingAccount(testDatabase.db);
+        const code = await rejectedPgCode(
+          testDatabase.db
+            .insert(subscriptions)
+            .values(subscriptionValues(billingAccountId, { currency }))
+        );
+        expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
+      }
+    );
+
+    it('rejects a negative subscription price', async () => {
+      const billingAccountId = await insertBillingAccount(testDatabase.db);
+      const code = await rejectedPgCode(
+        testDatabase.db
+          .insert(subscriptions)
+          .values(subscriptionValues(billingAccountId, { priceMinor: -1 }))
+      );
+      expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
+    });
+
+    it('requires a currency on the billing account', async () => {
+      const code = await rejectedPgCode(
+        testDatabase.db.insert(billingAccounts).values({ currency: sql`null` })
+      );
+      expect(code).toBe(PG_ERROR_CODES.NOT_NULL_VIOLATION);
+    });
+
+    it.each([
+      ['price', { priceMinor: sql`null` }],
+      ['currency', { currency: sql`null` }],
+    ])('requires a subscription %s', async (_label, overrides) => {
+      const billingAccountId = await insertBillingAccount(testDatabase.db);
+      const code = await rejectedPgCode(
+        testDatabase.db
+          .insert(subscriptions)
+          .values({ ...subscriptionValues(billingAccountId), ...overrides })
+      );
+      expect(code).toBe(PG_ERROR_CODES.NOT_NULL_VIOLATION);
+    });
+
     it('requires limits to be a JSON object, not an array', async () => {
       const billingAccountId = await insertBillingAccount(testDatabase.db);
       const code = await rejectedPgCode(
@@ -216,29 +329,33 @@ describe('billing module (real Postgres)', () => {
 
     it('rejects an unknown billing account status', async () => {
       const code = await rejectedPgCode(
-        testDatabase.db.insert(billingAccounts).values({ status: 'closed' })
+        testDatabase.db.insert(billingAccounts).values({ status: 'closed', currency: 'INR' })
       );
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
     });
 
     it('lets several accounts have no owner but only one account per owner user', async () => {
       await expect(
-        testDatabase.db
-          .insert(billingAccounts)
-          .values([{ ownerUserId: null }, { ownerUserId: null }, { ownerUserId: null }])
+        testDatabase.db.insert(billingAccounts).values([
+          { ownerUserId: null, currency: 'INR' },
+          { ownerUserId: null, currency: 'USD' },
+          { ownerUserId: null, currency: 'INR' },
+        ])
       ).resolves.toBeDefined();
 
       const user = await createUser();
-      await testDatabase.db.insert(billingAccounts).values({ ownerUserId: user.id });
+      await testDatabase.db
+        .insert(billingAccounts)
+        .values({ ownerUserId: user.id, currency: 'INR' });
       const code = await rejectedPgCode(
-        testDatabase.db.insert(billingAccounts).values({ ownerUserId: user.id })
+        testDatabase.db.insert(billingAccounts).values({ ownerUserId: user.id, currency: 'USD' })
       );
       expect(code).toBe(PG_ERROR_CODES.UNIQUE_VIOLATION);
     });
 
     it('clears the owner of a billing account when the owner user is deleted', async () => {
       const user = await createUser();
-      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id);
+      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
 
       await testDatabase.db.delete(users).where(eq(users.id, user.id));
 
@@ -252,7 +369,7 @@ describe('billing module (real Postgres)', () => {
 
     it('refuses to delete a billing account that still has a subscription', async () => {
       const user = await createUser();
-      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id);
+      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
 
       const code = await rejectedPgCode(
         testDatabase.db.delete(billingAccounts).where(eq(billingAccounts.id, billingAccountId))
@@ -305,10 +422,58 @@ describe('billing module (real Postgres)', () => {
     });
   });
 
+  describe('createWorkspace billing currency', () => {
+    it.each([
+      ['IN', 'INR', 'INR'],
+      ['US', 'USD', 'USD'],
+      ['IN', 'USD', 'INR'],
+      ['GB', 'INR', 'INR'],
+      ['GB', 'GBP', 'USD'],
+    ])(
+      'with country %s and business currency %s opens the account in %s',
+      async (country, currency, billingCurrency) => {
+        const user = await createUser();
+        const result = await createWorkspaceFor(user, 'Acme', { country, currency });
+        expect(result.status).toBe('created');
+
+        const [account] = await testDatabase.db.select().from(billingAccounts);
+        expect(account).toMatchObject({ ownerUserId: user.id, currency: billingCurrency });
+        const rows = await testDatabase.db.select().from(subscriptions);
+        expect(rows).toEqual([
+          expect.objectContaining({
+            billingAccountId: account?.id,
+            priceMinor: 0,
+            currency: billingCurrency,
+          }),
+        ]);
+        // The business currency is kept on the workspace itself, separate from the billing currency.
+        const [workspace] = await testDatabase.db.select().from(workspaces);
+        expect(workspace).toMatchObject({ country, currency });
+      }
+    );
+
+    it('keeps the account currency when a later workspace has another country and currency', async () => {
+      const user = await createUser();
+      expect((await createWorkspaceFor(user, 'Acme')).status).toBe('created');
+
+      // Basic allows one workspace; the fixture only raises the limit on the existing account, so its currency argument is unused here.
+      await setCurrentPlanLimits(testDatabase.db, user.id, { 'workspaces.max': 2 });
+      expect(
+        (await createWorkspaceFor(user, 'Shop', { country: 'US', currency: 'USD' })).status
+      ).toBe('created');
+
+      expect(await testDatabase.db.select().from(billingAccounts)).toEqual([
+        expect.objectContaining({ ownerUserId: user.id, currency: 'INR' }),
+      ]);
+      expect(await testDatabase.db.select().from(subscriptions)).toHaveLength(1);
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(2);
+    });
+  });
+
   describe('createWorkspace plan limits', () => {
     it('refuses every workspace on a suspended billing account', async () => {
       const user = await createUser();
-      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id);
+      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
       await testDatabase.db
         .update(billingAccounts)
         .set({ status: BillingAccountStatus.SUSPENDED })
@@ -352,7 +517,9 @@ describe('billing module (real Postgres)', () => {
       expect(results.filter((result) => result.status === 'created')).toHaveLength(1);
       expect(results.filter((result) => result.status === 'limit_reached')).toHaveLength(4);
       const accounts = await testDatabase.db.select().from(billingAccounts);
-      expect(accounts).toEqual([expect.objectContaining({ ownerUserId: user.id })]);
+      expect(accounts).toEqual([
+        expect.objectContaining({ ownerUserId: user.id, currency: 'INR' }),
+      ]);
       const rows = await testDatabase.db.select().from(subscriptions);
       expect(rows).toEqual([
         expect.objectContaining({
@@ -360,6 +527,8 @@ describe('billing module (real Postgres)', () => {
           planCode: PlanCode.BASIC,
           source: SubscriptionSource.SYSTEM,
           endedAt: null,
+          priceMinor: 0,
+          currency: 'INR',
         }),
       ]);
       const [workspace] = await testDatabase.db.select().from(workspaces);

@@ -1,21 +1,41 @@
 import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import {
+  type BillingCurrency,
   DEFAULT_PLAN_CODE,
+  getPlanPrice,
   PLAN_CATALOGUE,
   PLAN_CODES_IN_ORDER,
+  PlanCode,
   WorkspaceRole,
 } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { OnboardingScreen } from '@/workspaces/onboardingScreen';
+import { formatPlanPrice } from '@/workspaces/planPicker/utils';
 
 const USER_ID = 'seller-1';
 const DEFAULT_PLAN_NAME = PLAN_CATALOGUE[DEFAULT_PLAN_CODE].name;
 const CREATE_BUTTON_NAME = `Create workspace on ${DEFAULT_PLAN_NAME}`;
 const REVIEW_HEADING = 'Review your plan';
+
+// The symbol a non-free price must start with in each currency, so the plan step cannot show the wrong currency.
+const PRICE_SYMBOL_PATTERN: Record<BillingCurrency, RegExp> = { INR: /^₹/, USD: /^\$/ };
+
+// The country and currency a seller picks on the business step, by option label.
+type BusinessDetails = { country: string; currency: string };
+
+// Business details as a seller picks them on the business step, with the currency the plan step must bill in.
+// Country and currency are always picked explicitly, so the result never depends on the test machine's locale.
+const BILLING_CASES: readonly (BusinessDetails & { billingCurrency: BillingCurrency })[] = [
+  { country: 'India', currency: 'INR — Indian Rupee', billingCurrency: 'INR' },
+  { country: 'United States', currency: 'USD — US Dollar', billingCurrency: 'USD' },
+  { country: 'United Kingdom', currency: 'EUR — Euro', billingCurrency: 'USD' },
+  { country: 'India', currency: 'USD — US Dollar', billingCurrency: 'INR' },
+  { country: 'United States', currency: 'INR — Indian Rupee', billingCurrency: 'INR' },
+];
 
 const WORKSPACE = {
   id: '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60',
@@ -50,11 +70,20 @@ async function renderOnboarding(fetchMock: FetchMock) {
   return queryClient;
 }
 
-/** Fills the business step and continues, so the plan review step is shown. */
-async function reviewPlanFor(name: string) {
+/** Picks the country, then the currency, by their option labels; picking the currency last keeps it from following the country. */
+async function chooseBusinessDetails({ country, currency }: BusinessDetails) {
+  await fireEvent.press(screen.getByRole('combobox', { name: 'Country' }));
+  await fireEvent.press(screen.getByRole('option', { name: country }));
+  await fireEvent.press(screen.getByRole('combobox', { name: 'Currency' }));
+  await fireEvent.press(screen.getByRole('option', { name: currency }));
+}
+
+/** Fills the business step, optionally picking the country and currency, and continues so the plan review step is shown. */
+async function reviewPlanFor(name: string, details?: BusinessDetails) {
   await fireEvent.changeText(screen.getByLabelText(/^Business name/), name);
   await fireEvent.press(screen.getByRole('combobox', { name: 'Category' }));
   await fireEvent.press(screen.getByRole('option', { name: 'Footwear' }));
+  if (details) await chooseBusinessDetails(details);
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
   return screen.findByRole('header', { name: REVIEW_HEADING });
 }
@@ -99,6 +128,57 @@ describe('OnboardingScreen', () => {
     expect(
       screen.getByText(`Every account starts on ${DEFAULT_PLAN_NAME}. Other plans are coming soon.`)
     ).toBeOnTheScreen();
+    queryClient.clear();
+  });
+
+  it.each(BILLING_CASES)(
+    'bills in $billingCurrency and prices the plan step in it for $country with $currency',
+    async ({ country, currency, billingCurrency }) => {
+      const queryClient = await renderOnboarding(
+        createFetchMock(() => Response.json({}, { status: 500 }))
+      );
+
+      await reviewPlanFor('Linen Boutique', { country, currency });
+
+      expect(screen.getByText(`Billed in ${billingCurrency}`)).toBeOnTheScreen();
+      const growthCard = screen.getByTestId(`plan-card-${PlanCode.GROWTH}`);
+      const growthPrice = getPlanPrice(PLAN_CATALOGUE[PlanCode.GROWTH], billingCurrency);
+      expect(
+        within(growthCard).getByText(formatPlanPrice(growthPrice, billingCurrency))
+      ).toBeOnTheScreen();
+      expect(within(growthCard).getByText(PRICE_SYMBOL_PATTERN[billingCurrency])).toBeOnTheScreen();
+      queryClient.clear();
+    }
+  );
+
+  it('reprices the plan step after Back and a country and currency change, and still sends no planCode or billing currency', async () => {
+    const fetchMock = createFetchMock(() =>
+      Response.json({ workspace: WORKSPACE }, { status: 201 })
+    );
+    const queryClient = await renderOnboarding(fetchMock);
+
+    await reviewPlanFor('Linen Boutique');
+    expect(screen.getByText('Billed in INR')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to business setup' }));
+    await chooseBusinessDetails({ country: 'United States', currency: 'USD — US Dollar' });
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('header', { name: REVIEW_HEADING })).toBeOnTheScreen();
+
+    expect(screen.getByText('Billed in USD')).toBeOnTheScreen();
+    expect(screen.queryByText('Billed in INR')).toBeNull();
+    const growthCard = screen.getByTestId(`plan-card-${PlanCode.GROWTH}`);
+    expect(within(growthCard).queryByText(PRICE_SYMBOL_PATTERN.INR)).toBeNull();
+    expect(within(growthCard).getByText(PRICE_SYMBOL_PATTERN.USD)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: CREATE_BUTTON_NAME }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [, init] = fetchMock.mock.calls[0];
+    const body: unknown = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ country: 'US', currency: 'USD' });
+    expect(body).not.toHaveProperty('planCode');
+    expect(body).not.toHaveProperty('billingCurrency');
     queryClient.clear();
   });
 

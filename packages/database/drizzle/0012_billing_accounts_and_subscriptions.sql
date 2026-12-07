@@ -2,9 +2,11 @@ CREATE TABLE "billing_accounts" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"owner_user_id" uuid,
 	"status" text DEFAULT 'active' NOT NULL,
+	"currency" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "billing_accounts_status_valid" CHECK ("status" in ('active', 'suspended'))
+	CONSTRAINT "billing_accounts_status_valid" CHECK ("status" in ('active', 'suspended')),
+	CONSTRAINT "billing_accounts_currency_valid" CHECK ("currency" in ('INR', 'USD'))
 );
 --> statement-breakpoint
 ALTER TABLE "billing_accounts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -16,6 +18,8 @@ CREATE TABLE "subscriptions" (
 	"source" text NOT NULL,
 	"provider_subscription_id" text,
 	"limits" jsonb NOT NULL,
+	"price_minor" integer NOT NULL,
+	"currency" text NOT NULL,
 	"started_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"current_period_end" timestamp with time zone,
 	"ended_at" timestamp with time zone,
@@ -27,20 +31,24 @@ CREATE TABLE "subscriptions" (
 	CONSTRAINT "subscriptions_source_valid" CHECK ("source" in ('system', 'gateway')),
 	CONSTRAINT "subscriptions_ended_reason_valid" CHECK ("subscriptions"."ended_reason" is null or "ended_reason" in ('replaced', 'canceled', 'expired')),
 	CONSTRAINT "subscriptions_ended_reason_matches_end" CHECK (("subscriptions"."ended_at" is null) = ("subscriptions"."ended_reason" is null)),
+	CONSTRAINT "subscriptions_currency_valid" CHECK ("currency" in ('INR', 'USD')),
+	CONSTRAINT "subscriptions_price_minor_valid" CHECK ("subscriptions"."price_minor" >= 0),
 	CONSTRAINT "subscriptions_limits_is_object" CHECK (jsonb_typeof("subscriptions"."limits") = 'object')
 );
 --> statement-breakpoint
 ALTER TABLE "subscriptions" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "workspaces" ADD COLUMN "billing_account_id" uuid;--> statement-breakpoint
 -- Back-fill: each existing workspace is billed to its earliest owner's billing account on the free Basic plan.
--- The limits below are the Basic snapshot as of this migration (packages/contracts/src/plans.ts).
+-- The account's currency follows that earliest workspace: INR for India or an INR business, otherwise USD.
+-- The limits below are the Basic snapshot as of this migration (packages/contracts/src/plans.ts); Basic is free.
 DO $$
 DECLARE
 	workspace_row record;
 	owner_id uuid;
 	account_id uuid;
+	billing_currency text;
 BEGIN
-	FOR workspace_row IN SELECT "id" FROM "workspaces" ORDER BY "created_at", "id" LOOP
+	FOR workspace_row IN SELECT "id", "country", "currency" FROM "workspaces" ORDER BY "created_at", "id" LOOP
 		SELECT "user_id" INTO owner_id FROM "workspace_members"
 			WHERE "workspace_id" = workspace_row."id" AND "role" = 'owner' AND "user_id" IS NOT NULL
 			ORDER BY "joined_at", "id" LIMIT 1;
@@ -49,9 +57,14 @@ BEGIN
 			SELECT "id" INTO account_id FROM "billing_accounts" WHERE "owner_user_id" = owner_id;
 		END IF;
 		IF account_id IS NULL THEN
-			INSERT INTO "billing_accounts" ("owner_user_id") VALUES (owner_id) RETURNING "id" INTO account_id;
-			INSERT INTO "subscriptions" ("billing_account_id", "plan_code", "source", "limits")
-				VALUES (account_id, 'basic', 'system', '{"workspaces.max": 1, "members.max": 1, "products.max": 20, "orders.max": 50}'::jsonb);
+			IF workspace_row."country" = 'IN' OR workspace_row."currency" = 'INR' THEN
+				billing_currency := 'INR';
+			ELSE
+				billing_currency := 'USD';
+			END IF;
+			INSERT INTO "billing_accounts" ("owner_user_id", "currency") VALUES (owner_id, billing_currency) RETURNING "id" INTO account_id;
+			INSERT INTO "subscriptions" ("billing_account_id", "plan_code", "source", "limits", "price_minor", "currency")
+				VALUES (account_id, 'basic', 'system', '{"workspaces.max": 1, "members.max": 1, "products.max": 20, "orders.max": 50}'::jsonb, 0, billing_currency);
 		END IF;
 		UPDATE "workspaces" SET "billing_account_id" = account_id WHERE "id" = workspace_row."id";
 	END LOOP;

@@ -1,4 +1,5 @@
 import {
+  BILLING_CURRENCIES,
   BillingAccountStatus,
   PlanCode,
   SubscriptionEndedReason,
@@ -7,7 +8,16 @@ import {
   type PlanLimits,
 } from '@repo/contracts';
 import { sql } from 'drizzle-orm';
-import { check, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  check,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 import { users } from './auth';
 import { inList } from './utils';
@@ -24,6 +34,8 @@ export const billingAccounts = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
     status: text('status').notNull().default(BillingAccountStatus.ACTIVE),
+    // The currency SellerDesk charges this account in, chosen from the first workspace and never changed after.
+    currency: text('currency').notNull(),
     ...rowTimestamps(),
   },
   (table) => [
@@ -31,6 +43,7 @@ export const billingAccounts = pgTable(
       .on(table.ownerUserId)
       .where(sql`${table.ownerUserId} is not null`),
     check('billing_accounts_status_valid', inList('status', Object.values(BillingAccountStatus))),
+    check('billing_accounts_currency_valid', inList('currency', BILLING_CURRENCIES)),
   ]
 ).enableRLS();
 
@@ -48,6 +61,9 @@ export const subscriptions = pgTable(
     providerSubscriptionId: text('provider_subscription_id'),
     // The plan's limits copied when the row is written, so a later catalogue edit never changes a customer's limits.
     limits: jsonb('limits').$type<PlanLimits>().notNull(),
+    // The monthly price in minor units and its currency, copied when the row is written like the limits.
+    priceMinor: integer('price_minor').notNull(),
+    currency: text('currency').notNull(),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
@@ -72,6 +88,8 @@ export const subscriptions = pgTable(
       'subscriptions_ended_reason_matches_end',
       sql`(${table.endedAt} is null) = (${table.endedReason} is null)`
     ),
+    check('subscriptions_currency_valid', inList('currency', BILLING_CURRENCIES)),
+    check('subscriptions_price_minor_valid', sql`${table.priceMinor} >= 0`),
     check('subscriptions_limits_is_object', sql`jsonb_typeof(${table.limits}) = 'object'`),
   ]
 ).enableRLS();

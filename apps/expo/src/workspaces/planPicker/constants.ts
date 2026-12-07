@@ -1,4 +1,4 @@
-import type { LimitEntitlementKey } from '@repo/contracts';
+import type { BillingCurrency, LimitEntitlementKey } from '@repo/contracts';
 
 import type { PlanLimitNoun } from './types';
 
@@ -14,6 +14,18 @@ export const PLAN_PRICE_COPY = {
   perMonth: '/month',
   proposed: 'Proposed price',
 } as const;
+
+/** The locale each billing currency is formatted in, so INR uses Indian digit grouping and USD uses US formatting. */
+export const PLAN_PRICE_LOCALES: Record<BillingCurrency, string> = {
+  INR: 'en-IN',
+  USD: 'en-US',
+};
+
+/** The line on the plan step that names the currency the account is billed in. */
+export const PLAN_BILLED_IN_COPY: Record<BillingCurrency, string> = {
+  INR: 'Billed in INR',
+  USD: 'Billed in USD',
+};
 
 /**
  * The noun each limit is described with on a plan card. Every limit key has an entry, so a new key must be decided

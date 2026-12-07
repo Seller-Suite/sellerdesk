@@ -1,5 +1,5 @@
 {
-  "id": "1520f8dd-c08b-4b08-a5ae-eff66450a8cd",
+  "id": "761660cb-1b29-44f6-8b0b-09f1688742f0",
   "prevId": "97f32b61-1121-49b2-a05a-f6da9ec68d61",
   "version": "7",
   "dialect": "postgresql",
@@ -274,6 +274,12 @@
           "notNull": true,
           "default": "'active'"
         },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -329,6 +335,10 @@
         "billing_accounts_status_valid": {
           "name": "billing_accounts_status_valid",
           "value": "\"status\" in ('active', 'suspended')"
+        },
+        "billing_accounts_currency_valid": {
+          "name": "billing_accounts_currency_valid",
+          "value": "\"currency\" in ('INR', 'USD')"
         }
       },
       "isRLSEnabled": true
@@ -483,6 +493,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "price_minor": {
+          "name": "price_minor",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "started_at": {
           "name": "started_at",
           "type": "timestamp with time zone",
@@ -595,6 +617,14 @@
         "subscriptions_ended_reason_matches_end": {
           "name": "subscriptions_ended_reason_matches_end",
           "value": "(\"subscriptions\".\"ended_at\" is null) = (\"subscriptions\".\"ended_reason\" is null)"
+        },
+        "subscriptions_currency_valid": {
+          "name": "subscriptions_currency_valid",
+          "value": "\"currency\" in ('INR', 'USD')"
+        },
+        "subscriptions_price_minor_valid": {
+          "name": "subscriptions_price_minor_valid",
+          "value": "\"subscriptions\".\"price_minor\" >= 0"
         },
         "subscriptions_limits_is_object": {
           "name": "subscriptions_limits_is_object",

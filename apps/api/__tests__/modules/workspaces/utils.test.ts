@@ -123,15 +123,51 @@ describe('createWorkspace', () => {
 
     expect(result.status).toBe('created');
     const inserted = argsOf(calls, 'values').map(([values]) => values);
-    expect(inserted[0]).toEqual({ ownerUserId: TEST_USER.id });
+    expect(inserted[0]).toEqual({ ownerUserId: TEST_USER.id, currency: 'INR' });
     expect(inserted[1]).toMatchObject({
       billingAccountId: ACCOUNT_ID,
       planCode: 'basic',
       source: 'system',
       limits: PLAN_CATALOGUE.basic.limits,
+      priceMinor: 0,
+      currency: 'INR',
     });
     expect(inserted[2]).toMatchObject({ billingAccountId: ACCOUNT_ID });
   });
+
+  it.each([
+    ['IN', 'INR', 'INR'],
+    ['IN', 'USD', 'INR'],
+    ['GB', 'INR', 'INR'],
+    ['US', 'USD', 'USD'],
+    ['GB', 'GBP', 'USD'],
+  ])(
+    'bills the new account in the currency the server derives from country %s and currency %s',
+    async (country, currency, expected) => {
+      const { dependencies, calls } = setup([
+        [],
+        accountRow,
+        undefined,
+        lockRow,
+        subscriptionRow(),
+        [{ count: 0 }],
+        [workspaceRow],
+        [{ id: MEMBER_ID }],
+        undefined,
+      ]);
+      await dependencies.createWorkspace({
+        user: TEST_USER,
+        name: 'Acme',
+        ...BUSINESS_DETAILS,
+        country,
+        currency,
+      });
+
+      const inserted = argsOf(calls, 'values').map(([values]) => values);
+      expect(inserted[0]).toEqual({ ownerUserId: TEST_USER.id, currency: expected });
+      expect(inserted[1]).toMatchObject({ currency: expected });
+    }
+  );
 
   it('omits the timezone so the database default applies, and names a blank-named owner', async () => {
     const blankName: SessionUser = { ...TEST_USER, name: '   ' };
@@ -225,7 +261,12 @@ describe('createWorkspace', () => {
   });
 
   it('stops at the plan limit without inserting anything', async () => {
-    const { dependencies, calls } = setup([accountRow, lockRow, subscriptionRow(3), [{ count: 3 }]]);
+    const { dependencies, calls } = setup([
+      accountRow,
+      lockRow,
+      subscriptionRow(3),
+      [{ count: 3 }],
+    ]);
     const result = await dependencies.createWorkspace({
       user: TEST_USER,
       name: 'Acme',

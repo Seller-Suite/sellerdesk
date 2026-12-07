@@ -1,15 +1,18 @@
-import { ENFORCED_LIMIT_KEYS, PLAN_CURRENCY, type PlanLimits } from '@repo/contracts';
+import { type BillingCurrency, ENFORCED_LIMIT_KEYS, type PlanLimits } from '@repo/contracts';
 
-import { PLAN_LIMIT_NOUNS, PLAN_PRICE_COPY } from './constants';
+import { PLAN_LIMIT_NOUNS, PLAN_PRICE_COPY, PLAN_PRICE_LOCALES } from './constants';
 import type { PlanLimitNoun } from './types';
 
-/** Formats a price in paise as a per-month amount in the plan currency, or "Free" for a zero price. */
-export function formatPlanPrice(priceMinor: number): string {
+/** Formats a monthly price in minor units for a billing currency, or "Free" for zero; whole amounts show no decimals. */
+export function formatPlanPrice(priceMinor: number, currency: BillingCurrency): string {
   if (priceMinor === 0) return PLAN_PRICE_COPY.free;
-  const amount = new Intl.NumberFormat('en-IN', {
+  // Both bounds are set so the digits never depend on the engine's default minimum for the currency.
+  const fractionDigits = priceMinor % 100 === 0 ? 0 : 2;
+  const amount = new Intl.NumberFormat(PLAN_PRICE_LOCALES[currency], {
     style: 'currency',
-    currency: PLAN_CURRENCY,
-    maximumFractionDigits: priceMinor % 100 === 0 ? 0 : 2,
+    currency,
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
   }).format(priceMinor / 100);
   return `${amount}${PLAN_PRICE_COPY.perMonth}`;
 }
