@@ -142,11 +142,7 @@ function RootLayoutContent() {
     <QueryProvider>
       <ApiClientProvider client={apiClient}>
         <ThemeProvider value={getNavigationTheme(mode)}>
-          <WorkspaceStack
-            access={access}
-            emailVerified={Boolean(user?.emailVerified)}
-            userId={user?.id}
-          />
+          <WorkspaceStack access={access} userId={user?.id} />
         </ThemeProvider>
         <ThemedStatusBar />
       </ApiClientProvider>

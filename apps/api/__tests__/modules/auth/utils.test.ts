@@ -430,28 +430,49 @@ describe('normalizeAuthResponse', () => {
 
 describe('createSessionUserReader', () => {
   const sessionUser = { id: 'user-1', name: 'Asha Rao', role: 'user', emailVerified: true };
+  const unverifiedUser = { ...sessionUser, emailVerified: false };
+  const expectedUser = { id: 'user-1', name: 'Asha Rao', role: 'user' };
 
-  it('reads a fresh session without the cookie cache or a refresh, and returns the verified user', async () => {
+  it('reads a fresh session without the cookie cache or a refresh', async () => {
     const getSession = jest.fn(async () => ({ user: sessionUser }));
     const headers = new Headers({ cookie: 'session=abc' });
 
-    expect(await createSessionUserReader(getSession)(headers)).toEqual({
-      id: 'user-1',
-      name: 'Asha Rao',
-      role: 'user',
-    });
+    expect(
+      await createSessionUserReader(getSession, { requireVerifiedEmail: false })(headers)
+    ).toEqual(expectedUser);
     expect(getSession).toHaveBeenCalledWith({
       headers,
       query: { disableCookieCache: true, disableRefresh: true },
     });
   });
 
-  it('returns null for an unverified email', async () => {
-    const getSession = jest.fn(async () => ({ user: { ...sessionUser, emailVerified: false } }));
-    expect(await createSessionUserReader(getSession)(new Headers())).toBeNull();
+  it('accepts an unverified email when verification is not required, as for a social sign-in', async () => {
+    const getSession = jest.fn(async () => ({ user: unverifiedUser }));
+    expect(
+      await createSessionUserReader(getSession, { requireVerifiedEmail: false })(new Headers())
+    ).toEqual(expectedUser);
   });
 
-  it('returns null when there is no session', async () => {
-    expect(await createSessionUserReader(async () => null)(new Headers())).toBeNull();
+  it('refuses an unverified email when verification is required, as for the admin routes', async () => {
+    const getSession = jest.fn(async () => ({ user: unverifiedUser }));
+    expect(
+      await createSessionUserReader(getSession, { requireVerifiedEmail: true })(new Headers())
+    ).toBeNull();
   });
+
+  it('accepts a verified email when verification is required', async () => {
+    const getSession = jest.fn(async () => ({ user: sessionUser }));
+    expect(
+      await createSessionUserReader(getSession, { requireVerifiedEmail: true })(new Headers())
+    ).toEqual(expectedUser);
+  });
+
+  it.each([true, false])(
+    'returns null when there is no session (verification required: %s)',
+    async (requireVerifiedEmail) => {
+      expect(
+        await createSessionUserReader(async () => null, { requireVerifiedEmail })(new Headers())
+      ).toBeNull();
+    }
+  );
 });

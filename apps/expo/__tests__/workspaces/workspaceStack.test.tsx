@@ -35,7 +35,7 @@ const GUEST: RouteAccess = { canUseWorkspace: false, canUseAdmin: false, canUseA
 type Answer = Response | Error | Promise<Response>;
 
 /** Renders the stack with a fetch that answers from a queue, repeating the last answer when it runs out. */
-async function setup(access: RouteAccess, answers: Answer[], emailVerified = true) {
+async function setup(access: RouteAccess, answers: Answer[]) {
   const queue = [...answers];
   const fetchMock = jest.fn(async () => {
     const next = queue.length > 1 ? queue.shift() : queue[0];
@@ -51,7 +51,7 @@ async function setup(access: RouteAccess, answers: Answer[], emailVerified = tru
       <ApiClientProvider client={client}>{children}</ApiClientProvider>
     </QueryClientProvider>
   );
-  await render(<WorkspaceStack access={access} emailVerified={emailVerified} userId="user-1" />, {
+  await render(<WorkspaceStack access={access} userId="user-1" />, {
     wrapper,
   });
   return { fetchMock, queryClient };
@@ -119,15 +119,13 @@ describe('WorkspaceStack', () => {
     await act(async () => queryClient.clear());
   });
 
-  it('lets an unverified seller reach verification and sign-out without checking membership', async () => {
-    const { fetchMock, queryClient } = await setup(SIGNED_IN, [workspaces([])], false);
+  it('sends a seller without a workspace to setup whether or not the email is verified, as for a social sign-in', async () => {
+    // The stack has no verification input at all, so an unverified Facebook user takes the same path as a verified one.
+    const { fetchMock, queryClient } = await setup(SIGNED_IN, [workspaces([])]);
 
-    expect(screen.getByText('screen:home')).toBeOnTheScreen();
-    expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
-    expect(screen.queryByText('screen:workspace/create')).toBeNull();
-    expect(screen.queryByText('screen:index')).toBeNull();
-    expect(screen.queryByTestId('workspace-check-loading')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await screen.findByText('screen:workspace/create')).toBeOnTheScreen();
+    expect(screen.queryByText('screen:home')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     await act(async () => queryClient.clear());
   });
 

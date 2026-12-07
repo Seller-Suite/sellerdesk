@@ -206,6 +206,7 @@ Open design points, for IMP-01: how imported rows sit in the seq-ordered timelin
 - Pagination is **keyset only**: opaque base64url cursor; default limit 30, max 100. No offset.
 - JSON is camelCase; ids are uuid strings; times are ISO-8601 UTC; money (orders) is integer minor units. Provider ids and `seq` never appear in DTOs.
 - Roles: `owner` / `admin` / `moderator` / `agent` (GitHub-style). Routes check **permissions** (`inbox.reply`, `channels.manage`, `quickReplies.manage`, …), never role names; the role → permission table is one file in `@repo/contracts` (`08` §1). Platform admins make manual plan assignments and suspensions only (`07` §6.2, DEFERRED) and have no access to workspace content; support is done with the user, for example by a screen-share call.
+- Session: `requireAuth` accepts any valid Better Auth session, verified email or not, because social sign-in can return an unverified or missing email (D-65). Platform-admin routes still require a verified email and the `admin` role (`07` §6.2). Invitation accept checks verification in its own route (`05` FND-17).
 
 ### 5.2 Routes
 

@@ -25,7 +25,10 @@ const redis = new Redis(env.REDIS_URL, {
 const rateLimiter = createRateLimiter(redis, env.REDIS_RATE_LIMIT_PREFIX);
 const { authRouter, getSession } = createAuthHandler({ db, env, corsOrigins, rateLimiter });
 const workspaceRoutes = createWorkspaceRoutes(
-  createWorkspacesDependencies(db, createSessionUserReader(getSession))
+  createWorkspacesDependencies(
+    db,
+    createSessionUserReader(getSession, { requireVerifiedEmail: false })
+  )
 );
 const app = createApp({ corsOrigins, authHandler: authRouter, workspaceRoutes });
 

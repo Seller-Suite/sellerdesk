@@ -1,6 +1,7 @@
 import { WorkspaceRole, type WorkspaceListItem } from '@repo/contracts';
 import { Hono } from 'hono';
 
+import { createSessionUserReader } from '../../../src/modules/auth/utils';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import type {
   CreateWorkspaceResult,
@@ -307,5 +308,20 @@ describe('GET /api/workspaces/:workspaceId/members', () => {
       'workspace_not_found'
     );
     expect(dependencies.listMembers).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/workspaces for an unverified social sign-in', () => {
+  it('creates the first workspace for a signed-in user whose email is not verified', async () => {
+    const unverifiedSession = async () => ({
+      user: { id: TEST_USER.id, name: TEST_USER.name, role: TEST_USER.role, emailVerified: false },
+    });
+    const { app, dependencies } = setup({
+      getSessionUser: createSessionUserReader(unverifiedSession, { requireVerifiedEmail: false }),
+    });
+    const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
+
+    expect(response.status).toBe(201);
+    expect(dependencies.createWorkspace).toHaveBeenCalledTimes(1);
   });
 });
