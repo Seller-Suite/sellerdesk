@@ -1,17 +1,22 @@
 import { ApiError } from '@repo/api-client';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
-import { MAX_QUERY_RETRIES, WORKSPACE_ID_KEY_INDEX } from './constants';
+import {
+  MAX_QUERY_RETRIES,
+  WORKSPACE_ID_KEY_INDEX,
+  WORKSPACE_SCOPED_QUERY_ROOTS,
+} from './constants';
 
-// Decides whether a failed query is tried again: network errors, 5xx and 429 only, up to the bounded count.
+// Decides whether a failed query is tried again: a network failure (fetch rejects with a TypeError) or a 5xx/429 response, up to the bounded count.
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   if (failureCount >= MAX_QUERY_RETRIES) return false;
   if (error instanceof ApiError) return error.status >= 500 || error.status === 429;
-  return true;
+  return error instanceof TypeError;
 }
 
-// Tells whether a query key is scoped to a workspace other than the given one.
+// Tells whether a query key is workspace-scoped and belongs to a workspace other than the given one.
 export function isScopedToOtherWorkspace(queryKey: QueryKey, workspaceId: string): boolean {
+  if (!WORKSPACE_SCOPED_QUERY_ROOTS.includes(queryKey[0])) return false;
   const scopedId = queryKey[WORKSPACE_ID_KEY_INDEX];
   return typeof scopedId === 'string' && scopedId !== workspaceId;
 }

@@ -55,6 +55,21 @@ describe('Avatar', () => {
     expect(screen.getByText('JD')).toBeOnTheScreen();
   });
 
+  it('tries the new image after an earlier image failed when imageUrl changes', async () => {
+    const { rerender } = await render(
+      <Avatar imageUrl="https://cdn.example.com/broken.jpg" name="Jane Doe" />
+    );
+    const onError = findImageNodes()[0]?.props.onError;
+    await act(async () => {
+      if (typeof onError === 'function') onError({ nativeEvent: { error: 'load failed' } });
+    });
+    expect(findImageNodes()).toHaveLength(0);
+
+    await rerender(<Avatar imageUrl="https://cdn.example.com/next.jpg" name="Jane Doe" />);
+
+    expect(findImageNodes()[0]?.props.source).toEqual({ uri: 'https://cdn.example.com/next.jpg' });
+  });
+
   it.each<[AvatarSize]>([['sm'], ['md'], ['lg']])(
     'sizes the circle for the %s size',
     async (size) => {

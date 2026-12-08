@@ -7,9 +7,9 @@ export type OverlayBehaviorOptions = {
   onClose: () => void;
 };
 
-// What the shared behaviour returns: the native back request and the focus restore for the RN Modal to call.
+// What the shared behaviour returns: the close request the RN Modal raises (Escape on web, back on Android) and the focus restore for it to call.
 export type OverlayBehavior = {
-  nativeRequestClose: (() => void) | undefined;
+  requestClose: () => void;
   restoreOpenerFocus: () => void;
 };
 

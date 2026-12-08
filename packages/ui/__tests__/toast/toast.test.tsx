@@ -1,10 +1,40 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 import { Toast } from '../../src/toast';
 import { TOAST_ANNOUNCEMENT_BY_TONE, TOAST_DISMISS_LABEL } from '../../src/toast/constants';
 import type { ToastTone } from '../../src/toast/types';
+import { queueIosAnnouncement } from '../../src/toast/utils';
+
+// Replaces the iOS announcement queue with a mock, so these tests check only when a toast asks for an announcement.
+jest.mock('../../src/toast/utils', () => ({ queueIosAnnouncement: jest.fn() }));
 
 describe('Toast', () => {
+  let platformReplacement: { restore: () => void } | undefined;
+
+  afterEach(() => {
+    platformReplacement?.restore();
+    platformReplacement = undefined;
+    jest.mocked(queueIosAnnouncement).mockClear();
+  });
+
+  it('queues its message for VoiceOver on iOS, where live regions are not announced', async () => {
+    platformReplacement = jest.replaceProperty(Platform, 'OS', 'ios');
+
+    await render(<Toast message="Order saved" onDismiss={jest.fn()} />);
+
+    expect(queueIosAnnouncement).toHaveBeenCalledTimes(1);
+    expect(queueIosAnnouncement).toHaveBeenCalledWith('Order saved');
+  });
+
+  it.each(['android', 'web'] as const)('does not queue an iOS announcement on %s', async (os) => {
+    platformReplacement = jest.replaceProperty(Platform, 'OS', os);
+
+    await render(<Toast message="Order saved" onDismiss={jest.fn()} />);
+
+    expect(queueIosAnnouncement).not.toHaveBeenCalled();
+  });
+
   it.each<[ToastTone]>([['success'], ['info'], ['warning']])(
     'announces the %s tone politely as text',
     async (tone) => {

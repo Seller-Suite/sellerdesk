@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
+import { type ReactNode, useLayoutEffect } from 'react';
 import { AccessibilityInfo, Dimensions, Platform, Text } from 'react-native';
 
+import { BottomSheet } from '../../src/bottomSheet';
 import { Modal, ModalBody, ModalFooter } from '../../src/modal';
 import { installFakeDocument, removeFakeDocument, type FakeDocument } from '../utils/fakeDocument';
 import { nativeModalPropsAround } from '../utils/nativeModal';
@@ -27,6 +29,15 @@ function renderModal(
       <ModalFooter>
         <Text>Footer action</Text>
       </ModalFooter>
+    </Modal>
+  );
+}
+
+// Renders a Modal with the given child, in either state, so a rerender can open or close it around that child.
+function modalWithChild(isOpen: boolean, child: ReactNode) {
+  return (
+    <Modal isOpen={isOpen} onClose={jest.fn()} title="Customer details">
+      {child}
     </Modal>
   );
 }
@@ -125,35 +136,79 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the native back request unset on web, where Escape closes instead', async () => {
+  it('routes the request on web too, where RN Web raises it for Escape', async () => {
     useWebPlatform();
-    await renderModal(true);
+    const onClose = jest.fn();
+    await renderModal(true, onClose);
 
-    expect(
-      nativeModalPropsAround(screen.getByLabelText('Customer details')).onRequestClose
-    ).toBeUndefined();
+    const nativeProps = nativeModalPropsAround(screen.getByLabelText('Customer details'));
+    await act(() => (nativeProps.onRequestClose as () => void)());
+
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('closes on Escape on web and ignores other keys', async () => {
+  it('registers no document keydown listener, so Escape is handled once by the RN Modal', async () => {
     const fakeDom = useWebPlatform();
     const onClose = jest.fn();
     await renderModal(true, onClose);
 
-    await act(() => fakeDom.pressKey('Enter'));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(fakeDom.listenerCount()).toBe(0);
 
     await act(() => fakeDom.pressKey('Escape'));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('removes the Escape listener when the modal closes', async () => {
+  it('does not close a modal and a sheet stacked together on one raw Escape keydown', async () => {
     const fakeDom = useWebPlatform();
-    const { rerender } = await renderModal(true);
-    expect(fakeDom.listenerCount()).toBe(1);
+    const onModalClose = jest.fn();
+    const onSheetClose = jest.fn();
+    await render(
+      <>
+        <Modal isOpen onClose={onModalClose} title="Customer details">
+          <Text>Body text</Text>
+        </Modal>
+        <BottomSheet isOpen onClose={onSheetClose} title="Actions">
+          <Text>Sheet body</Text>
+        </BottomSheet>
+      </>
+    );
 
-    await rerender(closedModal());
+    await act(() => fakeDom.pressKey('Escape'));
 
-    expect(fakeDom.listenerCount()).toBe(0);
+    expect(onModalClose).not.toHaveBeenCalled();
+    expect(onSheetClose).not.toHaveBeenCalled();
+  });
+
+  it('returns focus to the opener even when content takes focus while mounting', async () => {
+    const fakeDom = useWebPlatform();
+    const opener = { focus: jest.fn() };
+    const autofocusedField = { focus: jest.fn() };
+    fakeDom.activeElement = opener;
+
+    // Stands in for an input with autoFocus: it takes DOM focus during the commit that opens the modal.
+    function AutofocusField() {
+      useLayoutEffect(() => {
+        fakeDom.activeElement = autofocusedField;
+      }, []);
+      return <Text>Field</Text>;
+    }
+
+    const { rerender } = await render(modalWithChild(false, <AutofocusField />));
+    await rerender(modalWithChild(true, <AutofocusField />));
+    const onDismiss = nativeModalPropsAround(screen.getByLabelText('Customer details')).onDismiss;
+    await rerender(modalWithChild(false, <AutofocusField />));
+    await act(() => (onDismiss as () => void)());
+
+    expect(opener.focus).toHaveBeenCalledTimes(1);
+    expect(autofocusedField.focus).not.toHaveBeenCalled();
+  });
+
+  it('keeps the backdrop out of the tab order with a presentation role', async () => {
+    await renderModal(true);
+
+    const backdrop = screen.getByTestId('modal-backdrop', { includeHiddenElements: true });
+    expect(backdrop.props.tabIndex).toBe(-1);
+    expect(backdrop.props.accessibilityRole).toBe('none');
   });
 
   it('returns focus to the element that opened it once the modal has dismissed', async () => {

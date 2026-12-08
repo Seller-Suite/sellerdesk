@@ -18,7 +18,7 @@ export { IconButton, type IconButtonProps, type IconButtonSize } from './iconBut
 export { LoadingScreen } from './loadingScreen';
 export { Pressable, type PressableProps } from './pressable';
 export { Select } from './select';
-export { Screen, useIsWideLayout, type ScreenProps } from './screen';
+export { Screen, useIsDockedLayout, useIsWideLayout, type ScreenProps } from './screen';
 export { Text, type TextProps } from './text';
 export { TextInput, type TextInputProps } from './textInput';
 export { TextLink, type TextLinkProps } from './textLink';

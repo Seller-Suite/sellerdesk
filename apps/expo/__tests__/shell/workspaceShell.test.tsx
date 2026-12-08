@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Dimensions } from 'react-native';
-import type { PropsWithChildren, ReactNode } from 'react';
+import type { PropsWithChildren, ReactElement, ReactNode } from 'react';
 
 import { WorkspaceShell } from '../../src/shell/workspaceShell';
 import {
@@ -14,11 +14,15 @@ import {
 import { buildSelectedWorkspaceStorageKey } from '../../src/shell/utils';
 
 const mockNavigate = jest.fn();
+const mockReplace = jest.fn();
+const mockLinkProps = jest.fn();
 let mockPathname = '/home';
 
 // The stand-in stack renders its header slot and each screen by name, so the shell's chrome can be seen in tests.
+// The stand-in Link passes href and the link role to its child, as Expo Router's Link with asChild does, and records whether it replaces.
 jest.mock('expo-router', () => {
   const { Text } = jest.requireActual('react-native');
+  const { cloneElement } = jest.requireActual<typeof import('react')>('react');
   function Stack({
     children,
     screenOptions,
@@ -36,7 +40,19 @@ jest.mock('expo-router', () => {
   return {
     Stack,
     usePathname: () => mockPathname,
-    useRouter: () => ({ navigate: mockNavigate, push: jest.fn(), replace: jest.fn() }),
+    useRouter: () => ({ navigate: mockNavigate, push: jest.fn(), replace: mockReplace }),
+    Link: ({
+      href,
+      replace,
+      children,
+    }: {
+      href: string;
+      replace?: boolean;
+      children: ReactElement<Record<string, unknown>>;
+    }) => {
+      mockLinkProps({ href, replace });
+      return cloneElement(children, { href, role: 'link' });
+    },
   };
 });
 
@@ -83,7 +99,7 @@ describe('WorkspaceShell', () => {
     await render(<WorkspaceShell />, { wrapper });
 
     expect(await screen.findByRole('link', { name: 'Overview' })).toBeOnTheScreen();
-    expect(screen.queryByRole('tab', { name: 'More' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
     // Only the sidebar carries the switcher on a wide screen, so the header does not repeat it.
     expect(screen.getAllByRole('button', { name: 'Switch business: Acme' })).toHaveLength(1);
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
@@ -101,7 +117,7 @@ describe('WorkspaceShell', () => {
 
     await render(<WorkspaceShell />, { wrapper });
 
-    expect(await screen.findByRole('tab', { name: 'More' })).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'More' })).toBeOnTheScreen();
     expect(screen.queryByRole('link', { name: 'Overview' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
@@ -135,7 +151,7 @@ describe('WorkspaceShell', () => {
     expect(screen.getByRole('button', { name: 'Switch business: Globex' })).toBeOnTheScreen();
   });
 
-  it('marks the sidebar link of the open screen and navigates through the router', async () => {
+  it('marks the sidebar link of the open screen and links the others by route, replacing the screen', async () => {
     setWindowWidth(1280);
     mockPathname = '/account-settings';
     const { storage } = createMemoryStorage();
@@ -148,7 +164,25 @@ describe('WorkspaceShell', () => {
     await render(<WorkspaceShell />, { wrapper });
 
     expect(await screen.findByRole('link', { name: 'Settings' })).toBeSelected();
-    await fireEvent.press(screen.getByRole('link', { name: 'Overview' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/home');
+    expect(screen.getByRole('link', { name: 'Overview' })).toHaveProp('href', '/home');
+    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/home', replace: true });
+  });
+
+  it('replaces the open screen when a More menu row is chosen, instead of stacking it', async () => {
+    setWindowWidth(390);
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'More' }));
+    await fireEvent.press(await screen.findByRole('menuitem', { name: 'Settings' }));
+
+    expect(mockReplace).toHaveBeenCalledWith('/account-settings');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

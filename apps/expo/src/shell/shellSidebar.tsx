@@ -1,5 +1,5 @@
 import { Box, Icon, IconButton, Pressable, Text } from '@repo/ui';
-import type { Href } from 'expo-router';
+import { Link } from 'expo-router';
 import { useState } from 'react';
 
 import { AccountControl } from './accountControl';
@@ -18,11 +18,10 @@ import { WorkspaceSwitcher } from './workspaceSwitcher';
 
 export type ShellSidebarProps = {
   activeModuleKey: string | undefined;
-  onNavigate: (href: Href) => void;
 };
 
 // Desktop sidebar: the business switcher and collapse toggle on top, the built module groups, then Settings and the account control at the bottom.
-export function ShellSidebar({ activeModuleKey, onNavigate }: ShellSidebarProps) {
+export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const groups = groupSidebarModules(SHELL_MODULES);
   const footerModules = getFooterModules(SHELL_MODULES);
@@ -65,7 +64,6 @@ export function ShellSidebar({ activeModuleKey, onNavigate }: ShellSidebarProps)
                 isCollapsed={isCollapsed}
                 key={module.key}
                 module={module}
-                onNavigate={onNavigate}
               />
             ))}
           </Box>
@@ -78,7 +76,6 @@ export function ShellSidebar({ activeModuleKey, onNavigate }: ShellSidebarProps)
             isCollapsed={isCollapsed}
             key={module.key}
             module={module}
-            onNavigate={onNavigate}
           />
         ))}
         <AccountControl isCompact={isCollapsed} />
@@ -91,31 +88,32 @@ export type ShellNavRowProps = {
   module: BuiltShellModule;
   isActive: boolean;
   isCollapsed: boolean;
-  onNavigate: (href: Href) => void;
 };
 
-// One sidebar link to a built module; collapsed, it keeps its accessible name and shows only the icon.
-function ShellNavRow({ module, isActive, isCollapsed, onNavigate }: ShellNavRowProps) {
+// One sidebar link to a built module: an Expo Router Link with asChild, so web renders a real anchor with the route and Enter follows it.
+// It replaces the open screen like the bottom bar does; collapsed, it keeps its accessible name and shows only the icon.
+function ShellNavRow({ module, isActive, isCollapsed }: ShellNavRowProps) {
   return (
-    <Pressable
-      accessibilityLabel={module.label}
-      accessibilityRole="link"
-      accessibilityState={{ selected: isActive }}
-      className={`${SIDEBAR_ROW_CLASSES} ${isActive ? SIDEBAR_ROW_SELECTED_CLASSES : ''} ${
-        isCollapsed ? 'justify-center px-0' : ''
-      }`}
-      onPress={() => onNavigate(module.href)}
-    >
-      <Icon color={isActive ? 'primary' : 'mutedForeground'} icon={module.icon} size={20} />
-      {isCollapsed ? null : (
-        <Text
-          className={isActive ? 'text-primary' : 'text-foreground'}
-          numberOfLines={1}
-          variant="label"
-        >
-          {module.label}
-        </Text>
-      )}
-    </Pressable>
+    <Link asChild href={module.href} replace>
+      <Pressable
+        accessibilityLabel={module.label}
+        accessibilityRole="link"
+        accessibilityState={{ selected: isActive }}
+        className={`${SIDEBAR_ROW_CLASSES} ${isActive ? SIDEBAR_ROW_SELECTED_CLASSES : ''} ${
+          isCollapsed ? 'justify-center px-0' : ''
+        }`}
+      >
+        <Icon color={isActive ? 'primary' : 'mutedForeground'} icon={module.icon} size={20} />
+        {isCollapsed ? null : (
+          <Text
+            className={isActive ? 'text-primary' : 'text-foreground'}
+            numberOfLines={1}
+            variant="label"
+          >
+            {module.label}
+          </Text>
+        )}
+      </Pressable>
+    </Link>
   );
 }

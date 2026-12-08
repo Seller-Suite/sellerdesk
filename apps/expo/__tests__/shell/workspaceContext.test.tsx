@@ -1,7 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { act, render, renderHook, waitFor } from '@testing-library/react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { Text } from 'react-native';
 
 import { buildSelectedWorkspaceStorageKey } from '../../src/shell/utils';
-import { useWorkspaceContext } from '../../src/shell/workspaceContext';
+import { useWorkspaceContext, WorkspaceProvider } from '../../src/shell/workspaceContext';
+import type { WorkspaceContextValue, WorkspaceSelectionStorage } from '../../src/shell/types';
 import {
   ACME_WORKSPACE,
   createMemoryStorage,
@@ -15,6 +19,37 @@ import {
 const SELLER_KEY = buildSelectedWorkspaceStorageKey(SELLER_USER_ID);
 const OTHER_KEY = buildSelectedWorkspaceStorageKey(OTHER_USER_ID);
 const WORKSPACES = [ACME_WORKSPACE, GLOBEX_WORKSPACE];
+
+// Holds the context value from the latest render, so a test can keep a selection callback from an earlier user and call it later.
+const probe: { current?: WorkspaceContextValue } = {};
+
+// Copies the shared context into the probe after each commit and renders only the selected name.
+function ContextProbe() {
+  const value = useWorkspaceContext();
+  useEffect(() => {
+    probe.current = value;
+  }, [value]);
+  return <Text>{value.selectedWorkspace?.name ?? 'none'}</Text>;
+}
+
+// Mounts the provider for a given user, the way the stack does when the signed-in user changes.
+function UserShell({
+  userId,
+  storage,
+  queryClient,
+}: {
+  userId: string;
+  storage: WorkspaceSelectionStorage;
+  queryClient: QueryClient;
+}) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <WorkspaceProvider storage={storage} userId={userId} workspaces={WORKSPACES}>
+        <ContextProbe />
+      </WorkspaceProvider>
+    </QueryClientProvider>
+  );
+}
 
 describe('WorkspaceProvider', () => {
   it('restores the business this person saved, once the saved id has been read', async () => {
@@ -136,6 +171,32 @@ describe('WorkspaceProvider', () => {
 
     await waitFor(() => expect(result.current.isSelectionReady).toBe(true));
     expect(result.current.selectedWorkspace).toEqual(ACME_WORKSPACE);
+  });
+
+  it('drops a late selection made by the previous user after a switch, and keeps the new user’s business', async () => {
+    const { storage, values } = createMemoryStorage({
+      [SELLER_KEY]: ACME_WORKSPACE.id,
+      [OTHER_KEY]: GLOBEX_WORKSPACE.id,
+    });
+    const queryClient = createTestQueryClient();
+    const view = await render(
+      <UserShell queryClient={queryClient} storage={storage} userId={SELLER_USER_ID} />
+    );
+    await waitFor(() => expect(probe.current?.isSelectionReady).toBe(true));
+    // The create-business callback of the first user keeps the selection function it was given.
+    const lateSelectForPreviousUser = probe.current?.selectWorkspace;
+
+    await view.rerender(
+      <UserShell queryClient={queryClient} storage={storage} userId={OTHER_USER_ID} />
+    );
+    await waitFor(() => expect(probe.current?.selectedWorkspace).toEqual(GLOBEX_WORKSPACE));
+
+    await act(async () => lateSelectForPreviousUser?.(GLOBEX_WORKSPACE.id));
+
+    expect(probe.current?.isSelectionReady).toBe(true);
+    expect(probe.current?.selectedWorkspace).toEqual(GLOBEX_WORKSPACE);
+    expect(values.get(SELLER_KEY)).toBe(ACME_WORKSPACE.id);
+    expect(storage.write).not.toHaveBeenCalledWith(SELLER_KEY, GLOBEX_WORKSPACE.id);
   });
 
   it('refuses to be read outside the provider', async () => {

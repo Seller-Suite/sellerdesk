@@ -128,7 +128,21 @@ describe('navigation model helpers', () => {
 
     expect(buildMobileNavItems(primary, more)).toEqual([
       { key: 'inbox', label: 'inbox', icon: 'house' },
-      { key: SHELL_MORE_KEY, label: 'More', icon: 'ellipsis' },
+      {
+        key: SHELL_MORE_KEY,
+        label: 'More',
+        icon: 'ellipsis',
+        opensMenu: true,
+        isMenuOpen: false,
+      },
+    ]);
+  });
+
+  it('marks the More menu button as expanded while its menu is open', () => {
+    const more = [builtModule('settings', { mobileTab: 'more' })];
+
+    expect(buildMobileNavItems([], more, true)).toEqual([
+      expect.objectContaining({ key: SHELL_MORE_KEY, opensMenu: true, isMenuOpen: true }),
     ]);
   });
 

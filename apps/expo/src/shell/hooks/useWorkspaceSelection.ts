@@ -1,6 +1,6 @@
 import type { WorkspaceListItem } from '@repo/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { clearQueriesForOtherWorkspaces } from '@/providers/utils';
 
@@ -54,9 +54,17 @@ export function useWorkspaceSelection({
     };
   }, [storage, userId]);
 
+  // Keeps the user that is signed in now, so a late callback from an earlier user can be recognised and ignored.
+  const currentUserIdRef = useRef(userId);
+  useEffect(() => {
+    currentUserIdRef.current = userId;
+  }, [userId]);
+
   // Records the chosen business for this user; the id may not be in the list yet, and resolution falls back until it is.
+  // A choice from a user who is no longer current is dropped, so it cannot replace the selection of the user now signed in.
   const selectWorkspace = useCallback(
     (workspaceId: string) => {
+      if (userId !== currentUserIdRef.current) return;
       setSelection({ userId, workspaceId, isLoaded: true });
       if (userId !== undefined) {
         void storage

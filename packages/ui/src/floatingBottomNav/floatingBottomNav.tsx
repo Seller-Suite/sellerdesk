@@ -8,16 +8,22 @@ import {
   NAV_BADGE_CLASSES,
   NAV_BOTTOM_SPACING_CLASSES,
   NAV_CONTAINER_CLASSES,
+  NAV_MENU_TAB_CLASSES,
   NAV_TAB_CLASSES,
   NAV_TAB_SELECTED_CLASSES,
+  NAV_TABLIST_CLASSES,
   NAV_WRAPPER_CLASSES,
 } from './constants';
-import type { FloatingBottomNavProps, FloatingBottomNavTabProps } from './types';
+import type {
+  FloatingBottomNavPopupProps,
+  FloatingBottomNavProps,
+  FloatingBottomNavTabProps,
+} from './types';
 import { formatBadgeCount, shouldShowBadge } from './utils';
 
 export type { FloatingBottomNavItem, FloatingBottomNavProps } from './types';
 
-// Mobile bottom navigation as a floating rounded pill; it renders only the tabs it is given and reports the chosen key.
+// Mobile bottom navigation as a floating rounded pill; route items are tabs in a tablist, and menu items (More) are buttons after it.
 export function FloatingBottomNav({
   items,
   activeKey,
@@ -25,6 +31,9 @@ export function FloatingBottomNav({
   bottomInset = 0,
   accessibilityLabel = 'Main navigation',
 }: FloatingBottomNavProps) {
+  const tabItems = items.filter((item) => !item.opensMenu);
+  const menuItems = items.filter((item) => item.opensMenu);
+
   return (
     // The bottom inset is a runtime safe-area value, which class names cannot express, so it is the one inline style here.
     <Box
@@ -32,12 +41,23 @@ export function FloatingBottomNav({
       style={{ paddingBottom: bottomInset }}
       testID="floating-bottom-nav-inset"
     >
-      <Box
-        accessibilityLabel={accessibilityLabel}
-        accessibilityRole="tablist"
-        className={joinClassNames(NAV_CONTAINER_CLASSES, NAV_BOTTOM_SPACING_CLASSES)}
-      >
-        {items.map((item) => (
+      <Box className={joinClassNames(NAV_CONTAINER_CLASSES, NAV_BOTTOM_SPACING_CLASSES)}>
+        {/* The tablist holds only the route tabs, so a menu button is never a child of a tab list. */}
+        <Box
+          accessibilityLabel={accessibilityLabel}
+          accessibilityRole="tablist"
+          className={NAV_TABLIST_CLASSES}
+        >
+          {tabItems.map((item) => (
+            <FloatingBottomNavTab
+              isActive={item.key === activeKey}
+              item={item}
+              key={item.key}
+              onSelect={onSelect}
+            />
+          ))}
+        </Box>
+        {menuItems.map((item) => (
           <FloatingBottomNavTab
             isActive={item.key === activeKey}
             item={item}
@@ -50,18 +70,29 @@ export function FloatingBottomNav({
   );
 }
 
-// One tab: a selectable tab role at 44 pt, with the selected surface and a count badge that appears only above zero.
+// One nav item: a tab with the selected surface and a count badge above zero, or a menu button with its expanded state.
 function FloatingBottomNavTab({ item, isActive, onSelect }: FloatingBottomNavTabProps) {
   const hasBadge = shouldShowBadge(item.badgeCount);
   const badgeText = formatBadgeCount(item.badgeCount ?? 0);
+  const isMenu = item.opensMenu === true;
+  const accessibilityRole = isMenu ? 'button' : 'tab';
+  const accessibilityState = isMenu
+    ? { expanded: item.isMenuOpen === true }
+    : { selected: isActive };
+  // The popup attribute only exists for menu buttons; React Native's typings omit it, so it is typed here.
+  const popupProps: FloatingBottomNavPopupProps = isMenu ? { 'aria-haspopup': 'menu' } : {};
 
   return (
     <Pressable
       accessibilityLabel={hasBadge ? `${item.label}, ${badgeText}` : item.label}
-      accessibilityRole="tab"
-      accessibilityState={{ selected: isActive }}
-      className={joinClassNames(NAV_TAB_CLASSES, isActive && NAV_TAB_SELECTED_CLASSES)}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
+      className={joinClassNames(
+        isMenu ? NAV_MENU_TAB_CLASSES : NAV_TAB_CLASSES,
+        isActive && NAV_TAB_SELECTED_CLASSES
+      )}
       onPress={() => onSelect(item.key)}
+      {...popupProps}
     >
       <Icon color={isActive ? 'primary' : 'mutedForeground'} icon={item.icon} size={20} />
       <Text className={isActive ? 'text-primary' : 'text-muted-foreground'} variant="caption">

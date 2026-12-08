@@ -1,3 +1,6 @@
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
+
 import { Box, type BoxProps } from '../box';
 import { Icon } from '../icon';
 import { IconButton } from '../iconButton';
@@ -12,6 +15,7 @@ import {
   TOAST_TONE_CLASSES,
 } from './constants';
 import type { ToastTone } from './types';
+import { queueIosAnnouncement } from './utils';
 
 export type { ToastTone } from './types';
 
@@ -23,6 +27,7 @@ export type ToastProps = Omit<BoxProps, 'children'> & {
 };
 
 // Renders one toast: a tinted card whose message is a live region, with a 44pt dismiss button beside it.
+// Live regions are announced on Android and web only, so on iOS the message is also queued for VoiceOver when the toast appears.
 export function Toast({
   className,
   dismissLabel = TOAST_DISMISS_LABEL,
@@ -32,6 +37,11 @@ export function Toast({
   ...props
 }: ToastProps) {
   const announcement = TOAST_ANNOUNCEMENT_BY_TONE[tone];
+
+  // Queues the message once when the toast mounts on iOS; the queue speaks it after any announcement still being read.
+  useEffect(() => {
+    if (Platform.OS === 'ios') queueIosAnnouncement(message);
+  }, [message]);
 
   return (
     <Box

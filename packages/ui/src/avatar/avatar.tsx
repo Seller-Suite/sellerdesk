@@ -67,6 +67,7 @@ export function Avatar({
       {imageUrl ? (
         <GluestackAvatar.Image
           className="absolute inset-0"
+          key={imageUrl}
           resizeMode="cover"
           source={{ uri: imageUrl }}
         />

@@ -1,4 +1,5 @@
 import { createApiClient, createAuthenticatedFetch } from '../src';
+import { SESSION_RECHECK_TIMEOUT_MS } from '../src/constants';
 
 type FetchArgs = [RequestInfo | URL, RequestInit?];
 
@@ -36,6 +37,40 @@ describe('createAuthenticatedFetch', () => {
     expect(init?.credentials).toBe('omit');
     expect(headers.get('Cookie')).toBe('session=abc');
     expect(headers.get('X-Test')).toBe('1');
+  });
+
+  it('keeps headers carried by a Request input on native and lets init headers win', async () => {
+    const baseFetch = createFetchMock();
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: false, getCookie: async () => 'session=abc' },
+      baseFetch
+    );
+    const request = new Request('http://api.test/x', {
+      headers: { 'X-Request-Only': 'request', 'X-Shared': 'request' },
+    });
+
+    await authenticatedFetch(request, { headers: { 'X-Shared': 'init' } });
+
+    const headers = new Headers(baseFetch.mock.calls[0]?.[1]?.headers);
+    expect(headers.get('X-Request-Only')).toBe('request');
+    expect(headers.get('X-Shared')).toBe('init');
+    expect(headers.get('Cookie')).toBe('session=abc');
+  });
+
+  it('keeps the headers of a Request input when no init is given on native', async () => {
+    const baseFetch = createFetchMock();
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: false, getCookie: async () => null },
+      baseFetch
+    );
+
+    await authenticatedFetch(
+      new Request('http://api.test/x', { headers: { 'X-Request-Only': 'request' } })
+    );
+
+    expect(new Headers(baseFetch.mock.calls[0]?.[1]?.headers).get('X-Request-Only')).toBe(
+      'request'
+    );
   });
 
   it('sends no Cookie header on native when signed out', async () => {
@@ -109,6 +144,130 @@ describe('createAuthenticatedFetch', () => {
     );
 
     await expect(authenticatedFetch('http://api.test/x')).resolves.toHaveProperty('status', 401);
+  });
+});
+
+describe('createAuthenticatedFetch session re-check deadline', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('returns the 401 once a re-check resolves in time and leaves no timer behind', async () => {
+    const baseFetch = createFetchMock(401);
+    const onUnauthorized = jest.fn(
+      () => new Promise<void>((resolve) => setTimeout(resolve, SESSION_RECHECK_TIMEOUT_MS / 5))
+    );
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: true, onUnauthorized },
+      baseFetch
+    );
+
+    const pending = authenticatedFetch('http://api.test/x');
+    await jest.advanceTimersByTimeAsync(SESSION_RECHECK_TIMEOUT_MS / 5);
+    const response = await pending;
+
+    expect(response.status).toBe(401);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(baseFetch).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('returns the 401 without replaying when a re-check hangs past the deadline', async () => {
+    const baseFetch = createFetchMock(401);
+    const onUnauthorized = jest.fn(() => new Promise<void>(() => undefined));
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: true, onUnauthorized },
+      baseFetch
+    );
+
+    const pending = authenticatedFetch('http://api.test/x');
+    await jest.advanceTimersByTimeAsync(SESSION_RECHECK_TIMEOUT_MS);
+    const response = await pending;
+
+    expect(response.status).toBe(401);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(baseFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not settle before the deadline while a re-check is still hanging', async () => {
+    const baseFetch = createFetchMock(401);
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: true, onUnauthorized: () => new Promise<void>(() => undefined) },
+      baseFetch
+    );
+    let settled = false;
+
+    const pending = authenticatedFetch('http://api.test/x').then(() => {
+      settled = true;
+    });
+    await jest.advanceTimersByTimeAsync(SESSION_RECHECK_TIMEOUT_MS - 1);
+
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(settled).toBe(true);
+  });
+
+  it('returns the 401 without waiting when the re-check rejects and leaves no timer behind', async () => {
+    const baseFetch = createFetchMock(401);
+    const authenticatedFetch = createAuthenticatedFetch(
+      {
+        usesBrowserCookies: true,
+        onUnauthorized: async () => {
+          throw new Error('offline');
+        },
+      },
+      baseFetch
+    );
+
+    const response = await authenticatedFetch('http://api.test/x');
+
+    expect(response.status).toBe(401);
+    expect(baseFetch).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('shares one timed-out re-check between concurrent 401 responses', async () => {
+    const baseFetch = createFetchMock(401);
+    const onUnauthorized = jest.fn(() => new Promise<void>(() => undefined));
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: true, onUnauthorized },
+      baseFetch
+    );
+
+    const calls = Promise.all([
+      authenticatedFetch('http://api.test/a'),
+      authenticatedFetch('http://api.test/b'),
+    ]);
+    await jest.advanceTimersByTimeAsync(SESSION_RECHECK_TIMEOUT_MS);
+    const responses = await calls;
+
+    expect(responses.map((response) => response.status)).toEqual([401, 401]);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(baseFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a fresh re-check for a later 401 once a hung re-check has timed out', async () => {
+    const baseFetch = createFetchMock(401);
+    const onUnauthorized = jest.fn(() => new Promise<void>(() => undefined));
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: true, onUnauthorized },
+      baseFetch
+    );
+
+    const first = authenticatedFetch('http://api.test/a');
+    await jest.advanceTimersByTimeAsync(SESSION_RECHECK_TIMEOUT_MS);
+    await first;
+
+    const second = authenticatedFetch('http://api.test/b');
+    await jest.advanceTimersByTimeAsync(SESSION_RECHECK_TIMEOUT_MS);
+    await second;
+
+    expect(onUnauthorized).toHaveBeenCalledTimes(2);
   });
 });
 

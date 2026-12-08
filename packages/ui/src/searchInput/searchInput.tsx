@@ -24,18 +24,20 @@ export type SearchInputProps = Omit<
   value: string;
 };
 
-// Renders a search field with a leading search icon and a labelled clear button shown while the field has text.
+// Renders a search field with a leading search icon and a labelled clear button shown while the field has text and is editable.
 // The field's own clear control is turned off so only one clear button appears on iOS.
 export function SearchInput({
   accessibilityLabel,
   className,
   clearAccessibilityLabel = SEARCH_INPUT_DEFAULT_CLEAR_LABEL,
+  editable,
   onChangeText,
   onClear,
   value,
   ...props
 }: SearchInputProps) {
   const hasText = value.length > 0;
+  const showsClearButton = hasText && editable !== false;
 
   // Empties the field through onChangeText, then notifies the caller.
   function handleClear() {
@@ -52,16 +54,17 @@ export function SearchInput({
         accessibilityLabel={accessibilityLabel}
         className={joinClassNames(
           SEARCH_INPUT_FIELD_CLASSES,
-          hasText && SEARCH_INPUT_FIELD_WITH_CLEAR_CLASSES,
+          showsClearButton && SEARCH_INPUT_FIELD_WITH_CLEAR_CLASSES,
           className
         )}
         clearButtonMode="never"
+        editable={editable}
         onChangeText={onChangeText}
         returnKeyType="search"
         value={value}
         {...props}
       />
-      {hasText ? (
+      {showsClearButton ? (
         <IconButton
           accessibilityLabel={clearAccessibilityLabel}
           className={SEARCH_INPUT_CLEAR_CLASSES}

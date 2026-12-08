@@ -25,6 +25,14 @@ describe('Chip', () => {
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the toggle label at least 44 pt tall and wide', async () => {
+    await render(<Chip label="Urgent" onPress={jest.fn()} />);
+
+    const className: string = screen.getByRole('button', { name: 'Urgent' }).props.className;
+    expect(className).toContain('min-h-11');
+    expect(className).toContain('min-w-11');
+  });
+
   it('reports the selected state on the toggle button', async () => {
     await render(<Chip label="Urgent" onPress={jest.fn()} selected />);
 

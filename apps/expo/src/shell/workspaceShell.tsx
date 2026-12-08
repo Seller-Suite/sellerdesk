@@ -33,16 +33,14 @@ export function WorkspaceShell() {
   const isShellReady = hasMounted && isSelectionReady;
   const activeModuleKey = resolveActiveModuleKey(SHELL_MODULES, pathname);
 
-  // Navigates to a built module's route; tabs and menu rows replace the previous screen instead of stacking it.
+  // Replaces the open screen with a built module's route, so the shell's tabs and menu rows never stack screens.
   function navigateTo(href: Href) {
-    router.navigate(href);
+    router.replace(href);
   }
 
   return (
     <View className={showSidebar ? 'flex-1 flex-row' : 'flex-1'}>
-      {showSidebar ? (
-        <ShellSidebar activeModuleKey={activeModuleKey} onNavigate={navigateTo} />
-      ) : null}
+      {showSidebar ? <ShellSidebar activeModuleKey={activeModuleKey} /> : null}
       <View className="min-h-0 min-w-0 flex-1">
         <Stack
           screenOptions={{

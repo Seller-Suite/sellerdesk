@@ -63,10 +63,11 @@ export function getMoreMenuModules(modules: readonly ShellModule[]): BuiltShellM
   return getBuiltModules(modules).filter((module) => module.mobileTab === 'more');
 }
 
-// Tabs for the mobile bar: the primary modules, then More only when the More menu has built modules.
+// Items for the mobile bar: the primary tabs, then the More menu button only when the More menu has built modules.
 export function buildMobileNavItems(
   primaryModules: readonly BuiltShellModule[],
-  moreModules: readonly BuiltShellModule[]
+  moreModules: readonly BuiltShellModule[],
+  isMoreOpen = false
 ): FloatingBottomNavItem[] {
   const primaryItems = primaryModules.map((module) => ({
     key: module.key,
@@ -76,7 +77,13 @@ export function buildMobileNavItems(
   if (moreModules.length === 0) return primaryItems;
   return [
     ...primaryItems,
-    { key: SHELL_MORE_KEY, label: shellStrings.moreLabel, icon: 'ellipsis' },
+    {
+      key: SHELL_MORE_KEY,
+      label: shellStrings.moreLabel,
+      icon: 'ellipsis',
+      opensMenu: true,
+      isMenuOpen: isMoreOpen,
+    },
   ];
 }
 

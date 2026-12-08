@@ -22,7 +22,7 @@ export function ShellBottomNav({ activeModuleKey, bottomInset, onNavigate }: She
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const primaryModules = getPrimaryTabModules(SHELL_MODULES);
   const moreModules = getMoreMenuModules(SHELL_MODULES);
-  const items = buildMobileNavItems(primaryModules, moreModules);
+  const items = buildMobileNavItems(primaryModules, moreModules, isMoreOpen);
 
   if (items.length === 0) return null;
 

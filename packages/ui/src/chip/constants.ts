@@ -13,6 +13,9 @@ export const CHIP_LABEL_CLASSES = {
 // An interactive chip is at least 44pt tall, so its label and remove targets meet the touch-target minimum.
 export const CHIP_INTERACTIVE_CLASSES = 'min-h-11';
 
+// The label toggle is at least 44 pt tall and wide, so a short label still meets the touch-target minimum.
+export const CHIP_TOGGLE_CLASSES = 'min-h-11 min-w-11 justify-center';
+
 // A display-only chip has a small vertical inset and no minimum height.
 export const CHIP_STATIC_CLASSES = 'py-1';
 

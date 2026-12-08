@@ -84,6 +84,45 @@ describe('FloatingBottomNav', () => {
     expect(className).toContain('min-w-11');
   });
 
+  it('renders a menu item as a button, not a tab, and reports whether its menu is open', async () => {
+    await renderNav([
+      ...TABS,
+      { key: 'more', label: 'More', icon: 'ellipsis', opensMenu: true, isMenuOpen: true },
+    ]);
+
+    const more = screen.getByRole('button', { name: 'More' });
+    expect(more.props.accessibilityState).toMatchObject({ expanded: true });
+    expect(more.props['aria-haspopup']).toBe('menu');
+    expect(screen.queryByRole('tab', { name: 'More' })).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+  });
+
+  it('reports a menu item as collapsed while its menu is closed', async () => {
+    await renderNav([{ key: 'more', label: 'More', icon: 'ellipsis', opensMenu: true }]);
+
+    const more = screen.getByRole('button', { name: 'More' });
+    expect(more.props.accessibilityState).toMatchObject({ expanded: false });
+  });
+
+  it('keeps route tabs free of the menu popup attribute', async () => {
+    await renderNav([...TABS, { key: 'more', label: 'More', icon: 'ellipsis', opensMenu: true }]);
+
+    expect(screen.getByRole('tab', { name: 'Orders' }).props['aria-haspopup']).toBeUndefined();
+  });
+
+  it('reports the key of a pressed menu item so the shell can open its menu', async () => {
+    const onSelect = jest.fn();
+    await renderNav(
+      [...TABS, { key: 'more', label: 'More', icon: 'ellipsis', opensMenu: true }],
+      'inbox',
+      onSelect
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'More' }));
+
+    expect(onSelect).toHaveBeenCalledWith('more');
+  });
+
   it('applies the bottom safe-area inset as padding below the pill', async () => {
     await render(
       <FloatingBottomNav activeKey="inbox" bottomInset={34} items={TABS} onSelect={jest.fn()} />

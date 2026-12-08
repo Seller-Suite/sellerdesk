@@ -45,5 +45,8 @@ export const TOAST_ANNOUNCEMENT_BY_TONE: Record<
 // Accessible name of the dismiss control, which is the only control on a toast.
 export const TOAST_DISMISS_LABEL = 'Dismiss notification';
 
+// Longest an iOS announcement is held before the next queued one is spoken, when VoiceOver sends no finished report (for example with VoiceOver off).
+export const TOAST_IOS_ANNOUNCEMENT_FALLBACK_MS = 5000;
+
 // Prefix of generated toast ids, so ids are readable in tests and logs.
 export const TOAST_ID_PREFIX = 'toast-';

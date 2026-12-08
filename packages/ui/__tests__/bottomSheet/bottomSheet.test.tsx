@@ -1,9 +1,17 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
-import { Platform, Text } from 'react-native';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Dimensions, Platform, Text } from 'react-native';
 
 import { BottomSheet } from '../../src/bottomSheet';
 import { installFakeDocument, removeFakeDocument, type FakeDocument } from '../utils/fakeDocument';
 import { nativeModalPropsAround } from '../utils/nativeModal';
+
+// Sets the window height that the sheet reads through useWindowDimensions.
+function setWindowHeight(height: number) {
+  Dimensions.set({
+    window: { width: 390, height, scale: 1, fontScale: 1 },
+    screen: { width: 390, height, scale: 1, fontScale: 1 },
+  });
+}
 
 // Renders a BottomSheet with a single body line; onClose is a mock so tests can count calls.
 function renderSheet(isOpen: boolean, onClose = jest.fn()) {
@@ -25,6 +33,7 @@ describe('BottomSheet', () => {
     platformReplacement?.restore();
     platformReplacement = undefined;
     removeFakeDocument();
+    setWindowHeight(900);
   });
 
   // Switches the test to web with an in-memory document so Escape and scroll lock can be checked.
@@ -84,15 +93,16 @@ describe('BottomSheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('closes on Escape on web and ignores other keys', async () => {
+  it('leaves Escape to the RN Modal request on web, so one Escape closes the sheet once', async () => {
     const fakeDom = useWebPlatform();
     const onClose = jest.fn();
     await renderSheet(true, onClose);
 
-    await act(() => fakeDom.pressKey('Enter'));
+    await act(() => fakeDom.pressKey('Escape'));
     expect(onClose).not.toHaveBeenCalled();
 
-    await act(() => fakeDom.pressKey('Escape'));
+    const nativeProps = nativeModalPropsAround(screen.getByLabelText('Actions'));
+    await act(() => (nativeProps.onRequestClose as () => void)());
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -108,21 +118,48 @@ describe('BottomSheet', () => {
     await renderSheet(true);
 
     // Reports a 320 pt layout; the sheet keeps rendering with its title and content afterwards.
-    fireEvent(screen.getByLabelText('Actions'), 'layout', {
+    await fireEvent(screen.getByLabelText('Actions'), 'layout', {
       nativeEvent: { layout: { height: 320 } },
     });
 
     expect(screen.getByText('Sheet body')).toBeOnTheScreen();
   });
 
-  it('exposes a dialog role with aria-modal on web and no native back request there', async () => {
+  it('exposes a dialog role with aria-modal on web and routes the request to onClose there too', async () => {
     useWebPlatform();
-    await renderSheet(true);
+    const onClose = jest.fn();
+    await renderSheet(true, onClose);
 
     // The sheet container is not an accessible element by design, so its role is read from props rather than getByRole.
     const sheet = screen.getByLabelText('Actions');
     expect(sheet.props.role).toBe('dialog');
     expect(sheet.props['aria-modal']).toBe(true);
-    expect(nativeModalPropsAround(sheet).onRequestClose).toBeUndefined();
+
+    await act(() => (nativeModalPropsAround(sheet).onRequestClose as () => void)());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the scrim out of the tab order with a presentation role', async () => {
+    await renderSheet(true);
+
+    const backdrop = screen.getByTestId('bottom-sheet-backdrop', { includeHiddenElements: true });
+    expect(backdrop.props.tabIndex).toBe(-1);
+    expect(backdrop.props.accessibilityRole).toBe('none');
+  });
+
+  it('caps the sheet at the share of the window height set in constants', async () => {
+    setWindowHeight(800);
+    await renderSheet(true);
+
+    const surface = screen.getByTestId('bottom-sheet-surface');
+    expect(surface.props.style).toMatchObject({ maxHeight: 720 });
+  });
+
+  it('puts the body in a scroll view so long content can scroll inside the capped sheet', async () => {
+    await renderSheet(true);
+
+    const scrollBody = screen.getByTestId('bottom-sheet-body');
+    expect(scrollBody.type).toBe('RCTScrollView');
+    expect(within(scrollBody).getByText('Sheet body')).toBeOnTheScreen();
   });
 });

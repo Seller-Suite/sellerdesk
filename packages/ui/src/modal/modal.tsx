@@ -3,6 +3,7 @@ import { Modal as NativeModal, Platform, ScrollView, View } from 'react-native';
 
 import { Box } from '../box';
 import { moveFocusIntoOverlay, OverlayHeader, useOverlayBehavior } from '../overlay';
+import { OVERLAY_SCRIM_FOCUS_PROPS } from '../overlay/constants';
 import { Pressable } from '../pressable';
 import { useIsWideLayout } from '../screen';
 
@@ -34,24 +35,26 @@ export function Modal({
   const isWeb = Platform.OS === 'web';
   const dialogRef = useRef<ComponentRef<typeof View>>(null);
   const headingRef = useRef<ComponentRef<typeof View>>(null);
-  const { nativeRequestClose, restoreOpenerFocus } = useOverlayBehavior({ isOpen, onClose });
+  const { requestClose, restoreOpenerFocus } = useOverlayBehavior({ isOpen, onClose });
 
   return (
     <NativeModal
       animationType="fade"
       onDismiss={restoreOpenerFocus}
-      onRequestClose={nativeRequestClose}
+      onRequestClose={requestClose}
       onShow={() => moveFocusIntoOverlay(dialogRef.current, headingRef.current)}
       transparent
       visible={isOpen}
     >
       <Box className={isWide ? MODAL_WIDE_FRAME_CLASSES : MODAL_NARROW_FRAME_CLASSES}>
         <Pressable
+          accessibilityRole="none"
           accessible={false}
           className={MODAL_BACKDROP_CLASSES}
           focusable={false}
           onPress={onClose}
           testID="modal-backdrop"
+          {...OVERLAY_SCRIM_FOCUS_PROPS}
         />
         {/* Insets are runtime safe-area values, which class names cannot express, so only the full-screen dialog takes them inline. */}
         <View

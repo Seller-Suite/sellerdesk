@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
 
 import { ShellSidebar } from '../../src/shell/shellSidebar';
 import {
@@ -8,9 +9,27 @@ import {
   createTestQueryClient,
 } from '../utils/shellTestProviders';
 
-jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn(), navigate: jest.fn(), replace: jest.fn() }),
-}));
+const mockLinkProps = jest.fn();
+
+// Stands in for Expo Router's Link with asChild: the child receives the href and the link role, as Slot passes them on.
+jest.mock('expo-router', () => {
+  const { cloneElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useRouter: () => ({ push: jest.fn(), navigate: jest.fn(), replace: jest.fn() }),
+    Link: ({
+      href,
+      replace,
+      children,
+    }: {
+      href: string;
+      replace?: boolean;
+      children: ReactElement<Record<string, unknown>>;
+    }) => {
+      mockLinkProps({ href, replace });
+      return cloneElement(children, { href, role: 'link' });
+    },
+  };
+});
 
 // The footer shows the signed-in person, so the session is a fixed fixture here.
 jest.mock('@/lib/authClient', () => ({
@@ -23,16 +42,14 @@ jest.mock('@/lib/authClient', () => ({
 }));
 
 // Renders the sidebar inside the workspace provider it needs for the business switcher.
-function renderSidebar(activeModuleKey: string | undefined, onNavigate = jest.fn()) {
+function renderSidebar(activeModuleKey: string | undefined) {
   const { storage } = createMemoryStorage();
   const wrapper = createShellTestWrapper({
     queryClient: createTestQueryClient(),
     storage,
     workspaces: [ACME_WORKSPACE],
   });
-  return render(<ShellSidebar activeModuleKey={activeModuleKey} onNavigate={onNavigate} />, {
-    wrapper,
-  });
+  return render(<ShellSidebar activeModuleKey={activeModuleKey} />, { wrapper });
 }
 
 describe('ShellSidebar', () => {
@@ -55,15 +72,13 @@ describe('ShellSidebar', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).not.toBeSelected();
   });
 
-  it('navigates to the route of the link that was pressed', async () => {
-    const onNavigate = jest.fn();
-    await renderSidebar(undefined, onNavigate);
+  it('gives each built module a real route link that replaces the current screen', async () => {
+    await renderSidebar(undefined);
 
-    await fireEvent.press(screen.getByRole('link', { name: 'Overview' }));
-    await fireEvent.press(screen.getByRole('link', { name: 'Settings' }));
-
-    expect(onNavigate).toHaveBeenNthCalledWith(1, '/home');
-    expect(onNavigate).toHaveBeenNthCalledWith(2, '/account-settings');
+    expect(screen.getByRole('link', { name: 'Overview' })).toHaveProp('href', '/home');
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveProp('href', '/account-settings');
+    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/home', replace: true });
+    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/account-settings', replace: true });
   });
 
   it('collapses to an icon rail that keeps every link named, and expands again', async () => {

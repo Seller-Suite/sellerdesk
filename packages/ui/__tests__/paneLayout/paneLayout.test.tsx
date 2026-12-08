@@ -7,7 +7,7 @@ import { breakpoints } from '@repo/theme';
 import { PaneLayout, type PaneLayoutProps } from '../../src/paneLayout';
 import { Text } from '../../src/text';
 
-// Sets the window width that useIsWideLayout reads through useWindowDimensions.
+// Sets the window width that useIsWideLayout and useIsDockedLayout read through useWindowDimensions.
 function setWindowWidth(width: number) {
   Dimensions.set({
     window: { width, height: 900, scale: 1, fontScale: 1 },
@@ -42,7 +42,7 @@ describe('PaneLayout', () => {
     setWindowWidth(390);
   });
 
-  describe('wide layout', () => {
+  describe('wide layout below the xl breakpoint', () => {
     beforeEach(() => {
       setWindowWidth(breakpoints.lg);
     });
@@ -52,6 +52,19 @@ describe('PaneLayout', () => {
 
       expect(screen.getByText('Conversation list')).toBeOnTheScreen();
       expect(screen.getByText('Thread')).toBeOnTheScreen();
+    });
+
+    it('does not dock the aside, even when it is open, so the caller shows it as an overlay', async () => {
+      await render(<PaneLayout {...buildPanes(jest.fn())} isAsideOpen />);
+
+      expect(screen.queryByText('Customer aside')).toBeNull();
+      expect(screen.getByText('Thread')).toBeOnTheScreen();
+    });
+  });
+
+  describe('docked layout at the xl breakpoint and up', () => {
+    beforeEach(() => {
+      setWindowWidth(breakpoints.xl);
     });
 
     it('leaves the aside out of the tree while it is closed', async () => {
@@ -128,6 +141,23 @@ describe('PaneLayout', () => {
       await render(<PaneLayout {...buildPanes(jest.fn())} mobilePane="list" />);
 
       expect(screen.queryByText('Thread')).toBeNull();
+    });
+
+    it('docks the aside at exactly the xl breakpoint', async () => {
+      setWindowWidth(breakpoints.xl);
+
+      await render(<PaneLayout {...buildPanes(jest.fn())} isAsideOpen />);
+
+      expect(screen.getByText('Customer aside')).toBeOnTheScreen();
+    });
+
+    it('does not dock the aside one point below the xl breakpoint', async () => {
+      setWindowWidth(breakpoints.xl - 1);
+
+      await render(<PaneLayout {...buildPanes(jest.fn())} isAsideOpen />);
+
+      expect(screen.queryByText('Customer aside')).toBeNull();
+      expect(screen.getByText('Thread')).toBeOnTheScreen();
     });
   });
 });

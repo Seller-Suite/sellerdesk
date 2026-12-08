@@ -11,6 +11,7 @@ import {
   CHIP_REMOVE_LABEL_PREFIX,
   CHIP_STATIC_CLASSES,
   CHIP_SURFACE_CLASSES,
+  CHIP_TOGGLE_CLASSES,
 } from './constants';
 
 export type ChipProps = {
@@ -54,7 +55,7 @@ export function Chip({
       {onPress ? (
         <Pressable
           accessibilityState={{ selected }}
-          className={joinClassNames('min-h-11 justify-center', labelPadding)}
+          className={joinClassNames(CHIP_TOGGLE_CLASSES, labelPadding)}
           onPress={onPress}
         >
           {labelText}

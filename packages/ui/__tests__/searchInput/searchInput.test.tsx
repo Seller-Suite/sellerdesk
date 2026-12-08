@@ -55,6 +55,20 @@ describe('SearchInput', () => {
     expect(clearButton.props.className).toContain('size-11');
   });
 
+  it('hides the clear button while the field is not editable, even when it has text', async () => {
+    await render(
+      <SearchInput
+        accessibilityLabel="Search"
+        editable={false}
+        onChangeText={jest.fn()}
+        value="Asha"
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
+    expect(screen.getByLabelText('Search').props.editable).toBe(false);
+  });
+
   it('uses a caller-supplied clear label', async () => {
     await render(
       <SearchInput

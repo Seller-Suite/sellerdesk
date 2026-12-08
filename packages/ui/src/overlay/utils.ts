@@ -19,6 +19,11 @@ export function isFocusableNode(node: unknown): node is FocusableNode {
   );
 }
 
+// Reads the element that currently has DOM focus on web, or null on native and where no document exists.
+export function readFocusedElement(): Element | null {
+  return hasWebDocument() ? document.activeElement : null;
+}
+
 // Locks page scrolling on web while any overlay is open; the returned release must be called once to drop this overlay's share.
 export function acquireScrollLock(): () => void {
   if (!hasWebDocument()) return () => undefined;

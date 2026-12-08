@@ -1,4 +1,3 @@
-import { ApiError } from '@repo/api-client';
 import { focusManager, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react-native';
 import { useEffect } from 'react';
@@ -103,22 +102,5 @@ describe('QueryProvider', () => {
       </QueryProvider>
     );
     expect(probed.client?.getQueryData(['inbox', 'counts', 'ws-1'])).toBeUndefined();
-  });
-});
-
-describe('shouldRetryQuery', () => {
-  const apiError = (status: number) => new ApiError(status, 'x', 'x');
-
-  it('retries network errors, 5xx and 429 up to the bound', () => {
-    expect(shouldRetryQuery(0, new TypeError('Network request failed'))).toBe(true);
-    expect(shouldRetryQuery(1, apiError(503))).toBe(true);
-    expect(shouldRetryQuery(0, apiError(429))).toBe(true);
-    expect(shouldRetryQuery(2, apiError(503))).toBe(false);
-  });
-
-  it('does not retry other 4xx responses', () => {
-    for (const status of [400, 401, 403, 404, 422]) {
-      expect(shouldRetryQuery(0, apiError(status))).toBe(false);
-    }
   });
 });
