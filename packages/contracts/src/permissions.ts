@@ -13,6 +13,7 @@ export const PERMISSIONS = [
   'channels.manage',
   'workspace.settings',
   'plan.view',
+  'plan.purchase',
   'workspace.owner',
 ] as const;
 
@@ -35,6 +36,7 @@ const ADMIN_PERMISSIONS: readonly Permission[] = [
   'members.manage',
   'channels.manage',
   'workspace.settings',
+  'plan.purchase',
 ];
 
 /** The role to permission matrix (docs/unified-inbox/08 §1.1); the only place a role maps to permissions. */

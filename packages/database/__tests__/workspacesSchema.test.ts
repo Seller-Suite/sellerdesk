@@ -1,6 +1,14 @@
 import { PgDialect, getTableConfig } from 'drizzle-orm/pg-core';
 
-import { auditEvents, users, workspaceMembers, workspaces } from '../src/schema';
+import {
+  auditEvents,
+  billingAccounts,
+  subscriptions,
+  users,
+  workspaceCreationRequests,
+  workspaceMembers,
+  workspaces,
+} from '../src/schema';
 import { inList } from '../src/schema/utils';
 
 /** Renders a check constraint to SQL text so its content can be asserted. */
@@ -8,6 +16,14 @@ function renderCheck(table: Parameters<typeof getTableConfig>[0], name: string) 
   const check = getTableConfig(table).checks.find((candidate) => candidate.name === name);
   if (!check) throw new Error(`missing check ${name}`);
   return new PgDialect().sqlToQuery(check.value).sql;
+}
+
+/** Lists each foreign key of a table as its target table and its delete action, resolving the reference callbacks. */
+function foreignKeyTargets(table: Parameters<typeof getTableConfig>[0]) {
+  return getTableConfig(table).foreignKeys.map((foreignKey) => ({
+    table: foreignKey.reference().foreignTable,
+    onDelete: foreignKey.onDelete,
+  }));
 }
 
 describe('inList', () => {
@@ -23,6 +39,7 @@ describe('workspaces schema', () => {
     expect(config.name).toBe('workspaces');
     expect(config.columns.map((column) => column.name)).toEqual([
       'id',
+      'billing_account_id',
       'name',
       'status',
       'timezone',
@@ -39,6 +56,7 @@ describe('workspaces schema', () => {
     expect(workspaces.status.default).toBe('active');
     expect(workspaces.timezone.default).toBe('Asia/Kolkata');
     expect(workspaces.name.notNull).toBe(true);
+    expect(workspaces.billingAccountId.notNull).toBe(true);
     for (const column of [workspaces.businessCategory, workspaces.country, workspaces.currency]) {
       expect(column.notNull).toBe(true);
     }
@@ -68,6 +86,17 @@ describe('workspaces schema', () => {
     expect(renderCheck(workspaces, 'workspaces_website_url_format')).toContain('2048');
     expect(renderCheck(workspaces, 'workspaces_tax_id_length')).toContain('between 1 and 50');
     expect(renderCheck(workspaces, 'workspaces_company_email_format')).toContain('254');
+  });
+
+  it('references the billing account with a restricting foreign key and indexes the column', () => {
+    const foreignKeys = config.foreignKeys.map((foreignKey) => ({
+      table: foreignKey.reference().foreignTable,
+      onDelete: foreignKey.onDelete,
+    }));
+    expect(foreignKeys).toEqual([{ table: billingAccounts, onDelete: 'restrict' }]);
+    expect(config.indexes.map((index) => index.config.name)).toContain(
+      'workspaces_billing_account_id_idx'
+    );
   });
 
   it('limits the name length and the status values', () => {
@@ -177,5 +206,42 @@ describe('audit events schema', () => {
     const rendered = renderCheck(auditEvents, 'audit_events_workspace_scoped');
     expect(rendered).toContain('is not null or');
     expect(rendered).toContain(`'billing.%'`);
+  });
+});
+
+describe('billing accounts and subscriptions currency schema', () => {
+  it('requires a currency on the account and a price and currency on each subscription', () => {
+    expect(billingAccounts.currency.notNull).toBe(true);
+    expect(subscriptions.priceMinor.notNull).toBe(true);
+    expect(subscriptions.currency.notNull).toBe(true);
+  });
+
+  it('only accepts INR or USD as a currency and a non-negative price', () => {
+    expect(renderCheck(billingAccounts, 'billing_accounts_currency_valid')).toBe(
+      `"currency" in ('INR', 'USD')`
+    );
+    expect(renderCheck(subscriptions, 'subscriptions_currency_valid')).toBe(
+      `"currency" in ('INR', 'USD')`
+    );
+    expect(renderCheck(subscriptions, 'subscriptions_price_minor_valid')).toContain('>= 0');
+  });
+
+  it('clears the owner of a billing account when the owner user is deleted', () => {
+    expect(foreignKeyTargets(billingAccounts)).toEqual([{ table: users, onDelete: 'set null' }]);
+  });
+
+  it('restricts deleting a billing account that still has a subscription', () => {
+    expect(foreignKeyTargets(subscriptions)).toEqual([
+      { table: billingAccounts, onDelete: 'restrict' },
+    ]);
+  });
+});
+
+describe('workspace creation requests schema', () => {
+  it('cascades a deleted user and keeps the workspace a retried key returns', () => {
+    expect(foreignKeyTargets(workspaceCreationRequests)).toEqual([
+      { table: users, onDelete: 'cascade' },
+      { table: workspaces, onDelete: 'no action' },
+    ]);
   });
 });

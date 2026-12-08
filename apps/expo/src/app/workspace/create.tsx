@@ -1,18 +1,20 @@
-import { CreateWorkspaceScreen } from '@repo/auth';
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { authClient } from '@/lib/authClient';
-import { useWorkspaceSetup } from '@/workspaces/hooks/useWorkspaceSetup';
-import { getDeviceCountry } from '@/workspaces/utils';
+import { OnboardingScreen } from '@/workspaces/onboardingScreen';
 
-/** First-run business setup; once the workspace exists the workspace gate in the root layout leads on to home. */
+/** Hosts both business setup and the plan step in the existing onboarding route, and gives the header account button its sign-out. */
 export default function CreateWorkspaceRoute() {
   const { data } = authClient.useSession();
-  const { createWorkspace } = useWorkspaceSetup(data?.user.id);
-  // Read once so the country does not change under the seller while the form is open.
-  const [initialCountry] = useState(getDeviceCountry);
+  const queryClient = useQueryClient();
 
-  return (
-    <CreateWorkspaceScreen initialCountry={initialCountry} onCreateWorkspace={createWorkspace} />
-  );
+  /** Signs out and clears cached data; resolves false when the sign-out was refused or could not be reached. */
+  async function signOutSeller() {
+    const result = await authClient.signOut();
+    if (result.error) return false;
+    queryClient.clear();
+    return true;
+  }
+
+  return <OnboardingScreen key={data?.user.id} onSignOut={signOutSeller} userId={data?.user.id} />;
 }

@@ -31,3 +31,6 @@ export type WorkspaceMembershipFinder = (
 export type WorkspaceContext = {
   Variables: AuthContext['Variables'] & { workspace: WorkspaceAccess };
 };
+
+/** Non-sensitive values that accompany an error code, such as a plan limit's key, limit and current count. */
+export type ApiErrorDetails = Record<string, string | number>;

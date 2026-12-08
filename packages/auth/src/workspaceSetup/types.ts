@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { CreateWorkspaceRequest } from '@repo/contracts';
 
 /** One choice in a select: the stored value, the text shown for it and an optional leading glyph such as a flag. */
@@ -40,6 +41,10 @@ export type WorkspaceSetupScreenProps = {
   onCreateWorkspace: (input: WorkspaceSetupInput) => Promise<WorkspaceSetupResult>;
   /** Called once the workspace exists, when the app needs to act beyond its own route guard. */
   onCreated?: () => void;
+  submitLabel?: string;
+  progress?: ReactNode;
+  /** Replaces the light/dark toggle at the right of the header, such as a theme button with an account button. */
+  headerActions?: ReactNode;
 };
 
 /** The selects on the setup form; only one list is open at a time. */

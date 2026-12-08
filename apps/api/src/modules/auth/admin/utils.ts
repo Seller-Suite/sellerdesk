@@ -11,7 +11,7 @@ export function createAdminUsersDependencies(
   getSession: AuthSessionReader
 ): AdminUsersDependencies {
   return {
-    getSessionUser: createSessionUserReader(getSession),
+    getSessionUser: createSessionUserReader(getSession, { requireVerifiedEmail: true }),
 
     /** Returns only the fields needed by the admin user list. */
     async listUsers({ limit, offset }) {

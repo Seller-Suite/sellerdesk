@@ -2,7 +2,9 @@ export { createDatabase, type Database } from './client';
 export {
   accounts,
   auditEvents,
+  billingAccounts,
   sessions,
+  subscriptions,
   users,
   verifications,
   workspaceCreationRequests,

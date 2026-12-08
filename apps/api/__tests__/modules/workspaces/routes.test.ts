@@ -1,6 +1,7 @@
 import { WorkspaceRole, type WorkspaceListItem } from '@repo/contracts';
 import { Hono } from 'hono';
 
+import { createSessionUserReader } from '../../../src/modules/auth/utils';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import type {
   CreateWorkspaceResult,
@@ -83,7 +84,33 @@ describe('GET /api/workspaces', () => {
   });
 });
 
+describe('GET /api/workspaces/plans', () => {
+  it('no longer exists: plans are never listed or chosen through the API', async () => {
+    const { app } = setup();
+    const response = await app.request('/api/workspaces/plans');
+    expect(response.status).toBe(404);
+  });
+});
+
 describe('POST /api/workspaces', () => {
+  it.each(['growth', 'pro', 'unknown'])(
+    'ignores a client-supplied plan code "%s" instead of acting on it',
+    async (planCode) => {
+      const { app, dependencies } = setup();
+      const response = await postCreate(app, {
+        name: 'Acme',
+        ...DETAILS_BODY,
+        timezone: 'Asia/Kolkata',
+        planCode,
+      });
+      expect(response.status).toBe(201);
+      expect(dependencies.createWorkspace).toHaveBeenCalledTimes(1);
+      expect(dependencies.createWorkspace).toHaveBeenCalledWith(
+        expect.not.objectContaining({ planCode })
+      );
+    }
+  );
+
   it('creates a workspace for the caller and returns 201 with the owner role', async () => {
     const { app, dependencies } = setup();
     const response = await postCreate(app, {
@@ -238,18 +265,45 @@ describe('POST /api/workspaces', () => {
     expect(dependencies.createWorkspace).not.toHaveBeenCalled();
   });
 
-  it('returns 403 plan_limit_reached when the plan allows no more workspaces', async () => {
+  it('returns 403 plan_limit_reached with the limit key, limit and current count', async () => {
     const { app } = setup({
       createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
         status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 1,
+        current: 1,
+      })),
+    });
+    const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
+    const body = (await response.json()) as {
+      error: { code: string; details?: unknown; fields?: unknown };
+    };
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe('plan_limit_reached');
+    expect(body.error.details).toEqual({ limitKey: 'workspaces.max', limit: 1, current: 1 });
+    expect(body.error).not.toHaveProperty('fields');
+  });
+
+  it('returns 403 plan_limit_reached with a limit of 0 for a suspended billing account', async () => {
+    const { app } = setup({
+      createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+        status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 0,
+        current: 0,
       })),
     });
     const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
 
     expect(response.status).toBe(403);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
-      'plan_limit_reached'
-    );
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'plan_limit_reached',
+        message: expect.any(String),
+        details: { limitKey: 'workspaces.max', limit: 0, current: 0 },
+      },
+    });
   });
 });
 
@@ -281,5 +335,20 @@ describe('GET /api/workspaces/:workspaceId/members', () => {
       'workspace_not_found'
     );
     expect(dependencies.listMembers).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/workspaces for an unverified social sign-in', () => {
+  it('creates the first workspace for a signed-in user whose email is not verified', async () => {
+    const unverifiedSession = async () => ({
+      user: { id: TEST_USER.id, name: TEST_USER.name, role: TEST_USER.role, emailVerified: false },
+    });
+    const { app, dependencies } = setup({
+      getSessionUser: createSessionUserReader(unverifiedSession, { requireVerifiedEmail: false }),
+    });
+    const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
+
+    expect(response.status).toBe(201);
+    expect(dependencies.createWorkspace).toHaveBeenCalledTimes(1);
   });
 });

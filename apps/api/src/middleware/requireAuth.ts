@@ -5,7 +5,7 @@ import { AUTH_MESSAGES, PRIVATE_CACHE_CONTROL } from './constants';
 import type { AuthContext, SessionUserReader } from './types';
 import { jsonError } from './utils';
 
-/** Requires a live, email-verified session, stores the user on the request and marks the response private. */
+/** Requires a live signed-in session; email verification is not required, stores the user on the request and marks the response private. */
 export function requireAuth(getSessionUser: SessionUserReader): MiddlewareHandler<AuthContext> {
   return async (c, next) => {
     c.header('Cache-Control', PRIVATE_CACHE_CONTROL);

@@ -1,6 +1,7 @@
 import { ApiError } from '@repo/api-client';
 import type { WorkspaceSetupError } from '@repo/auth';
 import { COUNTRIES, createWorkspaceInputSchema } from '@repo/contracts';
+import { AccessibilityInfo, Platform } from 'react-native';
 
 import {
   COUNTRY_BY_TIME_ZONE,
@@ -92,4 +93,23 @@ export function toWorkspaceSetupError(error: unknown): WorkspaceSetupError {
   }
   if (Object.keys(fields).length > 0) return { message: error.message, fields };
   return { message: error.status >= 500 ? CREATE_WORKSPACE_FALLBACK_MESSAGE : error.message };
+}
+
+/** Reports whether a ref target exposes a focus method, so web focus is only attempted on elements that can take it. */
+function hasFocusMethod(target: unknown): target is { focus: () => void } {
+  return (
+    typeof target === 'object' &&
+    target !== null &&
+    'focus' in target &&
+    typeof target.focus === 'function'
+  );
+}
+
+/** Moves focus to a step heading on web; native cannot focus without a native tag, so it announces the step title instead. */
+export function focusStepHeading(heading: unknown, title: string) {
+  if (Platform.OS !== 'web') {
+    AccessibilityInfo.announceForAccessibility(title);
+    return;
+  }
+  if (hasFocusMethod(heading)) heading.focus();
 }

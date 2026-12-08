@@ -27,6 +27,7 @@ const EXPECTED: Record<Permission, WorkspaceRole[]> = {
   'channels.manage': [OWNER, ADMIN],
   'workspace.settings': [OWNER, ADMIN],
   'plan.view': [OWNER, ADMIN, MODERATOR, AGENT],
+  'plan.purchase': [OWNER, ADMIN],
   'workspace.owner': [OWNER],
 };
 

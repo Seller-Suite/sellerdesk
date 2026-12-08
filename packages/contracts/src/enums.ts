@@ -145,3 +145,35 @@ export enum AuditAction {
   BILLING_OVERRIDE_SET = 'billing.override_set',
   BILLING_OVERRIDE_REMOVED = 'billing.override_removed',
 }
+
+/** Plans a billing account can be subscribed to (docs/unified-inbox/07). */
+export enum PlanCode {
+  BASIC = 'basic',
+  GROWTH = 'growth',
+  PRO = 'pro',
+}
+
+/** Whether a billing account may write; a suspended one refuses new writes (docs/unified-inbox/07 EN-10). */
+export enum BillingAccountStatus {
+  ACTIVE = 'active',
+  SUSPENDED = 'suspended',
+}
+
+/** The payment state of the current subscription row. */
+export enum SubscriptionStatus {
+  ACTIVE = 'active',
+  PAST_DUE = 'past_due',
+}
+
+/** Who wrote a subscription row: SellerDesk itself when the billing account is created, or a payment gateway webhook. */
+export enum SubscriptionSource {
+  SYSTEM = 'system',
+  GATEWAY = 'gateway',
+}
+
+/** Why a subscription row stopped being current; null while it is current. */
+export enum SubscriptionEndedReason {
+  REPLACED = 'replaced',
+  CANCELED = 'canceled',
+  EXPIRED = 'expired',
+}

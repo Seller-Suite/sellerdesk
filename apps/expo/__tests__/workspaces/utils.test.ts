@@ -1,10 +1,12 @@
 import { ApiError } from '@repo/api-client';
+import { AccessibilityInfo, Platform } from 'react-native';
 
 import {
   CREATE_WORKSPACE_FALLBACK_MESSAGE,
   CREATE_WORKSPACE_NETWORK_MESSAGE,
 } from '@/workspaces/constants';
 import {
+  focusStepHeading,
   getDeviceTimezone,
   shouldRetryCreateWorkspace,
   getDeviceCountry,
@@ -189,5 +191,32 @@ describe('getDeviceCountry', () => {
       throw new Error('no Intl');
     });
     expect(getDeviceCountry()).toBeUndefined();
+  });
+});
+
+describe('focusStepHeading', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('focuses the heading element on web', () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    const focus = jest.fn();
+    focusStepHeading({ focus }, 'Review your plan');
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing on web when the target cannot take focus', () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    expect(() => focusStepHeading(null, 'Review your plan')).not.toThrow();
+  });
+
+  it('announces the step title on native', () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    focusStepHeading({ focus: jest.fn() }, 'Review your plan');
+    expect(announce).toHaveBeenCalledWith('Review your plan');
   });
 });

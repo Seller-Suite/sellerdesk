@@ -194,15 +194,20 @@ function parseRetryAfter(value: string | null) {
   return value !== null && Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-/** Builds a reader for the current email-verified user; it skips the cookie cache and never refreshes the session. */
-export function createSessionUserReader(getSession: AuthSessionReader): SessionUserReader {
+/**
+ * Builds a reader for the current signed-in user; it skips the cookie cache and never refreshes the session.
+ * Social sign-in does not require a verified email, so only routes that opt in with requireVerifiedEmail (the admin routes) refuse an unverified user.
+ */
+export function createSessionUserReader(
+  getSession: AuthSessionReader,
+  { requireVerifiedEmail }: { requireVerifiedEmail: boolean }
+): SessionUserReader {
   return async (headers) => {
     const session = await getSession({
       headers,
       query: { disableCookieCache: true, disableRefresh: true },
     });
-    return session?.user.emailVerified
-      ? { id: session.user.id, name: session.user.name, role: session.user.role }
-      : null;
+    if (!session || (requireVerifiedEmail && !session.user.emailVerified)) return null;
+    return { id: session.user.id, name: session.user.name, role: session.user.role };
   };
 }

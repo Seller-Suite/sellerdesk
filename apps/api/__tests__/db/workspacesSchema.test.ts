@@ -2,12 +2,15 @@ import { WorkspaceRole } from '@repo/contracts';
 import { auditEvents, users, workspaceMembers, workspaces } from '@repo/database';
 import { eq, sql } from 'drizzle-orm';
 
+import { insertBillingAccount } from '../utils/billingFixtures';
 import { PG_ERROR_CODES, rejectedPgCode } from '../utils/pgError';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
 describe('workspaces, members and audit schema (real Postgres)', () => {
   let testDatabase: TestDatabase;
   let userCounter = 0;
+  // The billing account every workspace in a test is billed to; a fresh one per test.
+  let billingAccountId: string;
 
   beforeAll(async () => {
     testDatabase = await createTestDatabase();
@@ -19,6 +22,7 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
 
   beforeEach(async () => {
     await testDatabase.truncateAll();
+    billingAccountId = await insertBillingAccount(testDatabase.db);
   });
 
   /** Inserts a user with unique credentials and returns its id. */
@@ -35,11 +39,11 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
     return user!.id;
   }
 
-  /** Inserts a workspace and returns its id. */
+  /** Inserts a workspace billed to the test's billing account and returns its id. */
   async function createWorkspace(name = 'Acme') {
     const [workspace] = await testDatabase.db
       .insert(workspaces)
-      .values({ name })
+      .values({ name, billingAccountId })
       .returning({ id: workspaces.id });
     return workspace!.id;
   }
@@ -74,7 +78,9 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       ['an empty name', ''],
       ['a name over 120 characters', 'x'.repeat(121)],
     ])('rejects %s', async (_label, name) => {
-      const code = await rejectedPgCode(testDatabase.db.insert(workspaces).values({ name }));
+      const code = await rejectedPgCode(
+        testDatabase.db.insert(workspaces).values({ name, billingAccountId })
+      );
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
     });
 
@@ -84,7 +90,9 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
 
     it('rejects an unknown status', async () => {
       const code = await rejectedPgCode(
-        testDatabase.db.insert(workspaces).values({ name: 'Acme', status: 'archived' })
+        testDatabase.db
+          .insert(workspaces)
+          .values({ name: 'Acme', billingAccountId, status: 'archived' })
       );
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
     });
@@ -305,13 +313,16 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       ['company email', { companyEmail: 'not-an-email' }],
     ])('rejects a bad %s', async (_label, values) => {
       const code = await rejectedPgCode(
-        testDatabase.db.insert(workspaces).values({ name: 'Acme', ...values })
+        testDatabase.db.insert(workspaces).values({ name: 'Acme', billingAccountId, ...values })
       );
       expect(code).toBe(PG_ERROR_CODES.CHECK_VIOLATION);
     });
 
     it('defaults a bare workspace to category Other, India and INR', async () => {
-      const [row] = await testDatabase.db.insert(workspaces).values({ name: 'Acme' }).returning();
+      const [row] = await testDatabase.db
+        .insert(workspaces)
+        .values({ name: 'Acme', billingAccountId })
+        .returning();
       expect(row).toMatchObject({
         businessCategory: 'Other',
         country: 'IN',
@@ -327,6 +338,7 @@ describe('workspaces, members and audit schema (real Postgres)', () => {
       await expect(
         testDatabase.db.insert(workspaces).values({
           name: 'Acme',
+          billingAccountId,
           businessCategory: 'Handmade candles',
           country: 'US',
           currency: 'USD',
