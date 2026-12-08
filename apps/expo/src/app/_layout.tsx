@@ -139,7 +139,7 @@ function RootLayoutContent() {
   }
 
   return (
-    <QueryProvider>
+    <QueryProvider userId={user?.id}>
       <ApiClientProvider client={apiClient}>
         <ThemeProvider value={getNavigationTheme(mode)}>
           <WorkspaceStack access={access} userId={user?.id} />
