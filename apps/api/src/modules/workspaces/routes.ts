@@ -16,7 +16,7 @@ import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_MESSAGES } from './constants';
 import type { WorkspacesDependencies } from './types';
 
-/** Serves the workspace selector, workspace creation and the member list; every route needs a verified session. */
+/** Serves the workspace selector, workspace creation and the member list; every route needs a signed-in session, and a verified email is not required (D-65). */
 export function createWorkspaceRoutes({
   getSessionUser,
   findMembership,
@@ -59,11 +59,14 @@ export function createWorkspaceRoutes({
         });
 
         if (result.status === 'limit_reached') {
+          // The limit's key, limit and current count tell the client which plan limit refused the create.
           return jsonError(
             c,
             403,
             API_ERROR_CODES.PLAN_LIMIT_REACHED,
-            WORKSPACES_MESSAGES.LIMIT_REACHED
+            WORKSPACES_MESSAGES.LIMIT_REACHED,
+            undefined,
+            { limitKey: result.limitKey, limit: result.limit, current: result.current }
           );
         }
         return c.json({ workspace: result.workspace }, result.replayed ? 200 : 201);

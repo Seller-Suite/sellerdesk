@@ -7,7 +7,13 @@ import {
   SubscriptionSource,
   SubscriptionStatus,
 } from '@repo/contracts';
-import { billingAccounts, subscriptions, users, workspaces } from '@repo/database';
+import {
+  billingAccounts,
+  subscriptions,
+  users,
+  workspaceMembers,
+  workspaces,
+} from '@repo/database';
 import { eq, sql } from 'drizzle-orm';
 
 import type { SessionUser } from '../../src/middleware/types';
@@ -49,7 +55,7 @@ describe('billing module (real Postgres)', () => {
     return { id: user!.id, name, role: 'user' };
   }
 
-  /** Builds a valid current subscription row for the account, priced free in INR; each test overrides only the field it checks. */
+  /** Builds a valid current subscription row for the account, priced free in INR; each test overrides only the field it checks. Its limits are a fixed fixture, not the catalogue. */
   function subscriptionValues(
     billingAccountId: string,
     overrides: Partial<typeof subscriptions.$inferInsert> = {}
@@ -58,7 +64,7 @@ describe('billing module (real Postgres)', () => {
       billingAccountId,
       planCode: PlanCode.BASIC,
       source: SubscriptionSource.SYSTEM,
-      limits: PLAN_CATALOGUE[PlanCode.BASIC].limits,
+      limits: { 'workspaces.max': 1 },
       priceMinor: 0,
       currency: 'INR',
       ...overrides,
@@ -456,7 +462,7 @@ describe('billing module (real Postgres)', () => {
       const user = await createUser();
       expect((await createWorkspaceFor(user, 'Acme')).status).toBe('created');
 
-      // Basic allows one workspace; the fixture only raises the limit on the existing account, so its currency argument is unused here.
+      // The first create takes the account's first slot; the fixture then raises the limit on the existing account, so its currency argument is unused here.
       await setCurrentPlanLimits(testDatabase.db, user.id, { 'workspaces.max': 2 });
       expect(
         (await createWorkspaceFor(user, 'Shop', { country: 'US', currency: 'USD' })).status
@@ -473,15 +479,41 @@ describe('billing module (real Postgres)', () => {
   describe('createWorkspace plan limits', () => {
     it('refuses every workspace on a suspended billing account', async () => {
       const user = await createUser();
-      const billingAccountId = await ensureBillingAccount(testDatabase.db, user.id, 'INR');
+      const billingAccountId = await setCurrentPlanLimits(testDatabase.db, user.id, {
+        'workspaces.max': 1,
+      });
       await testDatabase.db
         .update(billingAccounts)
         .set({ status: BillingAccountStatus.SUSPENDED })
         .where(eq(billingAccounts.id, billingAccountId));
 
-      // Basic allows one workspace, so only the suspension can refuse this create.
-      expect(await createWorkspaceFor(user, 'Acme')).toEqual({ status: 'limit_reached' });
+      // The limit is one and no workspace exists, so only the suspension can refuse this create; its limit is 0.
+      expect(await createWorkspaceFor(user, 'Acme')).toEqual({
+        status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 0,
+        current: 0,
+      });
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
+    });
+
+    it('leaves no billing account, subscription or workspace when the first create fails after the account is ensured', async () => {
+      const user = await createUser();
+      const dependencies = createWorkspacesDependencies(testDatabase.db, async () => null);
+
+      // The key is one character over the 128 the table allows, so the insert fails after the account was ensured in the same transaction.
+      await expect(
+        dependencies.createWorkspace({
+          user,
+          name: 'Acme',
+          ...BUSINESS_DETAILS,
+          idempotencyKey: 'x'.repeat(129),
+        })
+      ).rejects.toThrow();
+      expect(await testDatabase.db.select().from(billingAccounts)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(subscriptions)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
+      expect(await testDatabase.db.select().from(workspaceMembers)).toHaveLength(0);
     });
 
     it('fails closed when the current subscription has no workspaces.max limit', async () => {
@@ -494,6 +526,27 @@ describe('billing module (real Postgres)', () => {
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(0);
     });
 
+    it('counts every active workspace billed to the account, including one the caller is not a member of', async () => {
+      const user = await createUser();
+      const billingAccountId = await setCurrentPlanLimits(testDatabase.db, user.id, {
+        'workspaces.max': 2,
+      });
+      expect((await createWorkspaceFor(user, 'First')).status).toBe('created');
+      // A workspace billed to the account with no membership of the caller still takes a slot.
+      await testDatabase.db
+        .insert(workspaces)
+        .values({ name: 'Billed elsewhere', billingAccountId });
+
+      // The caller belongs to one of the two workspaces, so counting memberships would allow this create.
+      expect(await createWorkspaceFor(user, 'Second')).toEqual({
+        status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 2,
+        current: 2,
+      });
+      expect(await testDatabase.db.select().from(workspaces)).toHaveLength(2);
+    });
+
     it('counts every active workspace on the account, so a lower limit refuses a new one', async () => {
       const user = await createUser();
       await setCurrentPlanLimits(testDatabase.db, user.id, { 'workspaces.max': 2 });
@@ -502,20 +555,33 @@ describe('billing module (real Postgres)', () => {
 
       // The account now holds two workspaces; a limit of one must refuse a third.
       await setCurrentPlanLimits(testDatabase.db, user.id, { 'workspaces.max': 1 });
-      expect(await createWorkspaceFor(user, 'Third')).toEqual({ status: 'limit_reached' });
+      expect(await createWorkspaceFor(user, 'Third')).toEqual({
+        status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 1,
+        current: 2,
+      });
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(2);
     });
 
-    it('creates the account on a first create and lets only one of five racing creates through', async () => {
-      // A fresh user has no billing account yet, so every racing create has to create or find it.
+    it('lets only one of five racing creates through the account lock', async () => {
+      // The account and its limit are set before the race, so the limit is explicit and the racing creates contend only on the lock.
       const user = await createUser();
+      await setCurrentPlanLimits(testDatabase.db, user.id, { 'workspaces.max': 1 });
 
       const results = await Promise.all(
         Array.from({ length: 5 }, (_unused, index) => createWorkspaceFor(user, `Racing ${index}`))
       );
 
       expect(results.filter((result) => result.status === 'created')).toHaveLength(1);
-      expect(results.filter((result) => result.status === 'limit_reached')).toHaveLength(4);
+      expect(results.filter((result) => result.status === 'limit_reached')).toEqual(
+        Array.from({ length: 4 }, () => ({
+          status: 'limit_reached',
+          limitKey: 'workspaces.max',
+          limit: 1,
+          current: 1,
+        }))
+      );
       const accounts = await testDatabase.db.select().from(billingAccounts);
       expect(accounts).toEqual([
         expect.objectContaining({ ownerUserId: user.id, currency: 'INR' }),
@@ -529,6 +595,7 @@ describe('billing module (real Postgres)', () => {
           endedAt: null,
           priceMinor: 0,
           currency: 'INR',
+          limits: { 'workspaces.max': 1 },
         }),
       ]);
       const [workspace] = await testDatabase.db.select().from(workspaces);

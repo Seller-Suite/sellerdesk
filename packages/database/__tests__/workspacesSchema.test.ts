@@ -5,6 +5,7 @@ import {
   billingAccounts,
   subscriptions,
   users,
+  workspaceCreationRequests,
   workspaceMembers,
   workspaces,
 } from '../src/schema';
@@ -15,6 +16,14 @@ function renderCheck(table: Parameters<typeof getTableConfig>[0], name: string) 
   const check = getTableConfig(table).checks.find((candidate) => candidate.name === name);
   if (!check) throw new Error(`missing check ${name}`);
   return new PgDialect().sqlToQuery(check.value).sql;
+}
+
+/** Lists each foreign key of a table as its target table and its delete action, resolving the reference callbacks. */
+function foreignKeyTargets(table: Parameters<typeof getTableConfig>[0]) {
+  return getTableConfig(table).foreignKeys.map((foreignKey) => ({
+    table: foreignKey.reference().foreignTable,
+    onDelete: foreignKey.onDelete,
+  }));
 }
 
 describe('inList', () => {
@@ -215,5 +224,24 @@ describe('billing accounts and subscriptions currency schema', () => {
       `"currency" in ('INR', 'USD')`
     );
     expect(renderCheck(subscriptions, 'subscriptions_price_minor_valid')).toContain('>= 0');
+  });
+
+  it('clears the owner of a billing account when the owner user is deleted', () => {
+    expect(foreignKeyTargets(billingAccounts)).toEqual([{ table: users, onDelete: 'set null' }]);
+  });
+
+  it('restricts deleting a billing account that still has a subscription', () => {
+    expect(foreignKeyTargets(subscriptions)).toEqual([
+      { table: billingAccounts, onDelete: 'restrict' },
+    ]);
+  });
+});
+
+describe('workspace creation requests schema', () => {
+  it('cascades a deleted user and keeps the workspace a retried key returns', () => {
+    expect(foreignKeyTargets(workspaceCreationRequests)).toEqual([
+      { table: users, onDelete: 'cascade' },
+      { table: workspaces, onDelete: 'no action' },
+    ]);
   });
 });

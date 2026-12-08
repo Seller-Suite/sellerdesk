@@ -140,6 +140,25 @@ describe('PlanPicker on a wide screen', () => {
     }
   );
 
+  it('names each plan control with its price, so the price is not hidden from assistive technology', async () => {
+    await renderPicker('INR');
+
+    expect(screen.getByRole('radio', { name: 'Basic, Free' })).toBeOnTheScreen();
+    expect(screen.getByRole('radio', { name: 'Growth, ₹999/month' })).toBeOnTheScreen();
+    expect(screen.getByRole('radio', { name: 'Pro, ₹2,499/month' })).toBeOnTheScreen();
+  });
+
+  it('gives the coming-soon dialog the plan-independent accessible name "Coming soon"', async () => {
+    await renderPicker('INR');
+
+    await fireEvent.press(screen.getByTestId(`plan-card-${PlanCode.GROWTH}`));
+
+    expect(screen.getByTestId('plan-coming-soon-dialog')).toHaveProp(
+      'accessibilityLabel',
+      'Coming soon'
+    );
+  });
+
   it('opens no dialog when the default plan is pressed', async () => {
     await renderPicker('INR');
 
@@ -166,11 +185,11 @@ describe('PlanPicker on a narrow screen', () => {
     await renderPicker('INR', NARROW_WIDTH);
     const basic = screen.getByTestId(`plan-card-${PlanCode.BASIC}`);
 
-    await fireEvent.press(within(basic).getByRole('radio', { name: 'Basic' }));
+    await fireEvent.press(within(basic).getByRole('radio', { name: /^Basic, Free$/ }));
     expect(within(basic).queryByText('20 active products')).toBeNull();
     expect(within(basic).getByText('Selected')).toBeOnTheScreen();
 
-    await fireEvent.press(within(basic).getByRole('radio', { name: 'Basic' }));
+    await fireEvent.press(within(basic).getByRole('radio', { name: /^Basic, Free$/ }));
     expect(within(basic).getByText('20 active products')).toBeOnTheScreen();
     expect(screen.queryByTestId('plan-coming-soon-dialog')).toBeNull();
   });
@@ -182,7 +201,7 @@ describe('PlanPicker on a narrow screen', () => {
 
       await fireEvent.press(
         within(screen.getByTestId(`plan-card-${code}`)).getByRole('radio', {
-          name: PLAN_CATALOGUE[code].name,
+          name: new RegExp(`^${PLAN_CATALOGUE[code].name}, `),
         })
       );
 

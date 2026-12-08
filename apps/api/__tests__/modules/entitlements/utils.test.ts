@@ -127,4 +127,17 @@ describe('getWorkspaceLimit', () => {
     const { db } = createFakeDatabase([subscription(5)]);
     expect(await getWorkspaceLimit(db, ACCOUNT_ID, BillingAccountStatus.SUSPENDED)).toBe(0);
   });
+
+  it('returns 0 for a suspended account whose snapshot has no workspaces.max key, without reading the plan', async () => {
+    const { db, calls } = createFakeDatabase([[{ planCode: 'basic', limits: {} }]]);
+    expect(await getWorkspaceLimit(db, ACCOUNT_ID, BillingAccountStatus.SUSPENDED)).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  it('still fails closed for an active account whose snapshot has no workspaces.max key', async () => {
+    const { db } = createFakeDatabase([[{ planCode: 'basic', limits: {} }]]);
+    const attempt = getWorkspaceLimit(db, ACCOUNT_ID, BillingAccountStatus.ACTIVE);
+    await expect(attempt).rejects.toBeInstanceOf(PlanConfigurationError);
+    await expect(attempt).rejects.toThrow('workspaces.max');
+  });
 });

@@ -38,8 +38,11 @@ CREATE TABLE "subscriptions" (
 --> statement-breakpoint
 ALTER TABLE "subscriptions" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "workspaces" ADD COLUMN "billing_account_id" uuid;--> statement-breakpoint
--- Back-fill: each existing workspace is billed to its earliest owner's billing account on the free Basic plan.
--- The account's currency follows that earliest workspace: INR for India or an INR business, otherwise USD.
+-- Back-fill: each existing workspace is billed to its earliest active owner's billing account on the free Basic plan.
+-- Only active owner memberships count (removed_at is null, as in findMembership), so a soft-removed owner never gets an account.
+-- Active workspaces are visited first, so an account's currency follows its owner's earliest active workspace:
+-- INR for India or an INR business, otherwise USD. A deleting workspace is still billed to its owner's account.
+-- A workspace with no active owner gets its own account with no owner, on the same Basic snapshot.
 -- The limits below are the Basic snapshot as of this migration (packages/contracts/src/plans.ts); Basic is free.
 DO $$
 DECLARE
@@ -48,9 +51,9 @@ DECLARE
 	account_id uuid;
 	billing_currency text;
 BEGIN
-	FOR workspace_row IN SELECT "id", "country", "currency" FROM "workspaces" ORDER BY "created_at", "id" LOOP
+	FOR workspace_row IN SELECT "id", "country", "currency" FROM "workspaces" ORDER BY ("status" = 'active') DESC, "created_at", "id" LOOP
 		SELECT "user_id" INTO owner_id FROM "workspace_members"
-			WHERE "workspace_id" = workspace_row."id" AND "role" = 'owner' AND "user_id" IS NOT NULL
+			WHERE "workspace_id" = workspace_row."id" AND "role" = 'owner' AND "user_id" IS NOT NULL AND "removed_at" IS NULL
 			ORDER BY "joined_at", "id" LIMIT 1;
 		account_id := NULL;
 		IF owner_id IS NOT NULL THEN

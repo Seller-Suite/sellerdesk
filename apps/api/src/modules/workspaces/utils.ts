@@ -80,7 +80,7 @@ export function createWorkspacesDependencies(
       });
     },
 
-    /** Creates a workspace with its business details and makes the caller its owner in one transaction; the audit write is best-effort and a repeated idempotency key returns the first workspace. */
+    /** Creates a workspace and makes the caller its owner in one transaction; a full account returns its limit and count, a repeated key returns the first workspace, and the audit write is best-effort. */
     async createWorkspace({ user, name, timezone, category, idempotencyKey, ...details }) {
       return db.transaction(async (tx) => {
         // Lock the caller's billing account so two parallel creates are counted one after the other.
@@ -118,6 +118,7 @@ export function createWorkspacesDependencies(
 
         const workspaceLimit = await getWorkspaceLimit(tx, billingAccountId, accountStatus);
         if (workspaceLimit !== null) {
+          // Counts every active workspace billed to the account, including ones the caller is not a member of.
           const [held] = await tx
             .select({ count: sql<number>`count(*)::int` })
             .from(workspaces)
@@ -127,8 +128,14 @@ export function createWorkspacesDependencies(
                 eq(workspaces.status, WorkspaceStatus.ACTIVE)
               )
             );
-          if ((held?.count ?? 0) >= workspaceLimit) {
-            return { status: 'limit_reached' as const };
+          const current = held?.count ?? 0;
+          if (current >= workspaceLimit) {
+            return {
+              status: 'limit_reached' as const,
+              limitKey: 'workspaces.max' as const,
+              limit: workspaceLimit,
+              current,
+            };
           }
         }
 

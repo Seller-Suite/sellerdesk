@@ -4,6 +4,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ZodError } from 'zod';
 
 import { MAX_ERROR_CAUSE_DEPTH, ROOT_FIELD_KEY, SAFE_ERROR_CATEGORIES } from './constants';
+import type { ApiErrorDetails } from './types';
 
 /** Reads only allowlisted error codes from the error and a bounded cause chain. */
 export function getErrorDiagnostic(error: unknown) {
@@ -24,15 +25,19 @@ export function getErrorDiagnostic(error: unknown) {
   return { category: 'unexpected' };
 }
 
-/** Builds the standard error envelope response; `fields` carries per-field messages when present. */
+/** Builds the standard error envelope; `fields` carries per-field messages and `details` carries non-sensitive values, each added only when given. */
 export function jsonError(
   c: Context,
   status: ContentfulStatusCode,
   code: ApiErrorCode,
   message: string,
-  fields?: Record<string, string>
+  fields?: Record<string, string>,
+  details?: ApiErrorDetails
 ) {
-  return c.json({ error: { code, message, ...(fields && { fields }) } }, status);
+  return c.json(
+    { error: { code, message, ...(fields && { fields }), ...(details && { details }) } },
+    status
+  );
 }
 
 /** Maps each failing field path to its first issue message; issues without a path use ROOT_FIELD_KEY. */

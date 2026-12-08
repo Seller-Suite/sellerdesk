@@ -265,18 +265,45 @@ describe('POST /api/workspaces', () => {
     expect(dependencies.createWorkspace).not.toHaveBeenCalled();
   });
 
-  it('returns 403 plan_limit_reached when the plan allows no more workspaces', async () => {
+  it('returns 403 plan_limit_reached with the limit key, limit and current count', async () => {
     const { app } = setup({
       createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
         status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 1,
+        current: 1,
+      })),
+    });
+    const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
+    const body = (await response.json()) as {
+      error: { code: string; details?: unknown; fields?: unknown };
+    };
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe('plan_limit_reached');
+    expect(body.error.details).toEqual({ limitKey: 'workspaces.max', limit: 1, current: 1 });
+    expect(body.error).not.toHaveProperty('fields');
+  });
+
+  it('returns 403 plan_limit_reached with a limit of 0 for a suspended billing account', async () => {
+    const { app } = setup({
+      createWorkspace: jest.fn(async (): Promise<CreateWorkspaceResult> => ({
+        status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 0,
+        current: 0,
       })),
     });
     const response = await postCreate(app, { name: 'Acme', ...DETAILS_BODY });
 
     expect(response.status).toBe(403);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
-      'plan_limit_reached'
-    );
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'plan_limit_reached',
+        message: expect.any(String),
+        details: { limitKey: 'workspaces.max', limit: 0, current: 0 },
+      },
+    });
   });
 });
 
