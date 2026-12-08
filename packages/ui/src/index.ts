@@ -26,6 +26,7 @@ export {
 } from './themeMode';
 export { Avatar, type AvatarProps, type AvatarSize } from './avatar';
 export { Badge, type BadgeProps, type BadgeTone } from './badge';
+export { BottomSheet, type BottomSheetProps } from './bottomSheet';
 export {
   ChannelBadge,
   type ChannelBadgeProps,
@@ -33,7 +34,26 @@ export {
   type ChannelBadgeType,
 } from './channelBadge';
 export { Chip, type ChipProps } from './chip';
+export { DividerHandle, type DividerHandleProps } from './dividerHandle';
 export { EmptyState, type EmptyStateAction, type EmptyStateProps } from './emptyState';
+export {
+  FloatingBottomNav,
+  type FloatingBottomNavItem,
+  type FloatingBottomNavProps,
+} from './floatingBottomNav';
+export { ListRow, type ListRowProps } from './listRow';
+export { Menu, type MenuItem, type MenuProps } from './menu';
+export {
+  Modal,
+  ModalBody,
+  ModalFooter,
+  type ModalBodyProps,
+  type ModalFooterProps,
+  type ModalProps,
+} from './modal';
+export { PaneLayout, type PaneLayoutMobilePane, type PaneLayoutProps } from './paneLayout';
+export { SearchInput, type SearchInputProps } from './searchInput';
+export { Segmented, type SegmentedItem, type SegmentedProps } from './segmented';
 export {
   Skeleton,
   SkeletonRow,
@@ -53,7 +73,3 @@ export {
   type ToastProviderProps,
   type ToastTone,
 } from './toast';
-export { ListRow, type ListRowProps } from './listRow';
-export { PaneLayout, type PaneLayoutMobilePane, type PaneLayoutProps } from './paneLayout';
-export { SearchInput, type SearchInputProps } from './searchInput';
-export { Segmented, type SegmentedItem, type SegmentedProps } from './segmented';
