@@ -6,8 +6,8 @@ import { useState } from 'react';
 
 import { authClient } from '@/lib/authClient';
 
-/** Home page: shows the signed-in account and links to its settings. */
-export default function HomeRoute() {
+/** Overview, the landing screen of the workspace shell at /home: shows the signed-in account and links to its settings. */
+export default function OverviewRoute() {
   const { data } = authClient.useSession();
   const router = useRouter();
   const user = data?.user;

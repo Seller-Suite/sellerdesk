@@ -18,7 +18,7 @@ const WORKSPACE = {
 const INPUT = { name: 'Acme', category: DEFAULT_BUSINESS_CATEGORY, country: 'IN', currency: 'INR' };
 
 /** Renders the hook against a fetch that answers with the given response or error. */
-async function setup(answer: Response | Error) {
+async function setup(answer: Response | Error, onCreated?: (workspaceId: string) => void) {
   const fetchMock = jest.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
     if (answer instanceof Error) throw answer;
     return answer;
@@ -35,11 +35,37 @@ async function setup(answer: Response | Error) {
       <ApiClientProvider client={client}>{children}</ApiClientProvider>
     </QueryClientProvider>
   );
-  const { result } = await renderHook(() => useWorkspaceSetup(), { wrapper });
+  const { result } = await renderHook(() => useWorkspaceSetup(undefined, onCreated), { wrapper });
   return { result, fetchMock, queryClient };
 }
 
 describe('useWorkspaceSetup', () => {
+  it('reports the id of the created workspace once, and nothing when the create fails', async () => {
+    const onCreated = jest.fn();
+    const created = await setup(
+      Response.json({ workspace: WORKSPACE }, { status: 201 }),
+      onCreated
+    );
+
+    await act(async () => {
+      await created.result.current.createWorkspace(INPUT);
+    });
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(onCreated).toHaveBeenCalledWith(WORKSPACE.id);
+    await act(async () => created.queryClient.clear());
+
+    // A 422 is not retried, so the failure resolves at once.
+    const failed = await setup(
+      Response.json({ error: { code: 'validation_failed', message: 'Failed' } }, { status: 422 }),
+      onCreated
+    );
+    await act(async () => {
+      await failed.result.current.createWorkspace(INPUT);
+    });
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    await act(async () => failed.queryClient.clear());
+  });
+
   it('creates the workspace with the device timezone and resolves ok', async () => {
     const { result, fetchMock, queryClient } = await setup(
       Response.json({ workspace: WORKSPACE }, { status: 201 })

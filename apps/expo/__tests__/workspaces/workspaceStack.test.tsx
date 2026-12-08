@@ -22,6 +22,14 @@ jest.mock('expo-router', () => {
   return { Stack };
 });
 
+// Keeps the selected business in memory, so the stack never touches the device keychain or localStorage.
+jest.mock('@/shell/workspaceSelectionStorage', () => ({
+  workspaceSelectionStorage: {
+    read: jest.fn(async () => null),
+    write: jest.fn(async () => undefined),
+  },
+}));
+
 const WORKSPACE = {
   id: '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60',
   name: 'Acme',
@@ -35,7 +43,7 @@ const GUEST: RouteAccess = { canUseWorkspace: false, canUseAdmin: false, canUseA
 type Answer = Response | Error | Promise<Response>;
 
 /** Renders the stack with a fetch that answers from a queue, repeating the last answer when it runs out. */
-async function setup(access: RouteAccess, answers: Answer[], emailVerified = true) {
+async function setup(access: RouteAccess, answers: Answer[]) {
   const queue = [...answers];
   const fetchMock = jest.fn(async () => {
     const next = queue.length > 1 ? queue.shift() : queue[0];
@@ -51,7 +59,7 @@ async function setup(access: RouteAccess, answers: Answer[], emailVerified = tru
       <ApiClientProvider client={client}>{children}</ApiClientProvider>
     </QueryClientProvider>
   );
-  await render(<WorkspaceStack access={access} emailVerified={emailVerified} userId="user-1" />, {
+  await render(<WorkspaceStack access={access} userId="user-1" />, {
     wrapper,
   });
   return { fetchMock, queryClient };
@@ -64,7 +72,8 @@ describe('WorkspaceStack', () => {
     const { queryClient } = await setup(SIGNED_IN, [new Promise<Response>(() => undefined)]);
 
     expect(screen.getByTestId('workspace-check-loading')).toBeOnTheScreen();
-    expect(screen.getByText('screen:home')).toBeOnTheScreen();
+    expect(screen.getByText('screen:(workspace)')).toBeOnTheScreen();
+    // Setup waits for the list, so a seller who has a workspace never sees it flash while the list loads.
     expect(screen.queryByText('screen:workspace/create')).toBeNull();
     await act(async () => queryClient.clear());
   });
@@ -73,18 +82,25 @@ describe('WorkspaceStack', () => {
     const { queryClient } = await setup(SIGNED_IN, [workspaces([])]);
 
     expect(await screen.findByText('screen:workspace/create')).toBeOnTheScreen();
-    expect(screen.queryByText('screen:home')).toBeNull();
+    expect(screen.queryByText('screen:(workspace)')).toBeNull();
     expect(screen.queryByTestId('workspace-check-loading')).toBeNull();
     await act(async () => queryClient.clear());
   });
 
-  it('shows the workspace screens to a user who has a workspace', async () => {
+  it('shows the workspace group to a user who has a workspace', async () => {
     const { queryClient } = await setup(SIGNED_IN, [workspaces([WORKSPACE])]);
 
     await waitFor(() => expect(screen.queryByTestId('workspace-check-loading')).toBeNull());
-    expect(screen.getByText('screen:home')).toBeOnTheScreen();
-    expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
-    expect(screen.queryByText('screen:workspace/create')).toBeNull();
+    expect(screen.getByText('screen:(workspace)')).toBeOnTheScreen();
+    expect(screen.queryByText('screen:admin/index')).toBeNull();
+    await act(async () => queryClient.clear());
+  });
+
+  it('keeps business setup reachable for a user who already has a workspace, for the switcher', async () => {
+    const { queryClient } = await setup(SIGNED_IN, [workspaces([WORKSPACE])]);
+
+    expect(await screen.findByText('screen:workspace/create')).toBeOnTheScreen();
+    expect(screen.getByText('screen:(workspace)')).toBeOnTheScreen();
     await act(async () => queryClient.clear());
   });
 
@@ -99,7 +115,7 @@ describe('WorkspaceStack', () => {
 
     await waitFor(() => expect(screen.queryByTestId('workspace-check-failed')).toBeNull());
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('screen:home')).toBeOnTheScreen();
+    expect(screen.getByText('screen:(workspace)')).toBeOnTheScreen();
     await act(async () => queryClient.clear());
   });
 
@@ -115,19 +131,17 @@ describe('WorkspaceStack', () => {
     });
 
     expect(screen.queryByTestId('workspace-check-failed')).toBeNull();
-    expect(screen.getByText('screen:home')).toBeOnTheScreen();
+    expect(screen.getByText('screen:(workspace)')).toBeOnTheScreen();
     await act(async () => queryClient.clear());
   });
 
-  it('lets an unverified seller reach verification and sign-out without checking membership', async () => {
-    const { fetchMock, queryClient } = await setup(SIGNED_IN, [workspaces([])], false);
+  it('sends a seller without a workspace to setup whether or not the email is verified, as for a social sign-in', async () => {
+    // The stack has no verification input at all, so an unverified Facebook user takes the same path as a verified one.
+    const { fetchMock, queryClient } = await setup(SIGNED_IN, [workspaces([])]);
 
-    expect(screen.getByText('screen:home')).toBeOnTheScreen();
-    expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
-    expect(screen.queryByText('screen:workspace/create')).toBeNull();
-    expect(screen.queryByText('screen:index')).toBeNull();
-    expect(screen.queryByTestId('workspace-check-loading')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await screen.findByText('screen:workspace/create')).toBeOnTheScreen();
+    expect(screen.queryByText('screen:(workspace)')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     await act(async () => queryClient.clear());
   });
 
@@ -150,7 +164,7 @@ describe('WorkspaceStack', () => {
     const { fetchMock, queryClient } = await setup(GUEST, [workspaces([])]);
 
     expect(screen.getByText('screen:(auth)')).toBeOnTheScreen();
-    expect(screen.queryByText('screen:home')).toBeNull();
+    expect(screen.queryByText('screen:(workspace)')).toBeNull();
     expect(screen.queryByText('screen:workspace/create')).toBeNull();
     expect(screen.queryByTestId('workspace-check-loading')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();

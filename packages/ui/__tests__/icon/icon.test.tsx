@@ -3,7 +3,7 @@ import { Eye } from 'lucide-react-native';
 
 import { lightColors } from '@repo/theme';
 
-import { Icon } from '../../src/icon';
+import { Icon, type IconName } from '../../src/icon';
 
 describe('Icon', () => {
   it('is decorative by default and hidden from assistive technology', async () => {
@@ -48,5 +48,18 @@ describe('Icon', () => {
     await render(<Icon color="mutedForeground" icon="close" />);
 
     expect(JSON.stringify(screen.toJSON())).toContain(lightColors.mutedForeground);
+  });
+
+  it.each<[string, string]>([
+    ['house', 'lucide-house'],
+    ['settings', 'lucide-settings'],
+    ['ellipsis', 'lucide-ellipsis'],
+    ['panelLeftClose', 'lucide-panel-left-close'],
+    ['panelLeftOpen', 'lucide-panel-left-open'],
+    ['plus', 'lucide-plus'],
+  ])('registers the %s shell icon as a lucide glyph', async (name, lucideClass) => {
+    await render(<Icon accessibilityLabel={name} icon={name as IconName} />);
+
+    expect(JSON.stringify(screen.toJSON())).toContain(lucideClass);
   });
 });

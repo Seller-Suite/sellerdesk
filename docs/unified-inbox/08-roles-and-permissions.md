@@ -16,22 +16,23 @@ Roles are fixed names stored on `workspace_members.role`. **Code never checks a 
 
 ### 1.1 Permission registry and default matrix
 
-| Permission            | owner | admin | moderator | agent | Used by                                                                |
-| --------------------- | :---: | :---: | :-------: | :---: | ---------------------------------------------------------------------- |
-| `inbox.read`          |   ✓   |   ✓   |     ✓     |   ✓   | list, thread, counts, customer panel, attachments                      |
-| `inbox.reply`         |   ✓   |   ✓   |     ✓     |   ✓   | send, private notes, retry, resolve, reopen, read/unread, needs-action |
-| `customers.write`     |   ✓   |   ✓   |     ✓     |   ✓   | create/link/edit customer, tags, notes                                 |
-| `customers.erase`     |   ✓   |   ✓   |           |       | erase a customer                                                       |
-| `quickReplies.manage` |   ✓   |   ✓   |     ✓     |       | create/edit/delete quick replies                                       |
-| `members.view`        |   ✓   |   ✓   |     ✓     |   ✓   | member list                                                            |
-| `members.invite`      |   ✓   |   ✓   |           |       | create/revoke invitations (roles up to moderator for admin)            |
-| `members.manage`      |   ✓   |   ✓   |           |       | change role, remove member (within the rules below)                    |
-| `channels.manage`     |   ✓   |   ✓   |           |       | connect, disconnect, health                                            |
-| `workspace.settings`  |   ✓   |   ✓   |           |       | name, timezone                                                         |
-| `plan.view`           |   ✓   |   ✓   |     ✓     |   ✓   | plan and usage                                                         |
-| `workspace.owner`     |   ✓   |       |           |       | grant/remove `owner` and `admin`, future workspace deletion            |
+| Permission            | owner | admin | moderator | agent | Used by                                                                            |
+| --------------------- | :---: | :---: | :-------: | :---: | ---------------------------------------------------------------------------------- |
+| `inbox.read`          |   ✓   |   ✓   |     ✓     |   ✓   | list, thread, counts, customer panel, attachments                                  |
+| `inbox.reply`         |   ✓   |   ✓   |     ✓     |   ✓   | send, private notes, retry, resolve, reopen, read/unread, needs-action             |
+| `customers.write`     |   ✓   |   ✓   |     ✓     |   ✓   | create/link/edit customer, tags, notes                                             |
+| `customers.erase`     |   ✓   |   ✓   |           |       | erase a customer                                                                   |
+| `quickReplies.manage` |   ✓   |   ✓   |     ✓     |       | create/edit/delete quick replies                                                   |
+| `members.view`        |   ✓   |   ✓   |     ✓     |   ✓   | member list                                                                        |
+| `members.invite`      |   ✓   |   ✓   |           |       | create/revoke invitations (roles up to moderator for admin)                        |
+| `members.manage`      |   ✓   |   ✓   |           |       | change role, remove member (within the rules below)                                |
+| `channels.manage`     |   ✓   |   ✓   |           |       | connect, disconnect, health                                                        |
+| `workspace.settings`  |   ✓   |   ✓   |           |       | name, timezone                                                                     |
+| `plan.view`           |   ✓   |   ✓   |     ✓     |   ✓   | plan and usage                                                                     |
+| `plan.purchase`       |   ✓   |   ✓   |           |       | buy or change the billing account's plan through the gateway (DEFERRED, `07` §6.3) |
+| `workspace.owner`     |   ✓   |       |           |       | grant/remove `owner` and `admin`, future workspace deletion                        |
 
-The matrix above is the default (confirmed by the user on 2026-12-05, Q-43). Member listing and own-membership actions (leave) are open to every active member.
+The matrix above is the default (confirmed by the user on 2026-12-05, Q-43). Member listing and own-membership actions (leave) are open to every active member. `plan.purchase` was added on 2026-12-07 (D-64): owner and admin only, so a moderator or agent cannot buy a plan.
 
 ### 1.2 Who can change whose role
 
@@ -56,6 +57,7 @@ An invitation carries a role the inviter may assign. Nobody can promote above th
 5. Invitation roles above the inviter's level are rejected.
 6. A removed member loses every permission on the next request.
 7. A platform admin who is not a member gets 404 `workspace_not_found` for any workspace route, identical to a non-member (platform admin status grants no workspace content access).
+8. `plan.purchase` is held by owner and admin only (case 1 covers the matrix). The purchase route (DEFERRED, `07` §6.3) returns 403 `forbidden` for a moderator or agent, and 404 `workspace_not_found` for a non-member.
 
 ## 3. Risks
 

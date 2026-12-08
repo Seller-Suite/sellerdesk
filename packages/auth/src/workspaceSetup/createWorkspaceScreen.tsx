@@ -15,6 +15,7 @@ import {
   Screen,
   Text,
   TextInput,
+  ThemeToggle,
   useIsWideLayout,
 } from '@repo/ui';
 import { useRef, useState } from 'react';
@@ -53,6 +54,9 @@ export function CreateWorkspaceScreen({
   initialCountry,
   onCreateWorkspace,
   onCreated,
+  submitLabel = WORKSPACE_SETUP_COPY.submit,
+  progress,
+  headerActions,
 }: WorkspaceSetupScreenProps) {
   const {
     control,
@@ -359,7 +363,7 @@ export function CreateWorkspaceScreen({
       </Box>
       <Button
         disabled={isSubmitting}
-        label={isNetworkError ? WORKSPACE_SETUP_COPY.retry : WORKSPACE_SETUP_COPY.submit}
+        label={isNetworkError ? WORKSPACE_SETUP_COPY.retry : submitLabel}
         loading={isSubmitting}
         onPress={submitSetup}
       />
@@ -387,21 +391,29 @@ export function CreateWorkspaceScreen({
       {isWide ? (
         <Box className="mx-auto w-full max-w-7xl flex-1 gap-6" testID="workspace-setup-wide">
           {backdrop}
-          <Wordmark />
-          <Box className="w-full flex-row items-stretch gap-6 xl:gap-12">
-            <Box className="w-[46%] max-w-[600px]">
+          <Box className="flex-row items-center justify-between">
+            <Wordmark />
+            {headerActions ?? (progress ? <ThemeToggle /> : null)}
+          </Box>
+          {progress}
+          <Box className="w-full flex-row items-center gap-6 xl:gap-12">
+            <Box className="w-[46%] max-w-[600px] gap-8 self-stretch">
               <WelcomePanel isWide />
+              <Text className="text-muted-foreground" variant="caption">
+                {WORKSPACE_SETUP_COPY.footer}
+              </Text>
             </Box>
             <Box className="z-10 min-w-0 flex-1">{form}</Box>
           </Box>
-          <Text className="text-muted-foreground" variant="caption">
-            {WORKSPACE_SETUP_COPY.footer}
-          </Text>
         </Box>
       ) : (
         <Box className="w-full gap-6" testID="workspace-setup-narrow">
           {backdrop}
-          <Wordmark />
+          <Box className="flex-row items-center justify-between">
+            <Wordmark />
+            {headerActions ?? (progress ? <ThemeToggle /> : null)}
+          </Box>
+          {progress}
           <WelcomePanel isWide={false} />
           {form}
         </Box>

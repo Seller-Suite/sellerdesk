@@ -12,9 +12,16 @@ export type CreateWorkspaceCommand = CreateWorkspaceInput & {
   idempotencyKey?: string;
 };
 
+/** The account-wide workspace limit that refused a create, with the limit and the active workspaces already held. */
+export type WorkspaceLimitReached = {
+  status: 'limit_reached';
+  limitKey: 'workspaces.max';
+  limit: number;
+  current: number;
+};
+
 export type CreateWorkspaceResult =
-  | { status: 'created'; workspace: WorkspaceListItem; replayed: boolean }
-  | { status: 'limit_reached' };
+  { status: 'created'; workspace: WorkspaceListItem; replayed: boolean } | WorkspaceLimitReached;
 
 export type WorkspacesDependencies = {
   getSessionUser: SessionUserReader;

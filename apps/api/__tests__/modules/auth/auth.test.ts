@@ -32,7 +32,12 @@ function setupApp() {
         getSessionUser: async () => null,
         findMembership: async () => null,
         listWorkspaces: async () => [],
-        createWorkspace: async () => ({ status: 'limit_reached' }),
+        createWorkspace: async () => ({
+          status: 'limit_reached',
+          limitKey: 'workspaces.max',
+          limit: 0,
+          current: 0,
+        }),
         listMembers: async () => [],
       }),
     }),

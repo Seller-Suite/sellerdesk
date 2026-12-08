@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { AuthShell } from '@/auth/authShell';
 import { resolveRouteAccess } from '@/auth/utils';
 import { authClient } from '@/lib/authClient';
+import { recheckSession, registerSessionRefetch } from '@/lib/sessionRecheck';
 import { reportError } from '@/observability/errorReporter';
 import { resolveApiUrl } from '@/lib/apiUrl';
 import { QueryProvider } from '@/providers/queryProvider';
@@ -25,8 +26,8 @@ import { getNavigationTheme } from '@/theme/navigationTheme';
 import { themeModeStorage } from '@/theme/themeModeStorage';
 import { WorkspaceStack } from '@/workspaces/workspaceStack';
 
-// Home is the landing route once an authenticated session is available.
-export const unstable_settings = { anchor: 'home' };
+// The workspace group is the landing route once an authenticated session has a workspace.
+export const unstable_settings = { anchor: '(workspace)' };
 
 // Keep the native splash visible until the initial route or retry screen is ready.
 if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync();
@@ -66,6 +67,7 @@ function RootLayoutContent() {
   // A font failure still counts as ready so the app renders with system fallbacks.
   const areFontsReady = fontsLoaded || fontError !== null;
   const session = authClient.useSession();
+  const refetchSession = session.refetch;
   const { mode } = useThemeMode();
   const [hasCheckedSession, setHasCheckedSession] = useState(false);
   const isStarting = !areFontsReady || (!hasCheckedSession && session.isPending);
@@ -82,6 +84,9 @@ function RootLayoutContent() {
     if (Platform.OS !== 'web' && !isStarting) void SplashScreen.hideAsync();
   }, [isStarting]);
 
+  // The api-client re-checks the session through this after a 401 response.
+  useEffect(() => registerSessionRefetch(refetchSession), [refetchSession]);
+
   useEffect(() => {
     // Report a font loading failure; the app continues with system fonts.
     if (fontError) reportError(fontError, { source: 'fonts' });
@@ -93,15 +98,10 @@ function RootLayoutContent() {
   }
   const [apiClient] = useState(() =>
     createApiClient(resolveApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__), {
-      fetch: async (input, init) => {
-        if (Platform.OS === 'web') {
-          return fetch(input, { ...init, credentials: 'include' });
-        }
-
-        const headers = new Headers(init?.headers);
-        const cookie = await authClient.getCookie();
-        if (cookie) headers.set('Cookie', cookie);
-        return fetch(input, { ...init, headers, credentials: 'omit' });
+      auth: {
+        usesBrowserCookies: Platform.OS === 'web',
+        getCookie: () => authClient.getCookie(),
+        onUnauthorized: recheckSession,
       },
     })
   );
@@ -139,14 +139,10 @@ function RootLayoutContent() {
   }
 
   return (
-    <QueryProvider>
+    <QueryProvider userId={user?.id}>
       <ApiClientProvider client={apiClient}>
         <ThemeProvider value={getNavigationTheme(mode)}>
-          <WorkspaceStack
-            access={access}
-            emailVerified={Boolean(user?.emailVerified)}
-            userId={user?.id}
-          />
+          <WorkspaceStack access={access} userId={user?.id} />
         </ThemeProvider>
         <ThemedStatusBar />
       </ApiClientProvider>

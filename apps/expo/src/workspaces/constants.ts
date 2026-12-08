@@ -12,6 +12,24 @@ export const CREATE_WORKSPACE_FALLBACK_MESSAGE =
 export const CREATE_WORKSPACE_NETWORK_MESSAGE =
   'We couldn’t reach SellerDesk. Check your connection and try again.';
 
+/** Heading of the onboarding step where the seller sees the plans before the workspace is created. */
+export const CHOOSE_PLAN_HEADING = 'Choose a plan';
+
+/** Labels of the two onboarding steps, in order, shown in the progress area. */
+export const ONBOARDING_STEP_LABELS = ['Set up your business', CHOOSE_PLAN_HEADING] as const;
+
+/** Names for the account and appearance buttons in the onboarding header, and the sign-out dialog text. */
+export const ONBOARDING_HEADER_COPY = {
+  themeToLight: 'Switch to light theme',
+  themeToDark: 'Switch to dark theme',
+  account: 'Account',
+  signOutTitle: 'Sign out?',
+  signOutMessage: 'You can sign in again any time to finish setting up your business.',
+  signOutAction: 'Sign out',
+  signOutFailed: 'Could not sign out. Please try again.',
+  cancel: 'Cancel',
+} as const;
+
 /** Form fields the server may attach a validation message to. */
 export const WORKSPACE_SETUP_FIELDS = [
   'name',

@@ -1,7 +1,7 @@
 import { createIdempotentRequestKeys, createWorkspace, useApiClient } from '@repo/api-client';
 import type { CreateWorkspaceRequest, WorkspaceListItem } from '@repo/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { WORKSPACES_QUERY_KEY } from '../constants';
 import { shouldRetryCreateWorkspace } from '../utils';
@@ -20,10 +20,19 @@ export function useCreateWorkspace(userId?: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const [requestKeys] = useState(createIdempotentRequestKeys);
+  // Aborts any create still in flight when the screen goes away, so a retry can never run under the next account's session.
+  const abortControllerRef = useRef<AbortController>(undefined);
+  useEffect(() => {
+    abortControllerRef.current = new AbortController();
+    return () => abortControllerRef.current?.abort();
+  }, []);
 
   const mutation = useMutation({
     mutationFn: ({ input, idempotencyKey }: CreateWorkspaceSubmission) =>
-      createWorkspace(client, input, { idempotencyKey }),
+      createWorkspace(client, input, {
+        idempotencyKey,
+        signal: abortControllerRef.current?.signal,
+      }),
     retry: shouldRetryCreateWorkspace,
     // Publish the acknowledged workspace even if the subsequent list refresh fails.
     onSuccess: async ({ workspace }, { input, idempotencyKey }) => {

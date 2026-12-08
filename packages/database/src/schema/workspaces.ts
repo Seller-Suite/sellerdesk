@@ -27,6 +27,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import { users } from './auth';
+import { billingAccounts } from './billing';
 import { inList, matches } from './utils';
 
 const rowTimestamps = () => ({
@@ -38,6 +39,10 @@ export const workspaces = pgTable(
   'workspaces',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    // The billing account of the creator; the plan limits that apply to this workspace come from it.
+    billingAccountId: uuid('billing_account_id')
+      .notNull()
+      .references(() => billingAccounts.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     status: text('status').notNull().default(WorkspaceStatus.ACTIVE),
     timezone: text('timezone').notNull().default('Asia/Kolkata'),
@@ -53,6 +58,7 @@ export const workspaces = pgTable(
     ...rowTimestamps(),
   },
   (table) => [
+    index('workspaces_billing_account_id_idx').on(table.billingAccountId),
     check('workspaces_name_length', sql`char_length(${table.name}) between 1 and 120`),
     check('workspaces_status_valid', inList('status', Object.values(WorkspaceStatus))),
     check(
