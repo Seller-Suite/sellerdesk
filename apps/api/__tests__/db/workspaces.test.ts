@@ -168,6 +168,9 @@ describe('workspaces module (real Postgres)', () => {
         await dependencies.createWorkspace({ user, name: 'Second', ...BUSINESS_DETAILS })
       ).toEqual({
         status: 'limit_reached',
+        limitKey: 'workspaces.max',
+        limit: 1,
+        current: 1,
       });
       expect(await testDatabase.db.select().from(workspaces)).toHaveLength(1);
       expect(await testDatabase.db.select().from(auditEvents)).toHaveLength(1);

@@ -1,5 +1,6 @@
 import { Banner, Box, Button, Icon, IconButton, useThemeMode } from '@repo/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { View } from 'react-native';
 
 import { ONBOARDING_HEADER_COPY } from './constants';
 import { NoticeDialog } from './noticeDialog';
@@ -12,6 +13,8 @@ type OnboardingHeaderActionsProps = {
 /** Right side of the onboarding header: a round light/dark button and a round account button that opens the sign-out dialog. */
 export function OnboardingHeaderActions({ onSignOut }: OnboardingHeaderActionsProps) {
   const { mode, toggleMode } = useThemeMode();
+  // The account button takes focus back when its dialog closes.
+  const accountButtonRef = useRef<View>(null);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
@@ -55,12 +58,14 @@ export function OnboardingHeaderActions({ onSignOut }: OnboardingHeaderActionsPr
         accessibilityLabel={ONBOARDING_HEADER_COPY.account}
         className="m-0.5"
         onPress={() => setIsAccountOpen(true)}
+        ref={accountButtonRef}
         size="sm"
         testID="account-button"
       >
         <Icon icon="userRound" size={24} />
       </IconButton>
       <NoticeDialog
+        finalFocusRef={accountButtonRef}
         message={ONBOARDING_HEADER_COPY.signOutMessage}
         onClose={closeAccount}
         testID="account-dialog"

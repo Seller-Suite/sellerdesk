@@ -273,24 +273,30 @@ describe('createWorkspace', () => {
       ...BUSINESS_DETAILS,
     });
 
-    expect(result).toEqual({ status: 'limit_reached' });
+    expect(result).toEqual({
+      status: 'limit_reached',
+      limitKey: 'workspaces.max',
+      limit: 3,
+      current: 3,
+    });
     expect(argsOf(calls, 'values')).toEqual([]);
   });
 
-  it('refuses every create for a suspended billing account', async () => {
-    const { dependencies, calls } = setup([
-      accountRow,
-      [{ status: 'suspended' }],
-      subscriptionRow(3),
-      [{ count: 0 }],
-    ]);
+  it('refuses every create for a suspended billing account, with a limit of 0, even without a workspaces.max key', async () => {
+    // No subscription row is queued: a suspended account must be refused before its plan is read.
+    const { dependencies, calls } = setup([accountRow, [{ status: 'suspended' }], [{ count: 0 }]]);
     const result = await dependencies.createWorkspace({
       user: TEST_USER,
       name: 'Acme',
       ...BUSINESS_DETAILS,
     });
 
-    expect(result).toEqual({ status: 'limit_reached' });
+    expect(result).toEqual({
+      status: 'limit_reached',
+      limitKey: 'workspaces.max',
+      limit: 0,
+      current: 0,
+    });
     expect(argsOf(calls, 'values')).toEqual([]);
   });
 

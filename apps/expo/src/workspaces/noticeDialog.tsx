@@ -1,51 +1,51 @@
-import { Box, Pressable, Text } from '@repo/ui';
-import type { ReactNode } from 'react';
-import { Modal } from 'react-native';
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogBody,
+  AlertDialogContent,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  Text,
+} from '@repo/ui';
+import type { ReactNode, RefObject } from 'react';
 
 type NoticeDialogProps = {
   visible: boolean;
   title: string;
   message?: string;
   onClose: () => void;
+  /** The control that opened the dialog; focus returns to it when the dialog closes. */
+  finalFocusRef?: RefObject<unknown>;
   children?: ReactNode;
   testID?: string;
 };
 
-/** Centres a small titled dialog over a dimmed backdrop; pressing the backdrop, Escape or Android Back closes it, and the caller supplies the actions as children. */
+/** A small titled dialog with an optional message; the caller supplies the actions as children. The backdrop, Escape and Android Back close it, and its accessible name is the title. */
 export function NoticeDialog({
   visible,
   title,
   message,
   onClose,
+  finalFocusRef,
   children,
   testID,
 }: NoticeDialogProps) {
   return (
-    <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>
-      <Box className="flex-1 items-center justify-center bg-overlay p-4">
-        <Pressable
-          accessibilityElementsHidden
-          accessibilityLabel="Close dialog"
-          accessibilityRole="none"
-          className="absolute inset-0"
-          dimWhenDisabled={false}
-          importantForAccessibility="no-hide-descendants"
-          onPress={onClose}
-          tabIndex={-1}
-        />
-        <Box
-          accessibilityViewIsModal
-          className="w-full max-w-sm gap-4 rounded-md border border-border bg-card p-6"
-          role="dialog"
-          testID={testID}
-        >
+    <AlertDialog finalFocusRef={finalFocusRef} isOpen={visible} onClose={onClose}>
+      <AlertDialogBackdrop accessibilityLabel="Close dialog" />
+      <AlertDialogContent accessibilityLabel={title} testID={testID}>
+        <AlertDialogHeader>
           <Text accessibilityRole="header" variant="title">
             {title}
           </Text>
-          {message ? <Text className="text-muted-foreground">{message}</Text> : null}
-          {children}
-        </Box>
-      </Box>
-    </Modal>
+        </AlertDialogHeader>
+        {message ? (
+          <AlertDialogBody>
+            <Text className="text-muted-foreground">{message}</Text>
+          </AlertDialogBody>
+        ) : null}
+        <AlertDialogFooter>{children}</AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

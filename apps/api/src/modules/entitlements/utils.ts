@@ -108,13 +108,14 @@ export function getLimit(limits: PlanLimits, key: LimitEntitlementKey) {
   return value;
 }
 
-/** Resolves how many workspaces the billing account may hold; a suspended account may hold none (docs/unified-inbox/07 EN-10). */
+/** Resolves how many workspaces the billing account may hold; a suspended account returns 0 before its plan is read (docs/unified-inbox/07 EN-10). */
 export async function getWorkspaceLimit(
   executor: DatabaseExecutor,
   billingAccountId: string,
   status: BillingAccountStatus
 ) {
+  // Suspension is checked first, so a suspended account never needs a workspaces.max key in its snapshot.
+  if (status === BillingAccountStatus.SUSPENDED) return 0;
   const { limits } = await getCurrentSubscription(executor, billingAccountId);
-  const limit = getLimit(limits, 'workspaces.max');
-  return status === BillingAccountStatus.SUSPENDED ? 0 : limit;
+  return getLimit(limits, 'workspaces.max');
 }

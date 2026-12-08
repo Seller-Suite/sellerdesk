@@ -1,3 +1,12 @@
+export {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogBody,
+  AlertDialogContent,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  type AlertDialogProps,
+} from './alertDialog';
 export { Banner, type BannerProps, type BannerTone } from './banner';
 export { Box, type BoxProps } from './box';
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './button';

@@ -6,7 +6,8 @@ import {
   type PlanDefinition,
 } from '@repo/contracts';
 import { Box, Button, useIsWideLayout } from '@repo/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { View } from 'react-native';
 
 import { NoticeDialog } from '../noticeDialog';
 
@@ -26,17 +27,21 @@ type PlanPickerProps = {
 export function PlanPicker({ billingCurrency }: PlanPickerProps) {
   const isWide = useIsWideLayout();
   const [unavailablePlan, setUnavailablePlan] = useState<PlanDefinition>();
+  // The plan control that opened the dialog, so focus returns to it when the dialog closes.
+  const dialogTriggerRef = useRef<View | null>(null);
   const [expandedCode, setExpandedCode] = useState<string | undefined>(DEFAULT_PLAN_CODE);
 
   /** Keeps the default plan selected and explains that any other plan is not available yet. */
-  function choosePlan(plan: PlanDefinition) {
-    if (plan.code !== DEFAULT_PLAN_CODE) setUnavailablePlan(plan);
+  function choosePlan(plan: PlanDefinition, trigger: View | null) {
+    if (plan.code === DEFAULT_PLAN_CODE) return;
+    dialogTriggerRef.current = trigger;
+    setUnavailablePlan(plan);
   }
 
   /** On narrow screens, pressing the default plan opens or closes its details; any other plan opens the dialog. */
-  function pressAccordionPlan(plan: PlanDefinition) {
+  function pressAccordionPlan(plan: PlanDefinition, trigger: View | null) {
     if (plan.code !== DEFAULT_PLAN_CODE) {
-      setUnavailablePlan(plan);
+      choosePlan(plan, trigger);
       return;
     }
     setExpandedCode((current) => (current === plan.code ? undefined : plan.code));
@@ -76,6 +81,7 @@ export function PlanPicker({ billingCurrency }: PlanPickerProps) {
         </Box>
       )}
       <NoticeDialog
+        finalFocusRef={dialogTriggerRef}
         message={unavailablePlan ? PLAN_COMING_SOON_COPY.message(unavailablePlan.name) : undefined}
         onClose={() => setUnavailablePlan(undefined)}
         testID="plan-coming-soon-dialog"

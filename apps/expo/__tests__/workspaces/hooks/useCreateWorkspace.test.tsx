@@ -259,4 +259,32 @@ describe('useCreateWorkspace', () => {
     const keys = sentKeys();
     expect(keys[2]).toBe(keys[0]);
   });
+  it('aborts a create that is still in flight when the screen unmounts, so no retry runs later', async () => {
+    let sentSignal: AbortSignal | null | undefined;
+    const fetchMock = jest.fn<Promise<Response>, FetchCall>(
+      (_input, init) =>
+        new Promise<Response>(() => {
+          sentSignal = init?.signal;
+        })
+    );
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { gcTime: 0 } } });
+    queryClients.push(queryClient);
+    const client = createApiClient('http://api.test', { fetch: fetchMock });
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={queryClient}>
+        <ApiClientProvider client={client}>{children}</ApiClientProvider>
+      </QueryClientProvider>
+    );
+    const { result, unmount } = await renderHook(() => useCreateWorkspace('user-1'), { wrapper });
+
+    await act(async () => {
+      result.current.mutate(INPUT);
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentSignal?.aborted).toBe(false);
+
+    await unmount();
+
+    expect(sentSignal?.aborted).toBe(true);
+  });
 });

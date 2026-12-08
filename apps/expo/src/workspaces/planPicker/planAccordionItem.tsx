@@ -1,15 +1,17 @@
 import { type BillingCurrency, getPlanPrice, type PlanDefinition } from '@repo/contracts';
 import { Box, Icon, Pressable, Text } from '@repo/ui';
+import { useRef } from 'react';
+import type { View } from 'react-native';
 
 import { PLAN_FEATURE_ROWS, PLAN_PRICE_COPY, PLAN_SELECTED_LABEL } from './constants';
-import { formatPlanAmount, getPlanLimitPhrase } from './utils';
+import { formatPlanAmount, formatPlanPrice, getPlanLimitPhrase } from './utils';
 
 type PlanAccordionItemProps = {
   plan: PlanDefinition;
   billingCurrency: BillingCurrency;
   isSelected: boolean;
   isExpanded: boolean;
-  onPress: (plan: PlanDefinition) => void;
+  onPress: (plan: PlanDefinition, trigger: View | null) => void;
 };
 
 /** Shows one plan as a collapsible card for narrow screens: the summary row is always visible, and the included limits show when it is open. */
@@ -21,6 +23,7 @@ export function PlanAccordionItem({
   onPress,
 }: PlanAccordionItemProps) {
   const priceMinor = getPlanPrice(plan, billingCurrency);
+  const summaryRef = useRef<View>(null);
 
   return (
     <Box
@@ -28,12 +31,13 @@ export function PlanAccordionItem({
       testID={`plan-card-${plan.code}`}
     >
       <Pressable
-        accessibilityLabel={plan.name}
+        accessibilityLabel={`${plan.name}, ${formatPlanPrice(priceMinor, billingCurrency)}`}
         accessibilityRole="radio"
         accessibilityState={{ checked: isSelected, expanded: isExpanded }}
         className="min-h-16 flex-row items-center gap-4"
         dimWhenDisabled={false}
-        onPress={() => onPress(plan)}
+        onPress={() => onPress(plan, summaryRef.current)}
+        ref={summaryRef}
       >
         <Box className="min-w-0 flex-1 gap-2">
           <Box className="flex-row items-center justify-between gap-2">

@@ -16,6 +16,12 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { OnboardingScreen } from '@/workspaces/onboardingScreen';
 import { formatPlanAmount } from '@/workspaces/planPicker/utils';
 
+// The device country is fixed so these tests give the same result on any machine's time zone and language.
+jest.mock('@/workspaces/utils', () => ({
+  ...jest.requireActual('@/workspaces/utils'),
+  getDeviceCountry: () => 'IN',
+}));
+
 const USER_ID = 'seller-1';
 const DEFAULT_PLAN_NAME = PLAN_CATALOGUE[DEFAULT_PLAN_CODE].name;
 const CREATE_BUTTON_NAME = `Create workspace on ${DEFAULT_PLAN_NAME}`;
@@ -142,7 +148,7 @@ describe('OnboardingScreen', () => {
     await reviewPlanFor('Linen Boutique');
     await fireEvent.press(
       within(screen.getByTestId(`plan-card-${PlanCode.GROWTH}`)).getByRole('radio', {
-        name: 'Growth',
+        name: /^Growth, /,
       })
     );
 
