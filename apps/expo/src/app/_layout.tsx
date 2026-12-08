@@ -26,8 +26,8 @@ import { getNavigationTheme } from '@/theme/navigationTheme';
 import { themeModeStorage } from '@/theme/themeModeStorage';
 import { WorkspaceStack } from '@/workspaces/workspaceStack';
 
-// Home is the landing route once an authenticated session is available.
-export const unstable_settings = { anchor: 'home' };
+// The workspace group is the landing route once an authenticated session has a workspace.
+export const unstable_settings = { anchor: '(workspace)' };
 
 // Keep the native splash visible until the initial route or retry screen is ready.
 if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync();

@@ -24,10 +24,13 @@ type CreatePhase = 'idle' | 'creating' | 'created';
 export function OnboardingScreen({
   userId,
   onSignOut,
+  onWorkspaceCreated,
 }: {
   userId?: string;
   /** Signs the seller out from the header account button; resolves true on success. */
   onSignOut: () => Promise<boolean>;
+  /** Called with the new workspace id once the server has created it, so the route can select it and leave setup. */
+  onWorkspaceCreated?: (workspaceId: string) => void;
 }) {
   const [initialCountry] = useState(getDeviceCountry);
   const [draft, setDraft] = useState<WorkspaceSetupInput>();
@@ -37,7 +40,7 @@ export function OnboardingScreen({
   const submissionPending = useRef(false);
   // Points at the wrapper around the plan step heading, which takes programmatic focus on web.
   const headingRef = useRef<View>(null);
-  const { createWorkspace } = useWorkspaceSetup(userId);
+  const { createWorkspace } = useWorkspaceSetup(userId, onWorkspaceCreated);
   const isLocked = phase !== 'idle';
   const defaultPlan = PLAN_CATALOGUE[DEFAULT_PLAN_CODE];
 
