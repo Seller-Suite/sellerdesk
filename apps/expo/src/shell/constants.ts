@@ -19,28 +19,28 @@ export const ACCOUNT_SIGN_OUT_KEY = 'sign-out';
 export const NO_WORKSPACES: readonly WorkspaceListItem[] = [];
 
 // Width of the desktop sidebar when it is open and when it is collapsed to its icon rail.
-export const SIDEBAR_EXPANDED_CLASSES = 'w-64';
+export const SIDEBAR_EXPANDED_CLASSES = 'w-69';
 export const SIDEBAR_COLLAPSED_CLASSES = 'w-16';
 
-// Heading of each sidebar group; a group heading is shown only while the sidebar is open.
-export const SIDEBAR_SECTION_HEADINGS = {
-  workspace: shellStrings.sectionWorkspace,
-  growth: shellStrings.sectionGrowth,
-} as const;
+// Row of the sidebar: a 48 pt target that fills the width and keeps its icon and label on one line.
+export const SIDEBAR_ROW_CLASSES = 'min-h-12 flex-row items-center gap-3 rounded-md px-3';
 
-// Row of the sidebar: a 44 pt target that fills the width and keeps its icon and label on one line.
-export const SIDEBAR_ROW_CLASSES = 'min-h-11 flex-row items-center gap-3 rounded-md px-3';
+// Space the mobile floating bottom nav takes above the safe-area inset (the pill plus its gap), kept free under toasts.
+export const SHELL_BOTTOM_NAV_CLEARANCE = 72;
+
+// Height of the desktop global header, from the Figma frame.
+export const SHELL_HEADER_HEIGHT_CLASSES = 'h-19';
 
 // Selected row surface, the same accent as the selected inbox row.
 export const SIDEBAR_ROW_SELECTED_CLASSES = 'bg-accent';
 
-// Shell navigation model. Planned modules carry no href; each built module gets its screen route here and nowhere else.
+// Shell navigation model, in the order of the Figma sidebar. Planned modules carry no href and show a coming-soon message when selected;
+// each built module gets its screen route here and nowhere else.
 export const SHELL_MODULES: readonly ShellModule[] = [
   {
     key: 'overview',
     label: shellStrings.navOverview,
     icon: 'house',
-    section: 'workspace',
     mobileTab: 'more',
     isBuilt: true,
     href: '/home',
@@ -50,15 +50,14 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     label: shellStrings.navUnifiedInbox,
     shortLabel: shellStrings.navInbox,
     icon: 'messageCircle',
-    section: 'workspace',
     mobileTab: 'primary',
-    isBuilt: false,
+    isBuilt: true,
+    href: '/inbox',
   },
   {
     key: 'orders',
     label: shellStrings.navOrders,
-    icon: 'shoppingBag',
-    section: 'workspace',
+    icon: 'package',
     mobileTab: 'primary',
     isBuilt: false,
   },
@@ -66,8 +65,7 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     key: 'products',
     label: shellStrings.navProducts,
     shortLabel: shellStrings.navProductsShort,
-    icon: 'package',
-    section: 'workspace',
+    icon: 'layers',
     mobileTab: 'primary',
     isBuilt: false,
   },
@@ -75,7 +73,6 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     key: 'customers',
     label: shellStrings.navCustomers,
     icon: 'users',
-    section: 'workspace',
     mobileTab: 'primary',
     isBuilt: false,
   },
@@ -83,23 +80,20 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     key: 'invoices',
     label: shellStrings.navInvoices,
     icon: 'fileText',
-    section: 'workspace',
     mobileTab: 'more',
     isBuilt: false,
   },
   {
     key: 'automations',
     label: shellStrings.navAutomations,
-    icon: 'slidersHorizontal',
-    section: 'growth',
+    icon: 'zap',
     mobileTab: 'more',
     isBuilt: false,
   },
   {
     key: 'reports',
     label: shellStrings.navReports,
-    icon: 'layers',
-    section: 'growth',
+    icon: 'chartColumn',
     mobileTab: 'more',
     isBuilt: false,
   },
@@ -107,7 +101,6 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     key: 'settings',
     label: shellStrings.navSettings,
     icon: 'settings',
-    section: 'footer',
     mobileTab: 'more',
     isBuilt: true,
     href: '/account-settings',

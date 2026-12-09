@@ -17,7 +17,7 @@ export type WorkspaceStackProps = {
 // Sends every signed-in seller without a workspace to setup; email verification is not required, so a social sign-in with an unverified email is not held back.
 // Setup stays open once a workspace exists, so the switcher's Create business entry can reach it; the (workspace) group opens for a seller with a workspace.
 // While the workspace list loads, the workspace screens stay mounted under a loading cover, so a deep link or a
-// router.replace('/home') right after sign-in is never lost; the guards then settle on setup or home.
+// router.replace('/inbox') right after sign-in is never lost; the guards then settle on setup or the inbox.
 export function WorkspaceStack({ access, userId }: WorkspaceStackProps) {
   const canCheckWorkspaces = access.canUseWorkspace;
   const workspaces = useWorkspaces({ enabled: canCheckWorkspaces, userId });

@@ -57,7 +57,7 @@ export default function RootLayout() {
   );
 }
 
-// Loads fonts, checks the session and gates the route groups; a session that gains workspace access lands on the home page.
+// Loads fonts, checks the session and gates the route groups; a session that gains workspace access lands on the inbox.
 function RootLayoutContent() {
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,

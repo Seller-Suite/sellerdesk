@@ -1,8 +1,6 @@
 // User-facing copy of the workspace shell; every string the shell shows lives here so the wording is reviewed in one place.
 export const shellStrings = {
   mainNavigationLabel: 'Main navigation',
-  sectionWorkspace: 'Workspace',
-  sectionGrowth: 'Growth',
   navOverview: 'Overview',
   navUnifiedInbox: 'Unified Inbox',
   navInbox: 'Inbox',
@@ -14,6 +12,10 @@ export const shellStrings = {
   navAutomations: 'Automations',
   navReports: 'Reports & Analytics',
   navSettings: 'Settings',
+  businessWorkspaceLabel: 'Business Workspace',
+  notificationsLabel: 'Notifications',
+  notificationsComingSoon: 'Notifications are coming soon.',
+  moduleComingSoon: (label: string) => `${label} is coming soon.`,
   moreLabel: 'More',
   moreTitle: 'More',
   collapseSidebar: 'Collapse sidebar',

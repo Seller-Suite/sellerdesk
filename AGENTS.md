@@ -166,9 +166,8 @@ P2 / out of scope: advanced AI/chatbots, visual automation builder, mass campaig
 Recommended desktop main sidebar:
 
 - Workspace selector at top.
-- Workspace: Overview, Unified Inbox, Orders, Products & Inventory, Customers, Invoices & Payments.
-- Growth: Automations, Reports & Analytics (only expose when available).
-- Bottom: Settings, Help & Support (as available), account control.
+- One flat list, as in the Figma (D-66): Overview, Unified Inbox, Orders, Products & Inventory, Customers, Invoices & Payments, Automations, Reports & Analytics, Settings. A module whose screen is not built stays visible and shows a 'coming soon' message when selected.
+- Global header: SellerDesk lockup, notifications, account control, theme toggle. Help & Support when available.
 - Keep the sidebar collapsible; remove permanent marketing/promotional cards. No redundant top-level items for categories, inventory, shipping, returns, tags, templates, integrations or individual channels. Put those in their owning module or Settings. Unread badge is meaningful; avoid fake counts.
 
 Mobile: rounded floating bottom navigation with Inbox, Orders, Products, Customers and More. More exposes Overview, Invoices & Payments, Automations, Reports & Analytics, Settings and support as implemented. No greeting/promotional banner in Inbox. Web and mobile must have equivalent business capabilities, not necessarily identical layouts.

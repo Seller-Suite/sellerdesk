@@ -2,9 +2,6 @@ import type { WorkspaceListItem } from '@repo/contracts';
 import type { IconName } from '@repo/ui';
 import type { Href } from 'expo-router';
 
-// Where a module appears in the desktop sidebar: the workspace list, the growth list, or the footer above the account control.
-export type ShellSection = 'workspace' | 'growth' | 'footer';
-
 // Where a module appears on mobile: a primary tab in the floating bar, or the More menu.
 export type ShellMobileTab = 'primary' | 'more';
 
@@ -14,14 +11,13 @@ type ShellModuleBase = {
   label: string;
   shortLabel?: string;
   icon: IconName;
-  section: ShellSection;
   mobileTab: ShellMobileTab;
 };
 
 // A module whose screen exists: only these carry a route, so the shell can never link to a missing screen.
 export type BuiltShellModule = ShellModuleBase & { isBuilt: true; href: Href };
 
-// A planned module: shown in no navigation until its screen is built.
+// A planned module: shown in the navigation as designed, but it has no route; selecting it says it is coming soon.
 export type PlannedShellModule = ShellModuleBase & { isBuilt: false };
 
 // One entry of the shell's navigation model.

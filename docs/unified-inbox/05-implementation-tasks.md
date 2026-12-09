@@ -234,7 +234,7 @@ Spec: `07-plans-and-entitlements.md`. Run these tasks in the position given unde
 
 ### FND-13 — App shell, `(workspace)` route group, workspace context `M`
 
-- **Do:** `apps/expo/src/app/(workspace)/_layout.tsx` under the existing `Stack.Protected`; workspace context (selected workspace id from `GET /api/workspaces`, persisted per user); sidebar (web/tablet) and floating bottom nav (mobile) showing **built modules only**; replace template residue (`+not-found.tsx` copy, scheme/bundle placeholders) as part of T-003 follow-up.
+- **Do:** `apps/expo/src/app/(workspace)/_layout.tsx` under the existing `Stack.Protected`; workspace context (selected workspace id from `GET /api/workspaces`, persisted per user); sidebar (web/tablet) and floating bottom nav (mobile) showing every module as designed (D-66); an unbuilt module shows a 'coming soon' toast; replace template residue (`+not-found.tsx` copy, scheme/bundle placeholders) as part of T-003 follow-up.
 - **Tests:** guard behaviour; workspace switch clears queries whose key[2] differs (needs FND-14).
 
 ### FND-14 — Query client policy `S`

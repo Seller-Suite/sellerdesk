@@ -30,6 +30,50 @@ describe('WorkspaceSwitcher', () => {
     expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
   });
 
+  it('shows the business workspace caption under the name only in the card variant', async () => {
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceSwitcher isCard />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
+    expect(screen.getByText('Acme')).toBeOnTheScreen();
+    expect(screen.getByText('Business Workspace')).toBeOnTheScreen();
+  });
+
+  it('leaves out the caption in the plain variant', async () => {
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceSwitcher />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
+  });
+
+  it('shows only the avatar when compact, and keeps the business name for screen readers', async () => {
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceSwitcher isCompact />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
+    expect(screen.queryByText('Acme')).toBeNull();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
+  });
+
   it('lists every business and the Create business entry in its menu', async () => {
     const { storage } = createMemoryStorage();
     const wrapper = createShellTestWrapper({
