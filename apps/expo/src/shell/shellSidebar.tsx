@@ -2,29 +2,26 @@ import { Box, Icon, IconButton, Pressable, Text } from '@repo/ui';
 import { Link } from 'expo-router';
 import { useState } from 'react';
 
-import { AccountControl } from './accountControl';
 import {
   SHELL_MODULES,
   SIDEBAR_COLLAPSED_CLASSES,
   SIDEBAR_EXPANDED_CLASSES,
   SIDEBAR_ROW_CLASSES,
   SIDEBAR_ROW_SELECTED_CLASSES,
-  SIDEBAR_SECTION_HEADINGS,
 } from './constants';
+import { useComingSoon } from './hooks/useComingSoon';
 import { shellStrings } from './strings';
-import type { BuiltShellModule } from './types';
-import { getFooterModules, groupSidebarModules } from './utils';
+import type { ShellModule } from './types';
+import { buildModuleComingSoonMessage } from './utils';
 import { WorkspaceSwitcher } from './workspaceSwitcher';
 
 export type ShellSidebarProps = {
   activeModuleKey: string | undefined;
 };
 
-// Desktop sidebar: the business switcher and collapse toggle on top, the built module groups, then Settings and the account control at the bottom.
+// Desktop sidebar: the business switcher on top, every module in one list as in Figma, and the collapse toggle at the bottom.
 export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const groups = groupSidebarModules(SHELL_MODULES);
-  const footerModules = getFooterModules(SHELL_MODULES);
   const toggleLabel = isCollapsed ? shellStrings.expandSidebar : shellStrings.collapseSidebar;
 
   return (
@@ -33,10 +30,20 @@ export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
         isCollapsed ? SIDEBAR_COLLAPSED_CLASSES : SIDEBAR_EXPANDED_CLASSES
       }`}
     >
-      <Box className={isCollapsed ? 'items-center gap-2 px-2' : 'flex-row items-center gap-2 px-3'}>
-        <Box className={isCollapsed ? undefined : 'min-w-0 flex-1'}>
-          <WorkspaceSwitcher isCompact={isCollapsed} />
-        </Box>
+      <Box className={isCollapsed ? 'items-center px-2' : 'px-3'}>
+        <WorkspaceSwitcher isCompact={isCollapsed} isCard />
+      </Box>
+      <Box className="flex-1 gap-2 px-3">
+        {SHELL_MODULES.map((module) => (
+          <ShellNavRow
+            isActive={module.key === activeModuleKey}
+            isCollapsed={isCollapsed}
+            key={module.key}
+            module={module}
+          />
+        ))}
+      </Box>
+      <Box className={isCollapsed ? 'items-center px-2' : 'px-3'}>
         <IconButton
           accessibilityLabel={toggleLabel}
           accessibilityState={{ expanded: !isCollapsed }}
@@ -50,69 +57,59 @@ export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
           />
         </IconButton>
       </Box>
-      <Box className="flex-1 gap-4 px-2">
-        {groups.map((group) => (
-          <Box className="gap-1" key={group.section}>
-            {isCollapsed ? null : (
-              <Text className="px-3 text-muted-foreground" variant="caption">
-                {SIDEBAR_SECTION_HEADINGS[group.section]}
-              </Text>
-            )}
-            {group.modules.map((module) => (
-              <ShellNavRow
-                isActive={module.key === activeModuleKey}
-                isCollapsed={isCollapsed}
-                key={module.key}
-                module={module}
-              />
-            ))}
-          </Box>
-        ))}
-      </Box>
-      <Box className="gap-1 border-t border-border px-2 pt-3">
-        {footerModules.map((module) => (
-          <ShellNavRow
-            isActive={module.key === activeModuleKey}
-            isCollapsed={isCollapsed}
-            key={module.key}
-            module={module}
-          />
-        ))}
-        <AccountControl isCompact={isCollapsed} />
-      </Box>
     </Box>
   );
 }
 
 export type ShellNavRowProps = {
-  module: BuiltShellModule;
+  module: ShellModule;
   isActive: boolean;
   isCollapsed: boolean;
 };
 
-// One sidebar link to a built module: an Expo Router Link with asChild, so web renders a real anchor with the route and Enter follows it.
-// It replaces the open screen like the bottom bar does; collapsed, it keeps its accessible name and shows only the icon.
+// One sidebar entry. A built module is an Expo Router Link with asChild, so web renders a real anchor and Enter follows it;
+// a planned module is a button that says it is coming soon. Collapsed, a row keeps its accessible name and shows only the icon.
 function ShellNavRow({ module, isActive, isCollapsed }: ShellNavRowProps) {
+  const showComingSoon = useComingSoon();
+  const rowClasses = `${SIDEBAR_ROW_CLASSES} ${isActive ? SIDEBAR_ROW_SELECTED_CLASSES : ''} ${
+    isCollapsed ? 'justify-center px-0' : ''
+  }`;
+  const content = (
+    <>
+      <Icon color={isActive ? 'primary' : 'mutedForeground'} icon={module.icon} size={24} />
+      {isCollapsed ? null : (
+        <Text
+          className={isActive ? 'text-primary' : 'text-foreground'}
+          numberOfLines={1}
+          variant="body"
+        >
+          {module.label}
+        </Text>
+      )}
+    </>
+  );
+
+  if (!module.isBuilt) {
+    return (
+      <Pressable
+        accessibilityLabel={module.label}
+        className={rowClasses}
+        onPress={() => showComingSoon(buildModuleComingSoonMessage(module.label))}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
   return (
     <Link asChild href={module.href} replace>
       <Pressable
         accessibilityLabel={module.label}
         accessibilityRole="link"
         accessibilityState={{ selected: isActive }}
-        className={`${SIDEBAR_ROW_CLASSES} ${isActive ? SIDEBAR_ROW_SELECTED_CLASSES : ''} ${
-          isCollapsed ? 'justify-center px-0' : ''
-        }`}
+        className={rowClasses}
       >
-        <Icon color={isActive ? 'primary' : 'mutedForeground'} icon={module.icon} size={20} />
-        {isCollapsed ? null : (
-          <Text
-            className={isActive ? 'text-primary' : 'text-foreground'}
-            numberOfLines={1}
-            variant="label"
-          >
-            {module.label}
-          </Text>
-        )}
+        {content}
       </Pressable>
     </Link>
   );

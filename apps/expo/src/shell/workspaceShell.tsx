@@ -1,11 +1,12 @@
-import { useIsWideLayout } from '@repo/ui';
+import { ToastProvider, useIsWideLayout } from '@repo/ui';
 import { Stack, usePathname, useRouter, type Href } from 'expo-router';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { SHELL_MODULES } from './constants';
+import { SHELL_BOTTOM_NAV_CLEARANCE, SHELL_MODULES } from './constants';
 import { ShellBottomNav } from './shellBottomNav';
 import { ShellCover } from './shellCover';
+import { ShellHeader } from './shellHeader';
 import { ShellSidebar } from './shellSidebar';
 import { shellStrings } from './strings';
 import { useHasMounted } from './hooks/useHasMounted';
@@ -18,7 +19,8 @@ function renderHeaderSwitcher() {
   return <WorkspaceSwitcher />;
 }
 
-// Shell for the signed-in workspace screens: the sidebar on wide screens or the floating bottom nav on narrow ones, around one stack.
+// Shell for the signed-in workspace screens: the global header and sidebar on wide screens or the floating bottom nav on narrow ones, around one stack.
+// It also hosts the toasts, lifted above the bottom nav on narrow screens so a message never covers it.
 // The stack always stays mounted; only the chrome waits for the layout and the selected business, under a neutral cover.
 export function WorkspaceShell() {
   const { isSelectionReady } = useWorkspaceContext();
@@ -39,33 +41,39 @@ export function WorkspaceShell() {
   }
 
   return (
-    <View className={showSidebar ? 'flex-1 flex-row' : 'flex-1'}>
-      {showSidebar ? <ShellSidebar activeModuleKey={activeModuleKey} /> : null}
-      <View className="min-h-0 min-w-0 flex-1">
-        <Stack
-          screenOptions={{
-            headerBackButtonDisplayMode: 'minimal',
-            headerLargeTitle: true,
-            headerShadowVisible: false,
-            headerRight: showBottomNav ? renderHeaderSwitcher : undefined,
-          }}
-        >
-          <Stack.Screen name="home" options={{ title: shellStrings.overviewScreenTitle }} />
-          <Stack.Screen
-            name="account-settings"
-            options={{ title: shellStrings.accountSettingsScreenTitle }}
+    <ToastProvider bottomOffset={showBottomNav ? bottom + SHELL_BOTTOM_NAV_CLEARANCE : 0}>
+      <View className="flex-1">
+        {showSidebar ? <ShellHeader /> : null}
+        <View className={showSidebar ? 'min-h-0 flex-1 flex-row' : 'min-h-0 flex-1'}>
+          {showSidebar ? <ShellSidebar activeModuleKey={activeModuleKey} /> : null}
+          <View className="min-h-0 min-w-0 flex-1">
+            <Stack
+              screenOptions={{
+                headerBackButtonDisplayMode: 'minimal',
+                headerLargeTitle: true,
+                headerShadowVisible: false,
+                headerRight: showBottomNav ? renderHeaderSwitcher : undefined,
+              }}
+            >
+              <Stack.Screen name="home" options={{ title: shellStrings.overviewScreenTitle }} />
+              <Stack.Screen name="inbox" options={{ headerShown: false }} />
+              <Stack.Screen
+                name="account-settings"
+                options={{ title: shellStrings.accountSettingsScreenTitle }}
+              />
+              <Stack.Screen name="index" options={{ title: shellStrings.indexScreenTitle }} />
+            </Stack>
+          </View>
+        </View>
+        {showBottomNav ? (
+          <ShellBottomNav
+            activeModuleKey={activeModuleKey}
+            bottomInset={bottom}
+            onNavigate={navigateTo}
           />
-          <Stack.Screen name="index" options={{ title: shellStrings.indexScreenTitle }} />
-        </Stack>
+        ) : null}
+        {isShellReady ? null : <ShellCover />}
       </View>
-      {showBottomNav ? (
-        <ShellBottomNav
-          activeModuleKey={activeModuleKey}
-          bottomInset={bottom}
-          onNavigate={navigateTo}
-        />
-      ) : null}
-      {isShellReady ? null : <ShellCover />}
-    </View>
+    </ToastProvider>
   );
 }

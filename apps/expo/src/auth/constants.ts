@@ -4,7 +4,8 @@ import type { AuthActionError } from '@repo/auth';
 /** Route paths for the auth flow; each one matches a screen file in src/app/(auth). */
 export const AUTH_ROUTES = {
   SIGN_IN: '/sign-in',
-  WORKSPACE_HOME: '/home',
+  /** Where a signed-in seller with a workspace lands: the Unified Inbox. */
+  WORKSPACE_HOME: '/inbox',
 } as const;
 
 /** Fills the space under the header so the auth stack's bottom safe-area edge bounds every auth screen. */

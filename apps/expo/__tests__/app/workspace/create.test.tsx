@@ -85,6 +85,6 @@ describe('workspace/create route', () => {
     });
 
     expect(mockReplace).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith('/home');
+    expect(mockReplace).toHaveBeenCalledWith('/inbox');
   });
 });

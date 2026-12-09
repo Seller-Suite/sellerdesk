@@ -6,7 +6,7 @@ import { useState } from 'react';
 
 import { authClient } from '@/lib/authClient';
 
-/** Overview, the landing screen of the workspace shell at /home: shows the signed-in account and links to its settings. */
+/** Overview, at /home: shows the signed-in account and links to its settings. The landing screen is the Unified Inbox. */
 export default function OverviewRoute() {
   const { data } = authClient.useSession();
   const router = useRouter();

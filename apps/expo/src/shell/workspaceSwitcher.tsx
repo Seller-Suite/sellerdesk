@@ -1,33 +1,32 @@
-import { Avatar, Icon, Menu, Pressable, Text, type MenuItem } from '@repo/ui';
+import { Avatar, Box, Icon, Menu, Pressable, Text } from '@repo/ui';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
-import { SWITCHER_CREATE_BUSINESS_KEY } from './constants';
 import { shellStrings } from './strings';
+import { buildBusinessMenuItems } from './utils';
 import { useWorkspaceContext } from './workspaceContext';
 
+export type WorkspaceSwitcherProps = {
+  isCompact?: boolean;
+  /** Draws the switcher as the bordered card of the desktop sidebar, with the workspace type under the name. */
+  isCard?: boolean;
+};
+
 // Business switcher: a button that names the current business and opens a menu of the businesses and Create business.
-export function WorkspaceSwitcher({ isCompact = false }: { isCompact?: boolean }) {
+export function WorkspaceSwitcher({ isCompact = false, isCard = false }: WorkspaceSwitcherProps) {
   const { workspaces, selectedWorkspace, selectWorkspace } = useWorkspaceContext();
   const router = useRouter();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   if (selectedWorkspace === undefined) return null;
 
-  const menuItems: MenuItem[] = [
-    ...workspaces.map((workspace): MenuItem => ({
-      key: workspace.id,
-      label: workspace.name,
-      icon: workspace.id === selectedWorkspace.id ? 'check' : undefined,
-      onPress: () => selectWorkspace(workspace.id),
-    })),
-    {
-      key: SWITCHER_CREATE_BUSINESS_KEY,
-      label: shellStrings.createBusiness,
-      icon: 'plus',
-      onPress: () => router.push('/workspace/create'),
-    },
-  ];
+  const menuItems = buildBusinessMenuItems({
+    workspaces,
+    selectedWorkspaceId: selectedWorkspace.id,
+    onSelectWorkspace: selectWorkspace,
+    onCreateBusiness: () => router.push('/workspace/create'),
+  });
+  const cardClasses = isCard ? 'min-h-16 gap-3 border border-border bg-card p-3' : 'gap-2 px-2';
 
   return (
     <>
@@ -37,16 +36,23 @@ export function WorkspaceSwitcher({ isCompact = false }: { isCompact?: boolean }
         className={
           isCompact
             ? 'min-h-11 items-center justify-center rounded-md'
-            : 'min-h-11 flex-row items-center gap-2 rounded-md px-2'
+            : `min-h-11 flex-row items-center rounded-md ${cardClasses}`
         }
         onPress={() => setIsMenuOpen(true)}
       >
-        <Avatar name={selectedWorkspace.name} size="sm" />
+        <Avatar name={selectedWorkspace.name} size={isCard ? 'md' : 'sm'} />
         {isCompact ? null : (
           <>
-            <Text className="min-w-0 flex-1" numberOfLines={1} variant="label">
-              {selectedWorkspace.name}
-            </Text>
+            <Box className="min-w-0 flex-1">
+              <Text numberOfLines={1} variant="label">
+                {selectedWorkspace.name}
+              </Text>
+              {isCard ? (
+                <Text className="text-muted-foreground" numberOfLines={1} variant="caption">
+                  {shellStrings.businessWorkspaceLabel}
+                </Text>
+              ) : null}
+            </Box>
             <Icon color="mutedForeground" icon="chevronDown" size={16} />
           </>
         )}
