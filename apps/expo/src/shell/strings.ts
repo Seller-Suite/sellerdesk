@@ -12,7 +12,6 @@ export const shellStrings = {
   navAutomations: 'Automations',
   navReports: 'Reports & Analytics',
   navSettings: 'Settings',
-  businessWorkspaceLabel: 'Business Workspace',
   notificationsLabel: 'Notifications',
   notificationsComingSoon: 'Notifications are coming soon.',
   moduleComingSoon: (label: string) => `${label} is coming soon.`,

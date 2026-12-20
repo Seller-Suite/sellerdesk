@@ -5,7 +5,7 @@ import { PLAN_FEATURE_ROWS } from './constants';
 /** Names and explains each comparison row beside the plan columns; the top padding matches the plan header so rows line up. */
 export function PlanFeatureGuide() {
   return (
-    <Box className="w-64 pb-6 pt-[214px]" testID="plan-feature-guide">
+    <Box className="w-64 pb-6 pt-[214px] web:pt-51.5 web:pb-4" testID="plan-feature-guide">
       {PLAN_FEATURE_ROWS.map((row, index) => (
         <Box
           className={`flex-row items-center gap-4 ${index === PLAN_FEATURE_ROWS.length - 1 ? 'h-26' : 'h-16'}`}

@@ -43,3 +43,77 @@
     }
   }
 }
+
+/* The workspace follows the sidebar width. Keep the icon column anchored during reversals. */
+.shell-sidebar .shell-sidebar-switcher {
+  overflow: hidden;
+}
+
+.shell-sidebar.shell-sidebar-compact .shell-sidebar-switcher {
+  margin-inline: calc(-1 * var(--spacing));
+  padding-inline: calc(var(--spacing) * 0.625);
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.shell-sidebar.shell-sidebar-compact .shell-sidebar-row {
+  padding-inline: calc(var(--spacing) * 2.5);
+}
+
+.shell-sidebar.shell-sidebar-compact .shell-sidebar-label {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shell-sidebar {
+    transition: width 220ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .shell-sidebar .shell-sidebar-row,
+  .shell-sidebar .shell-sidebar-switcher {
+    transition:
+      margin-inline 220ms cubic-bezier(0.2, 0, 0, 1),
+      padding-inline 220ms cubic-bezier(0.2, 0, 0, 1),
+      background-color 150ms ease,
+      border-color 150ms ease;
+  }
+
+  .shell-sidebar .shell-sidebar-label {
+    transition:
+      opacity 130ms ease-out 65ms,
+      visibility 0s;
+  }
+
+  .shell-sidebar.shell-sidebar-compact .shell-sidebar-label {
+    transition:
+      opacity 90ms ease-in,
+      visibility 0s linear 90ms;
+  }
+}
+
+/* Leave room for the header, switcher and bottom gutter on short screens. */
+.shell-dropdown {
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
+.shell-sidebar .shell-dropdown {
+  min-width: calc(var(--spacing) * 52);
+  max-height: min(50dvh, 100dvh - var(--spacing) * 36);
+  overflow-y: auto;
+}
+
+.shell-dropdown [role='menuitem'] {
+  flex-shrink: 0;
+}
+
+.shell-dropdown [role='menuitem'] > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex-shrink: 1;
+}
+
+.shell-dropdown [role='menuitem']:is(:hover, :focus-visible) {
+  background-color: var(--accent);
+}

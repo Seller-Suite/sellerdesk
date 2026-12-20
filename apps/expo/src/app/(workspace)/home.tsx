@@ -35,9 +35,17 @@ export default function OverviewRoute() {
 
   return (
     <Screen>
-      <Text variant="title">{data?.user.name}</Text>
-      <Text selectable>{data?.user.email}</Text>
-      {user?.username ? <Text selectable>Username {user.username}</Text> : null}
+      <Text numberOfLines={1} variant="title">
+        {data?.user.name}
+      </Text>
+      <Text selectable numberOfLines={1}>
+        {data?.user.email}
+      </Text>
+      {user?.username ? (
+        <Text selectable numberOfLines={1}>
+          Username {user.username}
+        </Text>
+      ) : null}
       {error ? <Text accessibilityRole="alert">Could not sign out. Please try again.</Text> : null}
       <Button
         label="Account settings"

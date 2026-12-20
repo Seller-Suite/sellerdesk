@@ -1,5 +1,5 @@
 import type { ThemeColorToken } from '@repo/ui';
-import type { ImageSourcePropType } from 'react-native';
+import type { ComponentType } from 'react';
 
 // Channels offered on the first-channel screen; Messenger is shown as designed but cannot be connected yet.
 export type ConnectChannelKey = 'whatsapp' | 'instagram' | 'messenger';
@@ -9,7 +9,7 @@ export type ConnectChannelKey = 'whatsapp' | 'instagram' | 'messenger';
 export type ConnectChannel = {
   key: ConnectChannelKey;
   name: string;
-  brandMark: ImageSourcePropType;
+  BrandIcon: ComponentType<{ size: number }>;
   motifToken?: ThemeColorToken;
   motifColor?: string;
 };

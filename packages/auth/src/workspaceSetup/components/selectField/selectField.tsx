@@ -89,13 +89,14 @@ export function SelectField({
           role="combobox"
           accessibilityState={{ disabled, expanded: isOpen }}
           accessibilityValue={{ text: displayLabel || placeholder }}
-          className={`min-h-12 w-full flex-row items-center gap-2 rounded-sm border bg-card px-4 py-2 hover:bg-muted ${error ? 'border-destructive' : 'border-input focus:border-ring'}`}
+          className={`min-h-12 web:lg:min-h-10 w-full flex-row items-center gap-2 rounded-sm border bg-card px-4 py-2 hover:bg-muted ${error ? 'border-destructive' : 'border-input focus:border-ring'}`}
           onPress={() => (isOpen ? closeList() : onOpenChange(true))}
           tabIndex={0}
           testID={testID}
         >
           {selected?.leading ? <Text variant="bodyCompact">{selected.leading}</Text> : null}
           <Text
+            numberOfLines={1}
             className={`flex-1 lg:text-body ${displayLabel ? 'text-foreground' : 'text-muted-foreground'}`}
             variant="bodyCompact"
           >

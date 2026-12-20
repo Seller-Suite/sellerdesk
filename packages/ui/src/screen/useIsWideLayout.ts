@@ -1,9 +1,6 @@
-import { breakpoints } from '@repo/theme';
-import { useWindowDimensions } from 'react-native';
+import { useScreenSize } from './useScreenSize';
 
-// True from the lg breakpoint up, where the desktop layout applies; used where copy or structure differs by width, not just styling.
+// Keep the permanent sidebar and global header on laptop-sized windows.
 export function useIsWideLayout(): boolean {
-  const { width } = useWindowDimensions();
-
-  return width >= breakpoints.lg;
+  return useScreenSize() === 'laptop';
 }

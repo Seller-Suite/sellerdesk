@@ -24,7 +24,7 @@ export function PlanCard({ plan, billingCurrency, isSelected, onSelect }: PlanCa
       accessibilityLabel={`${plan.name}, ${formatPlanPrice(priceMinor, billingCurrency)}`}
       accessibilityRole="radio"
       accessibilityState={{ checked: isSelected }}
-      className={`min-w-0 flex-1 rounded-md bg-card ${isSelected ? 'border-2 border-primary p-[23px]' : 'border border-border p-6'}`}
+      className={`min-w-0 flex-1 rounded-md bg-card ${isSelected ? 'border-2 border-primary p-[23px] web:p-[15px]' : 'border border-border p-6 web:p-4'}`}
       dimWhenDisabled={false}
       onPress={() => onSelect(plan, cardRef.current)}
       ref={cardRef}

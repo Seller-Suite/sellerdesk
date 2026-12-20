@@ -1,6 +1,7 @@
 import { Avatar, Box, Icon, Menu, Pressable, Text } from '@repo/ui';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { Platform, type View } from 'react-native';
 
 import { shellStrings } from './strings';
 import { buildBusinessMenuItems } from './utils';
@@ -8,13 +9,19 @@ import { useWorkspaceContext } from './workspaceContext';
 
 export type WorkspaceSwitcherProps = {
   isCompact?: boolean;
-  /** Draws the switcher as the bordered card of the desktop sidebar, with the workspace type under the name. */
+  /** Draws the switcher as the bordered card of the desktop sidebar. */
   isCard?: boolean;
+  inHeader?: boolean;
 };
 
 // Business switcher: a button that names the current business and opens a menu of the businesses and Create business.
-export function WorkspaceSwitcher({ isCompact = false, isCard = false }: WorkspaceSwitcherProps) {
+export function WorkspaceSwitcher({
+  isCompact = false,
+  isCard = false,
+  inHeader = false,
+}: WorkspaceSwitcherProps) {
   const { workspaces, selectedWorkspace, selectWorkspace } = useWorkspaceContext();
+  const triggerRef = useRef<View>(null);
   const router = useRouter();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -26,38 +33,48 @@ export function WorkspaceSwitcher({ isCompact = false, isCard = false }: Workspa
     onSelectWorkspace: selectWorkspace,
     onCreateBusiness: () => router.push('/workspace/create'),
   });
-  const cardClasses = isCard ? 'min-h-16 gap-3 border border-border bg-card p-3' : 'gap-2 px-2';
+  // Keep the desktop card mounted so the avatar can slide without moving the rows below it.
+  const isWebCard = isCard && Platform.OS === 'web';
+  const anchored = isWebCard || (inHeader && Platform.OS === 'web');
+  const compactLayout = isCompact && !isWebCard;
+  const cardClasses = isCard
+    ? 'shell-sidebar-switcher gap-3 border border-border bg-card px-3 py-1.5'
+    : inHeader
+      ? 'gap-2'
+      : 'gap-2 px-2';
 
-  return (
+  const switcher = (
     <>
       <Pressable
+        ref={triggerRef}
         accessibilityLabel={`${shellStrings.switchBusiness}: ${selectedWorkspace.name}`}
         accessibilityState={{ expanded: isMenuOpen }}
         className={
-          isCompact
+          compactLayout
             ? 'min-h-11 items-center justify-center rounded-md'
             : `min-h-11 flex-row items-center rounded-md ${cardClasses}`
         }
-        onPress={() => setIsMenuOpen(true)}
+        onPress={() => setIsMenuOpen(!isMenuOpen)}
       >
         <Avatar name={selectedWorkspace.name} size={isCard ? 'md' : 'sm'} />
-        {isCompact ? null : (
+        {compactLayout ? null : (
           <>
-            <Box className="min-w-0 flex-1">
+            <Box
+              aria-hidden={isCompact}
+              className={inHeader ? 'min-w-0 shrink' : 'shell-sidebar-label min-w-0 flex-1'}
+            >
               <Text numberOfLines={1} variant="label">
                 {selectedWorkspace.name}
               </Text>
-              {isCard ? (
-                <Text className="text-muted-foreground" numberOfLines={1} variant="caption">
-                  {shellStrings.businessWorkspaceLabel}
-                </Text>
-              ) : null}
             </Box>
-            <Icon color="mutedForeground" icon="chevronDown" size={16} />
+            <Box aria-hidden={isCompact} className="shell-sidebar-label">
+              <Icon color="mutedForeground" icon="chevronDown" size={16} />
+            </Box>
           </>
         )}
       </Pressable>
       <Menu
+        anchorRef={anchored ? triggerRef : undefined}
         isOpen={isMenuOpen}
         items={menuItems}
         onClose={() => setIsMenuOpen(false)}
@@ -65,4 +82,5 @@ export function WorkspaceSwitcher({ isCompact = false, isCard = false }: Workspa
       />
     </>
   );
+  return anchored ? <Box className="relative">{switcher}</Box> : switcher;
 }

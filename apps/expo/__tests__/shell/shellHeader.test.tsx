@@ -12,7 +12,7 @@ import {
   GLOBEX_WORKSPACE,
 } from '../utils/shellTestProviders';
 
-// Two businesses, so the compact account menu has more than one business row to list.
+// Two businesses, so the compact workspace menu has more than one business row to list.
 const TWO_BUSINESSES: readonly WorkspaceListItem[] = [ACME_WORKSPACE, GLOBEX_WORKSPACE];
 
 const mockPush = jest.fn();
@@ -90,10 +90,14 @@ describe('ShellHeader', () => {
     expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
   });
 
-  it('shows the signed-in name beside the avatar on wide screens', async () => {
+  it('orders desktop controls by notification, theme and avatar', async () => {
     await renderShellHeader();
 
-    expect(screen.getByText('Asha Rao')).toBeOnTheScreen();
+    expect(screen.queryByText('Asha Rao')).toBeNull();
+    const controls = screen.getAllByRole('button');
+    expect(controls[0]).toHaveAccessibleName('Notifications');
+    expect(controls[1]).toHaveAccessibleName('Switch to dark theme');
+    expect(controls[2]).toHaveAccessibleName('Account: Asha Rao');
   });
 
   it('shows the avatar alone on the compact masthead, without the name', async () => {
@@ -134,25 +138,25 @@ describe('ShellHeader', () => {
     expect(items[0]).toHaveAccessibleName('Sign out');
   });
 
-  it('lists each business, Create business and Sign out in the account menu on the compact masthead', async () => {
+  it('lists workspace actions separately from sign out on compact screens', async () => {
     await renderShellHeader({ isCompact: true, workspaces: TWO_BUSINESSES });
 
-    await openAccountMenu();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Switch business: Acme' }));
     // The business rows appear once the saved business has been read, so wait for the first one.
     await screen.findByRole('menuitem', { name: 'Acme' });
     const items = screen.getAllByRole('menuitem');
 
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(3);
     expect(items[0]).toHaveAccessibleName('Acme');
     expect(items[1]).toHaveAccessibleName('Globex');
     expect(items[2]).toHaveAccessibleName('Create business');
-    expect(items[3]).toHaveAccessibleName('Sign out');
+    expect(screen.queryByText('Sign out')).toBeNull();
   });
 
-  it('opens the create business route from the compact account menu', async () => {
+  it('opens the create business route from the compact workspace menu', async () => {
     await renderShellHeader({ isCompact: true, workspaces: TWO_BUSINESSES });
 
-    await openAccountMenu();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Switch business: Acme' }));
     await fireEvent.press(await screen.findByRole('menuitem', { name: 'Create business' }));
 
     expect(mockPush).toHaveBeenCalledWith('/workspace/create');

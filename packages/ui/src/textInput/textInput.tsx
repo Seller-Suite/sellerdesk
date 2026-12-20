@@ -56,13 +56,13 @@ function resolveRestingBorderClasses(
 
 const SIZE_CLASSES = {
   digit:
-    'h-14 rounded-sm border bg-card p-0 text-center font-inter-semibold text-title text-muted-foreground placeholder:text-muted-foreground',
-  // Sign-in code boxes: regular-weight foreground digits, 48px tall on narrow layouts and 50px from lg, with a 1.5px foreground focus outline.
-  code: 'h-12 rounded-sm border bg-card p-0 text-center font-inter text-title text-foreground lg:h-12.5',
-  // Setup-style forms: regular 16px entry text in the foreground colour at every width, with the muted colour kept for the placeholder.
-  form: 'h-12 rounded-sm border bg-card px-4 py-2 font-inter text-[16px] leading-5 text-foreground placeholder:text-muted-foreground',
+    'h-14 web:lg:h-10 rounded-sm border bg-card p-0 text-center font-inter-semibold text-title text-muted-foreground placeholder:text-muted-foreground',
+  // Sign-in code boxes: regular-weight foreground digits, 48px tall on narrow layouts and 50px on wide native and 40px on desktop, with a 1.5px foreground focus outline.
+  code: 'h-12 rounded-sm border bg-card p-0 text-center font-inter text-title text-foreground lg:h-12.5 web:lg:h-10',
+  // Setup-style forms: regular 16px entry text in the foreground colour with a compact desktop override, with the muted colour kept for the placeholder.
+  form: 'h-12 web:lg:h-10 web:lg:text-body rounded-sm border bg-card px-4 py-2 font-inter text-[16px] leading-5 text-foreground placeholder:text-muted-foreground',
   field:
-    'h-12 rounded-sm border-[0.8px] bg-card p-2 font-inter text-[16px] leading-5 text-muted-foreground placeholder:text-muted-foreground lg:border lg:font-inter-semibold lg:text-label',
+    'h-12 web:lg:h-10 rounded-sm border-[0.8px] bg-card p-2 font-inter text-[16px] leading-5 text-muted-foreground placeholder:text-muted-foreground lg:border lg:font-inter-semibold lg:text-label',
 } as const;
 
 // The ref is declared explicitly because the native class props do not include it; React 19 passes it as a prop.

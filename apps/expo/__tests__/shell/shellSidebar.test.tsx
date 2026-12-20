@@ -108,11 +108,11 @@ describe('ShellSidebar', () => {
     expect(screen.queryByText('Growth')).toBeNull();
   });
 
-  it('shows the business switcher as a card with the business workspace caption', async () => {
+  it('shows the business switcher without a subtitle', async () => {
     await renderSidebar(undefined);
 
     expect(screen.getByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
-    expect(screen.getByText('Business Workspace')).toBeOnTheScreen();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
   });
 
   it('marks the module of the open screen as selected', async () => {

@@ -18,9 +18,6 @@ import {
 // The WhatsApp entry of the channel catalogue, so the card gets the real brand mark and motif colour.
 const WHATSAPP_CHANNEL = CONNECT_CHANNELS[0];
 
-// Host element type React Native renders for the channel's brand mark image.
-const IMAGE_HOST_TYPE = 'Image';
-
 // Renders one channel card in the wide or narrow layout, with a spy for the Connect press.
 async function renderChannelConnectCard(isWide: boolean) {
   const onConnect = jest.fn();
@@ -35,15 +32,6 @@ async function renderChannelConnectCard(isWide: boolean) {
   return { onConnect };
 }
 
-// Returns the single brand mark image of the rendered card, failing the test when it is missing.
-function findBrandMark() {
-  const { root } = screen;
-  if (root === null) throw new Error('Expected the channel card to be rendered.');
-  const [brandMark] = root.queryAll((node) => node.type === IMAGE_HOST_TYPE);
-  if (brandMark === undefined) throw new Error('Expected the channel card to show its brand mark.');
-  return brandMark;
-}
-
 describe('ChannelConnectCard', () => {
   it.each([true, false])(
     'shows the channel name and its Connect button (isWide: %s)',
@@ -55,6 +43,19 @@ describe('ChannelConnectCard', () => {
       expect(within(connectButton).getByText('Connect')).toBeOnTheScreen();
     }
   );
+
+  it.each(CONNECT_CHANNELS)('renders $name as a vector', async (channel) => {
+    await render(
+      <ChannelConnectCard
+        channel={channel}
+        isWide
+        metrics={resolveConnectMetrics(true)}
+        onConnect={jest.fn()}
+      />
+    );
+    const mark = screen.getByTestId(`channel-icon-${channel.key}`, { includeHiddenElements: true });
+    expect(mark.queryAll((node) => node.type === 'RNSVGSvgView')).toHaveLength(1);
+  });
 
   it('sets the channel name and the Connect button at the wide card sizes', async () => {
     await renderChannelConnectCard(true);
@@ -79,7 +80,9 @@ describe('ChannelConnectCard', () => {
     async (isWide) => {
       await renderChannelConnectCard(isWide);
 
-      const brandMark = findBrandMark();
+      const brandMark = screen.getByTestId('channel-icon-whatsapp', {
+        includeHiddenElements: true,
+      });
       expect(isHiddenFromAccessibility(brandMark)).toBe(true);
       // The name next to the mark stays visible, so the hidden check is not passing for every element.
       expect(isHiddenFromAccessibility(screen.getByText('WhatsApp'))).toBe(false);

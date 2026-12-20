@@ -17,7 +17,7 @@ export function FirstChannelConnection({ isWide, onConnect }: FirstChannelConnec
   const metrics = resolveConnectMetrics(isWide);
 
   return (
-    <View className={isWide ? 'gap-12' : 'gap-8'} testID="first-channel-connection">
+    <View className="gap-8" testID="first-channel-connection">
       <View className="gap-2">
         <Text accessibilityRole="header" style={metrics.heading} variant="heading">
           {inboxStrings.connectHeading}
@@ -26,7 +26,7 @@ export function FirstChannelConnection({ isWide, onConnect }: FirstChannelConnec
           {inboxStrings.connectSubheading}
         </Text>
       </View>
-      <View className={isWide ? 'flex-row items-start gap-6' : 'gap-4'}>
+      <View className={isWide ? 'flex-row items-start gap-4' : 'gap-4'}>
         {CONNECT_CHANNELS.map((channel) => (
           <ChannelConnectCard
             channel={channel}

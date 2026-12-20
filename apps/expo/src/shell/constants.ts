@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import type { WorkspaceListItem } from '@repo/contracts';
 
 import { shellStrings } from './strings';
@@ -19,17 +20,20 @@ export const ACCOUNT_SIGN_OUT_KEY = 'sign-out';
 export const NO_WORKSPACES: readonly WorkspaceListItem[] = [];
 
 // Width of the desktop sidebar when it is open and when it is collapsed to its icon rail.
-export const SIDEBAR_EXPANDED_CLASSES = 'w-69';
+export const SIDEBAR_EXPANDED_CLASSES = Platform.OS === 'web' ? 'w-58' : 'w-69';
 export const SIDEBAR_COLLAPSED_CLASSES = 'w-16';
 
-// Row of the sidebar: a 48 pt target that fills the width and keeps its icon and label on one line.
-export const SIDEBAR_ROW_CLASSES = 'min-h-12 flex-row items-center gap-3 rounded-md px-3';
+// Row of the sidebar: a compact web row or native touch target that fills the width and keeps its icon and label on one line.
+export const SIDEBAR_ROW_CLASSES =
+  Platform.OS === 'web'
+    ? 'min-h-10 flex-row items-center gap-2 rounded-md px-2'
+    : 'min-h-12 flex-row items-center gap-3 rounded-md px-3';
 
 // Space the mobile floating bottom nav takes above the safe-area inset (the pill plus its gap), kept free under toasts.
 export const SHELL_BOTTOM_NAV_CLEARANCE = 72;
 
 // Height of the desktop global header, from the Figma frame.
-export const SHELL_HEADER_HEIGHT_CLASSES = 'h-19';
+export const SHELL_HEADER_HEIGHT_CLASSES = Platform.OS === 'web' ? 'h-16' : 'h-19';
 
 // Selected row surface, the same accent as the selected inbox row.
 export const SIDEBAR_ROW_SELECTED_CLASSES = 'bg-accent';

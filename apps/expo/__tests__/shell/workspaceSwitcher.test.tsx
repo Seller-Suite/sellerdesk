@@ -30,7 +30,26 @@ describe('WorkspaceSwitcher', () => {
     expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
   });
 
-  it('shows the business workspace caption under the name only in the card variant', async () => {
+  it('keeps a long workspace name accessible while truncating both labels', async () => {
+    const name = 'An exceptionally long workspace name that exceeds the mobile header width';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [{ ...ACME_WORKSPACE, name }],
+    });
+    await render(<WorkspaceSwitcher inHeader />, { wrapper });
+    const trigger = await screen.findByRole('button', { name: `Switch business: ${name}` });
+    expect(screen.getByText(name)).toHaveProp('ellipsizeMode', 'tail');
+    await fireEvent.press(trigger);
+    expect(await screen.findByRole('menuitem', { name })).toBeOnTheScreen();
+    for (const label of screen.getAllByText(name)) {
+      expect(label).toHaveProp('numberOfLines', 1);
+      expect(label).toHaveProp('ellipsizeMode', 'tail');
+    }
+  });
+
+  it('shows only the business name in the card variant', async () => {
     const { storage } = createMemoryStorage();
     const wrapper = createShellTestWrapper({
       queryClient: createTestQueryClient(),
@@ -42,7 +61,7 @@ describe('WorkspaceSwitcher', () => {
 
     expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
     expect(screen.getByText('Acme')).toBeOnTheScreen();
-    expect(screen.getByText('Business Workspace')).toBeOnTheScreen();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
   });
 
   it('leaves out the caption in the plain variant', async () => {

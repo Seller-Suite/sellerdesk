@@ -17,7 +17,11 @@ export function FooterWave({ isWide }: FooterWaveProps) {
   return (
     <View
       accessibilityElementsHidden
-      className="absolute inset-x-0 bottom-0"
+      className={
+        isWide
+          ? 'absolute inset-x-0 bottom-0 web:left-2 web:right-6 web:bottom-6 web:max-h-32'
+          : 'absolute inset-x-0 bottom-0'
+      }
       importantForAccessibility="no-hide-descendants"
       pointerEvents="none"
       style={{ height }}

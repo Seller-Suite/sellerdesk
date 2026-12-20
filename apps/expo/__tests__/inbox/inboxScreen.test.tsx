@@ -14,7 +14,7 @@ import {
 // Window widths for the two layouts: the wide one is the desktop layout, the narrow one the mobile masthead.
 // The layout switches at the lg breakpoint of the theme (1024).
 const WIDE_WIDTH = 1280;
-const NARROW_WIDTH = 390;
+const NARROW_WIDTH = 393;
 const LG_BREAKPOINT_WIDTH = 1024;
 
 jest.mock('@/lib/authClient', () => ({
@@ -92,6 +92,30 @@ describe('InboxScreen', () => {
     expect(screen.getByText('All your customer conversations')).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'Connect your first channel' })).toBeOnTheScreen();
   });
+
+  it.each([
+    [393, 24],
+    [767, 24],
+    [768, 32],
+    [1023, 32],
+    [1024, 32],
+  ])('uses the standard connection heading at %ipx', async (width, fontSize) => {
+    await renderInboxScreen(width);
+    expect(screen.getByText('Connect your first channel')).toHaveStyle({ fontSize });
+    expect(screen.getByText('Bring your customer messages into one inbox.')).toHaveStyle({
+      fontSize: 14,
+    });
+  });
+
+  it.each([NARROW_WIDTH, 768, LG_BREAKPOINT_WIDTH - 1])(
+    'opens workspace actions directly from the header at %ipx',
+    async (width) => {
+      await renderInboxScreen(width);
+      expect(screen.queryByText('SellerDesk')).toBeNull();
+      await fireEvent.press(await screen.findByRole('button', { name: 'Switch business: Acme' }));
+      expect(await screen.findByRole('menuitem', { name: 'Create business' })).toBeOnTheScreen();
+    }
+  );
 
   it('keeps the narrow masthead just below the lg breakpoint of 1024', async () => {
     await renderInboxScreen(LG_BREAKPOINT_WIDTH - 1);

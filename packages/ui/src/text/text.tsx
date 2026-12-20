@@ -11,7 +11,7 @@ export type TextProps = ComponentProps<typeof NativeText> & {
   variant?: TypographyVariant;
 };
 
-// Renders themed text and gives native an absolute line height from the typography tokens.
+// Single-line labels shrink to fit their container and show a trailing ellipsis without changing the text.
 export function Text({
   allowFontScaling = true,
   className,
@@ -24,8 +24,10 @@ export function Text({
   return (
     <NativeText
       allowFontScaling={allowFontScaling}
+      ellipsizeMode={props.numberOfLines === 1 ? 'tail' : undefined}
       className={joinClassNames(
         TEXT_VARIANT_CLASSES[variant],
+        props.numberOfLines === 1 && 'min-w-0 shrink',
         !hasColorClass && 'text-foreground',
         className
       )}

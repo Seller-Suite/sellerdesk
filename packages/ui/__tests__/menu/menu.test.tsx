@@ -38,6 +38,26 @@ describe('Menu', () => {
     return installFakeDocument();
   }
 
+  it('shows anchored web actions inline without a sheet and closes on selection', async () => {
+    platformReplacement = jest.replaceProperty(Platform, 'OS', 'web');
+    const onClose = jest.fn();
+    const onPress = jest.fn();
+    await render(
+      <Menu
+        anchorRef={{ current: null }}
+        isOpen
+        items={[{ key: 'acme', label: 'Acme', onPress }]}
+        onClose={onClose}
+        title="Switch business"
+      />
+    );
+    expect(screen.getByTestId('menu-items')).toHaveProp('accessibilityLabel', 'Switch business');
+    expect(screen.queryByText('Switch business')).toBeNull();
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Acme' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
   it('lists each action as a menuitem inside a named menu', async () => {
     await renderMenu([
       { key: 'flag', label: 'Flag as needs action', onPress: jest.fn() },

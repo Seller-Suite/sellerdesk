@@ -1,7 +1,8 @@
+import { desktopDensity } from '@repo/theme';
 import { Box, Icon, IconButton, Pressable, Text } from '@repo/ui';
 import { Link } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
 
 import {
   SHELL_MODULES,
@@ -28,14 +29,16 @@ export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
 
   return (
     <Box
-      className={`h-full gap-4 border-r border-border bg-card py-3 ${
-        isCollapsed ? SIDEBAR_COLLAPSED_CLASSES : SIDEBAR_EXPANDED_CLASSES
+      className={`shell-sidebar web:z-10 h-full shrink-0 gap-4 border-r border-border bg-transparent py-3 ${
+        isCollapsed
+          ? `shell-sidebar-compact ${SIDEBAR_COLLAPSED_CLASSES}`
+          : SIDEBAR_EXPANDED_CLASSES
       }`}
     >
-      <Box className={isCollapsed ? 'items-center px-2' : 'px-3'}>
+      <Box className={isCollapsed && Platform.OS !== 'web' ? 'items-center px-2' : 'web:z-10 px-3'}>
         <WorkspaceSwitcher isCompact={isCollapsed} isCard />
       </Box>
-      <ScrollView className="min-h-0 flex-1" contentContainerClassName="gap-2 px-3">
+      <ScrollView className="min-h-0 flex-1" contentContainerClassName="gap-2 web:gap-1 px-3">
         {SHELL_MODULES.map((module) => (
           <ShellNavRow
             isActive={module.key === activeModuleKey}
@@ -45,7 +48,11 @@ export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
           />
         ))}
       </ScrollView>
-      <Box className={isCollapsed ? 'items-center px-2' : 'px-3'}>
+      <Box
+        className={
+          Platform.OS === 'web' ? 'items-start px-2' : isCollapsed ? 'items-center px-2' : 'px-3'
+        }
+      >
         <IconButton
           accessibilityLabel={toggleLabel}
           accessibilityState={{ expanded: !isCollapsed }}
@@ -74,14 +81,23 @@ export type ShellNavRowProps = {
 function ShellNavRow({ module, isActive, isCollapsed }: ShellNavRowProps) {
   const showComingSoon = useComingSoon();
   const rowClasses = `${SIDEBAR_ROW_CLASSES} ${isActive ? SIDEBAR_ROW_SELECTED_CLASSES : ''} ${
-    isCollapsed ? 'justify-center px-0' : ''
+    Platform.OS === 'web'
+      ? 'shell-sidebar-row overflow-hidden'
+      : isCollapsed
+        ? 'justify-center px-0'
+        : ''
   }`;
   const content = (
     <>
-      <Icon color={isActive ? 'primary' : 'mutedForeground'} icon={module.icon} size={24} />
-      {isCollapsed ? null : (
+      <Icon
+        color={isActive ? 'primary' : 'mutedForeground'}
+        icon={module.icon}
+        size={Platform.OS === 'web' ? desktopDensity.icon.default : 24}
+      />
+      {isCollapsed && Platform.OS !== 'web' ? null : (
         <Text
-          className={isActive ? 'text-primary' : 'text-foreground'}
+          aria-hidden={isCollapsed}
+          className={`shell-sidebar-label ${isActive ? 'text-primary' : 'text-foreground'}`}
           numberOfLines={1}
           variant="body"
         >

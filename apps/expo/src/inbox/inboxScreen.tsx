@@ -1,4 +1,4 @@
-import { Text, useIsWideLayout } from '@repo/ui';
+import { Text, useScreenSize } from '@repo/ui';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,9 +12,11 @@ import type { ConnectChannel } from './types';
 import { buildConnectComingSoonMessage } from './utils';
 
 // Unified Inbox in its first-time state: no channel is connected yet, so it invites the person to connect one.
-// Wide screens sit under the global header; narrow ones draw their own masthead and heading, as in Figma.
+// Tablets keep the mobile masthead while displaying all three cards side by side.
 export function InboxScreen() {
-  const isWide = useIsWideLayout();
+  const screenSize = useScreenSize();
+  const isWide = screenSize === 'laptop';
+  const showCards = screenSize !== 'mobile';
   const { top } = useSafeAreaInsets();
   const showComingSoon = useComingSoon();
 
@@ -29,9 +31,11 @@ export function InboxScreen() {
       style={isWide ? undefined : { paddingTop: top }}
       testID="inbox-screen"
     >
-      <FooterWave isWide={isWide} />
+      <FooterWave isWide={showCards} />
       <ScrollView
-        contentContainerClassName={isWide ? 'grow px-12 pb-12 pt-24' : 'grow gap-6 px-4 pb-6 pt-6'}
+        contentContainerClassName={
+          isWide ? 'grow px-6 pt-12 pb-6' : 'grow gap-6 px-4 md:px-6 pb-6 pt-6'
+        }
         keyboardShouldPersistTaps="handled"
       >
         {isWide ? null : (
@@ -47,7 +51,7 @@ export function InboxScreen() {
             </View>
           </>
         )}
-        <FirstChannelConnection isWide={isWide} onConnect={handleConnect} />
+        <FirstChannelConnection isWide={showCards} onConnect={handleConnect} />
       </ScrollView>
     </View>
   );

@@ -1,6 +1,5 @@
-import instagramBrandMark from '../../assets/images/channels/instagram.png';
-import messengerBrandMark from '../../assets/images/channels/messenger.png';
-import whatsappBrandMark from '../../assets/images/channels/whatsapp.png';
+import { desktopDensity, space, typography } from '@repo/theme';
+import { InstagramIcon, MessengerIcon, WhatsAppIcon } from '@repo/ui';
 
 import { inboxStrings } from './strings';
 import type {
@@ -17,46 +16,41 @@ export const CONNECT_CHANNELS: readonly ConnectChannel[] = [
   {
     key: 'whatsapp',
     name: inboxStrings.channelWhatsapp,
-    brandMark: whatsappBrandMark,
+    BrandIcon: WhatsAppIcon,
     motifToken: 'channelWhatsapp',
   },
   {
     key: 'instagram',
     name: inboxStrings.channelInstagram,
-    brandMark: instagramBrandMark,
+    BrandIcon: InstagramIcon,
     motifToken: 'channelInstagram',
   },
   {
     key: 'messenger',
     name: inboxStrings.channelMessenger,
-    brandMark: messengerBrandMark,
+    BrandIcon: MessengerIcon,
     motifColor: '#0066FF',
   },
 ];
 
-// Sizes per layout from the Figma frames. The hero type of the wide layout is larger than the typography tokens, so it is set inline.
+// Tablet and laptop cards share compact sizing on web and native.
 export const WIDE_CONNECT_METRICS: ConnectLayoutMetrics = {
-  heading: { fontSize: 44, lineHeight: 55 },
-  subheading: { fontSize: 26, lineHeight: 33 },
-  brandMarkSize: 72,
+  heading: { fontSize: desktopDensity.type.hero, lineHeight: desktopDensity.leading.hero },
+  subheading: typography.bodyCompact,
+  brandMarkSize: 56,
 };
 export const NARROW_CONNECT_METRICS: ConnectLayoutMetrics = {
-  heading: { fontSize: 28, lineHeight: 35 },
-  subheading: { fontSize: 18, lineHeight: 23 },
+  heading: typography.heading,
+  subheading: typography.bodyCompact,
   brandMarkSize: 44,
 };
 
-// Channel name and Connect label sizes of the wide card, then the channel name size of the narrow row, which keeps the label variant on its button.
-export const WIDE_CHANNEL_NAME_SIZE: ConnectTextSize = { fontSize: 32, lineHeight: 40 };
-export const WIDE_CONNECT_LABEL_SIZE: ConnectTextSize = { fontSize: 24, lineHeight: 30 };
-export const NARROW_CHANNEL_NAME_SIZE: ConnectTextSize = { fontSize: 22, lineHeight: 28 };
-
-// Card height on wide screens and row height on narrow ones, from the Figma frames.
-export const WIDE_CARD_HEIGHT = 314;
-export const NARROW_ROW_HEIGHT = 100;
-
-// Height of the Connect button on the wide card and width of the outlined Connect pill on the narrow row.
-export const WIDE_CONNECT_BUTTON_HEIGHT = 60;
+export const WIDE_CHANNEL_NAME_SIZE: ConnectTextSize = typography.title;
+export const WIDE_CONNECT_LABEL_SIZE: ConnectTextSize = typography.label;
+export const NARROW_CHANNEL_NAME_SIZE: ConnectTextSize = typography.title;
+export const WIDE_CARD_STYLE = { minHeight: 224, padding: desktopDensity.card.padding };
+export const NARROW_ROW_STYLE = { minHeight: 84, padding: space.md };
+export const WIDE_CONNECT_BUTTON_HEIGHT = desktopDensity.control.large;
 export const NARROW_CONNECT_BUTTON_WIDTH = 92;
 
 // Corner motifs: three overlapping translucent circles in the top-right corner of a card.

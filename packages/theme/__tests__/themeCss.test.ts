@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import { breakpoints } from '../src/breakpoints';
+import { desktopDensity } from '../src/desktopDensity';
 import { darkColors, lightColors, type ThemeColors } from '../src/colors';
 import { radius } from '../src/radius';
 import { shadows } from '../src/shadows';
@@ -215,4 +216,15 @@ describe('theme.css parity with TypeScript tokens', () => {
   it('uses the px spacing base that matches the TypeScript xs step', () => {
     expect(themeTokens['spacing']).toBe(`${space.xs}px`);
   });
+});
+
+it('limits compact typography to desktop web and matches the Figma type scale', () => {
+  const desktop = themeWebCss.split(`@media (min-width: ${breakpoints.lg}px)`)[1];
+  const { type, leading } = desktopDensity;
+  expect(desktop).toContain(`--text-display: ${type.page}px;`);
+  expect(desktop).toContain(`--text-display--line-height: ${leading.page}px;`);
+  expect(desktop).toContain(`--text-heading: ${type.section}px;`);
+  expect(desktop).toContain(`--text-body: ${type.body}px;`);
+  expect(desktop).toContain(`--text-body--line-height: ${leading.body}px;`);
+  expect(desktop).toContain(`--text-body-compact: ${type.secondary}px;`);
 });
