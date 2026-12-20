@@ -15,7 +15,7 @@ describe('parseEnv', () => {
       APP_SCHEME: 'expo-turbo-starter',
       API_PORT: 3001,
       REDIS_RATE_LIMIT_PREFIX: 'sellerdesk:rate-limit',
-      NOVU_VERIFICATION_WORKFLOW: 'account-activation',
+      MAIL_FROM_NAME: 'SellerDesk',
       CORS_ORIGIN: 'http://localhost:8081',
       INBOX_LOOPS_ENABLED: false,
       INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,
@@ -28,9 +28,21 @@ describe('parseEnv', () => {
   });
 
   it('treats blank optional credentials as unconfigured', () => {
-    const env = parseEnv({ ...requiredEnv, NOVU_API_KEY: '', GOOGLE_CLIENT_ID: ' ' });
-    expect(env.NOVU_API_KEY).toBeUndefined();
+    const env = parseEnv({ ...requiredEnv, MAILEROO_SENDING_KEY: '', GOOGLE_CLIENT_ID: ' ' });
+    expect(env.MAILEROO_SENDING_KEY).toBeUndefined();
     expect(env.GOOGLE_CLIENT_ID).toBeUndefined();
+  });
+
+  it('requires a valid sender address and sending key together', () => {
+    const keyed = { ...requiredEnv, MAILEROO_SENDING_KEY: 'test-key' };
+    expect(() => parseEnv(keyed)).toThrow('MAIL_FROM_EMAIL');
+    expect(() => parseEnv({ ...requiredEnv, MAIL_FROM_EMAIL: 'mail@example.test' })).toThrow(
+      'MAILEROO_SENDING_KEY'
+    );
+    expect(() => parseEnv({ ...keyed, MAIL_FROM_EMAIL: 'bad' })).toThrow();
+    expect(parseEnv({ ...keyed, MAIL_FROM_EMAIL: 'mail@example.test' }).MAIL_FROM_EMAIL).toBe(
+      'mail@example.test'
+    );
   });
 
   it('requires the ID and secret together for each social provider', () => {

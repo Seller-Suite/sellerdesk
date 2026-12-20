@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
-import { lightColors, spacing } from '@repo/theme';
+import { desktopDensity, lightColors, spacing } from '@repo/theme';
 
 import { Button } from '../../src/button/button';
 import { BUTTON_SIZE_CLASSES } from '../../src/button/constants';
@@ -146,9 +146,12 @@ describe('Button', () => {
     'keeps the %s height at or above the 44px touch target',
     (size) => {
       // Height classes use the 4px spacing step, so the step count times spacing(1) gives pixels.
-      const heightStep = Number(BUTTON_SIZE_CLASSES[size].match(/^h-(\d+)$/)?.[1]);
+      const heightStep = Number(BUTTON_SIZE_CLASSES[size].match(/^h-(\d+)\b/)?.[1]);
 
       expect(spacing(heightStep)).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+      const desktopHeight =
+        size === 'lg' ? desktopDensity.control.large : desktopDensity.control.default;
+      expect(BUTTON_SIZE_CLASSES[size]).toContain(`web:lg:h-${desktopHeight / spacing(1)}`);
     }
   );
 

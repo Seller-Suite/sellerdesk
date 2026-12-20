@@ -127,7 +127,7 @@ export function CreateWorkspaceScreen({
 
   const form = (
     <Box
-      className="relative z-10 w-full gap-6 rounded-md border border-border bg-card p-4 lg:gap-8 lg:p-8"
+      className="relative z-10 w-full gap-6 rounded-md border border-border bg-card p-4 lg:gap-8 lg:p-8 web:lg:p-4 web:lg:gap-5"
       onPointerDown={Platform.OS !== 'web' && openSelect ? closeOpenSelect : undefined}
       testID="workspace-setup-form"
     >
@@ -387,7 +387,7 @@ export function CreateWorkspaceScreen({
     ) : null;
 
   return (
-    <Screen contentContainerClassName="p-4 lg:p-8" testID="workspace-setup-screen">
+    <Screen contentContainerClassName="p-4 lg:p-8 web:lg:p-6" testID="workspace-setup-screen">
       {isWide ? (
         <Box className="mx-auto w-full max-w-7xl flex-1 gap-6" testID="workspace-setup-wide">
           {backdrop}

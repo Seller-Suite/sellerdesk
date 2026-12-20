@@ -70,7 +70,9 @@ export const CREDENTIAL_NAMES = [
     `${prefix}_CLIENT_ID`,
     `${prefix}_CLIENT_SECRET`,
   ]),
-  'NOVU_API_KEY',
+  'MAILEROO_SENDING_KEY',
+  'MAIL_FROM_EMAIL',
+  'MAIL_FROM_NAME',
 ];
 
 export const ENV_SCHEMA = z.object({
@@ -84,8 +86,9 @@ export const ENV_SCHEMA = z.object({
     .string()
     .regex(/^[a-z][a-z0-9+.-]*$/)
     .default('expo-turbo-starter'),
-  NOVU_API_KEY: OPTIONAL_CREDENTIAL,
-  NOVU_VERIFICATION_WORKFLOW: z.string().trim().min(1).default('account-activation'),
+  MAILEROO_SENDING_KEY: OPTIONAL_CREDENTIAL,
+  MAIL_FROM_EMAIL: z.email().optional(),
+  MAIL_FROM_NAME: z.string().trim().min(1).default('SellerDesk'),
   GOOGLE_CLIENT_ID: OPTIONAL_CREDENTIAL,
   GOOGLE_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
   FACEBOOK_CLIENT_ID: OPTIONAL_CREDENTIAL,

@@ -23,6 +23,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
       throw new Error(`Configure both ${provider}_CLIENT_ID and ${provider}_CLIENT_SECRET.`);
     }
   }
+  if (Boolean(env.MAILEROO_SENDING_KEY) !== Boolean(env.MAIL_FROM_EMAIL)) {
+    throw new Error('Configure both MAILEROO_SENDING_KEY and MAIL_FROM_EMAIL.');
+  }
   assertInboxEnv(env);
   return env;
 }

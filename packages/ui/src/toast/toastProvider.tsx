@@ -9,10 +9,12 @@ import type { ShowToastOptions, ToastContextValue, ToastEntry } from './types';
 
 export type ToastProviderProps = {
   children: ReactNode;
+  /** Space kept free under the toasts, in points, for a floating bar such as the bottom nav; 0 by default. */
+  bottomOffset?: number;
 };
 
 // Holds the visible toasts, schedules their auto-dismiss, and renders them over the children; mount it once around the app shell.
-export function ToastProvider({ children }: ToastProviderProps) {
+export function ToastProvider({ children, bottomOffset = 0 }: ToastProviderProps) {
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
   const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const nextIdRef = useRef(0);
@@ -63,6 +65,7 @@ export function ToastProvider({ children }: ToastProviderProps) {
         <Box
           className="absolute inset-x-0 bottom-0 items-center gap-2 p-4"
           pointerEvents="box-none"
+          style={{ marginBottom: bottomOffset }}
         >
           {toasts.map((toast) => (
             <Toast

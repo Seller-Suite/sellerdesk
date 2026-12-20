@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Platform, type View } from 'react-native';
 
 import { BottomSheet } from '../bottomSheet';
@@ -13,15 +13,55 @@ import { isMenuSpaceKey, resolveMenuFocusIndex } from './utils';
 
 export type { MenuItem, MenuProps } from './types';
 
-// Action list shown in a bottom sheet on every platform; choosing an action closes the menu, then runs it.
+// Use an inline dropdown for anchored web actions and a bottom sheet elsewhere.
 // On web, Space runs the focused action and arrows, Home and End move focus between actions; Enter is already handled by react-native-web.
-export function Menu({ isOpen, onClose, items, title, closeLabel }: MenuProps) {
+export function Menu({ isOpen, onClose, items, title, closeLabel, anchorRef }: MenuProps) {
   const rowNodesRef = useRef<(View | null)[]>([]);
+
+  const dropdown = Platform.OS === 'web' && !!anchorRef;
+  const menuRef = useRef<View>(null);
+
+  // Keep outside clicks and Tab navigation free to move focus to their destination.
+  useEffect(() => {
+    if (!dropdown || !isOpen || typeof document === 'undefined') return;
+    const anchor = anchorRef.current;
+    const menu = menuRef.current;
+
+    // Ignore events inside the menu or its toggle.
+    function dismissOutside({ target }: Event) {
+      if (!(target instanceof Node)) return;
+      if (menu instanceof Node && menu.contains(target)) return;
+      if (anchor instanceof Node && anchor.contains(target)) return;
+      onClose();
+    }
+
+    // Return keyboard focus to the switcher on cancellation.
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      onClose();
+      anchor?.focus();
+    }
+
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('focusin', dismissOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      document.removeEventListener('focusin', dismissOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [anchorRef, dropdown, isOpen, onClose]);
+
+  // Start keyboard navigation at the first action when the dropdown opens.
+  useEffect(() => {
+    if (dropdown && isOpen) rowNodesRef.current[0]?.focus();
+  }, [dropdown, isOpen]);
 
   // Runs a row's action unless it is disabled; the menu closes first so an action that opens another overlay does not stack on top of it.
   function selectItem(item: MenuItem) {
     if (item.disabled) return;
     onClose();
+    if (dropdown) anchorRef.current?.focus();
     item.onPress();
   }
 
@@ -50,21 +90,37 @@ export function Menu({ isOpen, onClose, items, title, closeLabel }: MenuProps) {
     };
   }
 
+  if (dropdown && !isOpen) return null;
+  const actions = (
+    <Box
+      ref={menuRef}
+      accessibilityRole="menu"
+      accessibilityLabel={dropdown ? title : undefined}
+      className={
+        dropdown
+          ? 'shell-dropdown absolute top-full left-0 mt-1 w-full gap-1 rounded-md border border-border bg-card p-1 shadow-lg'
+          : MENU_LIST_CLASSES
+      }
+      testID="menu-items"
+    >
+      {items.map((item, index) => (
+        <MenuRow
+          item={item}
+          key={item.key}
+          onKeyDown={createRowKeyDownHandler(index, item)}
+          onSelect={() => selectItem(item)}
+          registerNode={(node) => {
+            rowNodesRef.current[index] = node;
+          }}
+        />
+      ))}
+    </Box>
+  );
+  if (dropdown) return actions;
+
   return (
     <BottomSheet closeLabel={closeLabel} isOpen={isOpen} onClose={onClose} title={title}>
-      <Box accessibilityRole="menu" className={MENU_LIST_CLASSES} testID="menu-items">
-        {items.map((item, index) => (
-          <MenuRow
-            item={item}
-            key={item.key}
-            onKeyDown={createRowKeyDownHandler(index, item)}
-            onSelect={() => selectItem(item)}
-            registerNode={(node) => {
-              rowNodesRef.current[index] = node;
-            }}
-          />
-        ))}
-      </Box>
+      {actions}
     </BottomSheet>
   );
 }
@@ -87,7 +143,11 @@ function MenuRow({ item, onKeyDown, onSelect, registerNode }: MenuRowProps) {
       {item.icon ? (
         <Icon color={item.destructive ? 'destructive' : 'foreground'} icon={item.icon} size={20} />
       ) : null}
-      <Text className={item.destructive ? MENU_DESTRUCTIVE_TEXT_CLASSES : undefined} variant="body">
+      <Text
+        numberOfLines={1}
+        className={item.destructive ? MENU_DESTRUCTIVE_TEXT_CLASSES : undefined}
+        variant="body"
+      >
         {item.label}
       </Text>
     </Pressable>

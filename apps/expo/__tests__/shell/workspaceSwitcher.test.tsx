@@ -30,6 +30,69 @@ describe('WorkspaceSwitcher', () => {
     expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
   });
 
+  it('keeps a long workspace name accessible while truncating both labels', async () => {
+    const name = 'An exceptionally long workspace name that exceeds the mobile header width';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [{ ...ACME_WORKSPACE, name }],
+    });
+    await render(<WorkspaceSwitcher inHeader />, { wrapper });
+    const trigger = await screen.findByRole('button', { name: `Switch business: ${name}` });
+    expect(screen.getByText(name)).toHaveProp('ellipsizeMode', 'tail');
+    await fireEvent.press(trigger);
+    expect(await screen.findByRole('menuitem', { name })).toBeOnTheScreen();
+    for (const label of screen.getAllByText(name)) {
+      expect(label).toHaveProp('numberOfLines', 1);
+      expect(label).toHaveProp('ellipsizeMode', 'tail');
+    }
+  });
+
+  it('shows only the business name in the card variant', async () => {
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceSwitcher isCard />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
+    expect(screen.getByText('Acme')).toBeOnTheScreen();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
+  });
+
+  it('leaves out the caption in the plain variant', async () => {
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceSwitcher />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
+  });
+
+  it('shows only the avatar when compact, and keeps the business name for screen readers', async () => {
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellTestWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceSwitcher isCompact />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
+    expect(screen.queryByText('Acme')).toBeNull();
+    expect(screen.queryByText('Business Workspace')).toBeNull();
+  });
+
   it('lists every business and the Create business entry in its menu', async () => {
     const { storage } = createMemoryStorage();
     const wrapper = createShellTestWrapper({

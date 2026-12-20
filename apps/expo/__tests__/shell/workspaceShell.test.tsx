@@ -1,8 +1,10 @@
+import { ThemeModeProvider } from '@repo/ui';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 import type { PropsWithChildren, ReactElement, ReactNode } from 'react';
 
 import { WorkspaceShell } from '../../src/shell/workspaceShell';
+import { buildSelectedWorkspaceStorageKey } from '../../src/shell/utils';
 import {
   ACME_WORKSPACE,
   createMemoryStorage,
@@ -10,15 +12,21 @@ import {
   createTestQueryClient,
   GLOBEX_WORKSPACE,
   SELLER_USER_ID,
+  type ShellTestWrapperOptions,
 } from '../utils/shellTestProviders';
-import { buildSelectedWorkspaceStorageKey } from '../../src/shell/utils';
+
+// On iOS a toast queues a VoiceOver announcement on a timer that can outlive the test environment; these tests check the toast text, so they run as Android.
+const platformReplacement = jest.replaceProperty(Platform, 'OS', 'android');
+afterAll(() => platformReplacement.restore());
 
 const mockNavigate = jest.fn();
 const mockReplace = jest.fn();
 const mockLinkProps = jest.fn();
+const mockScreenOptions = jest.fn();
 let mockPathname = '/home';
 
 // The stand-in stack renders its header slot and each screen by name, so the shell's chrome can be seen in tests.
+// Each screen's options are recorded, so a test can check how the inbox screen is registered.
 // The stand-in Link passes href and the link role to its child, as Expo Router's Link with asChild does, and records whether it replaces.
 jest.mock('expo-router', () => {
   const { Text } = jest.requireActual('react-native');
@@ -34,7 +42,8 @@ jest.mock('expo-router', () => {
       </>
     );
   }
-  Stack.Screen = function Screen({ name }: { name: string }) {
+  Stack.Screen = function Screen({ name, options }: { name: string; options?: unknown }) {
+    mockScreenOptions(name, options);
     return <Text>{`screen:${name}`}</Text>;
   };
   return {
@@ -71,6 +80,22 @@ jest.mock('@/lib/authClient', () => ({
   },
 }));
 
+// The theme store the header's toggle reads; nothing is saved in these tests, so reads find nothing and writes are dropped.
+const THEME_STORAGE = { read: () => null, write: () => undefined };
+
+// Builds the render wrapper for the whole shell: the theme provider its header toggle reads, around the workspace providers the shell needs.
+function createShellWrapper(options: ShellTestWrapperOptions) {
+  const WorkspaceProviders = createShellTestWrapper(options);
+  // Provides the theme and workspace contexts around the shell under test.
+  return function ShellTestWrapper({ children }: PropsWithChildren) {
+    return (
+      <ThemeModeProvider storage={THEME_STORAGE}>
+        <WorkspaceProviders>{children}</WorkspaceProviders>
+      </ThemeModeProvider>
+    );
+  };
+}
+
 // Sets the window width that useIsWideLayout reads through useWindowDimensions.
 function setWindowWidth(width: number) {
   Dimensions.set({
@@ -87,10 +112,10 @@ describe('WorkspaceShell', () => {
 
   afterAll(() => setWindowWidth(390));
 
-  it('uses the sidebar on a wide screen and no bottom nav', async () => {
+  it('uses the global header above the sidebar on a wide screen, and no bottom nav', async () => {
     setWindowWidth(1280);
     const { storage } = createMemoryStorage();
-    const wrapper = createShellTestWrapper({
+    const wrapper = createShellWrapper({
       queryClient: createTestQueryClient(),
       storage,
       workspaces: [ACME_WORKSPACE],
@@ -99,17 +124,21 @@ describe('WorkspaceShell', () => {
     await render(<WorkspaceShell />, { wrapper });
 
     expect(await screen.findByRole('link', { name: 'Overview' })).toBeOnTheScreen();
+    expect(screen.getByTestId('shell-header')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Account: Asha Rao' })).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
     // Only the sidebar carries the switcher on a wide screen, so the header does not repeat it.
     expect(screen.getAllByRole('button', { name: 'Switch business: Acme' })).toHaveLength(1);
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
+    expect(screen.getByText('screen:inbox')).toBeOnTheScreen();
     expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
   });
 
-  it('uses the floating bottom nav and a header business switcher on a narrow screen, with no sidebar', async () => {
+  it('uses the floating bottom nav and a header business switcher on a narrow screen, with no sidebar or global header', async () => {
     setWindowWidth(390);
     const { storage } = createMemoryStorage();
-    const wrapper = createShellTestWrapper({
+    const wrapper = createShellWrapper({
       queryClient: createTestQueryClient(),
       storage,
       workspaces: [ACME_WORKSPACE],
@@ -118,7 +147,9 @@ describe('WorkspaceShell', () => {
     await render(<WorkspaceShell />, { wrapper });
 
     expect(await screen.findByRole('button', { name: 'More' })).toBeOnTheScreen();
+    expect(screen.getByRole('tab', { name: 'Inbox' })).toBeOnTheScreen();
     expect(screen.queryByRole('link', { name: 'Overview' })).toBeNull();
+    expect(screen.queryByTestId('shell-header')).toBeNull();
     expect(screen.getByRole('button', { name: 'Switch business: Acme' })).toBeOnTheScreen();
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
   });
@@ -133,7 +164,7 @@ describe('WorkspaceShell', () => {
           answerRead = resolve;
         })
     );
-    const wrapper = createShellTestWrapper({
+    const wrapper = createShellWrapper({
       queryClient: createTestQueryClient(),
       storage,
       workspaces: [ACME_WORKSPACE, GLOBEX_WORKSPACE],
@@ -155,7 +186,7 @@ describe('WorkspaceShell', () => {
     setWindowWidth(1280);
     mockPathname = '/account-settings';
     const { storage } = createMemoryStorage();
-    const wrapper = createShellTestWrapper({
+    const wrapper = createShellWrapper({
       queryClient: createTestQueryClient(),
       storage,
       workspaces: [ACME_WORKSPACE],
@@ -168,10 +199,74 @@ describe('WorkspaceShell', () => {
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/home', replace: true });
   });
 
+  it('marks the Inbox tab as selected while the inbox screen is open', async () => {
+    setWindowWidth(390);
+    mockPathname = '/inbox';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    expect(await screen.findByRole('tab', { name: 'Inbox' })).toBeSelected();
+  });
+
+  it('registers the inbox screen without the stack header, because the inbox draws its own', async () => {
+    setWindowWidth(390);
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    expect(await screen.findByText('screen:inbox')).toBeOnTheScreen();
+    expect(mockScreenOptions).toHaveBeenCalledWith('inbox', { headerShown: false });
+  });
+
+  it('replaces the open screen when an Inbox tab is pressed, instead of stacking it', async () => {
+    setWindowWidth(390);
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Inbox' }));
+
+    expect(mockReplace).toHaveBeenCalledWith('/inbox');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('shows a coming-soon toast when a planned tab is pressed, and keeps the open screen', async () => {
+    setWindowWidth(390);
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Orders' }));
+
+    expect(await screen.findByText('Orders is coming soon.')).toBeOnTheScreen();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
   it('replaces the open screen when a More menu row is chosen, instead of stacking it', async () => {
     setWindowWidth(390);
     const { storage } = createMemoryStorage();
-    const wrapper = createShellTestWrapper({
+    const wrapper = createShellWrapper({
       queryClient: createTestQueryClient(),
       storage,
       workspaces: [ACME_WORKSPACE],

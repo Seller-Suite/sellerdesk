@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 
+import { AUTH_ROUTES } from '@/auth/constants';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { OnboardingScreen } from '@/workspaces/onboardingScreen';
@@ -18,7 +19,7 @@ export default function CreateWorkspaceRoute() {
 
   // Leaves setup once the new business is in the list, so the shell opens that business instead of this form.
   useEffect(() => {
-    if (isCreatedWorkspaceListed) router.replace('/home');
+    if (isCreatedWorkspaceListed) router.replace(AUTH_ROUTES.WORKSPACE_HOME);
   }, [isCreatedWorkspaceListed, router]);
 
   /** Selects the new business and remembers it, so the shell opens it once the list shows it. */

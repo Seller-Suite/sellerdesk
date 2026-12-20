@@ -19,6 +19,8 @@ export type MenuProps = {
   items: MenuItem[];
   title: string;
   closeLabel?: string;
+  /** On web, render below a sibling trigger in a positioned container. */
+  anchorRef?: React.RefObject<View | null>;
 };
 
 // Keydown event as react-native-web forwards it; preventDefault is optional because native events and tests may omit it.

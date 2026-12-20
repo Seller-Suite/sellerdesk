@@ -1,7 +1,14 @@
 export type MailMessage = {
-  workflow: string;
-  recipient: { id: string; email: string };
-  payload: Record<string, unknown>;
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+};
+
+export type MailConfig = {
+  sendingKey: string;
+  fromEmail: string;
+  fromName: string;
 };
 
 /** Account mail kinds that carry a one-time code: email verification and sign-in. */

@@ -10,10 +10,10 @@ jest.mock('expo-router', () => ({
 }));
 
 describe('WorkspaceIndexRoute', () => {
-  it('opens the overview instead of showing placeholder copy', async () => {
+  it('opens the Unified Inbox instead of showing placeholder copy', async () => {
     await render(<WorkspaceIndexRoute />);
 
-    expect(screen.getByText('redirect:/home')).toBeOnTheScreen();
+    expect(screen.getByText('redirect:/inbox')).toBeOnTheScreen();
     expect(screen.queryByText('Hello world')).not.toBeOnTheScreen();
   });
 });

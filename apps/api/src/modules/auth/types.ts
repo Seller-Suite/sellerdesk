@@ -9,11 +9,7 @@ import type { AuthMailKind } from '../mail/types';
 import type { OtpGuards } from './otp/guards';
 
 /** Sends a one-time code email to a recipient. */
-export type AuthMailer = (
-  kind: AuthMailKind,
-  recipient: { id: string; email: string },
-  code: string
-) => Promise<void>;
+export type AuthMailer = (kind: AuthMailKind, email: string, code: string) => Promise<void>;
 
 export type AuthHandler = (request: Request) => Promise<Response>;
 
@@ -47,7 +43,6 @@ export type AuthEnv = Pick<
   | 'BETTER_AUTH_URL'
   | 'BETTER_AUTH_SECRET'
   | 'APP_SCHEME'
-  | 'NOVU_VERIFICATION_WORKFLOW'
   | `${Uppercase<OAuthProviderId>}_CLIENT_ID`
   | `${Uppercase<OAuthProviderId>}_CLIENT_SECRET`
 >;

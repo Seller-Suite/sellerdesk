@@ -1,5 +1,5 @@
 import { isMailEnabled, sendMail } from '../mail';
-import { buildAuthCodeMailPayload } from '../mail/templates';
+import { buildAuthCodeMail } from '../mail/templates';
 import { createAuthService, createDrizzleAuthAdapter } from './authService';
 import { createOtpGuards } from './otp/guards';
 import { createAuthRouter } from './router';
@@ -10,14 +10,9 @@ import { createEmailAccountLookup, resolveSocialProviders } from './utils';
 export function createAuthHandler({ db, env, corsOrigins, rateLimiter }: AuthHandlerOptions) {
   const mailEnabled = isMailEnabled();
   const { configuration, names } = resolveSocialProviders(env);
-  // Sends each one-time code through the Novu workflow for its kind, with the code in the payload.
+  // Send the appropriate code email directly to the requested address.
   const sendAuthMail: AuthMailer | undefined = mailEnabled
-    ? (kind, recipient, code) =>
-        sendMail({
-          workflow: env.NOVU_VERIFICATION_WORKFLOW,
-          recipient,
-          payload: buildAuthCodeMailPayload(kind, code),
-        })
+    ? (kind, to, code) => sendMail({ to, ...buildAuthCodeMail(kind, code) })
     : undefined;
 
   const auth = createAuthService(createDrizzleAuthAdapter(db), {

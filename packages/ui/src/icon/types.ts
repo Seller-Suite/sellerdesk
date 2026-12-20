@@ -7,6 +7,8 @@ export type IconName =
   | 'alertTriangle'
   | 'arrowLeft'
   | 'arrowRight'
+  | 'bell'
+  | 'chartColumn'
   | 'check'
   | 'checkCircle'
   | 'chevronDown'
@@ -35,7 +37,8 @@ export type IconName =
   | 'slidersHorizontal'
   | 'sun'
   | 'userRound'
-  | 'users';
+  | 'users'
+  | 'zap';
 
 // Supported icon sizes in points; they map to Tailwind size-4, size-5 and size-6.
 export type IconSize = 16 | 20 | 24;

@@ -1,6 +1,8 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Bell,
+  ChartColumn,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -29,6 +31,7 @@ import {
   UserRound,
   Users,
   X,
+  Zap,
   type LucideIcon,
 } from 'lucide-react-native';
 
@@ -41,6 +44,8 @@ export const ICON_BY_NAME: Record<IconName, LucideIcon | IconGlyph> = {
   alertTriangle: TriangleExclamationPoint,
   arrowLeft: ArrowLeft,
   arrowRight: ArrowRight,
+  bell: Bell,
+  chartColumn: ChartColumn,
   check: Check,
   checkCircle: CircleCheck,
   chevronDown: ChevronDown,
@@ -70,6 +75,7 @@ export const ICON_BY_NAME: Record<IconName, LucideIcon | IconGlyph> = {
   sun: SunGlyph,
   userRound: UserRound,
   users: Users,
+  zap: Zap,
 };
 
 // Box classes that match each icon size so the layout box and the glyph agree; the glyph is centred in the box.

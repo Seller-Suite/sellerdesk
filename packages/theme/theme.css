@@ -16,7 +16,7 @@
  *   borders   border-border border-input border-primary border-destructive border-ring
  *             (border-input is for inputs, buttons and the theme toggle; border-border is for cards and dividers)
  *   fills     bg-primary bg-destructive-subtle bg-success-subtle bg-warning-subtle bg-info-subtle bg-overlay
- *   channels  bg-channel-instagram bg-channel-whatsapp
+ *   channels  bg-channel-instagram bg-channel-messenger bg-channel-whatsapp
  *   kept      canvas and primary-edge have no counterpart in the Figma migration and keep their values.
  * Typography: text-display text-heading text-title text-body text-body-compact text-label text-label-large text-caption
  *   font-inter (400), font-inter-semibold (600), font-inter-bold (700). Native needs one family per weight.
@@ -49,6 +49,7 @@
   --ring: #818cf8;
   --overlay: rgb(8% 7% 16% / 23%);
   --channel-instagram: #9b255c;
+  --channel-messenger: #0066ff;
   --channel-whatsapp: #166d3e;
   --secondary: #f0eff6;
   --secondary-foreground: #15132b;
@@ -81,6 +82,7 @@
     --ring: #bea8ff;
     --overlay: rgb(6.27451% 5.098039% 9.019608% / 23%);
     --channel-instagram: #9b255c;
+    --channel-messenger: #0066ff;
     --channel-whatsapp: #166d3e;
     --secondary: #211a31;
     --secondary-foreground: #f6f3fb;
@@ -113,6 +115,7 @@
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
   --color-channel-instagram: var(--channel-instagram);
+  --color-channel-messenger: var(--channel-messenger);
   --color-channel-whatsapp: var(--channel-whatsapp);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);

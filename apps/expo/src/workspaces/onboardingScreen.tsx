@@ -96,7 +96,7 @@ export function OnboardingScreen({
       </Box>
       {draft ? (
         <Box className="flex-1">
-          <Screen contentContainerClassName="mx-auto w-full max-w-7xl p-4 lg:p-8">
+          <Screen contentContainerClassName="mx-auto w-full max-w-7xl p-4 lg:p-8 web:lg:p-6">
             <EntranceReveal>
               <Box className="gap-4 lg:gap-6">
                 <Box className="flex-row items-center justify-between">

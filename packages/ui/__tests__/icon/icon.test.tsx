@@ -57,6 +57,9 @@ describe('Icon', () => {
     ['panelLeftClose', 'lucide-panel-left-close'],
     ['panelLeftOpen', 'lucide-panel-left-open'],
     ['plus', 'lucide-plus'],
+    ['bell', 'lucide-bell'],
+    ['chartColumn', 'lucide-chart-column'],
+    ['zap', 'lucide-zap'],
   ])('registers the %s shell icon as a lucide glyph', async (name, lucideClass) => {
     await render(<Icon accessibilityLabel={name} icon={name as IconName} />);
 

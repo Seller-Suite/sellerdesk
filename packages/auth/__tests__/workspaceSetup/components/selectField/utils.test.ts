@@ -1,5 +1,6 @@
 import {
   getSelectPanelPlacement,
+  revealSelectRow,
   subscribeToSelectDismissal,
 } from '../../../../src/workspaceSetup/components/selectField/utils';
 
@@ -57,5 +58,52 @@ describe('subscribeToSelectDismissal', () => {
     unsubscribe();
     expect(document.removeEventListener).toHaveBeenNthCalledWith(1, ...pointerRegistration!);
     expect(document.removeEventListener).toHaveBeenNthCalledWith(2, ...focusRegistration!);
+  });
+});
+
+describe('revealSelectRow', () => {
+  /** Builds a list element whose measured box and scroll offset are fixed for the test. */
+  function buildList(top: number, bottom: number, scrollTop = 0) {
+    return { getBoundingClientRect: () => ({ top, bottom }), scrollTop } as unknown as HTMLElement;
+  }
+
+  /** Builds a row element with a fixed measured box. */
+  function buildRow(top: number, bottom: number) {
+    return { getBoundingClientRect: () => ({ top, bottom }) } as unknown as HTMLElement;
+  }
+
+  it('does nothing when the list or the row is missing or cannot be measured', () => {
+    const list = buildList(100, 300, 40);
+
+    revealSelectRow(null, buildRow(0, 40));
+    revealSelectRow(list, null);
+    revealSelectRow({} as HTMLElement, buildRow(0, 40));
+    revealSelectRow(list, {} as HTMLElement);
+
+    expect(list.scrollTop).toBe(40);
+  });
+
+  it('scrolls up by the amount a row sticks out above the list', () => {
+    const list = buildList(100, 300, 80);
+
+    revealSelectRow(list, buildRow(70, 110));
+
+    expect(list.scrollTop).toBe(50);
+  });
+
+  it('scrolls down by the amount a row sticks out below the list', () => {
+    const list = buildList(100, 300, 0);
+
+    revealSelectRow(list, buildRow(280, 330));
+
+    expect(list.scrollTop).toBe(30);
+  });
+
+  it('leaves the scroll position alone when the row is already visible', () => {
+    const list = buildList(100, 300, 25);
+
+    revealSelectRow(list, buildRow(150, 190));
+
+    expect(list.scrollTop).toBe(25);
   });
 });

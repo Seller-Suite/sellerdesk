@@ -1,9 +1,13 @@
 import type { WorkspaceListItem } from '@repo/contracts';
-import type { FloatingBottomNavItem } from '@repo/ui';
+import type { FloatingBottomNavItem, MenuItem } from '@repo/ui';
 
-import { SELECTED_WORKSPACE_STORAGE_PREFIX, SHELL_MORE_KEY } from './constants';
+import {
+  SELECTED_WORKSPACE_STORAGE_PREFIX,
+  SHELL_MORE_KEY,
+  SWITCHER_CREATE_BUSINESS_KEY,
+} from './constants';
 import { shellStrings } from './strings';
-import type { BuiltShellModule, ShellModule, ShellSection } from './types';
+import type { BuiltShellModule, ShellModule } from './types';
 
 // Encodes one key segment so that distinct user ids always produce distinct, SecureStore-safe keys (underscore is escaped too).
 export function encodeStorageSegment(value: string): string {
@@ -33,40 +37,58 @@ export function isBuiltModule(module: ShellModule): module is BuiltShellModule {
   return module.isBuilt;
 }
 
-// The built modules in declared order; planned modules never reach navigation.
+// The built modules in declared order; only these have a route to navigate to.
 export function getBuiltModules(modules: readonly ShellModule[]): BuiltShellModule[] {
   return modules.filter(isBuiltModule);
 }
 
-// Sidebar groups for the workspace and growth lists, each with its built modules; a group without built modules is left out.
-export function groupSidebarModules(
-  modules: readonly ShellModule[]
-): { section: Extract<ShellSection, 'workspace' | 'growth'>; modules: BuiltShellModule[] }[] {
-  const built = getBuiltModules(modules);
-  return (['workspace', 'growth'] as const)
-    .map((section) => ({ section, modules: built.filter((module) => module.section === section) }))
-    .filter((group) => group.modules.length > 0);
+// Modules that sit on the mobile bar as their own tabs, built or planned, in declared order.
+export function getPrimaryTabModules(modules: readonly ShellModule[]): ShellModule[] {
+  return modules.filter((module) => module.mobileTab === 'primary');
 }
 
-// Built modules shown in the sidebar footer, above the account control.
-export function getFooterModules(modules: readonly ShellModule[]): BuiltShellModule[] {
-  return getBuiltModules(modules).filter((module) => module.section === 'footer');
+// Modules listed in the More menu, built or planned, in declared order.
+export function getMoreMenuModules(modules: readonly ShellModule[]): ShellModule[] {
+  return modules.filter((module) => module.mobileTab === 'more');
 }
 
-// Built modules that sit on the mobile bar as their own tabs.
-export function getPrimaryTabModules(modules: readonly ShellModule[]): BuiltShellModule[] {
-  return getBuiltModules(modules).filter((module) => module.mobileTab === 'primary');
+// Message shown when someone selects a planned module whose screen does not exist yet.
+export function buildModuleComingSoonMessage(label: string): string {
+  return shellStrings.moduleComingSoon(label);
 }
 
-// Built modules listed in the More menu; an empty list means the More tab is not shown.
-export function getMoreMenuModules(modules: readonly ShellModule[]): BuiltShellModule[] {
-  return getBuiltModules(modules).filter((module) => module.mobileTab === 'more');
+// Menu rows for switching business: one row per business, with a check on the selected one, then Create business.
+export function buildBusinessMenuItems({
+  workspaces,
+  selectedWorkspaceId,
+  onSelectWorkspace,
+  onCreateBusiness,
+}: {
+  workspaces: readonly WorkspaceListItem[];
+  selectedWorkspaceId: string;
+  onSelectWorkspace: (workspaceId: string) => void;
+  onCreateBusiness: () => void;
+}): MenuItem[] {
+  return [
+    ...workspaces.map((workspace): MenuItem => ({
+      key: workspace.id,
+      label: workspace.name,
+      icon: workspace.id === selectedWorkspaceId ? 'check' : undefined,
+      onPress: () => onSelectWorkspace(workspace.id),
+    })),
+    {
+      key: SWITCHER_CREATE_BUSINESS_KEY,
+      label: shellStrings.createBusiness,
+      icon: 'plus',
+      onPress: onCreateBusiness,
+    },
+  ];
 }
 
-// Items for the mobile bar: the primary tabs, then the More menu button only when the More menu has built modules.
+// Items for the mobile bar: the primary tabs, then the More menu button when the More menu has modules.
 export function buildMobileNavItems(
-  primaryModules: readonly BuiltShellModule[],
-  moreModules: readonly BuiltShellModule[],
+  primaryModules: readonly ShellModule[],
+  moreModules: readonly ShellModule[],
   isMoreOpen = false
 ): FloatingBottomNavItem[] {
   const primaryItems = primaryModules.map((module) => ({
@@ -97,8 +119,8 @@ export function resolveActiveModuleKey(
 
 // Key that the mobile bar should highlight: the primary tab itself, or More when the open screen is in the More menu.
 export function resolveMobileActiveKey(
-  primaryModules: readonly BuiltShellModule[],
-  moreModules: readonly BuiltShellModule[],
+  primaryModules: readonly ShellModule[],
+  moreModules: readonly ShellModule[],
   activeModuleKey: string | undefined
 ): string {
   if (primaryModules.some((module) => module.key === activeModuleKey)) return activeModuleKey ?? '';

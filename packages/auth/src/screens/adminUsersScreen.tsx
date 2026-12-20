@@ -26,8 +26,12 @@ export function AdminUsersScreen({ adminId }: { adminId: string }) {
           {data.users.length === 0 ? <Text>No users on this page.</Text> : null}
           {data.users.map((user) => (
             <Card key={user.id}>
-              <Text variant="label">{user.name}</Text>
-              <Text selectable>{user.email}</Text>
+              <Text numberOfLines={1} variant="label">
+                {user.name}
+              </Text>
+              <Text selectable numberOfLines={1}>
+                {user.email}
+              </Text>
               <Text>{user.role === UserRole.ADMIN ? 'Admin' : 'User'}</Text>
               <Text>{user.emailVerified ? 'Email verified' : 'Email unverified'}</Text>
             </Card>

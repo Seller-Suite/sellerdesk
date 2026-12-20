@@ -235,7 +235,7 @@ export function SelectPanel({
             }}
           >
             {option.leading ? <Text variant="bodyCompact">{option.leading}</Text> : null}
-            <Text className="flex-1" variant="bodyCompact">
+            <Text numberOfLines={1} className="flex-1" variant="bodyCompact">
               {option.label}
             </Text>
             {isSelected ? <Icon color="primary" icon="check" size={16} /> : null}

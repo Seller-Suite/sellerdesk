@@ -37,7 +37,8 @@ describe('TextInput', () => {
     await render(<TextInput accessibilityLabel="Business" variant="form" />);
 
     const className: string = screen.getByLabelText('Business').props.className;
-    expect(className).toContain('h-12 rounded-sm border bg-card px-4 py-2');
+    expect(className.split(' ')).toEqual(expect.arrayContaining(['h-12', 'web:lg:h-10']));
+    expect(className).toContain('rounded-sm border bg-card px-4 py-2');
     expect(className).toContain('font-inter text-[16px]');
     expect(className).toContain('text-foreground');
     expect(className).toContain('placeholder:text-muted-foreground');
@@ -58,7 +59,8 @@ describe('TextInput', () => {
 
     const className: string = screen.getByLabelText('Name').props.className;
 
-    expect(className).toContain('h-12 rounded-sm border-[0.8px] bg-card p-2');
+    expect(className.split(' ')).toEqual(expect.arrayContaining(['h-12', 'web:lg:h-10']));
+    expect(className).toContain('rounded-sm border-[0.8px] bg-card p-2');
     expect(className).not.toContain('min-h-12');
     expect(className).toContain('border-border focus:border-ring');
     expect(className).toContain('placeholder:text-muted-foreground');

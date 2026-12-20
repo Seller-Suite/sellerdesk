@@ -45,21 +45,21 @@ describe('resolveRouteAccess', () => {
 describe('resolveSocialCallbackUrls', () => {
   it('uses relative paths on native so they resolve as deep links', () => {
     expect(resolveSocialCallbackUrls('ios', undefined)).toEqual({
-      callbackURL: '/home',
+      callbackURL: '/inbox',
       errorCallbackURL: '/sign-in',
     });
   });
 
   it('uses absolute origin URLs on web', () => {
     expect(resolveSocialCallbackUrls('web', 'https://app.example.test')).toEqual({
-      callbackURL: 'https://app.example.test/home',
+      callbackURL: 'https://app.example.test/inbox',
       errorCallbackURL: 'https://app.example.test/sign-in',
     });
   });
 
   it('falls back to relative paths on web when no origin is available', () => {
     expect(resolveSocialCallbackUrls('web', undefined)).toEqual({
-      callbackURL: '/home',
+      callbackURL: '/inbox',
       errorCallbackURL: '/sign-in',
     });
   });

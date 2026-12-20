@@ -16,11 +16,11 @@ export const BUTTON_DISABLED_VARIANT_CLASSES: Record<ButtonVariant, string> = {
   ghost: 'bg-transparent border-transparent',
 };
 
-// Heights per size, all at or above the 44px touch target: sm 44px (raised from the 40px Figma alternative), md 48px, lg 56px.
+// Keep touch targets on native and narrow web. Wide web uses compact controls.
 export const BUTTON_SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-11',
-  md: 'h-12',
-  lg: 'h-14',
+  sm: 'h-11 web:lg:h-10',
+  md: 'h-12 web:lg:h-10',
+  lg: 'h-14 web:lg:h-11',
 };
 
 // Label text colour per variant, applied to the Text inside the button.

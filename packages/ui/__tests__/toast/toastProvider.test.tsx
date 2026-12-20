@@ -130,6 +130,19 @@ describe('ToastProvider', () => {
     expect(clearTimer).toHaveBeenCalled();
   });
 
+  it('lifts the toasts by the bottom offset so they clear a floating bar', async () => {
+    await render(
+      <ToastProvider bottomOffset={80}>
+        <ToastHarness />
+      </ToastProvider>
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Show toast' }));
+
+    const toastTree = JSON.stringify(screen.toJSON());
+    expect(toastTree).toContain('"marginBottom":80');
+  });
+
   it('throws when useToast is used outside a ToastProvider', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 

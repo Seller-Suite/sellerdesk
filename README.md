@@ -95,10 +95,11 @@ and keep the old database intact. This does not transfer existing users or data.
 
 Use a fresh Expo development build on iOS or Android to pick up SecureStore.
 Better Auth stores data in `users`,
-`sessions`, `accounts`, and `verifications`. Set `NOVU_API_KEY` to enable email sign-in and account email changes.
-Configure SendGrid in Novu and set `NOVU_VERIFICATION_WORKFLOW` (default `account-activation`) to a
-workflow that renders `payload.subject` and `payload.text` for both sign-in and verification emails.
-The payload also includes the six-digit `payload.code`. A code lasts 10 minutes. Codes are stored as a keyed HMAC of
+`sessions`, `accounts`, and `verifications`. To enable email sign-in and account email changes,
+set `MAILEROO_SENDING_KEY` and `MAIL_FROM_EMAIL` in the API environment. Use a Maileroo sending key
+and an address on its verified domain. `MAIL_FROM_NAME` defaults to SellerDesk. Leave both the key and
+address blank to disable mail. The API sends six-digit codes directly using Maileroo's Email API.
+A code lasts 10 minutes. Codes are stored as a keyed HMAC of
 `BETTER_AUTH_SECRET`, so rotating that secret invalidates codes issued in the previous 10 minutes.
 Each address waits 30 seconds between code requests for the same purpose and receives at most five
 code emails per purpose each hour. After five code entries within 15 minutes, further entries for
@@ -106,8 +107,7 @@ that address and purpose are refused for 15 minutes. A verification code is neve
 account, and a stored code cannot sign such an account in. Sign-in codes can be sent before an account exists.
 
 Set both API-side client ID and secret variables for each enabled social provider. Google and
-Facebook are the only social providers. Facebook sign-in also requires `NOVU_API_KEY` to send
-verification emails. Register `<BETTER_AUTH_URL>/api/auth/callback/google` and
+Facebook are the only social providers. Facebook users need mail delivery configured to verify an address in Account Settings. Register `<BETTER_AUTH_URL>/api/auth/callback/google` and
 `/api/auth/callback/facebook` at their respective providers. Use the Expo app's configured
 URL scheme for native redirects. Email-code sign-in verifies the address.
 

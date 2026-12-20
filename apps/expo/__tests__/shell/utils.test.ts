@@ -2,15 +2,20 @@ import {
   SELECTED_WORKSPACE_STORAGE_PREFIX,
   SHELL_MODULES,
   SHELL_MORE_KEY,
+  SWITCHER_CREATE_BUSINESS_KEY,
 } from '../../src/shell/constants';
+import { shellStrings } from '../../src/shell/strings';
 import type { BuiltShellModule, ShellModule } from '../../src/shell/types';
 import {
+  buildBusinessMenuItems,
   buildMobileNavItems,
+  buildModuleComingSoonMessage,
   buildSelectedWorkspaceStorageKey,
   encodeStorageSegment,
+  getBuiltModules,
   getMoreMenuModules,
   getPrimaryTabModules,
-  groupSidebarModules,
+  isBuiltModule,
   resolveActiveModuleKey,
   resolveMobileActiveKey,
   resolveSelectedWorkspace,
@@ -27,7 +32,6 @@ function builtModule(
     key,
     label: key,
     icon: 'house',
-    section: 'workspace',
     mobileTab: 'primary',
     isBuilt: true,
     href: '/home',
@@ -35,7 +39,7 @@ function builtModule(
   };
 }
 
-// A planned module, which must never reach any navigation.
+// A planned module: it has no route, and selecting it only says it is coming soon.
 function plannedModule(
   key: string,
   overrides: Partial<Omit<ShellModule, 'isBuilt' | 'key'>> = {}
@@ -44,7 +48,6 @@ function plannedModule(
     key,
     label: key,
     icon: 'house',
-    section: 'workspace',
     mobileTab: 'primary',
     isBuilt: false,
     ...overrides,
@@ -96,19 +99,80 @@ describe('resolveSelectedWorkspace', () => {
   });
 });
 
-describe('navigation model helpers', () => {
-  it('lists only built modules in the desktop sidebar, and drops a group that has none', () => {
-    const groups = groupSidebarModules([
-      builtModule('overview', { section: 'workspace' }),
-      plannedModule('reports', { section: 'growth' }),
-      builtModule('billing', { section: 'workspace' }),
-    ]);
+describe('buildModuleComingSoonMessage', () => {
+  it('says that the module with that label is coming soon', () => {
+    expect(buildModuleComingSoonMessage('Orders')).toBe('Orders is coming soon.');
+    expect(buildModuleComingSoonMessage('Invoices & Payments')).toBe(
+      'Invoices & Payments is coming soon.'
+    );
+  });
+});
 
-    expect(groups.map((group) => group.section)).toEqual(['workspace']);
-    expect(groups[0]?.modules.map((module) => module.key)).toEqual(['overview', 'billing']);
+describe('buildBusinessMenuItems', () => {
+  it('lists each business with a check on the selected one, then Create business', () => {
+    const items = buildBusinessMenuItems({
+      workspaces: [ACME_WORKSPACE, GLOBEX_WORKSPACE],
+      selectedWorkspaceId: GLOBEX_WORKSPACE.id,
+      onSelectWorkspace: jest.fn(),
+      onCreateBusiness: jest.fn(),
+    });
+
+    expect(items.map((item) => item.label)).toEqual(['Acme', 'Globex', 'Create business']);
+    expect(items.map((item) => item.key)).toEqual([
+      ACME_WORKSPACE.id,
+      GLOBEX_WORKSPACE.id,
+      SWITCHER_CREATE_BUSINESS_KEY,
+    ]);
+    expect(items.map((item) => item.icon)).toEqual([undefined, 'check', 'plus']);
   });
 
-  it('puts only built primary modules on the mobile bar and omits More when its menu has no built module', () => {
+  it('selects the business of its row, and runs Create business on its own row', () => {
+    const onSelectWorkspace = jest.fn();
+    const onCreateBusiness = jest.fn();
+    const items = buildBusinessMenuItems({
+      workspaces: [ACME_WORKSPACE, GLOBEX_WORKSPACE],
+      selectedWorkspaceId: ACME_WORKSPACE.id,
+      onSelectWorkspace,
+      onCreateBusiness,
+    });
+
+    items[1]?.onPress();
+    items[2]?.onPress();
+
+    expect(onSelectWorkspace).toHaveBeenCalledTimes(1);
+    expect(onSelectWorkspace).toHaveBeenCalledWith(GLOBEX_WORKSPACE.id);
+    expect(onCreateBusiness).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers only Create business when the person has no business yet', () => {
+    const items = buildBusinessMenuItems({
+      workspaces: [],
+      selectedWorkspaceId: '',
+      onSelectWorkspace: jest.fn(),
+      onCreateBusiness: jest.fn(),
+    });
+
+    expect(items.map((item) => item.label)).toEqual([shellStrings.createBusiness]);
+  });
+});
+
+describe('navigation model helpers', () => {
+  it('keeps built modules in declared order and skips planned ones', () => {
+    const modules: ShellModule[] = [
+      builtModule('overview'),
+      plannedModule('reports', { mobileTab: 'more' }),
+      builtModule('billing'),
+    ];
+
+    expect(getBuiltModules(modules).map((module) => module.key)).toEqual(['overview', 'billing']);
+  });
+
+  it('tells a built module from a planned one by whether it has a route', () => {
+    expect(isBuiltModule(builtModule('inbox'))).toBe(true);
+    expect(isBuiltModule(plannedModule('orders'))).toBe(false);
+  });
+
+  it('puts built and planned primary modules on the mobile bar, and omits More when its menu has no module', () => {
     const modules: ShellModule[] = [
       builtModule('inbox', { shortLabel: 'Chat' }),
       plannedModule('orders'),
@@ -119,10 +183,11 @@ describe('navigation model helpers', () => {
 
     expect(buildMobileNavItems(primary, more)).toEqual([
       { key: 'inbox', label: 'Chat', icon: 'house' },
+      { key: 'orders', label: 'orders', icon: 'house' },
     ]);
   });
 
-  it('adds the More tab only when the More menu has a built module', () => {
+  it('adds the More tab only when the More menu has a module', () => {
     const primary = [builtModule('inbox')];
     const more = [builtModule('settings', { mobileTab: 'more' })];
 
@@ -146,13 +211,55 @@ describe('navigation model helpers', () => {
     ]);
   });
 
-  it('shows the shipped navigation as More alone, because no primary module is built yet', () => {
+  it('lists the shipped primary tabs, built or planned, and puts the rest in More', () => {
     const primary = getPrimaryTabModules(SHELL_MODULES);
     const more = getMoreMenuModules(SHELL_MODULES);
 
-    expect(primary).toEqual([]);
-    expect(more.map((module) => module.key)).toEqual(['overview', 'settings']);
-    expect(buildMobileNavItems(primary, more).map((item) => item.key)).toEqual([SHELL_MORE_KEY]);
+    expect(primary.map((module) => module.key)).toEqual([
+      'inbox',
+      'orders',
+      'products',
+      'customers',
+    ]);
+    expect(more.map((module) => module.key)).toEqual([
+      'overview',
+      'invoices',
+      'automations',
+      'reports',
+      'settings',
+    ]);
+  });
+
+  it('builds the shipped mobile bar as the four primary tabs followed by More', () => {
+    const items = buildMobileNavItems(
+      getPrimaryTabModules(SHELL_MODULES),
+      getMoreMenuModules(SHELL_MODULES)
+    );
+
+    expect(items).toEqual([
+      { key: 'inbox', label: 'Inbox', icon: 'messageCircle' },
+      { key: 'orders', label: 'Orders', icon: 'package' },
+      { key: 'products', label: 'Products', icon: 'layers' },
+      { key: 'customers', label: 'Customers', icon: 'users' },
+      {
+        key: SHELL_MORE_KEY,
+        label: 'More',
+        icon: 'ellipsis',
+        opensMenu: true,
+        isMenuOpen: false,
+      },
+    ]);
+  });
+
+  it('gives only the built shipped modules a route, and gives planned ones none', () => {
+    expect(getBuiltModules(SHELL_MODULES).map((module) => module.key)).toEqual([
+      'overview',
+      'inbox',
+      'settings',
+    ]);
+    expect(
+      SHELL_MODULES.filter((module) => !module.isBuilt).every((module) => !('href' in module))
+    ).toBe(true);
   });
 
   it('finds the active module only from a built module route, never from a planned one', () => {
@@ -166,6 +273,13 @@ describe('navigation model helpers', () => {
     expect(resolveActiveModuleKey(modules, '/')).toBeUndefined();
   });
 
+  it('maps the shipped built routes to their modules, and no planned route to one', () => {
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/home')).toBe('overview');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/inbox')).toBe('inbox');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/account-settings')).toBe('settings');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/orders')).toBeUndefined();
+  });
+
   it('highlights More when the open screen belongs to the More menu, and nothing otherwise', () => {
     const primary = [builtModule('inbox')];
     const more = [builtModule('settings', { mobileTab: 'more' })];
@@ -173,5 +287,13 @@ describe('navigation model helpers', () => {
     expect(resolveMobileActiveKey(primary, more, 'inbox')).toBe('inbox');
     expect(resolveMobileActiveKey(primary, more, 'settings')).toBe(SHELL_MORE_KEY);
     expect(resolveMobileActiveKey(primary, more, undefined)).toBe('');
+  });
+
+  it('highlights the shipped Inbox tab on the inbox screen, and More on the settings screen', () => {
+    const primary = getPrimaryTabModules(SHELL_MODULES);
+    const more = getMoreMenuModules(SHELL_MODULES);
+
+    expect(resolveMobileActiveKey(primary, more, 'inbox')).toBe('inbox');
+    expect(resolveMobileActiveKey(primary, more, 'settings')).toBe(SHELL_MORE_KEY);
   });
 });
