@@ -1,0 +1,137 @@
+import {
+  inboxChannels as channels,
+  inboxChannelCredentials as credentials,
+  inboxConversations as conversations,
+  inboxContacts as contacts,
+  customers,
+  workspaceMembers,
+  type Database,
+} from '@repo/database';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { Conversation, Message, Transaction } from './types';
+import { actionState, normalize, preview } from './utils';
+
+// Serialize identity resolution with connection changes.
+export async function lockChannel(workspaceId: string, tx: Transaction, id: string) {
+  const [channel] = await tx
+    .select()
+    .from(channels)
+    .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, id)))
+    .for('update');
+  if (!channel) throw new Error('not_found');
+  return channel;
+}
+
+// Require an active member before accepting member-specific commands.
+export async function member(workspaceId: string, db: Database | Transaction, id: string) {
+  const [row] = await db
+    .select()
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.id, id),
+        isNull(workspaceMembers.removedAt)
+      )
+    );
+  if (!row) throw new Error('not_found');
+  return row;
+}
+
+// Retain the provider identity reservation when removing credentials.
+export function disconnect(workspaceId: string, db: Database, id: string) {
+  return db.transaction(async (tx) => {
+    await lockChannel(workspaceId, tx, id);
+    await tx
+      .delete(credentials)
+      .where(and(eq(credentials.workspaceId, workspaceId), eq(credentials.channelId, id)));
+    await tx
+      .update(channels)
+      .set({ status: 'disconnected', updatedAt: new Date(), version: sql`version+1` })
+      .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, id)));
+  });
+}
+
+// Always lock the conversation before reserving a timeline position.
+export async function lockThread(workspaceId: string, tx: Transaction, id: string) {
+  const [row] = await tx
+    .select()
+    .from(conversations)
+    .where(and(eq(conversations.workspaceId, workspaceId), eq(conversations.id, id)))
+    .for('update');
+  if (!row) throw new Error('not_found');
+  return row;
+}
+
+// Allocate only inside a locked thread transaction.
+export async function nextSequence(tx: Transaction) {
+  const [row] = await tx
+    .select({ seq: sql<string>`nextval('inbox_item_seq')::text` })
+    .from(sql`(values(1)) as seed(n)`);
+  return BigInt(row!.seq);
+}
+
+// Refresh public projections without exposing notes or older customer data.
+export async function project(
+  workspaceId: string,
+  tx: Transaction,
+  row: Conversation,
+  msg: Message
+) {
+  if (msg.isPrivate) return;
+  const [profile] = await tx
+    .select({
+      name: contacts.displayName,
+      handle: contacts.handle,
+      phone: contacts.phoneE164,
+      customer: customers.displayName,
+    })
+    .from(contacts)
+    .leftJoin(
+      customers,
+      and(
+        eq(customers.workspaceId, workspaceId),
+        eq(customers.id, contacts.customerId),
+        isNull(customers.erasedAt)
+      )
+    )
+    .where(and(eq(contacts.workspaceId, workspaceId), eq(contacts.id, row.contactId)));
+  const lastMessagePreview = preview(msg.kind, msg.content);
+  const searchText = normalize(
+    [
+      profile?.name,
+      profile?.handle,
+      profile?.phone?.replace(/\D/g, ''),
+      profile?.customer,
+      lastMessagePreview,
+    ].join(' ')
+  );
+  const time = msg.providerCreatedAt;
+  if (msg.origin === 'customer') {
+    row.lastIncomingSeq = msg.seq;
+    if (!row.lastIncomingAt || time > row.lastIncomingAt) row.lastIncomingAt = time;
+    if (row.status === 'resolved' || row.status === 'snoozed') {
+      row.status = 'open';
+      row.snoozedUntil = null;
+    }
+  } else if (msg.origin === 'native_echo' && (!row.lastIncomingAt || time >= row.lastIncomingAt))
+    row.lastHumanReplySeq = msg.seq;
+  await tx
+    .update(conversations)
+    .set({
+      ...actionState(row),
+      status: row.status,
+      snoozedUntil: row.snoozedUntil,
+      lastIncomingSeq: row.lastIncomingSeq,
+      lastIncomingAt: row.lastIncomingAt,
+      lastHumanReplySeq: row.lastHumanReplySeq,
+      lastMessagePreview,
+      lastMessageKind: msg.kind,
+      lastMessageDirection: msg.direction,
+      searchText,
+      sortAt: time > row.sortAt ? time : row.sortAt,
+      version: row.version + 1,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(conversations.workspaceId, workspaceId), eq(conversations.id, row.id)));
+}

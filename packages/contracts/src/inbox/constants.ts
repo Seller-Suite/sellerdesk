@@ -1,0 +1,56 @@
+export const INBOX_CHANNEL_TYPES = ['whatsapp', 'instagram'] as const;
+export const CHANNEL_STATES = [
+  'connecting',
+  'connected',
+  'reauthorization_required',
+  'disconnected',
+  'error',
+] as const;
+export const TEMPLATE_STATES = ['APPROVED', 'PENDING', 'REJECTED', 'PAUSED', 'DISABLED'] as const;
+export const PROFILE_STATES = ['unknown', 'resolved', 'unavailable'] as const;
+export const LINK_METHODS = ['explicit', 'reliable_identifier'] as const;
+export const ALIAS_KINDS = ['bsuid', 'parent_bsuid'] as const;
+export const CONVERSATION_STATES = ['open', 'pending', 'snoozed', 'resolved'] as const;
+export const CONVERSATION_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+export const ACTION_REASONS = ['customer_waiting', 'manual'] as const;
+export const MESSAGE_KINDS = [
+  'text',
+  'media',
+  'template',
+  'location',
+  'contact_card',
+  'unsupported',
+] as const;
+export const MESSAGE_DIRECTIONS = ['incoming', 'outgoing'] as const;
+export const MESSAGE_ORIGINS = ['customer', 'seller', 'native_echo'] as const;
+export const DELIVERY_STATES = ['pending', 'sent', 'delivered', 'read', 'failed'] as const;
+export const ATTACHMENT_KINDS = [
+  'image',
+  'video',
+  'audio',
+  'file',
+  'location',
+  'contact',
+  'sticker',
+  'story',
+  'share',
+  'unsupported',
+] as const;
+export const COPY_STATES = ['pending', 'copied', 'failed', 'expired'] as const;
+export const WEBHOOK_KINDS = ['inbound_message', 'echo_message', 'message_status'] as const;
+export const RECEIPT_STATES = ['pending', 'processing', 'done', 'failed', 'dead'] as const;
+export const SEND_KINDS = ['text', 'media', 'template'] as const;
+export const OUTBOX_STATES = ['pending', 'sending', 'sent', 'failed', 'abandoned'] as const;
+export const RETURN_TARGETS = ['web', 'native'] as const;
+export const CONNECT_STATES = [
+  'open',
+  'calling_provider',
+  'unknown',
+  'completed',
+  'failed',
+  'cancelled',
+  'expired',
+] as const;
+export const UPLOAD_STATES = ['pending', 'validated', 'rejected', 'consumed'] as const;
+export const ERASURE_KINDS = ['customer', 'workspace'] as const;
+export const ERASURE_STATES = ['requested', 'in_progress', 'completed', 'failed'] as const;
