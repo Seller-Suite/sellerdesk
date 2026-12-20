@@ -1,5 +1,4 @@
-import { useThemeColor } from '@repo/ui';
-import { View } from 'react-native';
+import { Box, useThemeColor } from '@repo/ui';
 import Svg, { Path } from 'react-native-svg';
 
 import { FOOTER_WAVE_OPACITY } from './constants';
@@ -15,7 +14,7 @@ export function FooterWave({ isWide }: FooterWaveProps) {
   const { width, height, path } = resolveFooterWave(isWide);
 
   return (
-    <View
+    <Box
       accessibilityElementsHidden
       className={
         isWide
@@ -29,6 +28,6 @@ export function FooterWave({ isWide }: FooterWaveProps) {
       <Svg height="100%" preserveAspectRatio="none" viewBox={`0 0 ${width} ${height}`} width="100%">
         <Path d={path} fill={fill} fillOpacity={FOOTER_WAVE_OPACITY} />
       </Svg>
-    </View>
+    </Box>
   );
 }

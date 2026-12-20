@@ -41,6 +41,23 @@ it('distinguishes startup configuration states and sends through the shared mail
         html: message.html,
       })
     );
+    fetchMock.mockResolvedValueOnce(new Response('invalid JSON'));
+    await expect(sendMail(message)).rejects.toThrow('Maileroo HTTP 200 (unexpected response)');
+
+    // Simulate a deadline expiring after headers arrive but before the body is complete.
+    const controller = new AbortController();
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(controller.signal);
+    try {
+      const response = new Response();
+      jest.spyOn(response, 'json').mockImplementationOnce(async () => {
+        controller.abort();
+        throw new Error('body interrupted');
+      });
+      fetchMock.mockResolvedValueOnce(response);
+      await expect(sendMail(message)).rejects.toThrow('Maileroo timeout');
+    } finally {
+      timeout.mockRestore();
+    }
     for (const result of [{ success: false }, { success: true, data: {} }]) {
       fetchMock.mockResolvedValueOnce(Response.json(result));
       await expect(sendMail(message)).rejects.toThrow('Maileroo HTTP 200 (unexpected response)');

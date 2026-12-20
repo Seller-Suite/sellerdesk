@@ -5,13 +5,11 @@ import type { ComponentType } from 'react';
 export type ConnectChannelKey = 'whatsapp' | 'instagram' | 'messenger';
 
 // One channel card: its brand mark, the name shown on the card and the button, and the colour of its corner motif.
-// The motif takes the theme token when the brand has one; motifColor is for a brand that has no token yet.
 export type ConnectChannel = {
   key: ConnectChannelKey;
   name: string;
   BrandIcon: ComponentType<{ size: number }>;
-  motifToken?: ThemeColorToken;
-  motifColor?: string;
+  motifToken: Extract<ThemeColorToken, `channel${string}`>;
 };
 
 // Font size and line height of one text element, applied inline because the Figma hero sizes are outside the typography tokens.

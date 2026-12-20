@@ -10,8 +10,7 @@ import type {
   FooterWaveLayout,
 } from './types';
 
-// Channel cards in display order. WhatsApp and Instagram take their corner motif colour from the channel tokens;
-// Messenger has no token yet, so it keeps the brand colour from the Figma motif.
+// Channel cards in display order with their themed corner colours.
 export const CONNECT_CHANNELS: readonly ConnectChannel[] = [
   {
     key: 'whatsapp',
@@ -29,7 +28,7 @@ export const CONNECT_CHANNELS: readonly ConnectChannel[] = [
     key: 'messenger',
     name: inboxStrings.channelMessenger,
     BrandIcon: MessengerIcon,
-    motifColor: '#0066FF',
+    motifToken: 'channelMessenger',
   },
 ];
 

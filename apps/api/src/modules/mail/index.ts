@@ -52,7 +52,11 @@ function createMailerooMailer({ sendingKey, fromEmail, fromName }: MailConfig) {
       // Never forward a network exception that could include request details.
       throw new MailDeliveryError(signal.aborted ? 'Maileroo timeout' : 'Maileroo network failure');
     });
-    const result: unknown = await response.json().catch(() => null);
+    // The same deadline covers the response body, even after a successful HTTP status.
+    const result: unknown = await response.json().catch(() => {
+      if (signal.aborted) throw new MailDeliveryError('Maileroo timeout');
+      return null;
+    });
     if (response.ok && RESULT_SCHEMA.safeParse(result).success) return;
 
     // Classify the rejection without logging provider text, addresses or codes.

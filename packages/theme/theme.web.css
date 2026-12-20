@@ -30,6 +30,7 @@
   --ring: #818cf8;
   --overlay: rgb(8% 7% 16% / 23%);
   --channel-instagram: #9b255c;
+  --channel-messenger: #0066ff;
   --channel-whatsapp: #166d3e;
   --secondary: #f0eff6;
   --secondary-foreground: #15132b;
@@ -62,6 +63,7 @@
   --ring: #bea8ff;
   --overlay: rgb(6.27451% 5.098039% 9.019608% / 23%);
   --channel-instagram: #9b255c;
+  --channel-messenger: #0066ff;
   --channel-whatsapp: #166d3e;
   --secondary: #211a31;
   --secondary-foreground: #f6f3fb;

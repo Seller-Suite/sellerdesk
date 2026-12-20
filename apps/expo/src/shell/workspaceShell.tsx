@@ -45,7 +45,7 @@ export function WorkspaceShell() {
       <View className="flex-1">
         {showSidebar ? (
           <View style={{ paddingTop: top }}>
-            <ShellHeader />
+            <ShellHeader hasSidebar={showSidebar} />
           </View>
         ) : null}
         <View className={showSidebar ? 'min-h-0 flex-1 flex-row' : 'min-h-0 flex-1'}>

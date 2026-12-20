@@ -10,13 +10,14 @@ import { shellStrings } from './strings';
 import { WorkspaceSwitcher } from './workspaceSwitcher';
 
 export type ShellHeaderProps = {
-  /** Compact headers serve phones and tablets without a sidebar. */
-  isCompact?: boolean;
+  /** The sidebar owns workspace selection when present. */
+  hasSidebar: boolean;
 };
 
 // Show the wordmark only when the sidebar already contains the workspace switcher.
 // Notifications are not built yet, so the bell says so instead of showing a count.
-export function ShellHeader({ isCompact = false }: ShellHeaderProps) {
+export function ShellHeader({ hasSidebar }: ShellHeaderProps) {
+  const isCompact = !hasSidebar;
   const showComingSoon = useComingSoon();
 
   return (

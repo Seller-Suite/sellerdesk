@@ -37,6 +37,7 @@ const CSS_VARIABLE_BY_COLOR_KEY: Record<keyof ThemeColors, string> = {
   ring: 'ring',
   overlay: 'overlay',
   channelInstagram: 'channel-instagram',
+  channelMessenger: 'channel-messenger',
   channelWhatsapp: 'channel-whatsapp',
   secondary: 'secondary',
   secondaryForeground: 'secondary-foreground',

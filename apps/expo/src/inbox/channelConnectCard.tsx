@@ -26,8 +26,7 @@ export function ChannelConnectCard({
   onConnect,
 }: ChannelConnectCardProps) {
   const { brandMarkSize } = metrics;
-  const tokenColor = useThemeColor(channel.motifToken ?? 'foreground');
-  const motifColor = channel.motifToken ? tokenColor : (channel.motifColor ?? tokenColor);
+  const motifColor = useThemeColor(channel.motifToken);
   const brandMark = (
     <Box
       accessibilityElementsHidden

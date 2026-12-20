@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { Box } from '@repo/ui';
 import Svg, { Circle } from 'react-native-svg';
 
 import { CORNER_MOTIF_OPACITY } from './constants';
@@ -14,7 +14,7 @@ export function CornerMotif({ color, isWide }: CornerMotifProps) {
   const { width, height, radius, circles } = resolveCornerMotif(isWide);
 
   return (
-    <View
+    <Box
       accessibilityElementsHidden
       className="absolute -right-px -top-px"
       importantForAccessibility="no-hide-descendants"
@@ -32,6 +32,6 @@ export function CornerMotif({ color, isWide }: CornerMotifProps) {
           />
         ))}
       </Svg>
-    </View>
+    </Box>
   );
 }

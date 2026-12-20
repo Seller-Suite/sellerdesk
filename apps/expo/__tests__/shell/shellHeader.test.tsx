@@ -58,7 +58,7 @@ async function renderShellHeader({
     );
   }
 
-  await render(<ShellHeader isCompact={isCompact} />, { wrapper: HeaderProviders });
+  await render(<ShellHeader hasSidebar={!isCompact} />, { wrapper: HeaderProviders });
   return { themeStorage };
 }
 
@@ -88,6 +88,7 @@ describe('ShellHeader', () => {
     await renderShellHeader();
 
     expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Switch business/ })).toBeNull();
   });
 
   it('orders desktop controls by notification, theme and avatar', async () => {

@@ -40,7 +40,7 @@ export function InboxScreen() {
       >
         {isWide ? null : (
           <>
-            <ShellHeader isCompact />
+            <ShellHeader hasSidebar={false} />
             <View>
               <Text accessibilityRole="header" variant="display">
                 {inboxStrings.screenTitle}
