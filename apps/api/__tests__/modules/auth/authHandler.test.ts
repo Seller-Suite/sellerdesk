@@ -47,7 +47,7 @@ const user = {
   createdAt: new Date(),
   updatedAt: new Date(),
 };
-const novuAccepted = { data: { acknowledged: true, status: 'processed' } };
+const mailerooAccepted = { success: true, data: { reference_id: 'test-id' } };
 
 /** The account lookup result that the code sender reads from Better Auth's internal adapter. */
 type AccountLookup = { user: { id: string; email: string; emailVerified: boolean } } | null;
@@ -60,8 +60,8 @@ type CodeSenderInput = Parameters<SendVerificationOtp>[0];
 let fetchSpy: jest.SpyInstance;
 
 beforeEach(() => {
-  // Every test stubs Novu so no mail request reaches the network.
-  fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(novuAccepted));
+  // Every test stubs Maileroo so no mail request reaches the network.
+  fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(mailerooAccepted));
 });
 
 afterEach(() => {
@@ -75,7 +75,11 @@ function setup({
   rateLimiter = createMemoryRateLimiter(),
   environment = env,
 }: { apiKey?: string; rateLimiter?: RateLimiter; environment?: typeof env } = {}) {
-  initializeMail(apiKey);
+  initializeMail(
+    apiKey
+      ? { sendingKey: apiKey, fromEmail: 'mail@example.test', fromName: 'SellerDesk' }
+      : undefined
+  );
   const { authRouter: router } = createAuthHandler({
     db,
     env: environment,
@@ -217,8 +221,8 @@ describe('rate limiting', () => {
 });
 
 describe('code email dispatch', () => {
-  it('mails a verification code to an unverified account through the verification workflow', async () => {
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+  it('mails a verification code to an unverified account', async () => {
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
     const { context } = accountContext({ user });
 
     await codeSenderOf(otpOptions)(
@@ -228,38 +232,32 @@ describe('code email dispatch', () => {
 
     expect(fetchSpy.mock.calls[0]?.[1]?.body).toEqual(
       JSON.stringify({
-        name: env.NOVU_VERIFICATION_WORKFLOW,
-        to: { subscriberId: user.id, email: user.email },
-        payload: {
-          code: '123456',
-          subject: 'Your SellerDesk verification code',
-          text: 'Your SellerDesk verification code is 123456. It expires in 10 minutes.',
-        },
+        from: { address: 'mail@example.test', display_name: 'SellerDesk' },
+        to: [{ address: user.email }],
+        subject: 'Your SellerDesk verification code',
+        plain: 'Your SellerDesk verification code is 123456. It expires in 10 minutes.',
       })
     );
   });
 
-  it('mails a sign-in code to a verified account through the configured workflow', async () => {
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+  it('mails a sign-in code to a verified account', async () => {
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
     const { context } = accountContext({ user: { ...user, emailVerified: true } });
 
     await codeSenderOf(otpOptions)({ email: user.email, otp: '654321', type: 'sign-in' }, context);
 
     expect(fetchSpy.mock.calls[0]?.[1]?.body).toEqual(
       JSON.stringify({
-        name: env.NOVU_VERIFICATION_WORKFLOW,
-        to: { subscriberId: user.id, email: user.email },
-        payload: {
-          code: '654321',
-          subject: 'Your SellerDesk sign-in code',
-          text: 'Your SellerDesk sign-in code is 654321. It expires in 10 minutes.',
-        },
+        from: { address: 'mail@example.test', display_name: 'SellerDesk' },
+        to: [{ address: user.email }],
+        subject: 'Your SellerDesk sign-in code',
+        plain: 'Your SellerDesk sign-in code is 654321. It expires in 10 minutes.',
       })
     );
   });
 
   it('never mails an email-verification code to an already verified account', async () => {
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
     const { context } = accountContext({ user: { ...user, emailVerified: true } });
 
     await codeSenderOf(otpOptions)(
@@ -271,7 +269,7 @@ describe('code email dispatch', () => {
   });
 
   it('mails nothing when no account matches the address', async () => {
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
     const { context } = accountContext(null);
 
     await codeSenderOf(otpOptions)(
@@ -283,7 +281,7 @@ describe('code email dispatch', () => {
   });
 
   it('ignores purposes that SellerDesk does not issue codes for', async () => {
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
     const { findUserByEmail, context } = accountContext({ user });
 
     await codeSenderOf(otpOptions)(
@@ -296,7 +294,7 @@ describe('code email dispatch', () => {
   });
 
   it('mails nothing when Better Auth supplies no request context', async () => {
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
 
     await expect(
       codeSenderOf(otpOptions)(
@@ -312,7 +310,7 @@ describe('code email dispatch', () => {
     fetchSpy
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockRejectedValueOnce(new Error('timeout'));
-    const { otpOptions } = setup({ apiKey: 'test-novu-key' });
+    const { otpOptions } = setup({ apiKey: 'test-maileroo-key' });
     const send = codeSenderOf(otpOptions);
     const { context } = accountContext({ user });
     const input: CodeSenderInput = { email: user.email, otp: '123456', type: 'email-verification' };
@@ -321,10 +319,15 @@ describe('code email dispatch', () => {
     await expect(send(input, context)).resolves.toBeUndefined();
 
     expect(error).toHaveBeenCalledTimes(2);
-    expect(error).toHaveBeenCalledWith('Could not dispatch the one-time code email.');
+    expect(error).toHaveBeenCalledWith(
+      'Could not dispatch the one-time code email. Maileroo HTTP 503 (request rejected)'
+    );
+    expect(error).toHaveBeenCalledWith(
+      'Could not dispatch the one-time code email. Maileroo network failure'
+    );
   });
 
-  it('skips mail entirely when no Novu key is configured', async () => {
+  it('skips mail entirely when no Maileroo key is configured', async () => {
     const { otpOptions } = setup();
     const { context } = accountContext({ user });
 

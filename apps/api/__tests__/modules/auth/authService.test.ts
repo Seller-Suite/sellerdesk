@@ -26,7 +26,7 @@ const VERIFICATION_IDENTIFIER = `email-verification-otp-${EMAIL}`;
 const TIMEOUT_MARKER = 'timed out';
 
 type Row = Record<string, unknown>;
-type SentMail = { kind: string; recipient: { id: string; email: string }; code: string };
+type SentMail = { kind: string; recipient: string; code: string };
 
 /** Builds the real auth instance on an in-memory adapter, captures mail, and puts the dispatcher in front of it. */
 function createHarness() {
@@ -43,7 +43,7 @@ function createHarness() {
 
   const sendMail: AuthMailer = async (kind, recipient, code) => {
     if (mailGate) await mailGate;
-    if (mailFails) throw new Error(`Provider refused ${recipient.email} with code ${code}.`);
+    if (mailFails) throw new Error(`Provider refused ${recipient} with code ${code}.`);
     sent.push({ kind, recipient, code });
   };
 
@@ -58,7 +58,6 @@ function createHarness() {
       BETTER_AUTH_URL: BASE_URL,
       BETTER_AUTH_SECRET: SECRET,
       APP_SCHEME: 'sellerdesk',
-      NOVU_VERIFICATION_WORKFLOW: 'verification',
       FACEBOOK_CLIENT_ID: 'facebook-app',
       FACEBOOK_CLIENT_SECRET: 'facebook-secret',
     }).configuration,
@@ -284,7 +283,7 @@ describe('Facebook sign-in and account email', () => {
       error: { code: 'resend_too_soon', retryAfterSeconds: 30 },
     });
     await waitFor(() => harness.sent.length === 1);
-    expect(harness.sent[0]).toMatchObject({ recipient: { email } });
+    expect(harness.sent[0]).toMatchObject({ recipient: email });
     expect(harness.tables.user[0]).toMatchObject({ email: EMAIL, emailVerified: false });
 
     const input = { email, code: harness.sent[0]?.code };

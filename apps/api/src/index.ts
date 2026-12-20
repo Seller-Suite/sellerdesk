@@ -13,7 +13,15 @@ import { createRateLimiter } from './rateLimit/utils';
 import type { BunRequestServer } from './types';
 
 const env = parseEnv(process.env);
-initializeMail(env.NOVU_API_KEY);
+initializeMail(
+  env.MAILEROO_SENDING_KEY && env.MAIL_FROM_EMAIL
+    ? {
+        sendingKey: env.MAILEROO_SENDING_KEY,
+        fromEmail: env.MAIL_FROM_EMAIL,
+        fromName: env.MAIL_FROM_NAME,
+      }
+    : undefined
+);
 const { db } = createDatabase(env.DATABASE_URL);
 const corsOrigins = parseCorsOrigins(env.CORS_ORIGIN);
 const redis = new Redis(env.REDIS_URL, {

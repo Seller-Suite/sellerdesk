@@ -28,7 +28,7 @@ export function WorkspaceShell() {
   const hasMounted = useHasMounted();
   const pathname = usePathname();
   const router = useRouter();
-  const { bottom } = useSafeAreaInsets();
+  const { bottom, top } = useSafeAreaInsets();
   // The layout is chosen only after mount, so static rendering never builds the wrong tree.
   const showSidebar = hasMounted && isWide;
   const showBottomNav = hasMounted && !isWide;
@@ -43,7 +43,11 @@ export function WorkspaceShell() {
   return (
     <ToastProvider bottomOffset={showBottomNav ? bottom + SHELL_BOTTOM_NAV_CLEARANCE : 0}>
       <View className="flex-1">
-        {showSidebar ? <ShellHeader /> : null}
+        {showSidebar ? (
+          <View style={{ paddingTop: top }}>
+            <ShellHeader />
+          </View>
+        ) : null}
         <View className={showSidebar ? 'min-h-0 flex-1 flex-row' : 'min-h-0 flex-1'}>
           {showSidebar ? <ShellSidebar activeModuleKey={activeModuleKey} /> : null}
           <View className="min-h-0 min-w-0 flex-1">

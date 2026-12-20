@@ -1,6 +1,7 @@
 import { Box, Icon, IconButton, Pressable, Text } from '@repo/ui';
 import { Link } from 'expo-router';
 import { useState } from 'react';
+import { ScrollView } from 'react-native';
 
 import {
   SHELL_MODULES,
@@ -19,7 +20,8 @@ export type ShellSidebarProps = {
   activeModuleKey: string | undefined;
 };
 
-// Desktop sidebar: the business switcher on top, every module in one list as in Figma, and the collapse toggle at the bottom.
+// Desktop sidebar: the business switcher on top, every module in one scrolling list as in Figma, and the collapse toggle at the bottom.
+// Only the module list scrolls, so every module stays reachable on short viewports.
 export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const toggleLabel = isCollapsed ? shellStrings.expandSidebar : shellStrings.collapseSidebar;
@@ -33,7 +35,7 @@ export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
       <Box className={isCollapsed ? 'items-center px-2' : 'px-3'}>
         <WorkspaceSwitcher isCompact={isCollapsed} isCard />
       </Box>
-      <Box className="flex-1 gap-2 px-3">
+      <ScrollView className="min-h-0 flex-1" contentContainerClassName="gap-2 px-3">
         {SHELL_MODULES.map((module) => (
           <ShellNavRow
             isActive={module.key === activeModuleKey}
@@ -42,7 +44,7 @@ export function ShellSidebar({ activeModuleKey }: ShellSidebarProps) {
             module={module}
           />
         ))}
-      </Box>
+      </ScrollView>
       <Box className={isCollapsed ? 'items-center px-2' : 'px-3'}>
         <IconButton
           accessibilityLabel={toggleLabel}
