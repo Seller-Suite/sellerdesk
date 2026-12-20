@@ -40,7 +40,7 @@ Read in this order: this file for the order and status, then the task in `05-imp
 | `META-01`…`META-14`                       | Meta integration: Graph client, webhooks, WhatsApp and Instagram flows, loops (spec `03`).                                                                                                                                              |
 | `UI-01`…`UI-11`                           | Frontend tasks (spec `04`).                                                                                                                                                                                                             |
 | `REL-01`…`REL-07`                         | Hardening and release tasks.                                                                                                                                                                                                            |
-| `IMP-01`…`IMP-03`, `MSG-01`…`MSG-02`      | Post-launch tasks: history import, WhatsApp Coexistence, Messenger.                                                                                                                                                                     |
+| `IMP-01`…`IMP-03`, `MSG-01`…`MSG-02`      | Post-launch tasks: history import, WhatsApp history    , Messenger.                                                                                                                                                                     |
 | `DEC-1`…`DEC-13`                          | Decisions in `01` §1. `DEC-A`…`DEC-G` are frontend decisions in `04` §11.                                                                                                                                                               |
 | `Q-n`                                     | Human questions in `06`. Each has a default that applies until someone answers.                                                                                                                                                         |
 | `Q-DB-n`, `Q-META-n`, `Q-FE-n`            | Area questions at the end of `02` §7, `03` §I and `04` §12.                                                                                                                                                                             |
@@ -76,7 +76,7 @@ Only terms the docs use. One line each.
 - **Needs Action**: a SellerDesk flag, derived as "customer spoke last" plus a manual flag (`02` §2.5). It is not a Chatwoot status.
 - **Projection**: rows and columns derived from messages by the `PRJ` rules (`02` §2).
 - **Status rank**: the ordering that stops a delivery status from moving backwards (`03` D3).
-- **Echo**: a message the seller sent from the WhatsApp Business app or from Instagram. It is stored with origin `native_echo`. WhatsApp echoes are not subscribed in P0 (`03` H26).
+- **Echo**: a message the seller sent from the WhatsApp Business app or from Instagram. It is stored with origin `native_echo`. WhatsApp Coexistence requires live echoes in P0 (`03` H26).
 - **Port (`InboxProvider`)**: the interface the inbox module uses. `metaNative` implements it and a fake implements it for tests (`01` §3, `API-01`).
 - **Graph budget**: a per-workspace, per-channel cap on Meta calls. It fails closed (`DEC-11`, `03` M2).
 - **Secret box**: the AES-256-GCM envelope that stores channel tokens (`03` §F, `FND-04`).
@@ -242,7 +242,7 @@ Rules for working inside a PR (D-58):
 - **Depends on:** PR-1 (FND-05, FND-03, FND-04). Can run beside PR-2.
 - **Touches:** `packages/database/src/schema/`, migrations (one custom SQL), `apps/api/src/modules/inbox/` (repository, projection, service, queries), `apps/api/__tests__/`.
 - **Tasks, in commit order:**
-  - [ ] [DB-01](05-implementation-tasks.md#db-01--channels-credentials-templates-m) · M — `inbox_channels`, `inbox_channel_credentials`, `whatsapp_templates`.
+  - [ ] [DB-01](05-implementation-tasks.md#db-01--channels-credentials-templates-m) · M — `inbox_channels` (including `is_coexistence`), `inbox_channel_credentials`, `whatsapp_templates`.
   - [ ] [DB-07](05-implementation-tasks.md#db-07--repository-conventions-and-cross-tenant-test-kit-s) · S — Repository conventions (`workspaceId` first parameter) and the cross-tenant test kit, used by the channels repository.
   - [ ] [DB-02](05-implementation-tasks.md#db-02--contacts-aliases-customer-slice-m) · M — `inbox_contacts`, `inbox_contact_aliases`, `customers`, `tags`, `customer_tags`, `customer_notes`. Phone unique per workspace on customers; email not unique.
   - [ ] [DB-03](05-implementation-tasks.md#db-03--conversations-messages-attachments-sequence-l) · L — `inbox_item_seq`, `inbox_conversations`, `inbox_messages`, `inbox_message_attachments`, with the check constraints, the dedupe key and the list indexes (provisional, D-28).
@@ -309,6 +309,7 @@ Rules for working inside a PR (D-58):
   - [ ] [META-08](05-implementation-tasks.md#meta-08--templates-sync-and-send-m) · M — `templateSync` loop (complete-or-fail, 3-hour staleness, 25 channels per run) and the template send path (exact name and language, `template_params_invalid`).
   - [ ] [SP-04](05-implementation-tasks.md#sp-04--embedded-signup-on-web-and-native-m--deferred-until-a-public-https-url-exists-q-2) · M · pending Q-2 — Test Embedded Signup in the system browser on iOS, Android and desktop web; record the `FB.login` options, the `redirect_uri` question and the `WA_EMBEDDED_SIGNUP` event shape in `04` §5.9. Needs a public HTTPS setup page and PP-5. META-09 is coded against mocks without it.
   - [ ] [META-09](05-implementation-tasks.md#meta-09--whatsapp-connect-embedded-signup-l--needs-sp-04-pp-5) · L — `POST …/channels/whatsapp/connect` (single-use ticket, 60 minutes, hash stored) and `POST …/channels/whatsapp/complete` (consume ticket once, exchange code once, discover the number, subscribe and read back, encrypt and store the token, health check, create the channel, start template sync); the `connect/whatsapp.tsx` page with the dot-boundary origin check. History sync requests are refused with 422 until IMP-03 (D-20). No plan checks (D-57).
+  - [ ] P0 Coexistence (W17) — Verify same-number signup and live WhatsApp Business app replies with history disabled. Test that duplicate echoes appear once and never reopen the API messaging window.
   - [ ] [META-10](05-implementation-tasks.md#meta-10--channelhealth-loop-s) · S — `channelHealth` loop on a jittered cadence (default 30 minutes); authorisation errors become `reauthorization_required`.
   - [ ] [UI-04](05-implementation-tasks.md#ui-04--composer-send-lifecycle-drafts-l) · L — Composer (Reply and Private note), attach menu, quick-reply trigger, send states, pending, failed and "Delivery unconfirmed", draft persistence cleared on logout and workspace switch.
   - [ ] [UI-05](05-implementation-tasks.md#ui-05--customer-panel-and-divider-handle-m) · M — Customer panel (contact rows with copy, stats, tags, recent orders, notes), unlinked state, and `DividerHandle` open and closed behaviour per `AGENTS.md` §7. Create Order and recent orders stay hidden until an orders module exists (Q-23).
@@ -459,7 +460,7 @@ Each row is one open item. The "Affects" column lists the PRs that depend on it.
 ## 8. Scope notes
 
 - **P0 channels are Instagram and WhatsApp** (`AGENTS.md` §6). Messenger (MSG-01, MSG-02) is post-launch. Its connect needs an App Review that is not yet in PP-3 (D-35).
-- **History import is post-launch** (IMP-01 to IMP-03). WhatsApp history waits on Q-45 (D-20). IMP-03 (Coexistence) is not enabled for any workspace until Q-45 is recorded.
+- **WhatsApp Coexistence is P0** (2026-12-20). PR-3 covers channel mode and seller echo rules. PR-5 covers same-number Embedded Signup and live echo sync. Historical import remains post-launch (IMP-01 to IMP-03, Q-45, D-20).
 - **Live push (REL-04) is post-launch** (Q-20, default yes). P0 uses refetch on focus and about 20-second polling (UI-10).
 - **Realtime and Redis are proposals**, not MVP requirements (`AGENTS.md` §2).
 - **No orders module is planned in these docs** (Q-23). Create Order, recent orders and order totals stay hidden until one exists (PR-5, PR-5). There is no customer outstanding balance (`AGENTS.md` §6).

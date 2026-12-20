@@ -30,7 +30,7 @@
 | M4   | Send + connect              | WhatsApp send/receive end to end, templates, media; connect flows; customer panel                                                                                        | API-04, 06, 08, META-06…10, UI-04, 05, 07…09                                                      |
 | M5   | Instagram + hardening       | Instagram inbound/outbound/token refresh; observability, security review, perf, runbooks                                                                                 | META-11…14, REL-*                                                                                 |
 | M6   | Launch                      | Live Meta app; kill switch proven                                                                                                                                        | REL-07                                                                                            |
-| Post | Post-launch                 | Post-launch only; not a release gate. Coexistence needs the META-09 decision gate (Q-45)                                                                                 | IMP-01…03, MSG-01…02                                                                              |
+| Post | Post-launch                 | Post-launch only; not a release gate. History sync needs the META-09 decision gate (Q-45)                                                                                 | IMP-01…03, MSG-01…02                                                                              |
 
 **Critical path:** T-004 (Meta program, external lead time) ∥ FND-05 → DB-03 → PRJ-03 → META-02/03/04 → API-02/03 → UI-02/03. Parallel branch: FND-05 → ENT-01 → ENT-02 → FND-07, and FND-06 after FND-19 (it has no entitlement dependency after D-64), which must land before API-02/03. Frontend work (FND-09…14, UI-01) can run in parallel with DB/PRJ once `FND-16` exists. Instagram (META-11…14) does not block WhatsApp.
 
@@ -436,6 +436,9 @@ Claim with `SKIP LOCKED`, lease, bounded attempts with backoff, `dead` + metric,
 
 ### META-09 — WhatsApp connect (Embedded Signup) `L` · needs SP-04, PP-5
 
+- **P0 Coexistence (W17):** Offer eligible sellers same-number signup alongside the WhatsApp Business app. Verify mode and echo subscription before success. Store supported app replies once as `native_echo` using the channel and provider message ID.
+- **Acceptance tests:** Cover ineligible numbers, failed subscriptions, reconnect, duplicate and delayed echoes. A seller echo updates human reply state in message order without creating unread messages or extending the 24-hour API window. Live sync works with history disabled.
+
 - **Decision gate (post-launch history, Q-45):** before this task is built, decide whether WhatsApp history is offered. The 24 h sync start opens only at onboarding and cannot be recovered later, so if history is offered the sync belongs in this flow (IMP-03 extends it). Recorded in `06` before work starts.
 - **Launch guard (D-20; until IMP-03 ships):** the connect start and `complete` never start a WhatsApp history sync. The server refuses any request that asks for history with 422 `validation_failed`, and the UI does not offer the option. Workspaces onboarded before IMP-03 get no history import. That is the accepted cost of the no-history default. IMP-03 lifts this guard.
 - **Entitlements (`ENT-02`, DEFERRED, D-64):** `complete` calls `assertEntitled(channel.whatsapp)` and `assertWithinLimit(channels.max)` inside the transaction that creates or reactivates the channel; a refresh never counts (`07` §5.3).
@@ -565,12 +568,12 @@ Not part of the M0–M6 critical path or exit criteria. Start only after REL-07 
 - **Tests:** fixture-based pages only, no live Meta (rule 11); crash mid-conversation resumes without duplicates; the 30-day Requests exclusion is applied; an auth error stops the job and flips the channel status; a second full run writes no new rows.
 - **Done when:** the fixture import completes twice with identical rows; the limits stay flagged UNVERIFIED until Q-46 closes.
 
-### IMP-03 — WhatsApp Coexistence: echoes and history sync in onboarding `L` · needs IMP-01, META-09, META-03 · gated by Q-45
+### IMP-03 — WhatsApp Coexistence: history sync in onboarding `L` · needs IMP-01, META-09, META-03 · gated by Q-45
 
-- **Goal:** If WhatsApp Coexistence is launched, replies sent from the WhatsApp Business app are visible to the team (echoes), and up to 6 months of eligible one-to-one history is imported during onboarding (`03` §B10). Group chats are excluded.
-- **Do:** Subscribe and process `smb_message_echoes` (W17) in the same release as Coexistence; an echo counts as a seller reply (`02` §2.5) and is never a customer message. Add a seller-consent step to the connect flow, initiate the history sync within 24 h of onboarding, and process history webhooks under IMP-01. Enable for no workspace until the Q-45 outcome is recorded in `06`. This task lifts the META-09 launch guard (history refused until it ships).
-- **Tests:** an echo updates the last human reply and never sets unread or a customer message; declined consent makes no sync call; group-chat history is dropped; a sync request after the 24 h start is not attempted; fixtures only, no live Meta.
-- **Done when:** fixture tests pass; the Q-45 outcome is recorded; no workspace is enabled before it.
+- **Goal:** Offer consenting Coexistence sellers eligible one-to-one history during onboarding (`03` §B10). Live replies already sync through META-09.
+- **Do:** Add a seller-consent step to the connect flow, initiate the history sync within 24 h of onboarding, and process history webhooks under IMP-01. Enable history for no workspace until the Q-45 outcome is recorded in `06`. This task lifts the META-09 launch guard (history refused until it ships).
+- **Tests:** Declined consent makes no sync call; group-chat history is dropped; a sync request after the 24 h start is not attempted; fixtures only, no live Meta.
+- **Done when:** fixture tests pass; the Q-45 outcome is recorded; history is disabled before it.
 
 ### MSG-01 — Messenger channel: connect (Facebook Login for Business, Page token, subscription) `M` · needs META-01, META-02
 
