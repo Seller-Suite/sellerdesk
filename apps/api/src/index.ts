@@ -1,3 +1,5 @@
+import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
+import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createDatabase } from '@repo/database';
 import Redis from 'ioredis';
 
@@ -22,7 +24,7 @@ initializeMail(
       }
     : undefined
 );
-const { db } = createDatabase(env.DATABASE_URL);
+const { db, close } = createDatabase(env.DATABASE_URL);
 const corsOrigins = parseCorsOrigins(env.CORS_ORIGIN);
 const redis = new Redis(env.REDIS_URL, {
   enableOfflineQueue: false,
@@ -38,7 +40,24 @@ const workspaceRoutes = createWorkspaceRoutes(
     createSessionUserReader(getSession, { requireVerifiedEmail: false })
   )
 );
-const app = createApp({ corsOrigins, authHandler: authRouter, workspaceRoutes });
+const stopDrain = env.INBOX_LOOPS_ENABLED ? startDrain(db) : undefined;
+if (stopDrain) {
+  // Finish the current receipt before closing shared clients.
+  const shutdown = async () => {
+    await stopDrain();
+    redis.disconnect();
+    await close();
+    process.exit(0);
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+}
+const app = createApp({
+  receiver: { db, provider: metaNative(env), maxBytes: env.INBOX_WEBHOOK_MAX_BYTES },
+  corsOrigins,
+  authHandler: authRouter,
+  workspaceRoutes,
+});
 
 export default {
   port: env.API_PORT,

@@ -1,3 +1,4 @@
+import { metaWebhook } from './webhooks/metaWebhook';
 import { Hono } from 'hono';
 
 import { corsMiddleware } from './middleware/cors';
@@ -9,12 +10,18 @@ import { WORKSPACES_BASE_PATH } from './modules/workspaces/constants';
 import type { AppDependencies } from './types';
 
 /** Builds the API and mounts the auth and workspace endpoints under their prefixes. */
-export function createApp({ corsOrigins, authHandler, workspaceRoutes }: AppDependencies) {
+export function createApp({
+  corsOrigins,
+  authHandler,
+  workspaceRoutes,
+  receiver,
+}: AppDependencies) {
   return new Hono<RequestContext>()
     .use('*', requestIdMiddleware)
     .use('*', corsMiddleware(corsOrigins))
     .onError(errorHandler)
     .get('/health', (c) => c.json({ status: 'ok' }))
+    .route('/webhooks/meta', metaWebhook(receiver))
     .route(AUTH_BASE_PATH, authHandler)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }

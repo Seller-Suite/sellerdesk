@@ -1,8 +1,10 @@
+import type { Receiver } from './webhooks/metaWebhook';
 import type { createApp } from './app';
 import type { createAuthRouter } from './modules/auth/router';
 import type { createWorkspaceRoutes } from './modules/workspaces/routes';
 
 export type AppDependencies = {
+  receiver?: Receiver;
   corsOrigins: string[];
   authHandler: ReturnType<typeof createAuthRouter>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;

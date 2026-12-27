@@ -9,7 +9,7 @@ import {
   whatsappTemplates as templates,
   type Database,
 } from '@repo/database';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, or, isNull } from 'drizzle-orm';
 import {
   lockChannel,
   lockThread,
@@ -115,7 +115,8 @@ export function receiveReceipt(
   workspaceId: string,
   db: Database,
   receiptId: string,
-  parts: Receipt[]
+  parts: Receipt[],
+  attempt?: number
 ) {
   return db.transaction(async (tx) => {
     const first = parts[0];
@@ -126,7 +127,14 @@ export function receiveReceipt(
       eq(receipts.id, receiptId),
       eq(receipts.channelId, first.channelId)
     );
-    const [receipt] = await tx.select().from(receipts).where(where).for('update');
+    // A valid claim holds the row lock through commit, even if processing outlasts the lease.
+    const claim = and(
+      where,
+      attempt === undefined
+        ? undefined
+        : and(eq(receipts.attempts, attempt), sql`${receipts.lockedUntil}>clock_timestamp()`)
+    );
+    const [receipt] = await tx.select().from(receipts).where(claim).for('update');
     if (
       !receipt ||
       receipt.status !== 'processing' ||
@@ -353,10 +361,11 @@ export function send(workspaceId: string, db: Database, input: Send) {
 // Apply confirmed provider progress once and keep pending or failed sends from clearing Needs Action.
 export function delivery(
   workspaceId: string,
-  db: Database,
+  db: Database | Transaction,
   id: string,
   status: 'sent' | 'delivered' | 'read' | 'failed',
-  providerMessageId: string
+  providerMessageId: string,
+  errorCode?: string
 ) {
   return db.transaction(async (tx) => {
     const where = and(
@@ -391,11 +400,25 @@ export function delivery(
       .update(messages)
       .set({
         deliveryStatus: status,
+        providerErrorCode: status === 'failed' ? (errorCode ?? 'provider_rejected') : null,
         providerMessageId,
         version: msg.version + 1,
         replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
       })
-      .where(where);
+      .where(
+        and(
+          where,
+          or(
+            isNull(messages.deliveryStatus),
+            inArray(
+              messages.deliveryStatus,
+              (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter((current) =>
+                advances(current, status)
+              )
+            )
+          )
+        )
+      );
     // Read the template name before acceptance clears the request payload.
     const [latest] = echo
       ? await tx
@@ -424,11 +447,16 @@ export function delivery(
         accepted
           ? {
               status: 'sent',
+              lastErrorCode: null,
               providerMessageId,
               requestPayload: null,
               sentAt: sql`coalesce(sent_at,now())`,
             }
-          : { status: 'failed', retryBlocked: sql`retry_blocked or request_payload is null` }
+          : {
+              status: 'failed',
+              lastErrorCode: errorCode ?? 'provider_rejected',
+              retryBlocked: sql`retry_blocked or request_payload is null`,
+            }
       )
       .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));
     const confirmed = accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
