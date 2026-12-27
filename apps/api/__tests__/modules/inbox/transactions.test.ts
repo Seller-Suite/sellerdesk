@@ -1,6 +1,13 @@
 import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
+import { canonicalHash } from '../../../src/modules/inbox/canonical';
 import { command } from '../../../src/modules/inbox/commands';
-import { delivery, receive, receiveReceipt, send } from '../../../src/modules/inbox/messages';
+import {
+  delivery,
+  receive,
+  receiveReceipt,
+  send,
+  submit,
+} from '../../../src/modules/inbox/messages';
 import { list, timeline } from '../../../src/modules/inbox/queries';
 import { disconnect } from '../../../src/modules/inbox/repository';
 import type { Receipt } from '../../../src/modules/inbox/types';
@@ -233,6 +240,21 @@ describe('Provider sends', () => {
       expect(argsOf(calls, 'insert')).toHaveLength(0);
     }
   });
+  it('reports a replay of the same request without creating anything', async () => {
+    const requestHash = canonicalHash('t', 'a', 'text', false, { content: 'reply' });
+    const { db, calls } = createFakeDatabase([...prefix.slice(0, 4), [{ ...seller, requestHash }]]);
+    expect(await submit('w', db, request)).toEqual({
+      message: { ...seller, requestHash },
+      replayed: true,
+    });
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
+  it('keeps provider sends off Instagram until its slice ships', async () => {
+    const instagram = [[actor], [thread], [{ ...channel, type: 'instagram' }], [], [], [thread]];
+    const { db, calls } = createFakeDatabase(instagram);
+    await expect(send('w', db, request)).rejects.toThrow('window_expired');
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
   it('reclaims expired keys for private notes without an outbox or public projection', async () => {
     const { db, calls } = createFakeDatabase([
       ...prefix.slice(0, 4),
@@ -286,6 +308,22 @@ describe('Provider sends', () => {
     await delivery('w', db, 's', 'failed', 'mid');
     expect(argsOf(calls, 'set')).toHaveLength(2);
     expect(argsOf(calls, 'set')[1]?.[0]).not.toHaveProperty('requestPayload');
+  });
+  it('resolves an abandoned send when a provider status confirms it', async () => {
+    const { db, calls } = createFakeDatabase([
+      [thread],
+      [channel],
+      [{ ...seller, sendAbandoned: true }],
+      [],
+      [],
+      [],
+      [thread],
+    ]);
+    await delivery('w', db, 's', 'sent', 'mid');
+    expect(argsOf(calls, 'set')[0]?.[0]).toMatchObject({
+      deliveryStatus: 'sent',
+      sendAbandoned: false,
+    });
   });
   it('rejects a provider id change', async () => {
     const { db } = createFakeDatabase([

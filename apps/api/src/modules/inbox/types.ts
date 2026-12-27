@@ -28,3 +28,29 @@ export type Send = {
   | { kind: 'template'; name: string; language: string; params?: string[]; isPrivate: false }
 );
 export type Command = 'resolve' | 'reopen' | 'flag' | 'unflag' | 'unread' | 'read' | 'arrival';
+export type RetryContent =
+  | { kind: 'text'; content: string }
+  | { kind: 'template'; name: string; language: string; params: string[] };
+export type RetryInput = {
+  conversationId: string;
+  messageId: string;
+  memberId: string;
+  content?: RetryContent;
+  acknowledgeDuplicate: boolean;
+};
+// Node-free port so the routes that feed the shared client types never import server-only code.
+export type OutboundService = {
+  sendMessage(
+    workspaceId: string,
+    db: Database,
+    input: Send
+  ): Promise<{ message: Message; replayed: boolean; retryEligible: boolean }>;
+  retryMessage(workspaceId: string, db: Database, input: RetryInput): Promise<Message>;
+};
+// The canonical payload kept on an outbox row until the send is accepted or abandoned.
+export type StoredPayload = {
+  content?: string;
+  name?: string;
+  language?: string;
+  params?: string[];
+};

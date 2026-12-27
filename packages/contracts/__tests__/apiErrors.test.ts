@@ -19,6 +19,7 @@ describe('API_ERROR_CODES', () => {
         'validation_failed',
         'payload_too_large',
         'idempotency_conflict',
+        'retry_not_allowed',
         'connect_attempt_invalid',
         'window_expired',
         'template_not_approved',

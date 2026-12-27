@@ -6,6 +6,9 @@ import {
   inboxConversationDetailSchema,
   inboxConversationListItemSchema,
   inboxCountsSchema,
+  retryMessageInputSchema,
+  sendMessageInputSchema,
+  sendMessageResultSchema,
   timelineItemSchema,
 } from '@repo/contracts';
 import { workspaces, type Database } from '@repo/database';
@@ -23,14 +26,16 @@ import type {
 } from '../../middleware/types';
 import { jsonError } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
+import { InboxError } from './errors';
 import { decodeCursor, encodeCursor } from './cursor';
 import { command } from './commands';
 import { countsForMember, detail, list, timeline } from './queries';
-import type { Command } from './types';
+import type { Command, Message, OutboundService, Send } from './types';
 import { replyWindow } from './utils';
 
 type Dependencies = {
   db: Database;
+  outbound: OutboundService;
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
   onChange?: (hint: {
@@ -139,9 +144,42 @@ function validate(result: { success: boolean }) {
   if (!result.success) throw new Error('validation_failed');
 }
 
+// Describe a stored send without provider identifiers, request hashes or the stored payload.
+function sendResult(message: Message, retryEligible: boolean) {
+  return sendMessageResultSchema.parse({
+    id: message.id,
+    conversationId: message.conversationId,
+    deliveryStatus: message.deliveryStatus,
+    retryEligible,
+    partialDelivery: message.partialDelivery,
+    sendAbandoned: message.sendAbandoned,
+  });
+}
+
+// Translate the validated body into the transactional send input.
+function sendInput(
+  conversationId: string,
+  memberId: string,
+  body: ReturnType<typeof sendMessageInputSchema.parse>
+): Send {
+  const common = { conversationId, memberId, clientMessageId: body.clientMessageId };
+  return 'template' in body
+    ? {
+        ...common,
+        kind: 'template',
+        content: '',
+        name: body.template.name,
+        language: body.template.language,
+        params: body.template.params,
+        isPrivate: false,
+      }
+    : { ...common, kind: 'text', content: body.text, isPrivate: body.isPrivate };
+}
+
 // Mount at / before the broader workspace router, after request ID and CORS.
 export function createInboxRoutes({
   db,
+  outbound,
   getSessionUser,
   findMembership,
   onChange = () => undefined,
@@ -188,7 +226,48 @@ export function createInboxRoutes({
             422,
             API_ERROR_CODES.VALIDATION_FAILED,
             'Check the request.',
-            error.message === 'resolved' ? { status: 'Reopen the conversation first.' } : undefined
+            error.message === 'resolved'
+              ? { status: 'Reopen the conversation first.' }
+              : error instanceof InboxError
+                ? error.fields
+                : undefined
+          );
+        case 'window_expired':
+          return jsonError(c, 409, API_ERROR_CODES.WINDOW_EXPIRED, 'The reply window has closed.');
+        case 'channel_disconnected':
+          return jsonError(
+            c,
+            409,
+            API_ERROR_CODES.CHANNEL_DISCONNECTED,
+            'Reconnect the channel to send.'
+          );
+        case 'idempotency_conflict':
+          return jsonError(
+            c,
+            409,
+            API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+            'This request does not match the original.'
+          );
+        case 'retry_not_allowed':
+          return jsonError(
+            c,
+            409,
+            API_ERROR_CODES.RETRY_NOT_ALLOWED,
+            'This send cannot be retried.'
+          );
+        case 'template_not_approved':
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.TEMPLATE_NOT_APPROVED,
+            'The template is not approved.'
+          );
+        case 'template_params_invalid':
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.TEMPLATE_PARAMS_INVALID,
+            'Check the template parameters.'
           );
         default:
           throw error;
@@ -265,6 +344,49 @@ export function createInboxRoutes({
       (c) => {
         const input = c.req.valid('json');
         return run(c, input.source === 'open' ? 'read' : 'arrival', input.throughMessageId);
+      }
+    )
+    .post(
+      `${thread}/messages`,
+      reply,
+      requireJsonBody,
+      zValidator('json', sendMessageInputSchema, validate),
+      async (c) => {
+        const { workspaceId, memberId } = c.get('workspace');
+        const body = c.req.valid('json');
+        const result = await outbound.sendMessage(
+          workspaceId,
+          db,
+          sendInput(c.req.param('conversationId'), memberId, body)
+        );
+        // A replay returns 200; a new provider send is accepted for later dispatch.
+        const status = result.replayed ? 200 : result.message.isPrivate ? 201 : 202;
+        return c.json(sendResult(result.message, result.retryEligible), status);
+      }
+    )
+    .post(
+      `${thread}/messages/:messageId/retry`,
+      reply,
+      requireJsonBody,
+      zValidator('json', retryMessageInputSchema, validate),
+      async (c) => {
+        const { workspaceId, memberId } = c.get('workspace');
+        const messageId = c.req.param('messageId');
+        if (!z.uuid().safeParse(messageId).success) throw new Error('message_not_found');
+        const { content, acknowledgeDuplicate } = c.req.valid('json');
+        const message = await outbound.retryMessage(workspaceId, db, {
+          conversationId: c.req.param('conversationId'),
+          messageId,
+          memberId,
+          acknowledgeDuplicate,
+          content:
+            content && 'template' in content
+              ? { kind: 'template', ...content.template }
+              : content
+                ? { kind: 'text', content: content.text }
+                : undefined,
+        });
+        return c.json(sendResult(message, false), 202);
       }
     )
     .post(`${thread}/unread`, reply, (c) => run(c, 'unread'))

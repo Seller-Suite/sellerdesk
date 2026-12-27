@@ -188,18 +188,18 @@ export async function timeline(
         tx
           .select({
             message: messages,
+            // A failed or abandoned send may be retried. Without a stored payload the retry
+            // route also requires the original request, proven by its saved hash.
             retryEligible: sql<boolean>`coalesce(
-          ${messages.deliveryStatus}='failed' and not ${messages.isPrivate}
-          and ${outbox.status}='failed' and ${outbox.requestPayload} is not null
+          not ${messages.isPrivate} and ${messages.requestHash} is not null
+          and ${outbox.status} in ('failed','abandoned')
           and not ${outbox.retryBlocked} and ${outbox.partsAccepted}=0
-          and not ${messages.partialDelivery} and not ${messages.sendAbandoned}
+          and not ${messages.partialDelivery}
           and (${messages.replayExpiresAt} is null or ${messages.replayExpiresAt}>now())
-          and ${channels.status}='connected'
-          and (${channels.type}<>'whatsapp' or (
-            not ${contacts.identityReviewPending} and ${contacts.phoneE164}='+' || ${contacts.identityRef}
-          ))
+          and ${channels.status}='connected' and ${channels.type}='whatsapp'
+          and not ${contacts.identityReviewPending} and ${contacts.phoneE164}='+' || ${contacts.identityRef}
           and case when ${messages.kind}='template' then
-            ${channels.type}='whatsapp' and exists (
+            exists (
               select 1 from ${templates} where ${templates.workspaceId}=${messages.workspaceId}
               and ${templates.channelId}=${messages.channelId} and ${templates.status}='APPROVED'
               and ${templates.name}=${outbox.requestPayload}->>'name'

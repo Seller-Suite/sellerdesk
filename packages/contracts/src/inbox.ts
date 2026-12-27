@@ -8,6 +8,7 @@ import {
   MESSAGE_KINDS,
   MESSAGE_ORIGINS,
   DELIVERY_STATES,
+  OUTBOUND_TEXT_MAX_LENGTH,
 } from './inbox/constants';
 import { WindowState, WorkspaceRole } from './enums';
 import { PERMISSIONS } from './permissions';
@@ -158,8 +159,45 @@ export const timelineItemSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export const inboxChannelSchema = stubSchema;
-export const sendMessageInputSchema = z.object({ clientMessageId: z.string().min(1) });
-export const sendMessageResultSchema = stubSchema;
+/** Interim rule (Q-META-12): outbound text may not carry template-engine markers. */
+const NO_TEMPLATE_MARKERS = (value: string) => !value.includes('{{') && !value.includes('{%');
+const outboundTextSchema = z
+  .string()
+  .max(OUTBOUND_TEXT_MAX_LENGTH)
+  .refine((value) => value.trim().length > 0)
+  .refine(NO_TEMPLATE_MARKERS);
+const outboundTemplateSchema = z.strictObject({
+  name: z.string().min(1).max(512),
+  language: z.string().min(1).max(32),
+  params: z.array(z.string().min(1).max(1024)).max(32).default([]),
+});
+/** Exactly one of `text` or `template`; media and attachments are not accepted yet. */
+const outboundContentSchema = z.union([
+  z.strictObject({ text: outboundTextSchema }),
+  z.strictObject({ template: outboundTemplateSchema }),
+]);
+const sendEnvelope = { clientMessageId: z.uuid(), isPrivate: z.boolean().default(false) };
+export const sendMessageInputSchema = z.union([
+  z.strictObject({ ...sendEnvelope, text: outboundTextSchema }),
+  z.strictObject({
+    ...sendEnvelope,
+    // Notes are text only; a template always goes to the provider.
+    isPrivate: z.literal(false).default(false),
+    template: outboundTemplateSchema,
+  }),
+]);
+/** Optional resupplied canonical request (same shape as the original send) plus the duplicate acknowledgement. */
+export const retryMessageInputSchema = z.strictObject({
+  content: outboundContentSchema.optional(),
+  acknowledgeDuplicate: z.boolean().default(false),
+});
+export const sendMessageResultSchema = stubSchema.extend({
+  conversationId: z.uuid(),
+  deliveryStatus: z.enum(DELIVERY_STATES).nullable(),
+  retryEligible: z.boolean(),
+  partialDelivery: z.boolean(),
+  sendAbandoned: z.boolean(),
+});
 export const channelConnectStartSchema = z.object({ attemptId: z.uuid() });
 export const customerSummarySchema = stubSchema;
 export const quickReplySchema = stubSchema;
@@ -174,6 +212,7 @@ export type InboxMessageAttachment = z.infer<typeof inboxMessageAttachmentSchema
 export type TimelineItem = z.infer<typeof timelineItemSchema>;
 export type InboxChannel = z.infer<typeof inboxChannelSchema>;
 export type SendMessageInput = z.infer<typeof sendMessageInputSchema>;
+export type RetryMessageInput = z.infer<typeof retryMessageInputSchema>;
 export type SendMessageResult = z.infer<typeof sendMessageResultSchema>;
 export type ChannelConnectStart = z.infer<typeof channelConnectStartSchema>;
 export type CustomerSummary = z.infer<typeof customerSummarySchema>;

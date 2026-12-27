@@ -4,6 +4,7 @@ import { WorkspaceRole } from '@repo/contracts';
 import { Hono } from 'hono';
 import { createInboxRoutes } from '../../src/modules/inbox/routes';
 import { receive } from '../../src/modules/inbox/messages';
+import { retryMessage, sendMessage } from '../../src/modules/inbox/outbound';
 import { inboxTenant } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
@@ -24,6 +25,7 @@ describe('Inbox HTTP routes', () => {
       '/',
       createInboxRoutes({
         db,
+        outbound: { sendMessage, retryMessage },
         onChange,
         getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
         findMembership: async (id) =>

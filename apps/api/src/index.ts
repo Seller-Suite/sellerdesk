@@ -1,6 +1,16 @@
+import { retryMessage, sendMessage } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
+import { startOutboxSender } from './modules/inbox/loops/outboxSender';
+import {
+  GRAPH_CHANNEL_LIMIT_PER_MINUTE,
+  GRAPH_TIMEOUT_MS,
+  GRAPH_WORKSPACE_LIMIT_PER_MINUTE,
+} from './modules/inbox/constants';
+import { graphClient } from './modules/integrations/metaNative/metaGraphClient';
+import { whatsappSendMessage } from './modules/integrations/metaNative/whatsapp/whatsappSendMessage';
+import { createSecretBoxFromEnv } from './secrets';
 import { createDatabase } from '@repo/database';
 import Redis from 'ioredis';
 
@@ -52,6 +62,7 @@ const workspaceDependencies = createWorkspacesDependencies(
 const workspaceRoutes = createWorkspaceRoutes(workspaceDependencies);
 const inboxRoutes = createInboxRoutes({
   db,
+  outbound: { sendMessage, retryMessage },
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
@@ -80,9 +91,24 @@ const server = Bun.serve({
 });
 
 if (env.INBOX_LOOPS_ENABLED) {
+  const stopDrain = startDrain(db);
+  const stopSender = startOutboxSender({
+    db,
+    secrets: createSecretBoxFromEnv(env),
+    provider: whatsappSendMessage(
+      graphClient(env, {
+        redis,
+        request: fetch,
+        workspaceLimit: GRAPH_WORKSPACE_LIMIT_PER_MINUTE,
+        channelLimit: GRAPH_CHANNEL_LIMIT_PER_MINUTE,
+        timeoutMs: GRAPH_TIMEOUT_MS,
+      })
+    ),
+    leaseSeconds: env.INBOX_OUTBOX_STALE_AFTER_SECONDS,
+  });
   const shutdown = createShutdown(
     () => server.stop(),
-    startDrain(db),
+    () => Promise.all([stopDrain(), stopSender()]).then(() => undefined),
     async () => {
       redis.disconnect();
       await close();

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   inboxWebhookEvents as receipts,
   inboxContacts as contacts,
@@ -18,6 +17,8 @@ import {
   previewFields,
   project,
 } from './repository';
+import { canonicalHash, canonicalPayload } from './canonical';
+import { InboxError } from './errors';
 import type { Receipt, Send, Transaction } from './types';
 import {
   actionState,
@@ -237,7 +238,12 @@ async function receivePart(workspaceId: string, tx: Transaction, input: Receipt,
 }
 
 // Replay the stored send before evaluating the current connection and reply window.
-export function send(workspaceId: string, db: Database, input: Send) {
+export async function send(workspaceId: string, db: Database, input: Send) {
+  return (await submit(workspaceId, db, input)).message;
+}
+
+// Report whether the stored send was replayed so routes can answer 200 instead of 202.
+export function submit(workspaceId: string, db: Database, input: Send) {
   return db.transaction(async (tx) => {
     const { conversationId, memberId, clientMessageId, kind, content, isPrivate } = input;
     await member(workspaceId, tx, memberId);
@@ -248,13 +254,8 @@ export function send(workspaceId: string, db: Database, input: Send) {
     if (!thread) throw new Error('not_found');
     const { channelId } = thread;
     const channel = await lockChannel(workspaceId, tx, channelId);
-    const payload =
-      kind === 'template'
-        ? { name: input.name, language: input.language, content, params: input.params ?? [] }
-        : { content };
-    const requestHash = createHash('sha256')
-      .update(JSON.stringify([conversationId, memberId, kind, isPrivate, payload]))
-      .digest('hex');
+    const payload = canonicalPayload(input);
+    const requestHash = canonicalHash(conversationId, memberId, kind, isPrivate, payload);
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId + clientMessageId},0))`
     );
@@ -268,7 +269,7 @@ export function send(workspaceId: string, db: Database, input: Send) {
     if (existing) {
       if (!existing.replayExpiresAt || existing.replayExpiresAt > new Date()) {
         if (existing.requestHash !== requestHash) throw new Error('idempotency_conflict');
-        return existing;
+        return { message: existing, replayed: true };
       }
       await tx
         .delete(outbox)
@@ -288,6 +289,8 @@ export function send(workspaceId: string, db: Database, input: Send) {
     const now = new Date();
     if (!isPrivate) {
       if (channel.status !== 'connected') throw new Error('channel_disconnected');
+      // Instagram provider sends stay blocked until the Instagram slice ships (Q-DB-9).
+      if (channel.type !== 'whatsapp') throw new Error('window_expired');
       if (kind === 'text' && replyWindow(row.lastIncomingAt, now).status === 'expired')
         throw new Error('window_expired');
       if (channel.type === 'whatsapp') {
@@ -300,7 +303,7 @@ export function send(workspaceId: string, db: Database, input: Send) {
           contact.phoneE164 !== '+' + contact.identityRef ||
           contact.identityReviewPending
         )
-          throw new Error('validation_failed');
+          throw new InboxError('validation_failed', { recipient: 'blocked' });
       }
       if (kind === 'template') {
         const [approved] = await tx
@@ -354,7 +357,7 @@ export function send(workspaceId: string, db: Database, input: Send) {
         requestPayload: payload,
       });
     await project(workspaceId, tx, row, msg!, kind === 'template' ? input.name : undefined);
-    return msg!;
+    return { message: msg!, replayed: false };
   });
 }
 
@@ -402,6 +405,8 @@ export function delivery(
         deliveryStatus: status,
         providerErrorCode: status === 'failed' ? (errorCode ?? 'provider_rejected') : null,
         providerMessageId,
+        // A confirmed provider status resolves "Delivery unconfirmed".
+        sendAbandoned: accepted ? false : msg.sendAbandoned,
         version: msg.version + 1,
         replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
       })
@@ -455,7 +460,6 @@ export function delivery(
           : {
               status: 'failed',
               lastErrorCode: errorCode ?? 'provider_rejected',
-              retryBlocked: sql`retry_blocked or request_payload is null`,
             }
       )
       .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));

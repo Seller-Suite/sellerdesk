@@ -1,0 +1,181 @@
+import {
+  inboxChannels as channels,
+  inboxContacts as contacts,
+  inboxConversations as threads,
+  inboxMessages as messages,
+  inboxOutbox as outbox,
+  whatsappTemplates as templates,
+  type Database,
+} from '@repo/database';
+import { and, eq, sql } from 'drizzle-orm';
+import { canonicalHash, canonicalPayload } from './canonical';
+import { InboxError } from './errors';
+import { submit } from './messages';
+import { lockChannel, member } from './repository';
+import type { Message, RetryContent, RetryInput, Send, StoredPayload, Transaction } from './types';
+import { replyWindow, validTemplateParams } from './utils';
+
+// Explain which gate blocks a provider send, or undefined when every gate passes.
+async function gateFailure(
+  workspaceId: string,
+  tx: Transaction | Database,
+  message: Message,
+  payload: StoredPayload | null
+) {
+  const [context] = await tx
+    .select({
+      channelStatus: channels.status,
+      channelType: channels.type,
+      lastIncomingAt: threads.lastIncomingAt,
+      identityRef: contacts.identityRef,
+      phone: contacts.phoneE164,
+      hold: contacts.identityReviewPending,
+    })
+    .from(messages)
+    .innerJoin(
+      channels,
+      and(eq(channels.workspaceId, messages.workspaceId), eq(channels.id, messages.channelId))
+    )
+    .innerJoin(
+      threads,
+      and(eq(threads.workspaceId, messages.workspaceId), eq(threads.id, messages.conversationId))
+    )
+    .innerJoin(
+      contacts,
+      and(eq(contacts.workspaceId, threads.workspaceId), eq(contacts.id, threads.contactId))
+    )
+    .where(and(eq(messages.workspaceId, workspaceId), eq(messages.id, message.id)));
+  if (!context || context.channelStatus !== 'connected') return 'channel_disconnected';
+  if (context.channelType !== 'whatsapp') return 'window_expired';
+  if (!context.phone || context.phone !== '+' + context.identityRef || context.hold)
+    return 'validation_failed';
+  if (message.kind !== 'template')
+    return replyWindow(context.lastIncomingAt, new Date()).status === 'expired'
+      ? 'window_expired'
+      : undefined;
+  const [approved] = await tx
+    .select({ components: templates.components })
+    .from(templates)
+    .where(
+      and(
+        eq(templates.workspaceId, workspaceId),
+        eq(templates.channelId, message.channelId),
+        eq(templates.name, payload?.name ?? ''),
+        eq(templates.language, payload?.language ?? ''),
+        eq(templates.status, 'APPROVED')
+      )
+    );
+  if (!approved) return 'template_not_approved';
+  return validTemplateParams(approved.components, payload?.params ?? [])
+    ? undefined
+    : 'template_params_invalid';
+}
+
+// Report whether an unresolved send could be retried now; the retry route repeats this under locks.
+async function retryEligible(workspaceId: string, db: Database, message: Message) {
+  if (message.isPrivate || message.partialDelivery) return false;
+  const [row] = await db
+    .select()
+    .from(outbox)
+    .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, message.id)));
+  if (!row || row.status === 'pending' || row.status === 'sending' || row.status === 'sent')
+    return false;
+  if (row.retryBlocked || row.partsAccepted > 0) return false;
+  // A replay carries the original request, so its payload is proven even if the row dropped it.
+  return !(await gateFailure(workspaceId, db, message, row.requestPayload as StoredPayload | null));
+}
+
+// Accept or replay a send and describe it, answering from stored state without a provider call.
+export async function sendMessage(workspaceId: string, db: Database, input: Send) {
+  const { message, replayed } = await submit(workspaceId, db, input);
+  return {
+    message,
+    replayed,
+    retryEligible: replayed ? await retryEligible(workspaceId, db, message) : false,
+  };
+}
+
+// Rebuild the canonical payload from resupplied content in the same shape as the original send.
+function suppliedPayload(content: RetryContent) {
+  return canonicalPayload(content.kind === 'template' ? { ...content, content: '' } : content);
+}
+
+// Re-queue the same message row once, under the channel, message and outbox locks.
+export function retryMessage(workspaceId: string, db: Database, input: RetryInput) {
+  return db.transaction(async (tx) => {
+    const { conversationId, messageId, memberId, content, acknowledgeDuplicate } = input;
+    await member(workspaceId, tx, memberId);
+    const where = and(
+      eq(messages.workspaceId, workspaceId),
+      eq(messages.id, messageId),
+      eq(messages.conversationId, conversationId),
+      eq(messages.origin, 'seller'),
+      eq(messages.isPrivate, false)
+    );
+    const [target] = await tx.select({ channelId: messages.channelId }).from(messages).where(where);
+    if (!target) throw new Error('message_not_found');
+    await lockChannel(workspaceId, tx, target.channelId);
+    const [message] = await tx.select().from(messages).where(where).for('update');
+    const [row] = await tx
+      .select()
+      .from(outbox)
+      .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, messageId)))
+      .for('update');
+    if (!message || !row) throw new Error('retry_not_allowed');
+    const unresolved = row.status === 'abandoned' || message.sendAbandoned;
+    const eligible =
+      (row.status === 'failed' || row.status === 'abandoned') &&
+      !row.retryBlocked &&
+      row.partsAccepted === 0 &&
+      !message.partialDelivery &&
+      message.requestHash !== null &&
+      (!message.replayExpiresAt || message.replayExpiresAt > new Date());
+    if (!eligible) throw new Error('retry_not_allowed');
+    let payload = row.requestPayload as StoredPayload | null;
+    if (content || !payload) {
+      // A retry that cannot read the stored payload must prove it has the original request.
+      if (!content) throw new InboxError('validation_failed', { content: 'required' });
+      const supplied = suppliedPayload(content);
+      const hash = canonicalHash(
+        conversationId,
+        message.senderMemberId ?? row.memberId,
+        message.kind,
+        false,
+        supplied
+      );
+      if (hash !== message.requestHash) throw new Error('idempotency_conflict');
+      payload = supplied;
+    }
+    if (unresolved && !acknowledgeDuplicate)
+      throw new InboxError('validation_failed', { acknowledgeDuplicate: 'required' });
+    const failure = await gateFailure(workspaceId, tx, message, payload);
+    if (failure === 'validation_failed')
+      throw new InboxError('validation_failed', { recipient: 'blocked' });
+    if (failure) throw new Error(failure);
+    await tx
+      .update(outbox)
+      .set({
+        status: 'pending',
+        requestPayload: payload,
+        lockedUntil: null,
+        lastErrorCode: null,
+        providerMessageId: null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.id, row.id)));
+    const [updated] = await tx
+      .update(messages)
+      .set({
+        deliveryStatus: 'pending',
+        providerErrorCode: null,
+        providerMessageId: null,
+        sendAbandoned: false,
+        replayExpiresAt: null,
+        version: sql`${messages.version}+1`,
+        updatedAt: new Date(),
+      })
+      .where(where)
+      .returning();
+    return updated!;
+  });
+}
