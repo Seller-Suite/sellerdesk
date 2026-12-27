@@ -39,12 +39,14 @@ describe('workspaceSchema', () => {
 describe('inboxCountsSchema', () => {
   const valid = { all: 3, unread: 1, needsAction: 0, resolved: 2, currentMemberId: UUID };
 
-  it('parses counts up to the cap', () => {
-    expect(inboxCountsSchema.parse({ ...valid, all: INBOX_COUNT_CAP }).all).toBe(100);
+  it('keeps exact totals above the badge cap', () => {
+    expect(inboxCountsSchema.parse({ ...valid, all: 203, resolved: 101 }).all).toBe(203);
   });
 
   it('rejects counts over the cap, negative or fractional counts', () => {
-    expect(inboxCountsSchema.safeParse({ ...valid, all: INBOX_COUNT_CAP + 1 }).success).toBe(false);
+    expect(inboxCountsSchema.safeParse({ ...valid, unread: INBOX_COUNT_CAP + 1 }).success).toBe(
+      false
+    );
     expect(inboxCountsSchema.safeParse({ ...valid, unread: -1 }).success).toBe(false);
     expect(inboxCountsSchema.safeParse({ ...valid, resolved: 1.5 }).success).toBe(false);
   });
@@ -75,7 +77,6 @@ describe('DTO stubs', () => {
     expect(
       timelineItemSchema.safeParse({
         kind: 'event',
-        seq: '1',
         event: {
           id: UUID,
           eventType: 'linked',

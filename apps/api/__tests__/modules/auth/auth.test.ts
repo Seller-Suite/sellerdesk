@@ -4,6 +4,8 @@ import { WorkspaceRole } from '@repo/contracts';
 import { randomUUID } from 'node:crypto';
 
 import { createApp } from '../../../src/app';
+import { metaWebhook } from '../../../src/webhooks/metaWebhook';
+import { PROVIDER, signed } from '../../utils/webhookFixtures';
 import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import { createAuthRouter } from '../../../src/modules/auth/router';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
@@ -29,6 +31,10 @@ function setupApp(memberId?: string) {
     app: createApp({
       inboxRoutes,
       corsOrigins: [origin],
+      webhookRoutes: metaWebhook({
+        db,
+        provider: PROVIDER,
+      }),
       authHandler: createAuthRouter({
         auth: { handler: authHandler, api: { getSession: async () => null } },
         db,
@@ -54,7 +60,35 @@ function setupApp(memberId?: string) {
   };
 }
 
+it('mounts the signed webhook outside the auth dispatcher', async () => {
+  const { app, authHandler } = setupApp();
+  const path = '/webhooks/meta/whatsapp';
+  const query = '?hub.mode=subscribe&hub.verify_token=fixture&hub.challenge=42';
+  expect(await (await app.request(path + query)).text()).toBe('42');
+  const post = signed('{"object":"whatsapp_business_account","entry":[]}');
+  expect((await app.request(path, post)).status).toBe(200);
+  expect((await app.request(path, { ...post, body: post.body + ' ' })).status).toBe(401);
+  expect(authHandler).not.toHaveBeenCalled();
+});
+
 describe('auth routing', () => {
+  it('permits the needs-action PUT preflight from a configured browser origin', async () => {
+    const { app } = setupApp();
+    const response = await app.request(
+      '/api/workspaces/' + randomUUID() + '/inbox/conversations/' + randomUUID() + '/needs-action',
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: origin,
+          'Access-Control-Request-Method': 'PUT',
+          'Access-Control-Request-Headers': 'content-type',
+        },
+      }
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(response.headers.get('access-control-allow-methods')?.split(/, */)).toContain('PUT');
+  });
   it('mounts inbox counts behind session auth before the broader workspace router', async () => {
     const path = '/api/workspaces/' + randomUUID() + '/inbox/counts';
     expect((await setupApp().app.request(path)).status).toBe(401);

@@ -13,7 +13,7 @@ import { WindowState, WorkspaceRole } from './enums';
 import { PERMISSIONS } from './permissions';
 import { workspaceBusinessDetailsSchema } from './workspaceDetails';
 
-/** Counts are capped, so the largest value a client can see is this cap (docs/unified-inbox/02 §2.10). */
+/** Unread and Needs Action badges are capped (docs/unified-inbox/02 §2.10). */
 export const INBOX_COUNT_CAP = 100;
 
 /** An opaque keyset page token (base64url); clients pass it back unchanged and never parse it. */
@@ -78,13 +78,13 @@ export const workspaceMemberSchema = z.object({
 });
 export type WorkspaceMember = z.infer<typeof workspaceMemberSchema>;
 
-/** Tab counts for the inbox filters, each capped at INBOX_COUNT_CAP. */
+/** Tab counts for the inbox filters, with exact All and Resolved totals. */
 const inboxCountSchema = z.number().int().min(0).max(INBOX_COUNT_CAP);
 export const inboxCountsSchema = z.object({
-  all: inboxCountSchema,
+  all: z.int().nonnegative(),
   unread: inboxCountSchema,
   needsAction: inboxCountSchema,
-  resolved: inboxCountSchema,
+  resolved: z.int().nonnegative(),
   currentMemberId: z.uuid(),
 });
 export type InboxCounts = z.infer<typeof inboxCountsSchema>;
@@ -99,8 +99,6 @@ export type WindowInfo = z.infer<typeof windowInfoSchema>;
 // Stubs: later tasks (API-02 to API-08, META-*) replace each one with its full field list. Only the id is certain today.
 const stubSchema = z.object({ id: z.uuid() });
 
-// Decimal strings retain the full precision of PostgreSQL bigint sequence numbers.
-const sequence = z.string().regex(/^\d+$/);
 export const inboxConversationListItemSchema = stubSchema.extend({
   channelId: z.uuid(),
   channelType: z.enum(INBOX_CHANNEL_TYPES),
@@ -121,15 +119,13 @@ export const inboxConversationListItemSchema = stubSchema.extend({
   version: z.int(),
 });
 export const inboxConversationDetailSchema = inboxConversationListItemSchema.extend({
-  lastReadSeq: sequence.nullable(),
+  lastReadMessageId: z.uuid().nullable(),
   forcedUnread: z.boolean(),
-  lastIncomingSeq: sequence,
   needsActionManual: z.boolean(),
   window: windowInfoSchema,
 });
 export const inboxMessageSchema = stubSchema.extend({
   conversationId: z.uuid(),
-  seq: sequence,
   version: z.int(),
   clientMessageId: z.uuid().nullable(),
   origin: z.enum(MESSAGE_ORIGINS),
@@ -149,10 +145,9 @@ export const inboxMessageSchema = stubSchema.extend({
 });
 export const inboxMessageAttachmentSchema = stubSchema;
 export const timelineItemSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('message'), seq: sequence, message: inboxMessageSchema }),
+  z.object({ kind: z.literal('message'), message: inboxMessageSchema }),
   z.object({
     kind: z.literal('event'),
-    seq: sequence,
     event: stubSchema.extend({
       eventType: z.string(),
       subjectType: z.string(),

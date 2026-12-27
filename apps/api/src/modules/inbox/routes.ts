@@ -23,6 +23,7 @@ import type {
 } from '../../middleware/types';
 import { jsonError } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
+import { decodeCursor, encodeCursor } from './cursor';
 import { command } from './commands';
 import { countsForMember, detail, list, timeline } from './queries';
 import type { Command } from './types';
@@ -40,16 +41,6 @@ type Dependencies = {
   }) => void;
 };
 
-// Require canonical base64url before accepting decoded keyset coordinates.
-function decode(token: string): unknown {
-  const bytes = Buffer.from(token, 'base64url');
-  if (bytes.toString('base64url') !== token) return null;
-  try {
-    return JSON.parse(bytes.toString());
-  } catch {
-    return null;
-  }
-}
 const key = z.strictObject({ t: z.iso.datetime(), id: z.uuid() });
 const page = {
   limit: z
@@ -73,13 +64,13 @@ const filters = z.strictObject({
   to: boundary.optional(),
   cursor: cursorSchema
     .max(256)
-    .refine((token) => key.safeParse(decode(token)).success)
+    .refine((token) => key.safeParse(decodeCursor(token)).success)
     .optional(),
 });
 const history = z.strictObject({
   ...page,
   cursor: cursorSchema
-    .transform(decode)
+    .transform(decodeCursor)
     .pipe(
       z.strictObject({
         s: z
@@ -125,20 +116,16 @@ function summary(row: Awaited<ReturnType<typeof detail>>) {
 
 // Keep provider identifiers, source keys and request hashes off the wire.
 function timelineItem(row: Awaited<ReturnType<typeof timeline>>['items'][number]) {
-  const seq = row.seq.toString();
   if ('event' in row)
     return timelineItemSchema.parse({
       kind: 'event',
-      seq,
       event: { ...row.event, occurredAt: row.event.occurredAt.toISOString() },
     });
   const { message, retryEligible } = row;
   return timelineItemSchema.parse({
     kind: 'message',
-    seq,
     message: {
       ...message,
-      seq,
       retryEligible,
       content: message.isDeleted ? '' : message.content,
       providerCreatedAt: message.providerCreatedAt.toISOString(),
@@ -173,7 +160,12 @@ export function createInboxRoutes({
         throw new Error('resolved');
       throw error;
     }
-    onChange({ workspaceId, conversationId, memberId, action });
+    // A failed realtime hint cannot undo a committed command.
+    try {
+      await onChange({ workspaceId, conversationId, memberId, action });
+    } catch {
+      console.warn('Inbox change notification failed');
+    }
     return c.json({ ok: true } as const);
   }
   return new Hono<WorkspaceContext>()
@@ -235,9 +227,8 @@ export function createInboxRoutes({
       return c.json(
         inboxConversationDetailSchema.parse({
           ...summary(row),
-          lastIncomingSeq: row.conversation.lastIncomingSeq.toString(),
           needsActionManual: row.conversation.needsActionManual,
-          lastReadSeq: row.lastReadSeq?.toString() ?? null,
+          lastReadMessageId: row.lastReadMessageId,
           forcedUnread: row.forcedUnread ?? false,
           window: { state: window.status, expiresAt: window.expiresAt?.toISOString() ?? null },
         })
@@ -256,9 +247,7 @@ export function createInboxRoutes({
       );
       return c.json({
         items: result.items.map(timelineItem),
-        cursor: result.cursor
-          ? Buffer.from(JSON.stringify({ s: result.cursor })).toString('base64url')
-          : null,
+        cursor: result.cursor ? encodeCursor({ s: result.cursor }) : null,
       });
     })
     .post(

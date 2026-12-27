@@ -13,7 +13,17 @@ import { initializeMail } from './modules/mail';
 import { createWorkspaceRoutes } from './modules/workspaces/routes';
 import { createWorkspacesDependencies } from './modules/workspaces/utils';
 import { createRateLimiter } from './rateLimit/utils';
+import { createShutdown } from './shutdown';
+import { metaWebhook } from './webhooks/metaWebhook';
 import type { BunRequestServer } from './types';
+
+// Keep the Bun runtime surface local to the server entry point.
+declare const Bun: {
+  serve(options: {
+    port: number;
+    fetch(request: Request, server: BunRequestServer): Response | Promise<Response>;
+  }): { stop(): Promise<void> };
+};
 
 const env = parseEnv(process.env);
 initializeMail(
@@ -45,27 +55,19 @@ const inboxRoutes = createInboxRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
-const stopDrain = env.INBOX_LOOPS_ENABLED ? startDrain(db) : undefined;
-if (stopDrain) {
-  // Finish the current receipt before closing shared clients.
-  const shutdown = async () => {
-    await stopDrain();
-    redis.disconnect();
-    await close();
-    process.exit(0);
-  };
-  process.once('SIGTERM', shutdown);
-  process.once('SIGINT', shutdown);
-}
 const app = createApp({
-  receiver: { db, provider: metaNative(env), maxBytes: env.INBOX_WEBHOOK_MAX_BYTES },
+  webhookRoutes: metaWebhook({
+    db,
+    provider: metaNative(env),
+    maxBytes: env.INBOX_WEBHOOK_MAX_BYTES,
+  }),
   corsOrigins,
   authHandler: authRouter,
   inboxRoutes,
   workspaceRoutes,
 });
 
-export default {
+const server = Bun.serve({
   port: env.API_PORT,
   /** Adds the trusted connection address before dispatching the request. */
   fetch(request: Request, server: BunRequestServer) {
@@ -75,4 +77,24 @@ export default {
       : server.requestIP(request)?.address;
     return app.fetch(withAuthClientIp(request, address));
   },
-};
+});
+
+if (env.INBOX_LOOPS_ENABLED) {
+  const shutdown = createShutdown(
+    () => server.stop(),
+    startDrain(db),
+    async () => {
+      redis.disconnect();
+      await close();
+    }
+  );
+  // Wait for HTTP and the current receipt before exiting on either signal.
+  const terminate = () => {
+    void shutdown().then(
+      () => process.exit(0),
+      () => process.exit(1)
+    );
+  };
+  process.on('SIGTERM', terminate);
+  process.on('SIGINT', terminate);
+}

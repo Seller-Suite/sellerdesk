@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { WorkspaceRole } from '@repo/contracts';
 import { Hono } from 'hono';
@@ -83,6 +84,8 @@ describe('Inbox HTTP routes', () => {
     const second = await insert();
     const path = thread + '/timeline?limit=1';
     const page = await (await app.request(path)).json();
+    expect(page.items[0]).not.toHaveProperty('seq');
+    expect(page.items[0].message).not.toHaveProperty('seq');
     expect(page.items[0].message.id).toBe(second.id);
     expect(page.items[0].message).not.toHaveProperty('providerMessageId');
     expect(
@@ -101,11 +104,47 @@ describe('Inbox HTTP routes', () => {
       [second, first].map((m) => post('/read', { source: 'open', throughMessageId: m.id }))
     );
     expect(results.map((r) => r.status)).toEqual([200, 200]);
-    expect(await (await app.request(thread)).json()).toMatchObject({
+    const detail = await (await app.request(thread)).json();
+    expect(detail).not.toHaveProperty('lastReadSeq');
+    expect(detail).not.toHaveProperty('lastIncomingSeq');
+    expect(detail).toMatchObject({
       forcedUnread: false,
       unreadCount: 0,
-      lastReadSeq: page.items[0].seq,
+      lastReadMessageId: second.id,
     });
+  });
+  it('keeps a concurrent commit out of an in-progress page until refresh', async () => {
+    const { app, thread, insert, first } = await fixture();
+    const transaction = test.db.transaction.bind(test.db);
+    const spy = jest.spyOn(test.db, 'transaction').mockImplementationOnce((read, config) =>
+      transaction(async (tx) => {
+        // Fix the reader snapshot before the writer commits on another connection.
+        await tx.execute(sql`select 1`);
+        await insert();
+        return read(tx);
+      }, config)
+    );
+    try {
+      const path = thread + '/timeline';
+      const page = await (await app.request(path)).json();
+      expect(page.items).toHaveLength(1);
+      expect(page.items[0].message.id).toBe(first.id);
+      expect((await (await app.request(path)).json()).items).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it('returns success when a postcommit hint fails', async () => {
+    const { app, thread, post, onChange } = await fixture();
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      onChange.mockRejectedValueOnce(new Error('offline'));
+      expect((await post('/status', { status: 'resolved' })).status).toBe(200);
+      expect(await (await app.request(thread)).json()).toMatchObject({ status: 'resolved' });
+      expect(warning).toHaveBeenCalledTimes(1);
+    } finally {
+      warning.mockRestore();
+    }
   });
   it('isolates tenant resources and publishes only committed commands', async () => {
     const { app, base, post, onChange } = await fixture();
