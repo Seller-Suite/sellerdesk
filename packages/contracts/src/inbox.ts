@@ -1,10 +1,19 @@
 import { z } from 'zod';
 
+import {
+  ACTION_REASONS,
+  CONVERSATION_STATES,
+  INBOX_CHANNEL_TYPES,
+  MESSAGE_DIRECTIONS,
+  MESSAGE_KINDS,
+  MESSAGE_ORIGINS,
+  DELIVERY_STATES,
+} from './inbox/constants';
 import { WindowState, WorkspaceRole } from './enums';
 import { PERMISSIONS } from './permissions';
 import { workspaceBusinessDetailsSchema } from './workspaceDetails';
 
-/** Counts are capped, so the largest value a client can see is this cap (docs/unified-inbox/02 §2.10). */
+/** Unread and Needs Action badges are capped (docs/unified-inbox/02 §2.10). */
 export const INBOX_COUNT_CAP = 100;
 
 /** An opaque keyset page token (base64url); clients pass it back unchanged and never parse it. */
@@ -69,13 +78,13 @@ export const workspaceMemberSchema = z.object({
 });
 export type WorkspaceMember = z.infer<typeof workspaceMemberSchema>;
 
-/** Tab counts for the inbox filters, each capped at INBOX_COUNT_CAP. */
+/** Tab counts for the inbox filters, with exact All and Resolved totals. */
 const inboxCountSchema = z.number().int().min(0).max(INBOX_COUNT_CAP);
 export const inboxCountsSchema = z.object({
-  all: inboxCountSchema,
+  all: z.int().nonnegative(),
   unread: inboxCountSchema,
   needsAction: inboxCountSchema,
-  resolved: inboxCountSchema,
+  resolved: z.int().nonnegative(),
   currentMemberId: z.uuid(),
 });
 export type InboxCounts = z.infer<typeof inboxCountsSchema>;
@@ -90,11 +99,64 @@ export type WindowInfo = z.infer<typeof windowInfoSchema>;
 // Stubs: later tasks (API-02 to API-08, META-*) replace each one with its full field list. Only the id is certain today.
 const stubSchema = z.object({ id: z.uuid() });
 
-export const inboxConversationListItemSchema = stubSchema;
-export const inboxConversationDetailSchema = stubSchema;
-export const inboxMessageSchema = stubSchema;
+export const inboxConversationListItemSchema = stubSchema.extend({
+  channelId: z.uuid(),
+  channelType: z.enum(INBOX_CHANNEL_TYPES),
+  contact: stubSchema.extend({
+    displayName: z.string().nullable(),
+    handle: z.string().nullable(),
+    phone: z.string().nullable(),
+  }),
+  customer: stubSchema.extend({ displayName: z.string() }).nullable(),
+  status: z.enum(CONVERSATION_STATES),
+  needsAction: z.boolean(),
+  needsActionReason: z.enum(ACTION_REASONS).nullable(),
+  unreadCount: inboxCountSchema,
+  sortAt: z.iso.datetime(),
+  lastMessagePreview: z.string().nullable(),
+  lastMessageKind: z.enum(MESSAGE_KINDS).nullable(),
+  lastMessageDirection: z.enum(MESSAGE_DIRECTIONS).nullable(),
+  version: z.int(),
+});
+export const inboxConversationDetailSchema = inboxConversationListItemSchema.extend({
+  lastReadMessageId: z.uuid().nullable(),
+  forcedUnread: z.boolean(),
+  needsActionManual: z.boolean(),
+  window: windowInfoSchema,
+});
+export const inboxMessageSchema = stubSchema.extend({
+  conversationId: z.uuid(),
+  version: z.int(),
+  clientMessageId: z.uuid().nullable(),
+  origin: z.enum(MESSAGE_ORIGINS),
+  kind: z.enum(MESSAGE_KINDS),
+  direction: z.enum(MESSAGE_DIRECTIONS),
+  content: z.string(),
+  contentTruncated: z.boolean(),
+  isPrivate: z.boolean(),
+  isDeleted: z.boolean(),
+  senderMemberId: z.uuid().nullable(),
+  providerCreatedAt: z.iso.datetime(),
+  deliveryStatus: z.enum(DELIVERY_STATES).nullable(),
+  deliveryError: z.object({ code: z.string() }).nullable(),
+  retryEligible: z.boolean(),
+  partialDelivery: z.boolean(),
+  sendAbandoned: z.boolean(),
+});
 export const inboxMessageAttachmentSchema = stubSchema;
-export const timelineItemSchema = z.object({ kind: z.enum(['message', 'event']) });
+export const timelineItemSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('message'), message: inboxMessageSchema }),
+  z.object({
+    kind: z.literal('event'),
+    event: stubSchema.extend({
+      eventType: z.string(),
+      subjectType: z.string(),
+      subjectId: z.uuid().nullable(),
+      actorMemberId: z.uuid().nullable(),
+      occurredAt: z.iso.datetime(),
+    }),
+  }),
+]);
 export const inboxChannelSchema = stubSchema;
 export const sendMessageInputSchema = z.object({ clientMessageId: z.string().min(1) });
 export const sendMessageResultSchema = stubSchema;

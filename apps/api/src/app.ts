@@ -12,6 +12,7 @@ import type { AppDependencies } from './types';
 export function createApp({
   corsOrigins,
   authHandler,
+  inboxRoutes,
   workspaceRoutes,
   webhookRoutes = new Hono<RequestContext>(),
 }: AppDependencies) {
@@ -22,6 +23,7 @@ export function createApp({
     .get('/health', (c) => c.json({ status: 'ok' }))
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
+    .route('/', inboxRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }
 

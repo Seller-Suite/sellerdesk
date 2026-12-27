@@ -143,7 +143,7 @@ describe('Inbox transactions', () => {
     });
   });
 
-  it('caps every badge at 100 even on a filtered page', async () => {
+  it('caps unread and needs action at 100 even on a filtered page', async () => {
     const { workspaceId, db, memberId, channelId } = await seed();
     const contacts = await db
       .insert(inboxContacts)
@@ -169,7 +169,7 @@ describe('Inbox transactions', () => {
       }))
     );
     const page = await list(workspaceId, db, memberId, { tab: InboxTab.RESOLVED, limit: 1 });
-    expect(page.counts).toEqual({ all: 100, unread: 100, needsAction: 100, resolved: 100 });
+    expect(page.counts).toEqual({ all: 203, unread: 100, needsAction: 100, resolved: 101 });
   });
 
   it.each(['connecting', 'reauthorization_required', 'error'] as const)(

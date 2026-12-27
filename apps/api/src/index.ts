@@ -1,3 +1,4 @@
+import { createInboxRoutes } from './modules/inbox/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createDatabase } from '@repo/database';
@@ -44,12 +45,16 @@ const redis = new Redis(env.REDIS_URL, {
 });
 const rateLimiter = createRateLimiter(redis, env.REDIS_RATE_LIMIT_PREFIX);
 const { authRouter, getSession } = createAuthHandler({ db, env, corsOrigins, rateLimiter });
-const workspaceRoutes = createWorkspaceRoutes(
-  createWorkspacesDependencies(
-    db,
-    createSessionUserReader(getSession, { requireVerifiedEmail: false })
-  )
+const workspaceDependencies = createWorkspacesDependencies(
+  db,
+  createSessionUserReader(getSession, { requireVerifiedEmail: false })
 );
+const workspaceRoutes = createWorkspaceRoutes(workspaceDependencies);
+const inboxRoutes = createInboxRoutes({
+  db,
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -58,6 +63,7 @@ const app = createApp({
   }),
   corsOrigins,
   authHandler: authRouter,
+  inboxRoutes,
   workspaceRoutes,
 });
 
