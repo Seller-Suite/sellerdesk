@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { useSocialProviders } from '@/auth/hooks/useSocialProviders';
 
 // Builds a fetch mock that answers every request with the given response.
-function createFetchMock(response: Response) {
+function createFetchMock(response: Response | Promise<Response>) {
   return jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () => response);
 }
 
@@ -28,12 +28,14 @@ function createWrapper(fetchMock: ReturnType<typeof createFetchMock>) {
 
 describe('useSocialProviders', () => {
   it('returns the providers the API has configured', async () => {
-    const fetchMock = createFetchMock(Response.json({ providers: ['google'] }));
+    const response = Promise.withResolvers<Response>();
+    const fetchMock = createFetchMock(response.promise);
     const { result } = await renderHook(() => useSocialProviders(), {
       wrapper: createWrapper(fetchMock),
     });
 
     expect(result.current).toEqual(['google', 'facebook']);
+    response.resolve(Response.json({ providers: ['google'] }));
     await waitFor(() => expect(result.current).toEqual(['google']));
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('http://api.test/api/auth/providers');
   });
