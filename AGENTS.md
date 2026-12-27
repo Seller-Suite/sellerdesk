@@ -2,7 +2,7 @@
 
 ## 1. Purpose and precedence
 
-SellerDesk is a multi-tenant SaaS workspace for small social-commerce businesses, initially Instagram and WhatsApp sellers in India. Its core journey is Conversation → Customer → Order → Invoice → Payment → Fulfilment. It is a business operations platform, not merely a chat client or an ERP.
+SellerDesk is a multi-tenant SaaS workspace for small social-commerce businesses, initially Instagram and WhatsApp sellers in India. Its core journey is Conversation → Customer → Order → Invoice → Payment → Fulfilment. Order management is the primary product and the inbox is an input to it; a text AI agent is core. It is a business operations platform, not merely a chat client or an ERP. Current product priorities are in [docs/product-roadmap.md](docs/product-roadmap.md).
 
 Use this file as the repository-level implementation guide. Inspect the actual repository, manifests, lockfile, existing conventions and nearest nested AGENTS.md before editing. The folder layout below is a target architecture, not a claim about files already created. Preserve working code and do not scaffold a second application or replace dependencies merely to match this guide. Explicit newer user decisions override older PRD and mockup details; flag unresolved contradictions rather than silently expanding scope.
 
@@ -157,11 +157,13 @@ Hono RPC provides typed transport; TanStack Query handles fetching, caching, mut
 
 ## 6. Product scope and navigation
 
-P0 launch: workspace/auth setup; Instagram and WhatsApp connectivity; unified inbox and conversation management; customers and tags; catalog, variants and stock; orders; invoices/PDF; manual full/partial payments; business settings including INR and basic GST configuration. Billing is seller-to-customer billing, distinct from SellerDesk subscription billing.
+P0 launch: workspace/auth setup; order management as the primary product (manual and chat-linked orders, customers, catalog, variants, stock reservation, edits and cancellation, payment ledger with partial, advance, COD and manual evidence, packing, tracking, returns, RTO and explicit restock, with independent order, payment, fulfilment and return states); minimum reliable Instagram and WhatsApp connect, receive and reply, with the unified inbox as an input to orders; customers and tags; invoices/PDF; business settings including INR and basic GST configuration; and a text AI agent (provider-independent local and hosted adapters, isolated per-seller business context, seller copilot, opt-in automatic customer replies, live stock and price, order creation only from a validated, customer-confirmed payload, safe handoff and audit, never reporting an order as confirmed or paid unless the server records it). See [docs/product-roadmap.md](docs/product-roadmap.md). Billing is seller-to-customer billing, distinct from SellerDesk subscription billing.
 
 P1: basic automations and reminders, team assignment/private notes per PRD prioritization, advanced inbox filters, low-stock alerts, dashboards/reports, UPI links and further segmentation. Some P1 interactions are already shown in UI designs and may be implemented early; do not interpret mockups as a change to launch priority. The PRD also includes basic metrics in launch readiness, so confirm the minimum dashboard scope before implementing analytics.
 
-P2 / out of scope: advanced AI/chatbots, visual automation builder, mass campaigns, marketplace synchronization, full accounting/GST filing, warehouse/multi-location inventory, advanced shipping/accounting integrations. Razorpay integration is future work; initial payment recording is manual. Customer-level outstanding balance is explicitly excluded; order/invoice-level remaining amounts and partial payments are retained.
+Later: voice and audio agent features, and advanced external, Muse, MCP and integration features.
+
+P2 / out of scope: visual automation builder, mass campaigns, marketplace synchronization, full accounting/GST filing, warehouse/multi-location inventory, advanced shipping/accounting integrations. Razorpay integration is future work; initial payment recording is manual. Customer-level outstanding balance is explicitly excluded; order/invoice-level remaining amounts and partial payments are retained.
 
 Recommended desktop main sidebar:
 
