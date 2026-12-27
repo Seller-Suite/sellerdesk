@@ -71,15 +71,14 @@ export async function nextSequence(tx: Transaction) {
   return BigInt(row!.seq);
 }
 
-// Refresh public projections without exposing notes or older customer data.
-export async function project(
+// Rebuild list fields without replaying arrival or reply side effects.
+export async function previewFields(
   workspaceId: string,
   tx: Transaction,
   row: Conversation,
   msg: Message,
   templateName?: string
 ) {
-  if (msg.isPrivate) return;
   const [profile] = await tx
     .select({
       name: contacts.displayName,
@@ -107,6 +106,24 @@ export async function project(
       lastMessagePreview,
     ].join(' ')
   );
+  return {
+    lastMessagePreview,
+    lastMessageKind: msg.kind,
+    lastMessageDirection: msg.direction,
+    searchText,
+  };
+}
+
+// Refresh public projections without exposing notes or older customer data.
+export async function project(
+  workspaceId: string,
+  tx: Transaction,
+  row: Conversation,
+  msg: Message,
+  templateName?: string
+) {
+  if (msg.isPrivate) return;
+  const fields = await previewFields(workspaceId, tx, row, msg, templateName);
   const time = msg.providerCreatedAt;
   if (msg.origin === 'customer') {
     row.lastIncomingSeq = msg.seq;
@@ -126,10 +143,7 @@ export async function project(
       lastIncomingSeq: row.lastIncomingSeq,
       lastIncomingAt: row.lastIncomingAt,
       lastHumanReplySeq: row.lastHumanReplySeq,
-      lastMessagePreview,
-      lastMessageKind: msg.kind,
-      lastMessageDirection: msg.direction,
-      searchText,
+      ...fields,
       sortAt: time > row.sortAt ? time : row.sortAt,
       version: row.version + 1,
       updatedAt: new Date(),

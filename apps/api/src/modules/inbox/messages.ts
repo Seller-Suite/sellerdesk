@@ -10,7 +10,14 @@ import {
   type Database,
 } from '@repo/database';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { lockChannel, lockThread, member, nextSequence, project } from './repository';
+import {
+  lockChannel,
+  lockThread,
+  member,
+  nextSequence,
+  previewFields,
+  project,
+} from './repository';
 import type { Receipt, Send, Transaction } from './types';
 import { actionState, advances, replyWindow, providerTime, validTemplateParams } from './utils';
 
@@ -379,6 +386,28 @@ export function delivery(
         replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
       })
       .where(where);
+    // Read the template name before acceptance clears the request payload.
+    const [latest] = echo
+      ? await tx
+          .select({
+            message: messages,
+            name: sql<string | null>`${outbox.requestPayload}->>'name'`,
+          })
+          .from(messages)
+          .leftJoin(
+            outbox,
+            and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, messages.id))
+          )
+          .where(
+            and(
+              eq(messages.workspaceId, workspaceId),
+              eq(messages.conversationId, msg.conversationId),
+              eq(messages.isPrivate, false)
+            )
+          )
+          .orderBy(desc(messages.seq))
+          .limit(1)
+      : [];
     await tx
       .update(outbox)
       .set(
@@ -395,6 +424,10 @@ export function delivery(
     const confirmed = accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
     if (!confirmed && !echo) return;
     const row = await lockThread(workspaceId, tx, msg.conversationId);
+    const fields =
+      echo && latest && latest.message.seq < echo.seq
+        ? await previewFields(workspaceId, tx, row, latest.message, latest.name ?? undefined)
+        : undefined;
     if (echo && row.lastHumanReplySeq === echo.seq) {
       const [previous] = await tx
         .select({ seq: messages.seq })
@@ -417,6 +450,7 @@ export function delivery(
       .set({
         status: row.status,
         lastHumanReplySeq: row.lastHumanReplySeq,
+        ...fields,
         ...actionState(row),
         version: row.version + 1,
       })

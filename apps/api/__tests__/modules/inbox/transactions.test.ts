@@ -255,8 +255,10 @@ describe('Provider sends', () => {
       [seller],
       [{ seq: 5n }],
       [],
+      [{ message: seller }],
       [],
       [{ ...thread, status: 'resolved', lastHumanReplySeq: 5n }],
+      [],
       [],
       [],
     ]);

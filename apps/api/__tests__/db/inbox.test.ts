@@ -174,6 +174,55 @@ describe('Inbox transactions', () => {
     ).toEqual(['inserted', 'inserted']);
     expect((await db.select().from(inboxWebhookEvents))[0]?.status).toBe('done');
   });
+  it('restores the intervening customer preview and search after merging duplicate echoes', async () => {
+    const { workspaceId, db, memberId, conversationId, receipt } = await seed();
+    const seller = await send(workspaceId, db, {
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'text',
+      isPrivate: false,
+      content: 'selleralpha',
+    });
+    await receive(workspaceId, db, {
+      ...receipt,
+      providerMessageId: 'b',
+      kind: 'media',
+      content: 'Customer Beta',
+      providerCreatedAt: new Date(),
+    });
+    const echo = {
+      ...receipt,
+      origin: 'native_echo',
+      providerMessageId: 'a',
+      content: seller.content,
+      providerCreatedAt: new Date(),
+    } as const;
+    await Promise.all([receive(workspaceId, db, echo), receive(workspaceId, db, echo)]);
+    const before = (await list(workspaceId, db, memberId)).items[0]!.conversation;
+    expect(before.lastMessagePreview).toBe('selleralpha');
+    await delivery(workspaceId, db, seller.id, 'sent', 'a');
+    await delivery(workspaceId, db, seller.id, 'sent', 'a');
+    expect(await receive(workspaceId, db, echo)).toEqual({ status: 'duplicate', id: seller.id });
+    const history = await timeline(workspaceId, db, memberId, conversationId);
+    expect(history.items).toMatchObject([
+      { message: { origin: 'customer', content: 'Customer Beta' } },
+      { message: { id: seller.id, origin: 'seller', deliveryStatus: 'sent' } },
+      { message: { content: 'Hello' } },
+    ]);
+    const result = await list(workspaceId, db, memberId);
+    expect(result.items[0]?.conversation).toMatchObject({
+      lastMessagePreview: 'Customer Beta',
+      lastMessageDirection: 'incoming',
+      lastMessageKind: 'media',
+      lastHumanReplySeq: seller.seq,
+      needsAction: true,
+      sortAt: before.sortAt,
+      version: before.version + 1,
+    });
+    expect((await list(workspaceId, db, memberId, { q: 'beta' })).items).toHaveLength(1);
+    expect((await list(workspaceId, db, memberId, { q: 'selleralpha' })).items).toHaveLength(0);
+  });
   it('merges an early echo into the original seller send and blocks retries without a payload', async () => {
     const { workspaceId, db, memberId, conversationId, receipt } = await seed();
     const msg = await send(workspaceId, db, {
