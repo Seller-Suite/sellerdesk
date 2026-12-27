@@ -84,6 +84,7 @@ export function providerTime(value: Date | undefined, received: Date) {
 export function validTemplateParams(components: unknown, params: unknown = []) {
   if (
     !Array.isArray(components) ||
+    components.length === 0 ||
     !Array.isArray(params) ||
     !params.every((p) => typeof p === 'string' && p.trim())
   )

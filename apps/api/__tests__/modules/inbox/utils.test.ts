@@ -71,7 +71,8 @@ describe('Provider validation', () => {
     expect(validTemplateParams(components, ['a', 'b', 'c'])).toBe(true);
     for (const params of [undefined, ['a'], ['a', 'b', ' '], ['a', 'b', 'c', 'd']])
       expect(validTemplateParams(components, params)).toBe(false);
-    expect(validTemplateParams([])).toBe(true);
+    expect(validTemplateParams([])).toBe(false);
+    expect(validTemplateParams([{ type: 'BODY', text: 'Welcome' }])).toBe(true);
     expect(validTemplateParams([], ['extra'])).toBe(false);
   });
   it('labels empty templates while preserving custom previews', () => {

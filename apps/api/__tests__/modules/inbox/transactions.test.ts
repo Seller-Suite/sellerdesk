@@ -160,7 +160,7 @@ describe('Inbox receipt ownership', () => {
   });
   it.each([
     [[], 'not_found'],
-    [[{ ...channel, status: 'error' }], 'channel_disconnected'],
+    [[{ ...channel, status: 'disconnected' }], 'channel_disconnected'],
     [[{ ...channel, isCoexistence: false }], 'unexpected_echo'],
   ] as const)('checks the channel %j', async (rows, error) => {
     await expect(
@@ -212,6 +212,7 @@ describe('Provider sends', () => {
       [[[]], request, 'not_found'],
       [[[actor], []], request, 'not_found'],
       [[...prefix, [contact], []], template, 'template_not_approved'],
+      [[...prefix, [contact], [{ components: [] }]], template, 'template_params_invalid'],
       [
         [...prefix, [contact], [{ components: [{ type: 'BODY', text: '{{1}}' }] }]],
         template,

@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { InboxTab } from '@repo/contracts';
 import { eq } from 'drizzle-orm';
 import {
   inboxChannelCredentials,
   inboxOutbox,
   inboxChannels,
+  inboxContacts,
   inboxWebhookEvents,
   whatsappTemplates,
   inboxConversations,
@@ -130,7 +132,47 @@ describe('Inbox transactions', () => {
     expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(0);
   });
 
-  it.each(['connecting', 'reauthorization_required'] as const)(
+  it('filters by the shared Needs Action tab and keeps workspace counts independent', async () => {
+    const { workspaceId, db, memberId, conversationId } = await seed();
+    const filtered = () => list(workspaceId, db, memberId, { tab: InboxTab.NEEDS_ACTION });
+    expect((await filtered()).items).toHaveLength(1);
+    await command(workspaceId, db, memberId, conversationId, 'resolve');
+    expect(await filtered()).toMatchObject({
+      items: [],
+      counts: { all: 1, needsAction: 0, resolved: 1 },
+    });
+  });
+
+  it('caps every badge at 100 even on a filtered page', async () => {
+    const { workspaceId, db, memberId, channelId } = await seed();
+    const contacts = await db
+      .insert(inboxContacts)
+      .values(
+        Array.from({ length: 202 }, (_, i) => ({
+          workspaceId,
+          channelId,
+          identityRef: String(919000000000 + i),
+        }))
+      )
+      .returning();
+    await db.insert(inboxConversations).values(
+      contacts.map(({ id }, i) => ({
+        workspaceId,
+        channelId,
+        contactId: id,
+        sortAt: new Date(),
+        lastIncomingAt: new Date(),
+        status: i < 101 ? ('resolved' as const) : ('open' as const),
+        needsActionManual: i >= 101,
+        needsAction: i >= 101,
+        needsActionReason: i >= 101 ? ('manual' as const) : null,
+      }))
+    );
+    const page = await list(workspaceId, db, memberId, { tab: InboxTab.RESOLVED, limit: 1 });
+    expect(page.counts).toEqual({ all: 100, unread: 100, needsAction: 100, resolved: 100 });
+  });
+
+  it.each(['connecting', 'reauthorization_required', 'error'] as const)(
     'receives while %s but blocks dispatch',
     async (status) => {
       const { workspaceId, db, channelId, memberId, conversationId, receipt } = await seed();
@@ -152,6 +194,7 @@ describe('Inbox transactions', () => {
   );
   it('rolls back incomplete receipts and completes all cards together', async () => {
     const { workspaceId, db, channelId, memberId, conversationId, receipt } = await seed();
+    await db.update(inboxChannels).set({ status: 'error' }).where(eq(inboxChannels.id, channelId));
     const [event] = await db
       .insert(inboxWebhookEvents)
       .values({
@@ -269,6 +312,52 @@ describe('Inbox transactions', () => {
       .where(eq(inboxConversations.id, conversationId));
     expect(await latest()).toMatchObject({ retryEligible: false });
   });
+  it('keeps an accepted template label when an older send absorbs its late echo', async () => {
+    const { workspaceId, db, channelId, memberId, conversationId, receipt } = await seed();
+    const older = await send(workspaceId, db, {
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'text',
+      content: 'Older',
+      isPrivate: false,
+    });
+    const template = { name: 'welcome', language: 'en' };
+    await db.insert(whatsappTemplates).values({
+      ...template,
+      workspaceId,
+      channelId,
+      status: 'APPROVED',
+      components: [{ type: 'BODY', text: 'Welcome' }],
+      lastSyncedAt: new Date(),
+    });
+    const newer = await send(workspaceId, db, {
+      ...template,
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'template',
+      content: '',
+      isPrivate: false,
+    });
+    await delivery(workspaceId, db, newer.id, 'sent', 'newer');
+    await receive(workspaceId, db, {
+      ...receipt,
+      origin: 'native_echo',
+      providerMessageId: 'older',
+      content: 'Older',
+    });
+    await delivery(workspaceId, db, older.id, 'sent', 'older');
+    expect((await db.select().from(inboxOutbox)).map((row) => row.requestPayload)).toEqual([
+      null,
+      null,
+    ]);
+    expect((await list(workspaceId, db, memberId)).items[0]?.conversation.lastMessagePreview).toBe(
+      'Template: welcome'
+    );
+    expect((await list(workspaceId, db, memberId, { q: 'welcome' })).items).toHaveLength(1);
+  });
+
   it('validates approved templates before queueing and hashes their parameters', async () => {
     const { workspaceId, db, channelId, memberId, conversationId } = await seed();
     const input = {

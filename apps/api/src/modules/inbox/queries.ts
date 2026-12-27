@@ -1,3 +1,4 @@
+import { INBOX_COUNT_CAP, InboxTab } from '@repo/contracts';
 import {
   conversationTimelineEvents as events,
   inboxConversations as threads,
@@ -26,7 +27,7 @@ export async function list(
   const actor = await member(workspaceId, db, memberId);
   const { tab, q, channelId, from, to, cursor, limit } = z
     .strictObject({
-      tab: z.enum(['all', 'unread', 'needsAction', 'resolved']).default('all'),
+      tab: z.enum(InboxTab).default(InboxTab.ALL),
       q: z.string().optional(),
       channelId: z.uuid().optional(),
       from: z.date().optional(),
@@ -53,15 +54,15 @@ export async function list(
   const predicates = {
     all: undefined,
     unread,
-    needsAction: eq(threads.needsAction, true),
+    [InboxTab.NEEDS_ACTION]: eq(threads.needsAction, true),
     resolved,
   };
   const [counts] = await db
     .select({
-      all: sql<number>`count(*)::int`,
-      resolved: sql<number>`(count(*) filter(where ${resolved}))::int`,
-      needsAction: sql<number>`(count(*) filter(where ${threads.needsAction}))::int`,
-      unread: sql<number>`least(100,count(*) filter(where ${unread}))::int`,
+      all: sql<number>`least(${INBOX_COUNT_CAP}::int, count(*))::int`,
+      resolved: sql<number>`least(${INBOX_COUNT_CAP}::int, count(*) filter(where ${resolved}))::int`,
+      needsAction: sql<number>`least(${INBOX_COUNT_CAP}::int, count(*) filter(where ${threads.needsAction}))::int`,
+      unread: sql<number>`least(${INBOX_COUNT_CAP}::int,count(*) filter(where ${unread}))::int`,
     })
     .from(threads)
     .innerJoin(channels, onChannel)

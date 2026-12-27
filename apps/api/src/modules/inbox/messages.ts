@@ -19,7 +19,14 @@ import {
   project,
 } from './repository';
 import type { Receipt, Send, Transaction } from './types';
-import { actionState, advances, replyWindow, providerTime, validTemplateParams } from './utils';
+import {
+  actionState,
+  advances,
+  preview,
+  replyWindow,
+  providerTime,
+  validTemplateParams,
+} from './utils';
 
 // Resolve canonical and alternate references under the channel lock, holding ambiguous changes.
 async function resolveContact(
@@ -170,8 +177,8 @@ export function receiveReceipt(
 async function receivePart(workspaceId: string, tx: Transaction, input: Receipt, receivedAt: Date) {
   const { channelId, providerMessageId, providerPartIndex = 0, origin, kind } = input;
   const channel = await lockChannel(workspaceId, tx, channelId);
-  if (!['connecting', 'connected', 'reauthorization_required'].includes(channel.status))
-    throw new Error('channel_disconnected');
+  // Health errors block sends, but the provider can still deliver inbound events.
+  if (channel.status === 'disconnected') throw new Error('channel_disconnected');
   if (origin === 'native_echo' && channel.type === 'whatsapp' && !channel.isCoexistence)
     throw new Error('unexpected_echo');
   const [duplicate] = await tx
@@ -314,7 +321,10 @@ export function send(workspaceId: string, db: Database, input: Send) {
         clientMessageId,
         requestHash,
         kind,
-        content,
+        // Persist only the display label for bodyless templates. The canonical payload
+        // above stays unchanged and is discarded on acceptance.
+        content:
+          kind === 'template' && !content.trim() ? preview(kind, content, input.name) : content,
         isPrivate,
         origin: 'seller',
         direction: 'outgoing',
