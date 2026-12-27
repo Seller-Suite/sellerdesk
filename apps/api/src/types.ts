@@ -1,10 +1,11 @@
-import type { Receiver } from './webhooks/metaWebhook';
+import type { Hono } from 'hono';
+import type { RequestContext } from './middleware/types';
 import type { createApp } from './app';
 import type { createAuthRouter } from './modules/auth/router';
 import type { createWorkspaceRoutes } from './modules/workspaces/routes';
 
 export type AppDependencies = {
-  receiver?: Receiver;
+  webhookRoutes?: Hono<RequestContext>;
   corsOrigins: string[];
   authHandler: ReturnType<typeof createAuthRouter>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
