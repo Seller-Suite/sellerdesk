@@ -24,6 +24,8 @@ const templateRow = {
   ...row,
   kind: 'template',
   requestPayload: { name: 'welcome', language: 'en', params: ['Asha'] },
+  templateName: 'welcome',
+  templateLanguage: 'en',
 };
 const channel = { id: 'c', type: 'whatsapp', status: 'connected', providerIdentityRef: '123' };
 const context = {
@@ -34,7 +36,7 @@ const context = {
 };
 const credential = { id: 'k', token: 'enc' };
 const claim = [[{ id: 'o' }], [row]];
-const channelLock = [[{ channelId: 'c' }], [channel]];
+const channelLock = [[{ channelId: 'c' }], [channel], [{ id: 'm' }]];
 const live = [{ id: 'o' }];
 
 // Queue the reads of a prepare transaction that passes every gate.
@@ -116,7 +118,7 @@ describe('sendOne', () => {
 
   it('sends text and records the provider id through the shared delivery rules', async () => {
     provider.mockResolvedValue({ providerMessageId: 'wamid.1' });
-    const { db } = createFakeDatabase([...claim, ...prepared(), ...channelLock, live]);
+    const { db } = createFakeDatabase([...claim, ...prepared(), ...channelLock]);
     expect(await sendOne({ db, secrets, provider })).toBe(true);
     expect(provider).toHaveBeenCalledWith({
       workspaceId: 'w',
@@ -127,14 +129,36 @@ describe('sendOne', () => {
       payload: { kind: 'text', content: 'Hi' },
     });
     expect(secrets.decrypt).toHaveBeenCalledWith('enc', credentialContext('w', 'k'));
-    expect(delivery).toHaveBeenCalledWith('w', expect.anything(), 'm', 'sent', 'wamid.1');
+    // The attempt number lets delivery() tie the provider id to this attempt.
+    expect(delivery).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'sent',
+      'wamid.1',
+      undefined,
+      1
+    );
   });
 
-  it('skips recording when a newer attempt owns the row', async () => {
+  it('records a completed call for its own attempt even after a newer attempt claimed the row', async () => {
     provider.mockResolvedValue({ providerMessageId: 'wamid.1' });
-    const { db } = createFakeDatabase([...claim, ...prepared(), ...channelLock, []]);
+    const { db } = createFakeDatabase([
+      [{ id: 'o' }],
+      [{ ...row, attempts: 3 }],
+      ...prepared(),
+      ...channelLock,
+    ]);
     await sendOne({ db, secrets, provider });
-    expect(delivery).not.toHaveBeenCalled();
+    expect(delivery).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'sent',
+      'wamid.1',
+      undefined,
+      3
+    );
   });
 
   it('binds approved template parameters to components', async () => {
@@ -144,7 +168,6 @@ describe('sendOne', () => {
       [templateRow],
       ...prepared([{ components: [{ type: 'BODY', text: 'Hi {{1}}' }] }]),
       ...channelLock,
-      live,
     ]);
     await sendOne({ db, secrets, provider });
     expect(provider.mock.calls[0]![0].payload).toEqual({
@@ -159,44 +182,49 @@ describe('sendOne', () => {
     ['a lost lease', [...channelLock, []], undefined, undefined],
     [
       'a disconnected channel',
-      [...channelLock, live, [context], [], []],
+      [...channelLock, live, [context], [{ id: 'o' }], [], []],
       'channel_disconnected',
       { ...channel, status: 'disconnected' },
     ],
     [
       'an Instagram channel',
-      [...channelLock, live, [context], [], []],
+      [...channelLock, live, [context], [{ id: 'o' }], [], []],
       'validation_failed',
       { ...channel, type: 'instagram' },
     ],
-    ['a missing contact', [...channelLock, live, [], [], []], 'validation_failed', undefined],
+    [
+      'a missing contact',
+      [...channelLock, live, [], [{ id: 'o' }], [], []],
+      'validation_failed',
+      undefined,
+    ],
     [
       'a phone mismatch',
-      [...channelLock, live, [{ ...context, phone: '+1' }], [], []],
+      [...channelLock, live, [{ ...context, phone: '+1' }], [{ id: 'o' }], [], []],
       'validation_failed',
       undefined,
     ],
     [
       'a held identity',
-      [...channelLock, live, [{ ...context, hold: true }], [], []],
+      [...channelLock, live, [{ ...context, hold: true }], [{ id: 'o' }], [], []],
       'validation_failed',
       undefined,
     ],
     [
       'an expired window',
-      [...channelLock, live, [{ ...context, lastIncomingAt: new Date(0) }], [], []],
+      [...channelLock, live, [{ ...context, lastIncomingAt: new Date(0) }], [{ id: 'o' }], [], []],
       'window_expired',
       undefined,
     ],
     [
       'no incoming message',
-      [...channelLock, live, [{ ...context, lastIncomingAt: null }], [], []],
+      [...channelLock, live, [{ ...context, lastIncomingAt: null }], [{ id: 'o' }], [], []],
       'window_expired',
       undefined,
     ],
     [
       'no credential',
-      [...channelLock, live, [context], [], [], []],
+      [...channelLock, live, [context], [], [{ id: 'o' }], [], []],
       'channel_disconnected',
       undefined,
     ],
@@ -211,8 +239,9 @@ describe('sendOne', () => {
       const sets = argsOf(calls, 'set').slice(1);
       expect(sets).toHaveLength(code ? 2 : 0);
       if (code) {
-        expect(sets[0]?.[0]).toMatchObject({ deliveryStatus: 'failed', providerErrorCode: code });
-        expect(sets[1]?.[0]).toMatchObject({ status: 'failed', lastErrorCode: code });
+        // The fenced outbox row is updated first, then the message.
+        expect(sets[0]?.[0]).toMatchObject({ status: 'failed', lastErrorCode: code });
+        expect(sets[1]?.[0]).toMatchObject({ deliveryStatus: 'failed', providerErrorCode: code });
       }
     }
   );
@@ -224,11 +253,11 @@ describe('sendOne', () => {
       ...channelLock,
       live,
       [context],
-      [],
+      [{ id: 'o' }],
       [],
     ]);
     await sendOne({ db, secrets, provider });
-    expect(argsOf(calls, 'set')[1]?.[0]).toMatchObject({ providerErrorCode: 'validation_failed' });
+    expect(argsOf(calls, 'set')[2]?.[0]).toMatchObject({ providerErrorCode: 'validation_failed' });
   });
 
   it('fails templates that are no longer approved or whose parameters no longer fit', async () => {
@@ -243,11 +272,11 @@ describe('sendOne', () => {
         live,
         [context],
         approved,
-        [],
+        [{ id: 'o' }],
         [],
       ]);
       await sendOne({ db, secrets, provider });
-      expect(argsOf(calls, 'set')[1]?.[0]).toMatchObject({ providerErrorCode: code });
+      expect(argsOf(calls, 'set')[2]?.[0]).toMatchObject({ providerErrorCode: code });
     }
     expect(provider).not.toHaveBeenCalled();
   });
@@ -256,9 +285,9 @@ describe('sendOne', () => {
     secrets.decrypt.mockImplementation(() => {
       throw new Error('decrypt_failed');
     });
-    const { db, calls } = createFakeDatabase([...claim, ...prepared(), [], []]);
+    const { db, calls } = createFakeDatabase([...claim, ...prepared(), [{ id: 'o' }], [], []]);
     await sendOne({ db, secrets, provider });
-    expect(argsOf(calls, 'set')[1]?.[0]).toMatchObject({
+    expect(argsOf(calls, 'set')[2]?.[0]).toMatchObject({
       providerErrorCode: 'channel_disconnected',
     });
     expect(provider).not.toHaveBeenCalled();
@@ -289,13 +318,70 @@ describe('sendOne', () => {
       ...prepared(),
       ...channelLock,
       live,
-      [],
+      [{ id: 'o' }],
       [],
     ]);
     await sendOne({ db, secrets, provider });
     const sets = argsOf(calls, 'set').slice(1);
-    expect(sets[1]?.[0]).toMatchObject({ status: 'failed', lastErrorCode: 'rate_limited' });
-    expect(sets[1]?.[0]).not.toHaveProperty('requestPayload');
+    expect(sets[0]?.[0]).toMatchObject({ status: 'failed', lastErrorCode: 'rate_limited' });
+    expect(sets[0]?.[0]).not.toHaveProperty('requestPayload');
+  });
+
+  it('leaves the message untouched when the lease expires before the fenced outbox update', async () => {
+    provider.mockRejectedValue({
+      type: 'graph',
+      httpStatus: 400,
+      safeMessage: 'provider_rejected',
+    });
+    const { db, calls } = createFakeDatabase([...claim, ...prepared(), ...channelLock, live, []]);
+    await sendOne({ db, secrets, provider });
+    const sets = argsOf(calls, 'set').slice(1);
+    expect(sets).toHaveLength(1);
+    expect(sets[0]?.[0]).toMatchObject({ status: 'failed', lastErrorCode: 'provider_rejected' });
+    expect(sets[0]?.[0]).not.toHaveProperty('deliveryStatus');
+  });
+
+  it('settles on an earlier accepted attempt instead of failing the message', async () => {
+    provider.mockRejectedValue({
+      type: 'graph',
+      httpStatus: 400,
+      safeMessage: 'provider_rejected',
+    });
+    const accepted = { status: 'delivered', providerMessageId: 'wamid.0', attempt: 1 };
+    const { db, calls } = createFakeDatabase([
+      ...claim,
+      ...prepared(),
+      ...channelLock,
+      live,
+      [{ id: 'o' }],
+      [accepted],
+    ]);
+    await sendOne({ db, secrets, provider });
+    expect(delivery).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'delivered',
+      'wamid.0',
+      undefined,
+      1
+    );
+    expect(argsOf(calls, 'set').slice(1)).toHaveLength(1);
+  });
+
+  it('fails a template whose stored identity differs from the retained metadata', async () => {
+    const { db, calls } = createFakeDatabase([
+      [{ id: 'o' }],
+      [{ ...templateRow, templateName: 'other' }],
+      ...channelLock,
+      live,
+      [context],
+      [{ id: 'o' }],
+      [],
+    ]);
+    await sendOne({ db, secrets, provider });
+    expect(argsOf(calls, 'set')[2]?.[0]).toMatchObject({ providerErrorCode: 'validation_failed' });
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it('ignores a failure or deferral from a superseded attempt', async () => {
@@ -324,7 +410,6 @@ describe('sendOne', () => {
       ...prepared(),
       new Error('db down'),
       ...channelLock,
-      live,
     ]);
     await sendOne({ db: failing.db, secrets, provider });
     expect(delivery).toHaveBeenCalledTimes(1);
@@ -341,13 +426,7 @@ describe('sendOne', () => {
 describe('abandonStale', () => {
   const stale = [{ id: 'o', workspaceId: 'w', inboxMessageId: 'm' }];
   it('abandons an expired lease with its message flag and drops the payload', async () => {
-    const { db, calls } = createFakeDatabase([
-      stale,
-      ...channelLock,
-      [{ id: 'm' }],
-      [{ id: 'o' }],
-      [],
-    ]);
+    const { db, calls } = createFakeDatabase([stale, ...channelLock, [{ id: 'o' }], [], []]);
     expect(await abandonStale(db)).toBe(1);
     const sets = argsOf(calls, 'set');
     expect(sets[0]?.[0]).toMatchObject({
@@ -357,8 +436,22 @@ describe('abandonStale', () => {
     });
     expect(sets[1]?.[0]).toMatchObject({ sendAbandoned: true });
   });
+  it('settles an abandoned attempt on an earlier accepted one', async () => {
+    const accepted = { status: 'sent', providerMessageId: 'wamid.0', attempt: 1 };
+    const { db } = createFakeDatabase([stale, ...channelLock, [{ id: 'o' }], [], [accepted]]);
+    expect(await abandonStale(db)).toBe(1);
+    expect(delivery).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'sent',
+      'wamid.0',
+      undefined,
+      1
+    );
+  });
   it('skips a row that was settled meanwhile', async () => {
-    const { db, calls } = createFakeDatabase([stale, ...channelLock, [{ id: 'm' }], []]);
+    const { db, calls } = createFakeDatabase([stale, ...channelLock, []]);
     expect(await abandonStale(db)).toBe(0);
     expect(argsOf(calls, 'set')).toHaveLength(1);
   });

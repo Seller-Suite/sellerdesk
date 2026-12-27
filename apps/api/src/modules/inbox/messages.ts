@@ -5,6 +5,7 @@ import {
   inboxConversations as threads,
   inboxMessages as messages,
   inboxOutbox as outbox,
+  inboxSendAttempts as attempts,
   whatsappTemplates as templates,
   type Database,
 } from '@repo/database';
@@ -19,7 +20,7 @@ import {
 } from './repository';
 import { canonicalHash, canonicalPayload } from './canonical';
 import { InboxError } from './errors';
-import type { Receipt, Send, Transaction } from './types';
+import type { Message, Receipt, Send, Transaction } from './types';
 import {
   actionState,
   advances,
@@ -202,6 +203,20 @@ async function receivePart(workspaceId: string, tx: Transaction, input: Receipt,
       )
     );
   if (duplicate) return { status: 'duplicate', id: duplicate.id } as const;
+  if (origin === 'native_echo') {
+    // After a retry the message no longer holds an earlier attempt's id; its attempt row still does.
+    const [sent] = await tx
+      .select({ id: attempts.messageId })
+      .from(attempts)
+      .where(
+        and(
+          eq(attempts.workspaceId, workspaceId),
+          eq(attempts.channelId, channelId),
+          eq(attempts.providerMessageId, providerMessageId)
+        )
+      );
+    if (sent && providerPartIndex === 0) return { status: 'duplicate', id: sent.id } as const;
+  }
   const contact = await resolveContact(workspaceId, tx, input, channel.type === 'whatsapp');
   if (!contact) return { status: 'held' } as const;
   const providerCreatedAt = providerTime(input.providerCreatedAt, receivedAt);
@@ -243,7 +258,8 @@ export async function send(workspaceId: string, db: Database, input: Send) {
 }
 
 // Report whether the stored send was replayed so routes can answer 200 instead of 202.
-export function submit(workspaceId: string, db: Database, input: Send) {
+// With providerSends off, a new provider send is refused before any row is written.
+export function submit(workspaceId: string, db: Database, input: Send, providerSends = true) {
   return db.transaction(async (tx) => {
     const { conversationId, memberId, clientMessageId, kind, content, isPrivate } = input;
     await member(workspaceId, tx, memberId);
@@ -287,6 +303,7 @@ export function submit(workspaceId: string, db: Database, input: Send) {
     }
     const row = await lockThread(workspaceId, tx, conversationId);
     const now = new Date();
+    if (!isPrivate && !providerSends) throw new Error('service_unavailable');
     if (!isPrivate) {
       if (channel.status !== 'connected') throw new Error('channel_disconnected');
       // Instagram provider sends stay blocked until the Instagram slice ships (Q-DB-9).
@@ -355,6 +372,9 @@ export function submit(workspaceId: string, db: Database, input: Send) {
         clientMessageId,
         kind,
         requestPayload: payload,
+        // Template identity outlives the payload; parameters are never stored outside it.
+        templateName: kind === 'template' ? input.name : null,
+        templateLanguage: kind === 'template' ? input.language : null,
       });
     await project(workspaceId, tx, row, msg!, kind === 'template' ? input.name : undefined);
     return { message: msg!, replayed: false };
@@ -362,13 +382,16 @@ export function submit(workspaceId: string, db: Database, input: Send) {
 }
 
 // Apply confirmed provider progress once and keep pending or failed sends from clearing Needs Action.
+// Each provider id is tied to the send attempt that produced it, so a receipt for an older attempt
+// is recorded on that attempt and settles the message only when no newer attempt is in flight.
 export function delivery(
   workspaceId: string,
   db: Database | Transaction,
   id: string,
   status: 'sent' | 'delivered' | 'read' | 'failed',
   providerMessageId: string,
-  errorCode?: string
+  errorCode?: string,
+  attempt?: number
 ) {
   return db.transaction(async (tx) => {
     const where = and(
@@ -381,9 +404,58 @@ export function delivery(
     if (!target) return;
     await lockChannel(workspaceId, tx, target.channelId);
     const [msg] = await tx.select().from(messages).where(where).for('update');
-    if (!msg || !advances(msg.deliveryStatus, status)) return;
-    if (msg.providerMessageId && msg.providerMessageId !== providerMessageId)
-      throw new Error('provider_mismatch');
+    if (!msg) return;
+    const [queued] = await tx
+      .select()
+      .from(outbox)
+      .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)))
+      .for('update');
+    const [known] = await tx
+      .select()
+      .from(attempts)
+      .where(
+        and(
+          eq(attempts.workspaceId, workspaceId),
+          eq(attempts.channelId, msg.channelId),
+          eq(attempts.providerMessageId, providerMessageId)
+        )
+      );
+    if (known && known.messageId !== id) throw new Error('provider_mismatch');
+    const accepted = status !== 'failed';
+    const ownsMessage = msg.providerMessageId === providerMessageId;
+    const live = attempt ?? known?.attempt;
+    // An id may take over a message that holds none, but a receipt for an earlier attempt only
+    // when it is an acceptance, and never while a newer attempt is claimed and in flight.
+    const idle =
+      live === undefined || !queued || live >= queued.attempts || queued.status !== 'sending';
+    // A failed attempt is revived only by a status that advances it, never by a repeated acceptance.
+    const revivable =
+      !known || (accepted && (known.status !== 'failed' || advances('failed', status)));
+    const settles = ownsMessage || (!msg.providerMessageId && revivable && idle);
+    // An acceptance with no id of its own corrects a failure that belonged to another attempt.
+    const takeover = !msg.providerMessageId && accepted;
+    const moves = (current: Message['deliveryStatus']) =>
+      advances(current, status) || (takeover && current === 'failed');
+    if (known) {
+      if (advances(known.status as 'sent', status))
+        await tx
+          .update(attempts)
+          .set({ status, updatedAt: new Date() })
+          .where(eq(attempts.id, known.id));
+    } else if (accepted) {
+      await tx
+        .insert(attempts)
+        .values({
+          workspaceId,
+          channelId: msg.channelId,
+          messageId: id,
+          attempt: live ?? queued?.attempts ?? 0,
+          providerMessageId,
+          status,
+        })
+        .onConflictDoNothing();
+    }
+    if (!settles || !moves(msg.deliveryStatus)) return;
     // The webhook may have won the channel lock before the sender obtained its provider ID.
     const [echo] = await tx
       .delete(messages)
@@ -398,7 +470,6 @@ export function delivery(
         )
       )
       .returning({ seq: messages.seq });
-    const accepted = status !== 'failed';
     await tx
       .update(messages)
       .set({
@@ -417,19 +488,17 @@ export function delivery(
             isNull(messages.deliveryStatus),
             inArray(
               messages.deliveryStatus,
-              (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter((current) =>
-                advances(current, status)
-              )
+              (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter(moves)
             )
           )
         )
       );
-    // Read the template name before acceptance clears the request payload.
+    // The retained template name survives acceptance clearing the request payload.
     const [latest] = echo
       ? await tx
           .select({
             message: messages,
-            name: sql<string | null>`${outbox.requestPayload}->>'name'`,
+            name: outbox.templateName,
           })
           .from(messages)
           .leftJoin(

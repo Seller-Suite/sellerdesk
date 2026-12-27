@@ -1,4 +1,4 @@
-import { retryMessage, sendMessage } from './modules/inbox/outbound';
+import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
@@ -60,9 +60,27 @@ const workspaceDependencies = createWorkspacesDependencies(
   createSessionUserReader(getSession, { requireVerifiedEmail: false })
 );
 const workspaceRoutes = createWorkspaceRoutes(workspaceDependencies);
+// Build the sender before serving so a misconfigured one stops startup instead of queueing sends.
+const senderDeps = env.INBOX_LOOPS_ENABLED
+  ? {
+      db,
+      secrets: createSecretBoxFromEnv(env),
+      provider: whatsappSendMessage(
+        graphClient(env, {
+          redis,
+          request: fetch,
+          workspaceLimit: GRAPH_WORKSPACE_LIMIT_PER_MINUTE,
+          channelLimit: GRAPH_CHANNEL_LIMIT_PER_MINUTE,
+          timeoutMs: GRAPH_TIMEOUT_MS,
+        })
+      ),
+      leaseSeconds: env.INBOX_OUTBOX_STALE_AFTER_SECONDS,
+    }
+  : undefined;
 const inboxRoutes = createInboxRoutes({
   db,
-  outbound: { sendMessage, retryMessage },
+  // Provider sends are accepted only when a sender runs; otherwise they would queue unseen.
+  outbound: createOutbound(senderDeps !== undefined),
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
@@ -90,22 +108,9 @@ const server = Bun.serve({
   },
 });
 
-if (env.INBOX_LOOPS_ENABLED) {
+if (senderDeps) {
   const stopDrain = startDrain(db);
-  const stopSender = startOutboxSender({
-    db,
-    secrets: createSecretBoxFromEnv(env),
-    provider: whatsappSendMessage(
-      graphClient(env, {
-        redis,
-        request: fetch,
-        workspaceLimit: GRAPH_WORKSPACE_LIMIT_PER_MINUTE,
-        channelLimit: GRAPH_CHANNEL_LIMIT_PER_MINUTE,
-        timeoutMs: GRAPH_TIMEOUT_MS,
-      })
-    ),
-    leaseSeconds: env.INBOX_OUTBOX_STALE_AFTER_SECONDS,
-  });
+  const stopSender = startOutboxSender(senderDeps);
   const shutdown = createShutdown(
     () => server.stop(),
     () => Promise.all([stopDrain(), stopSender()]).then(() => undefined),

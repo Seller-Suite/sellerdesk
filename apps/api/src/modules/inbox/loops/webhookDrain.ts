@@ -2,6 +2,7 @@ import {
   type Database,
   inboxWebhookEvents as receipts,
   inboxMessages as messages,
+  inboxSendAttempts as attempts,
 } from '@repo/database';
 import { and, eq, inArray, sql, or, lte } from 'drizzle-orm';
 import { EVENT } from '../provider/providerEvents';
@@ -94,7 +95,9 @@ async function apply(db: Database, row: Claim) {
       .where(owns(row))
       .for('update');
     if (!current) return;
-    const [target] = await tx
+    // A retry clears the message's provider id, so an older attempt's receipt resolves through
+    // the recorded attempt instead.
+    const [holder] = await tx
       .select({ id: messages.id })
       .from(messages)
       .where(
@@ -106,6 +109,19 @@ async function apply(db: Database, row: Claim) {
           eq(messages.isPrivate, false)
         )
       );
+    const [earlier] = holder
+      ? []
+      : await tx
+          .select({ id: attempts.messageId })
+          .from(attempts)
+          .where(
+            and(
+              eq(attempts.workspaceId, workspaceId),
+              eq(attempts.channelId, channelId),
+              eq(attempts.providerMessageId, providerMessageId)
+            )
+          );
+    const target = holder ?? earlier;
     if (!target) return 'status_held';
     await delivery(workspaceId, tx, target.id, payload.status, providerMessageId, payload.error);
     await tx

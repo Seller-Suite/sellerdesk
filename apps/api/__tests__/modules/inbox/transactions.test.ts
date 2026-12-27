@@ -129,6 +129,13 @@ describe('Inbox receipt ownership', () => {
     ).toEqual({ status: 'held' });
     expect(argsOf(calls, 'set')).toEqual([[{ identityReviewPending: true }]]);
   });
+  it('treats an echo of an earlier send attempt as a duplicate of that message', async () => {
+    const { db, calls } = createFakeDatabase([[channel], [], [{ id: 'sent-message' }]]);
+    expect(await receive('w', db, { ...input, origin: 'native_echo' })).toMatchObject({
+      status: 'duplicate',
+    });
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
   it('applies alias-only echoes without changing the customer window', async () => {
     const echo = {
       ...message,
@@ -137,6 +144,7 @@ describe('Inbox receipt ownership', () => {
     };
     const { db, calls } = createFakeDatabase([
       [channel],
+      [],
       [],
       [],
       [contact],
@@ -187,6 +195,8 @@ describe('Inbox receipt ownership', () => {
     }
   });
 });
+
+const sending = { status: 'sending', attempts: 1 };
 
 describe('Provider sends', () => {
   const template = {
@@ -276,6 +286,9 @@ describe('Provider sends', () => {
       [thread],
       [channel],
       [seller],
+      [sending],
+      [],
+      [],
       [{ seq: 5n }],
       [],
       [{ message: seller }],
@@ -293,16 +306,21 @@ describe('Provider sends', () => {
     ]);
   });
   it('retains retry data on a refusal and ignores repeated receipts', async () => {
+    const owner = { ...seller, providerMessageId: 'mid' };
     const { db, calls } = createFakeDatabase([
       [thread],
       [channel],
-      [seller],
+      [owner],
+      [sending],
+      [],
       [],
       [],
       [],
       [thread],
       [channel],
-      [{ ...seller, deliveryStatus: 'failed' }],
+      [{ ...owner, deliveryStatus: 'failed' }],
+      [sending],
+      [],
     ]);
     await delivery('w', db, 's', 'failed', 'mid');
     await delivery('w', db, 's', 'failed', 'mid');
@@ -314,6 +332,9 @@ describe('Provider sends', () => {
       [thread],
       [channel],
       [{ ...seller, sendAbandoned: true }],
+      [{ status: 'abandoned', attempts: 1 }],
+      [],
+      [],
       [],
       [],
       [],
@@ -325,13 +346,169 @@ describe('Provider sends', () => {
       sendAbandoned: false,
     });
   });
-  it('rejects a provider id change', async () => {
-    const { db } = createFakeDatabase([
+  it('records another provider id without replacing the one the message holds', async () => {
+    const { db, calls } = createFakeDatabase([
       [thread],
       [channel],
       [{ ...seller, providerMessageId: 'x' }],
+      [sending],
+      [],
+      [],
     ]);
-    await expect(delivery('w', db, 's', 'sent', 'mid')).rejects.toThrow('provider_mismatch');
+    await delivery('w', db, 's', 'sent', 'mid');
+    expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({ providerMessageId: 'mid' });
+    expect(argsOf(calls, 'set')).toHaveLength(0);
+  });
+  it('rejects a provider id that belongs to another message', async () => {
+    const { db } = createFakeDatabase([
+      [thread],
+      [channel],
+      [seller],
+      [sending],
+      [{ id: 'k', messageId: 'other', attempt: 1, status: 'sent' }],
+    ]);
+    await expect(delivery('w', db, 's', 'delivered', 'mid')).rejects.toThrow('provider_mismatch');
+  });
+  describe('receipts for an earlier attempt', () => {
+    const cleared = { ...seller, providerMessageId: null, deliveryStatus: 'failed', version: 1 };
+    const earlier = { id: 'k', messageId: 's', attempt: 1, status: 'sent' };
+    it('settles a queued retry with the earlier accepted id and cancels it', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [cleared],
+        [{ status: 'pending', attempts: 1 }],
+        [earlier],
+        [],
+        [],
+        [],
+        [],
+        [thread],
+        [],
+      ]);
+      await delivery('w', db, 's', 'delivered', 'mid');
+      expect(argsOf(calls, 'set')).toMatchObject([
+        [{ status: 'delivered' }],
+        [{ deliveryStatus: 'delivered', providerMessageId: 'mid', sendAbandoned: false }],
+        [{ status: 'sent', providerMessageId: 'mid', requestPayload: null }],
+        [{ version: expect.anything() }],
+      ]);
+    });
+    it('records only the earlier attempt while a newer one is in flight', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, deliveryStatus: 'pending' }],
+        [{ status: 'sending', attempts: 2 }],
+        [earlier],
+        [],
+      ]);
+      await delivery('w', db, 's', 'delivered', 'mid');
+      expect(argsOf(calls, 'set')).toEqual([
+        [{ status: 'delivered', updatedAt: expect.any(Date) }],
+      ]);
+    });
+    it('settles on the earlier accepted attempt once the newer one is abandoned', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, deliveryStatus: 'pending', sendAbandoned: true }],
+        [{ status: 'abandoned', attempts: 2 }],
+        [earlier],
+        [],
+        [],
+        [],
+        [],
+        [thread],
+        [],
+      ]);
+      await delivery('w', db, 's', 'delivered', 'mid');
+      expect(argsOf(calls, 'set')[1]?.[0]).toMatchObject({
+        deliveryStatus: 'delivered',
+        sendAbandoned: false,
+      });
+    });
+    it('lets an acceptance correct a failure that belonged to another attempt', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [cleared],
+        [{ status: 'failed', attempts: 2 }],
+        [earlier],
+        [],
+        [],
+        [],
+        [thread],
+        [],
+      ]);
+      await delivery('w', db, 's', 'sent', 'mid', undefined, 1);
+      expect(argsOf(calls, 'set')[0]?.[0]).toMatchObject({ deliveryStatus: 'sent' });
+    });
+    it('does not revive an attempt the provider failed with a repeated acceptance', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [cleared],
+        [{ status: 'pending', attempts: 1 }],
+        [{ ...earlier, status: 'failed' }],
+      ]);
+      await delivery('w', db, 's', 'sent', 'mid');
+      expect(argsOf(calls, 'set')).toHaveLength(0);
+    });
+    it('never lets an earlier failure or a repeated status touch the message', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, deliveryStatus: 'pending' }],
+        [{ status: 'pending', attempts: 1 }],
+        [earlier],
+        [],
+      ]);
+      await delivery('w', db, 's', 'failed', 'mid');
+      expect(argsOf(calls, 'set')).toEqual([[{ status: 'failed', updatedAt: expect.any(Date) }]]);
+      const repeat = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, providerMessageId: 'mid', deliveryStatus: 'sent' }],
+        [{ status: 'pending', attempts: 1 }],
+        [earlier],
+      ]);
+      await delivery('w', repeat.db, 's', 'sent', 'mid');
+      expect(argsOf(repeat.calls, 'set')).toHaveLength(0);
+    });
+    it('keeps a slow earlier worker from settling over a newer claimed attempt', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, deliveryStatus: 'pending' }],
+        [{ status: 'sending', attempts: 2 }],
+        [],
+        [],
+      ]);
+      await delivery('w', db, 's', 'sent', 'mid', undefined, 1);
+      expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({
+        attempt: 1,
+        providerMessageId: 'mid',
+      });
+      expect(argsOf(calls, 'set')).toHaveLength(0);
+    });
+    it('settles a slow earlier worker when the retry is only queued', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, deliveryStatus: 'pending' }],
+        [{ status: 'pending', attempts: 1 }],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [thread],
+        [],
+      ]);
+      await delivery('w', db, 's', 'sent', 'mid', undefined, 1);
+      expect(argsOf(calls, 'set')[1]?.[0]).toMatchObject({ status: 'sent', requestPayload: null });
+    });
   });
   it('disconnects without releasing the channel identity', async () => {
     const { db, calls } = createFakeDatabase([[channel], [], []]);

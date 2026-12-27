@@ -9,6 +9,7 @@ import {
 import { metaWebhook } from '../../src/webhooks/metaWebhook';
 import { claim, drainOne } from '../../src/modules/inbox/loops/webhookDrain';
 import { send, delivery, receiveReceipt } from '../../src/modules/inbox/messages';
+import { createOutbound } from '../../src/modules/inbox/outbound';
 import { list, timeline } from '../../src/modules/inbox/queries';
 import { inboxTenant } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
@@ -99,6 +100,42 @@ it('holds an early status, applies it after correlation and ignores late failure
   await drainOne(db);
   expect(await db.select().from(inboxMessages).where(eq(inboxMessages.id, msg.id))).toMatchObject([
     { deliveryStatus: 'read', providerErrorCode: null },
+  ]);
+});
+it('resolves a late receipt of an earlier attempt after a retry cleared the message id', async () => {
+  const { workspaceId, db, memberId, post } = await fixture();
+  await post({ messages: [MESSAGE] });
+  await drainOne(db);
+  const conversationId = (await list(workspaceId, db, memberId)).items[0]!.conversation.id;
+  const msg = await send(workspaceId, db, {
+    conversationId,
+    memberId,
+    clientMessageId: randomUUID(),
+    kind: 'text',
+    isPrivate: false,
+    content: 'local',
+  });
+  await delivery(workspaceId, db, msg.id, 'sent', 'first');
+  await delivery(workspaceId, db, msg.id, 'failed', 'first', 'late');
+  await createOutbound(true).retryMessage(workspaceId, db, {
+    conversationId,
+    messageId: msg.id,
+    memberId,
+    acknowledgeDuplicate: false,
+    content: { kind: 'text', content: 'local' },
+  });
+  await post({ statuses: [{ id: 'first', status: 'delivered' }] });
+  await drainOne(db);
+  expect(
+    await db.select().from(receipts).where(eq(receipts.eventType, 'message_status'))
+  ).toMatchObject([{ status: 'done' }]);
+  expect(await db.select().from(inboxMessages).where(eq(inboxMessages.id, msg.id))).toMatchObject([
+    { deliveryStatus: 'delivered', providerMessageId: 'first' },
+  ]);
+  await post({ statuses: [{ id: 'unknown', status: 'delivered' }] });
+  await drainOne(db);
+  expect(await db.select().from(receipts).where(eq(receipts.status, 'failed'))).toMatchObject([
+    { lastErrorCode: 'status_held' },
   ]);
 });
 it('commits multipart cards, handles native echoes and parks poison', async () => {

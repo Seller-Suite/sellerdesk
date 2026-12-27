@@ -248,6 +248,13 @@ export function createInboxRoutes({
             API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
             'This request does not match the original.'
           );
+        case 'service_unavailable':
+          return jsonError(
+            c,
+            503,
+            API_ERROR_CODES.SERVICE_UNAVAILABLE,
+            'Sending is not available right now.'
+          );
         case 'retry_not_allowed':
           return jsonError(
             c,

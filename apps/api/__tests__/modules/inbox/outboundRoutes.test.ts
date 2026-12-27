@@ -113,6 +113,7 @@ describe('POST messages', () => {
     ['channel_disconnected', 409, 'channel_disconnected'],
     ['idempotency_conflict', 409, 'idempotency_conflict'],
     ['retry_not_allowed', 409, 'retry_not_allowed'],
+    ['service_unavailable', 503, 'service_unavailable'],
     ['template_not_approved', 422, 'template_not_approved'],
     ['template_params_invalid', 422, 'template_params_invalid'],
     ['not_found', 404, 'conversation_not_found'],

@@ -23,7 +23,7 @@ import {
   OUTBOX_SWEEP_INTERVAL_MS,
 } from '../constants';
 import { delivery } from '../messages';
-import { lockChannel } from '../repository';
+import { acceptedAttempt, lockChannel } from '../repository';
 import type { StoredPayload, Transaction } from '../types';
 import { replyWindow, validTemplateParams } from '../utils';
 
@@ -93,18 +93,49 @@ function owns(row: Row) {
   );
 }
 
-// Look up the channel that owns a queued message so locks follow the channel, message, outbox order.
+// Lock the channel, then the message, in the same order as webhooks, retries and the sweep.
 async function channelOf(tx: Transaction, row: Pick<Row, 'workspaceId' | 'inboxMessageId'>) {
   const [owner] = await tx
     .select({ channelId: messages.channelId })
     .from(messages)
     .where(and(eq(messages.workspaceId, row.workspaceId), eq(messages.id, row.inboxMessageId)));
   if (!owner) throw new Error('not_found');
-  return lockChannel(row.workspaceId, tx, owner.channelId);
+  const channel = await lockChannel(row.workspaceId, tx, owner.channelId);
+  await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.workspaceId, row.workspaceId), eq(messages.id, row.inboxMessageId)))
+    .for('update');
+  return channel;
+}
+
+// Settle on an earlier attempt the provider already accepted, when one exists.
+async function adoptAccepted(tx: Transaction, row: Pick<Row, 'workspaceId' | 'inboxMessageId'>) {
+  const prior = await acceptedAttempt(row.workspaceId, tx, row.inboxMessageId);
+  if (!prior) return false;
+  await delivery(
+    row.workspaceId,
+    tx,
+    row.inboxMessageId,
+    prior.status as 'sent' | 'delivered' | 'read',
+    prior.providerMessageId,
+    undefined,
+    prior.attempt
+  );
+  return true;
 }
 
 // Record a refusal that happened without any provider request, keeping the payload for explicit retry.
+// The fenced outbox update goes first; if the lease is gone nothing else is touched.
 async function failLocally(tx: Transaction, row: Row, code: SendFailureCode) {
+  const owned = await tx
+    .update(outbox)
+    .set({ status: 'failed', lastErrorCode: code, lockedUntil: null, updatedAt: new Date() })
+    .where(owns(row))
+    .returning({ id: outbox.id });
+  if (!owned.length) return;
+  // An earlier attempt the provider accepted beats a failure of this one; nothing is resent.
+  if (await adoptAccepted(tx, row)) return;
   await tx
     .update(messages)
     .set({
@@ -121,10 +152,6 @@ async function failLocally(tx: Transaction, row: Row, code: SendFailureCode) {
         eq(messages.deliveryStatus, 'pending')
       )
     );
-  await tx
-    .update(outbox)
-    .set({ status: 'failed', lastErrorCode: code, lockedUntil: null, updatedAt: new Date() })
-    .where(owns(row));
 }
 
 // Recheck every gate under the channel lock and resolve the token; no network call happens here.
@@ -162,6 +189,8 @@ async function prepare(deps: OutboxSenderDependencies, row: Row) {
       return fail('validation_failed');
     let payload: WhatsappSendInput['payload'];
     if (row.kind === 'template') {
+      if (stored.name !== row.templateName || stored.language !== row.templateLanguage)
+        return fail('validation_failed');
       const [approved] = await tx
         .select({ components: templates.components })
         .from(templates)
@@ -238,21 +267,17 @@ async function settle(
   await db.transaction(async (tx) => {
     await channelOf(tx, row);
     if (outcome.kind === 'sent') {
-      // A call that completed is recorded even if the sweep abandoned this same attempt.
-      const [current] = await tx
-        .select({ id: outbox.id })
-        .from(outbox)
-        .where(
-          and(
-            eq(outbox.workspaceId, row.workspaceId),
-            eq(outbox.id, row.id),
-            eq(outbox.attempts, row.attempts),
-            inArray(outbox.status, ['sending', 'abandoned'])
-          )
-        )
-        .for('update');
-      if (current)
-        await delivery(row.workspaceId, tx, row.inboxMessageId, 'sent', outcome.providerMessageId);
+      // A call that completed is always recorded, even if the sweep abandoned this attempt or a
+      // retry was queued meanwhile; delivery() ties the id to this attempt and decides what it settles.
+      await delivery(
+        row.workspaceId,
+        tx,
+        row.inboxMessageId,
+        'sent',
+        outcome.providerMessageId,
+        undefined,
+        row.attempts
+      );
       return;
     }
     const [live] = await tx.select({ id: outbox.id }).from(outbox).where(owns(row)).for('update');
@@ -312,11 +337,6 @@ export async function abandonStale(db: Database) {
   for (const row of stale) {
     abandoned += await db.transaction(async (tx) => {
       await channelOf(tx, row);
-      await tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.workspaceId, row.workspaceId), eq(messages.id, row.inboxMessageId)))
-        .for('update');
       const changed = await tx
         .update(outbox)
         .set({
@@ -351,6 +371,8 @@ export async function abandonStale(db: Database) {
             eq(messages.deliveryStatus, 'pending')
           )
         );
+      // The abandoned attempt may or may not have been accepted; an earlier accepted one is certain.
+      await adoptAccepted(tx, row);
       return 1;
     });
   }

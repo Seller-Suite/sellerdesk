@@ -6,6 +6,7 @@ import {
   customers,
   inboxMessages as messages,
   inboxOutbox as outbox,
+  inboxSendAttempts as sendAttempts,
   inboxChannels as channels,
   whatsappTemplates as templates,
   inboxConversationReads as reads,
@@ -188,8 +189,9 @@ export async function timeline(
         tx
           .select({
             message: messages,
-            // A failed or abandoned send may be retried. Without a stored payload the retry
-            // route also requires the original request, proven by its saved hash.
+            // A failed or abandoned send may be retried unless a provider-accepted attempt exists.
+            // A template is judged by its retained name and language, never a guess; without a
+            // stored payload the retry route also requires the original request, proven by its hash.
             retryEligible: sql<boolean>`coalesce(
           not ${messages.isPrivate} and ${messages.requestHash} is not null
           and ${outbox.status} in ('failed','abandoned')
@@ -198,12 +200,16 @@ export async function timeline(
           and (${messages.replayExpiresAt} is null or ${messages.replayExpiresAt}>now())
           and ${channels.status}='connected' and ${channels.type}='whatsapp'
           and not ${contacts.identityReviewPending} and ${contacts.phoneE164}='+' || ${contacts.identityRef}
+          and not exists (
+            select 1 from ${sendAttempts} where ${sendAttempts.workspaceId}=${messages.workspaceId}
+            and ${sendAttempts.messageId}=${messages.id} and ${sendAttempts.status}<>'failed'
+          )
           and case when ${messages.kind}='template' then
             exists (
               select 1 from ${templates} where ${templates.workspaceId}=${messages.workspaceId}
               and ${templates.channelId}=${messages.channelId} and ${templates.status}='APPROVED'
-              and ${templates.name}=${outbox.requestPayload}->>'name'
-              and ${templates.language}=${outbox.requestPayload}->>'language'
+              and ${templates.name}=${outbox.templateName}
+              and ${templates.language}=${outbox.templateLanguage}
             )
           else ${threads.lastIncomingAt} + ${WINDOW_MS - SAFETY_MS}::int * interval '1 millisecond' > now() end,
           false)`,

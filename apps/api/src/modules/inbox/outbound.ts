@@ -10,17 +10,29 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 import { canonicalHash, canonicalPayload } from './canonical';
 import { InboxError } from './errors';
-import { submit } from './messages';
-import { lockChannel, member } from './repository';
-import type { Message, RetryContent, RetryInput, Send, StoredPayload, Transaction } from './types';
+import { delivery, submit } from './messages';
+import { acceptedAttempt, lockChannel, member } from './repository';
+import type {
+  Message,
+  OutboundService,
+  RetryContent,
+  RetryInput,
+  Send,
+  StoredPayload,
+  Transaction,
+} from './types';
 import { replyWindow, validTemplateParams } from './utils';
 
+// The template identity kept on the outbox row; params are checked only when they are known.
+type TemplateGate = { name: string | null; language: string | null; params: string[] | null };
+
 // Explain which gate blocks a provider send, or undefined when every gate passes.
+// A template without retained name and language fails closed.
 async function gateFailure(
   workspaceId: string,
   tx: Transaction | Database,
   message: Message,
-  payload: StoredPayload | null
+  template: TemplateGate
 ) {
   const [context] = await tx
     .select({
@@ -53,6 +65,7 @@ async function gateFailure(
     return replyWindow(context.lastIncomingAt, new Date()).status === 'expired'
       ? 'window_expired'
       : undefined;
+  if (!template.name || !template.language) return 'template_not_approved';
   const [approved] = await tx
     .select({ components: templates.components })
     .from(templates)
@@ -60,13 +73,13 @@ async function gateFailure(
       and(
         eq(templates.workspaceId, workspaceId),
         eq(templates.channelId, message.channelId),
-        eq(templates.name, payload?.name ?? ''),
-        eq(templates.language, payload?.language ?? ''),
+        eq(templates.name, template.name),
+        eq(templates.language, template.language),
         eq(templates.status, 'APPROVED')
       )
     );
   if (!approved) return 'template_not_approved';
-  return validTemplateParams(approved.components, payload?.params ?? [])
+  return template.params === null || validTemplateParams(approved.components, template.params)
     ? undefined
     : 'template_params_invalid';
 }
@@ -81,13 +94,24 @@ async function retryEligible(workspaceId: string, db: Database, message: Message
   if (!row || row.status === 'pending' || row.status === 'sending' || row.status === 'sent')
     return false;
   if (row.retryBlocked || row.partsAccepted > 0) return false;
-  // A replay carries the original request, so its payload is proven even if the row dropped it.
-  return !(await gateFailure(workspaceId, db, message, row.requestPayload as StoredPayload | null));
+  if (await acceptedAttempt(workspaceId, db, message.id)) return false;
+  // Parameters are proven by the resupplied original on retry, so only identity is checked here.
+  return !(await gateFailure(workspaceId, db, message, {
+    name: row.templateName,
+    language: row.templateLanguage,
+    params: null,
+  }));
 }
 
 // Accept or replay a send and describe it, answering from stored state without a provider call.
-export async function sendMessage(workspaceId: string, db: Database, input: Send) {
-  const { message, replayed } = await submit(workspaceId, db, input);
+// With no sender configured, a new provider send fails closed while notes and replays still work.
+export async function sendMessage(
+  workspaceId: string,
+  db: Database,
+  input: Send,
+  providerSends: boolean
+) {
+  const { message, replayed } = await submit(workspaceId, db, input, providerSends);
   return {
     message,
     replayed,
@@ -101,8 +125,14 @@ function suppliedPayload(content: RetryContent) {
 }
 
 // Re-queue the same message row once, under the channel, message and outbox locks.
-export function retryMessage(workspaceId: string, db: Database, input: RetryInput) {
+export function retryMessage(
+  workspaceId: string,
+  db: Database,
+  input: RetryInput,
+  providerSends: boolean
+) {
   return db.transaction(async (tx) => {
+    if (!providerSends) throw new Error('service_unavailable');
     const { conversationId, messageId, memberId, content, acknowledgeDuplicate } = input;
     await member(workspaceId, tx, memberId);
     const where = and(
@@ -146,9 +176,38 @@ export function retryMessage(workspaceId: string, db: Database, input: RetryInpu
       if (hash !== message.requestHash) throw new Error('idempotency_conflict');
       payload = supplied;
     }
+    // A provider id kept from an earlier attempt means that copy was accepted; never send another.
+    const prior = await acceptedAttempt(workspaceId, tx, messageId);
+    if (prior) {
+      if (message.providerMessageId) throw new Error('retry_not_allowed');
+      await delivery(
+        workspaceId,
+        tx,
+        messageId,
+        prior.status as 'sent' | 'delivered' | 'read',
+        prior.providerMessageId,
+        undefined,
+        prior.attempt
+      );
+      const [settled] = await tx.select().from(messages).where(where);
+      // An in-flight newer attempt keeps the message; say so instead of pretending to retry.
+      if (settled?.providerMessageId !== prior.providerMessageId)
+        throw new Error('retry_not_allowed');
+      return settled;
+    }
     if (unresolved && !acknowledgeDuplicate)
       throw new InboxError('validation_failed', { acknowledgeDuplicate: 'required' });
-    const failure = await gateFailure(workspaceId, tx, message, payload);
+    // Identity comes from the retained metadata; a resupplied payload must agree with it.
+    if (
+      message.kind === 'template' &&
+      (payload?.name !== row.templateName || payload?.language !== row.templateLanguage)
+    )
+      throw new Error(row.templateName ? 'idempotency_conflict' : 'template_not_approved');
+    const failure = await gateFailure(workspaceId, tx, message, {
+      name: row.templateName,
+      language: row.templateLanguage,
+      params: payload?.params ?? [],
+    });
     if (failure === 'validation_failed')
       throw new InboxError('validation_failed', { recipient: 'blocked' });
     if (failure) throw new Error(failure);
@@ -178,4 +237,12 @@ export function retryMessage(workspaceId: string, db: Database, input: RetryInpu
       .returning();
     return updated!;
   });
+}
+
+// Bind the send and retry operations to whether a sender is configured to deliver them.
+export function createOutbound(providerSends: boolean): OutboundService {
+  return {
+    sendMessage: (workspaceId, db, input) => sendMessage(workspaceId, db, input, providerSends),
+    retryMessage: (workspaceId, db, input) => retryMessage(workspaceId, db, input, providerSends),
+  };
 }

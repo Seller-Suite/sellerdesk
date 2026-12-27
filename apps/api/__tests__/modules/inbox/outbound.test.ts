@@ -1,10 +1,13 @@
 import { canonicalHash, canonicalPayload } from '../../../src/modules/inbox/canonical';
-import { submit } from '../../../src/modules/inbox/messages';
-import { retryMessage, sendMessage } from '../../../src/modules/inbox/outbound';
+import { delivery, submit } from '../../../src/modules/inbox/messages';
+import { createOutbound } from '../../../src/modules/inbox/outbound';
 import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
+
+const { sendMessage, retryMessage } = createOutbound(true);
 
 jest.mock('../../../src/modules/inbox/messages');
 const submitMock = jest.mocked(submit);
+const deliveryMock = jest.mocked(delivery);
 
 const hashOf = (kind: 'text' | 'template', payload: object) =>
   canonicalHash('t', 'a', kind, false, payload);
@@ -28,6 +31,8 @@ const failedRow = {
   retryBlocked: false,
   partsAccepted: 0,
   requestPayload: textPayload,
+  templateName: null,
+  templateLanguage: null,
 };
 const open = {
   channelStatus: 'connected',
@@ -39,14 +44,15 @@ const open = {
 };
 const components = [{ components: [{ type: 'BODY', text: 'Hi {{1}}' }] }];
 const request = { conversationId: 't', messageId: 'm', memberId: 'a', acknowledgeDuplicate: false };
-// Queue member, target, channel lock, message and outbox reads of the retry transaction.
+// Queue member, target, channel lock, message and outbox reads of the retry transaction; a
+// following gate read is preceded by the prior-attempt lookup, which finds none.
 const locked = (msg: object, row: object | undefined, ...rest: unknown[][]) => [
   [{ id: 'a' }],
   [{ channelId: 'c' }],
   [{ id: 'c' }],
   [msg],
   row ? [row] : [],
-  ...rest,
+  ...(rest.length ? [[], ...rest] : []),
 ];
 const requeued = [[], [{ id: 'm', deliveryStatus: 'pending' }]];
 
@@ -77,10 +83,11 @@ describe('sendMessage', () => {
     [
       'a disconnected channel',
       message,
-      [[failedRow], [{ ...open, channelStatus: 'disconnected' }]],
+      [[failedRow], [], [{ ...open, channelStatus: 'disconnected' }]],
     ],
-    ['no joined context', message, [[failedRow], []]],
-    ['an expired window', message, [[failedRow], [{ ...open, lastIncomingAt: new Date(0) }]]],
+    ['no joined context', message, [[failedRow], [], []]],
+    ['an expired window', message, [[failedRow], [], [{ ...open, lastIncomingAt: new Date(0) }]]],
+    ['an accepted earlier attempt', message, [[failedRow], [{ id: 'k', status: 'delivered' }]]],
   ])('reports no retry for %s on a replay', async (_name, replayed, reads) => {
     const { db } = createFakeDatabase(reads);
     submitMock.mockResolvedValue({ message: replayed, replayed: true } as never);
@@ -89,7 +96,7 @@ describe('sendMessage', () => {
 
   it('offers a retry for a replayed failed or abandoned send with every gate open', async () => {
     for (const row of [failedRow, { ...failedRow, status: 'abandoned', requestPayload: null }]) {
-      const { db } = createFakeDatabase([[row], [open]]);
+      const { db } = createFakeDatabase([[row], [], [open]]);
       submitMock.mockResolvedValue({ message, replayed: true } as never);
       expect((await sendMessage('w', db, input)).retryEligible).toBe(true);
     }
@@ -97,28 +104,46 @@ describe('sendMessage', () => {
 
   it('checks templates for the replayed send', async () => {
     const template = { ...message, kind: 'template' };
-    const row = { ...failedRow, requestPayload: templatePayload };
+    const row = {
+      ...failedRow,
+      requestPayload: templatePayload,
+      templateName: 'welcome',
+      templateLanguage: 'en',
+    };
     submitMock.mockResolvedValue({ message: template, replayed: true } as never);
-    expect(
-      (await sendMessage('w', createFakeDatabase([[row], [open], components]).db, input))
-        .retryEligible
-    ).toBe(true);
-    expect(
-      (await sendMessage('w', createFakeDatabase([[row], [open], []]).db, input)).retryEligible
-    ).toBe(false);
-    expect(
-      (await sendMessage('w', createFakeDatabase([[row], [open], [{ components: [] }]]).db, input))
-        .retryEligible
-    ).toBe(false);
-    expect(
-      (
-        await sendMessage(
-          'w',
-          createFakeDatabase([[{ ...row, requestPayload: null }], [open], []]).db,
-          input
-        )
-      ).retryEligible
-    ).toBe(false);
+    const eligible = async (reads: unknown[][]) =>
+      (await sendMessage('w', createFakeDatabase(reads).db, input)).retryEligible;
+    expect(await eligible([[row], [], [open], components])).toBe(true);
+    expect(await eligible([[row], [], [open], []])).toBe(false);
+    // Parameters are proven by the resupplied original, so an empty list does not hide the retry.
+    expect(await eligible([[row], [], [open], [{ components: [] }]])).toBe(true);
+    // The retained identity keeps a retry visible after the payload was cleared.
+    expect(await eligible([[{ ...row, requestPayload: null }], [], [open], components])).toBe(true);
+    expect(await eligible([[{ ...row, requestPayload: null }], [], [open], []])).toBe(false);
+  });
+
+  it('hides the retry of a template that kept no name or language', async () => {
+    const template = { ...message, kind: 'template' };
+    submitMock.mockResolvedValue({ message: template, replayed: true } as never);
+    for (const gone of [{ templateName: null }, { templateLanguage: null }]) {
+      const row = {
+        ...failedRow,
+        requestPayload: null,
+        templateName: 'welcome',
+        templateLanguage: 'en',
+        ...gone,
+      };
+      const { db } = createFakeDatabase([[row], [], [open]]);
+      expect((await sendMessage('w', db, input)).retryEligible).toBe(false);
+    }
+  });
+
+  it('forwards whether a sender is configured and refuses new provider sends without one', async () => {
+    submitMock.mockResolvedValue({ message, replayed: false } as never);
+    await createOutbound(false).sendMessage('w', createFakeDatabase([]).db, input);
+    expect(submitMock).toHaveBeenLastCalledWith('w', expect.anything(), input, false);
+    await createOutbound(true).sendMessage('w', createFakeDatabase([]).db, input);
+    expect(submitMock).toHaveBeenLastCalledWith('w', expect.anything(), input, true);
   });
 });
 
@@ -139,6 +164,56 @@ describe('retryMessage', () => {
       sendAbandoned: false,
       replayExpiresAt: null,
     });
+  });
+
+  it('refuses a retry before any read when no sender is configured', async () => {
+    const { db, calls } = createFakeDatabase([]);
+    await expect(createOutbound(false).retryMessage('w', db, request)).rejects.toThrow(
+      'service_unavailable'
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses a retry when an earlier attempt was already accepted and the message holds another id', async () => {
+    const accepted = { id: 'k', status: 'delivered', providerMessageId: 'wamid.1', attempt: 1 };
+    const { db, calls } = createFakeDatabase([
+      ...locked({ ...message, providerMessageId: 'wamid.2' }, failedRow),
+      [accepted],
+    ]);
+    await expect(retryMessage('w', db, request)).rejects.toThrow('retry_not_allowed');
+    expect(argsOf(calls, 'set')).toHaveLength(0);
+    expect(deliveryMock).not.toHaveBeenCalled();
+  });
+
+  it('settles the message with the accepted earlier attempt instead of resending', async () => {
+    const accepted = { id: 'k', status: 'delivered', providerMessageId: 'wamid.1', attempt: 1 };
+    const settled = { ...message, providerMessageId: 'wamid.1', deliveryStatus: 'delivered' };
+    const { db, calls } = createFakeDatabase([
+      ...locked({ ...message, providerMessageId: null }, failedRow),
+      [accepted],
+      [settled],
+    ]);
+    expect(await retryMessage('w', db, request)).toBe(settled);
+    expect(deliveryMock).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'delivered',
+      'wamid.1',
+      undefined,
+      1
+    );
+    expect(argsOf(calls, 'set')).toHaveLength(0);
+  });
+
+  it('refuses when a newer attempt keeps the message from adopting the earlier one', async () => {
+    const accepted = { id: 'k', status: 'sent', providerMessageId: 'wamid.1', attempt: 1 };
+    const { db } = createFakeDatabase([
+      ...locked({ ...message, providerMessageId: null }, failedRow),
+      [accepted],
+      [{ ...message, providerMessageId: null }],
+    ]);
+    await expect(retryMessage('w', db, request)).rejects.toThrow('retry_not_allowed');
   });
 
   it('hides messages outside the workspace, conversation or seller direction', async () => {
@@ -216,11 +291,14 @@ describe('retryMessage', () => {
       retryMessage('w', createFakeDatabase(locked(message, abandoned)).db, request)
     ).rejects.toMatchObject({ fields: { content: 'required' } });
     await expect(
-      retryMessage('w', createFakeDatabase(locked(message, abandoned)).db, { ...request, content })
+      retryMessage('w', createFakeDatabase([...locked(message, abandoned), []]).db, {
+        ...request,
+        content,
+      })
     ).rejects.toMatchObject({ fields: { acknowledgeDuplicate: 'required' } });
     const flagged = { ...message, sendAbandoned: true };
     await expect(
-      retryMessage('w', createFakeDatabase(locked(flagged, failedRow)).db, request)
+      retryMessage('w', createFakeDatabase([...locked(flagged, failedRow), []]).db, request)
     ).rejects.toMatchObject({ fields: { acknowledgeDuplicate: 'required' } });
     const { db } = createFakeDatabase([...locked(message, abandoned, [open]), ...requeued]);
     await retryMessage('w', db, { ...request, content, acknowledgeDuplicate: true });
@@ -261,7 +339,12 @@ describe('retryMessage', () => {
         })
       ),
     };
-    const row = { ...failedRow, requestPayload: templatePayload };
+    const row = {
+      ...failedRow,
+      requestPayload: templatePayload,
+      templateName: 'welcome',
+      templateLanguage: 'en',
+    };
     await expect(
       retryMessage('w', createFakeDatabase(locked(template, row, [open], [])).db, request)
     ).rejects.toThrow('template_not_approved');
@@ -289,7 +372,18 @@ describe('retryMessage', () => {
         content: { kind: 'template', name: 'welcome', language: 'en', params: ['Asha'] },
       })
     ).rejects.toThrow('template_not_approved');
-    const noName = createFakeDatabase(locked(template, { ...row, requestPayload: {} }, [open], []));
-    await expect(retryMessage('w', noName.db, request)).rejects.toThrow('template_not_approved');
+    // A payload that disagrees with the retained identity is not the original request.
+    const drifted = createFakeDatabase(
+      locked(template, { ...row, requestPayload: {} }, [open], [])
+    );
+    await expect(retryMessage('w', drifted.db, request)).rejects.toThrow('idempotency_conflict');
+    // Without retained name and language a template fails closed, even with the original resupplied.
+    const unknown = { ...row, requestPayload: null, templateName: null, templateLanguage: null };
+    await expect(
+      retryMessage('w', createFakeDatabase(locked(template, unknown, [open], components)).db, {
+        ...request,
+        content: { kind: 'template', name: 'welcome', language: 'en', params: ['Asha'] },
+      })
+    ).rejects.toThrow('template_not_approved');
   });
 });

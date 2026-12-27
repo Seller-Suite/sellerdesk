@@ -8,6 +8,7 @@ import {
   inboxContacts,
   inboxMessages,
   inboxOutbox,
+  inboxSendAttempts,
   whatsappTemplates,
 } from '@repo/database';
 import {
@@ -17,7 +18,7 @@ import {
   sendOne,
 } from '../../src/modules/inbox/loops/outboxSender';
 import { delivery, receive } from '../../src/modules/inbox/messages';
-import { retryMessage, sendMessage } from '../../src/modules/inbox/outbound';
+import { createOutbound } from '../../src/modules/inbox/outbound';
 import { timeline } from '../../src/modules/inbox/queries';
 import { createInboxRoutes } from '../../src/modules/inbox/routes';
 import type { WhatsappSendInput } from '../../src/modules/integrations/metaNative/whatsapp/whatsappSendMessage';
@@ -25,6 +26,7 @@ import { createSecretBox, createSecretKeyring } from '../../src/secrets';
 import { inboxTenant } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
+const { sendMessage, retryMessage } = createOutbound(true);
 const TOKEN = 'SYNTHETIC_token_canary';
 const ambiguous = { type: 'graph', httpStatus: 0, safeMessage: 'unknown_outcome' };
 let test: TestDatabase;
@@ -474,6 +476,525 @@ describe('Outbound WhatsApp send', () => {
     expect(
       JSON.stringify(items, (_key, value) => (typeof value === 'bigint' ? String(value) : value))
     ).not.toContain(TOKEN);
+  });
+});
+
+describe('Template identity retention', () => {
+  // Seed the approved template and the send that every case below starts from.
+  async function templated() {
+    const f = await fixture();
+    const { db, workspaceId, channelId, conversationId, memberId } = f;
+    await db.insert(whatsappTemplates).values({
+      workspaceId,
+      channelId,
+      name: 'welcome',
+      language: 'en',
+      status: 'APPROVED',
+      lastSyncedAt: new Date(),
+      components: [{ type: 'BODY', text: 'Hi {{1}}' }],
+    });
+    const input = {
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'template' as const,
+      content: '',
+      name: 'welcome',
+      language: 'en',
+      params: ['Asha'],
+      isPrivate: false as const,
+    };
+    await sendMessage(workspaceId, db, input);
+    await f.deps.provider.mockClear();
+    await sendOne(f.deps);
+    const accepted = await f.state(input.clientMessageId);
+    await delivery(
+      workspaceId,
+      db,
+      accepted.message.id,
+      'failed',
+      accepted.message.providerMessageId!,
+      'late'
+    );
+    const content = {
+      kind: 'template' as const,
+      name: 'welcome',
+      language: 'en',
+      params: ['Asha'],
+    };
+    const retry = (extra: object = {}) =>
+      retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: accepted.message.id,
+        memberId,
+        acknowledgeDuplicate: false,
+        ...extra,
+      });
+    // The timeline flag and the replay answer must agree for the same message.
+    const eligibility = async () => {
+      const item = (await timeline(workspaceId, db, memberId, conversationId)).items.find(
+        (entry) => 'message' in entry && entry.message.id === accepted.message.id
+      );
+      return {
+        timeline: item && 'retryEligible' in item ? item.retryEligible : undefined,
+        replay: (await sendMessage(workspaceId, db, input)).retryEligible,
+      };
+    };
+    return { ...f, input, accepted, content, retry, eligibility };
+  }
+
+  it('keeps only the name and language after acceptance and never the parameters', async () => {
+    const { state, input, db } = await templated();
+    const { row } = await state(input.clientMessageId);
+    expect(row).toMatchObject({
+      status: 'failed',
+      requestPayload: null,
+      templateName: 'welcome',
+      templateLanguage: 'en',
+    });
+    expect(JSON.stringify(row)).not.toContain('Asha');
+    expect(JSON.stringify(await db.select().from(inboxSendAttempts))).not.toContain('Asha');
+  });
+
+  it('shows and allows the retry of a late failure from the retained identity plus the original', async () => {
+    const { eligibility, retry, content, state, input } = await templated();
+    expect(await eligibility()).toEqual({ timeline: true, replay: true });
+    await expect(retry()).rejects.toMatchObject({ fields: { content: 'required' } });
+    await expect(retry({ content: { ...content, params: ['Other'] } })).rejects.toThrow(
+      'idempotency_conflict'
+    );
+    await expect(retry({ content: { ...content, language: 'hi' } })).rejects.toThrow(
+      'idempotency_conflict'
+    );
+    await retry({ content });
+    const { row, message } = await state(input.clientMessageId);
+    expect(row).toMatchObject({ status: 'pending', templateName: 'welcome' });
+    expect(row.requestPayload).toMatchObject({ params: ['Asha'] });
+    expect(message.deliveryStatus).toBe('pending');
+  });
+
+  it('fails closed without the retained identity or an approved template', async () => {
+    const { eligibility, retry, content, db, workspaceId } = await templated();
+    await db.execute(sql`update inbox_outbox set template_name=null, template_language=null`);
+    expect(await eligibility()).toEqual({ timeline: false, replay: false });
+    await expect(retry({ content })).rejects.toThrow('template_not_approved');
+    await db.execute(sql`update inbox_outbox set template_name='welcome', template_language='en'`);
+    await db.update(whatsappTemplates).set({ status: 'PAUSED' });
+    expect(await eligibility()).toEqual({ timeline: false, replay: false });
+    await expect(retry({ content })).rejects.toThrow('template_not_approved');
+    await db.update(whatsappTemplates).set({ status: 'APPROVED' });
+    expect(await eligibility()).toEqual({ timeline: true, replay: true });
+    expect(workspaceId).toBeDefined();
+  });
+
+  it('rejects a half-retained identity at the database', async () => {
+    const { db } = await templated();
+    await expect(db.execute(sql`update inbox_outbox set template_language=null`)).rejects.toThrow();
+    await expect(
+      db.execute(sql`update inbox_outbox set kind='text', template_name='x', template_language='y'`)
+    ).rejects.toThrow();
+  });
+});
+
+describe('Attempt-scoped delivery correlation', () => {
+  // Send once, accept it as the first attempt, then fail it late so a retry is possible.
+  async function lateFailed() {
+    const f = await fixture();
+    const { db, workspaceId, conversationId, memberId, text, state } = f;
+    const input = text('Accepted then failed');
+    await sendMessage(workspaceId, db, input);
+    await sendOne(f.deps);
+    const first = await state(input.clientMessageId);
+    const wamid1 = first.message.providerMessageId!;
+    const id = first.message.id;
+    await delivery(workspaceId, db, id, 'failed', wamid1, 'late');
+    const retry = (extra: object = {}) =>
+      retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: id,
+        memberId,
+        acknowledgeDuplicate: false,
+        content: { kind: 'text', content: input.content },
+        ...extra,
+      });
+    const attemptsOf = async () =>
+      (await db.select().from(inboxSendAttempts).orderBy(inboxSendAttempts.attempt)).map(
+        (attempt) => ({
+          attempt: attempt.attempt,
+          id: attempt.providerMessageId,
+          status: attempt.status,
+        })
+      );
+    return { ...f, input, id, wamid1, retry, attemptsOf };
+  }
+
+  it('records the provider id of every accepted attempt, and a retry no longer loses it', async () => {
+    const { attemptsOf, wamid1, retry, state, input } = await lateFailed();
+    expect(await attemptsOf()).toEqual([{ attempt: 1, id: wamid1, status: 'failed' }]);
+    await retry();
+    expect((await state(input.clientMessageId)).message.providerMessageId).toBeNull();
+    expect(await attemptsOf()).toEqual([{ attempt: 1, id: wamid1, status: 'failed' }]);
+  });
+
+  it('settles a queued retry with a late delivery of the first attempt and sends nothing more', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    await delivery(workspaceId, db, id, 'delivered', wamid1);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: wamid1,
+      sendAbandoned: false,
+    });
+    expect(row).toMatchObject({ status: 'sent', requestPayload: null, providerMessageId: wamid1 });
+    expect(await sendOne(deps)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(await attemptsOf()).toEqual([{ attempt: 1, id: wamid1, status: 'delivered' }]);
+  });
+
+  it('keeps a late first-attempt receipt from settling a newer attempt and records both', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    let duringFlight: Awaited<ReturnType<typeof state>> | undefined;
+    provider.mockImplementationOnce(async () => {
+      await delivery(workspaceId, db, id, 'delivered', wamid1);
+      duringFlight = await state(input.clientMessageId);
+      return { providerMessageId: 'wamid.second' };
+    });
+    await sendOne(deps);
+    expect(duringFlight?.message).toMatchObject({
+      deliveryStatus: 'pending',
+      providerMessageId: null,
+    });
+    expect(duringFlight?.row.status).toBe('sending');
+    expect((await state(input.clientMessageId)).message).toMatchObject({
+      deliveryStatus: 'sent',
+      providerMessageId: 'wamid.second',
+    });
+    expect(await attemptsOf()).toEqual([
+      { attempt: 1, id: wamid1, status: 'delivered' },
+      { attempt: 2, id: 'wamid.second', status: 'sent' },
+    ]);
+    expect(provider).toHaveBeenCalledTimes(2);
+    await delivery(workspaceId, db, id, 'delivered', 'wamid.second');
+    expect((await state(input.clientMessageId)).message.deliveryStatus).toBe('delivered');
+    expect(await sendOne(deps)).toBe(false);
+  });
+
+  it('keeps an old receipt off the message once the newer attempt was accepted', async () => {
+    const { deps, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    await sendOne(deps);
+    await delivery(workspaceId, db, id, 'delivered', wamid1);
+    const { message } = await state(input.clientMessageId);
+    expect(message.deliveryStatus).toBe('sent');
+    expect(message.providerMessageId).not.toBe(wamid1);
+    expect((await attemptsOf()).map((attempt) => attempt.status)).toEqual(['delivered', 'sent']);
+  });
+
+  it('records a slow first attempt that finishes after its row was abandoned and requeued', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    provider.mockImplementationOnce(async () => {
+      await db.update(inboxOutbox).set({ lockedUntil: new Date(0) });
+      await abandonStale(db);
+      await retry({ acknowledgeDuplicate: true });
+      return { providerMessageId: 'wamid.slow' };
+    });
+    expect(await sendOne(deps)).toBe(true);
+    const { message, row } = await state(input.clientMessageId);
+    // The queued retry was cancelled by the completed call: one provider call, never two.
+    expect(message).toMatchObject({ deliveryStatus: 'sent', providerMessageId: 'wamid.slow' });
+    expect(row).toMatchObject({ status: 'sent', requestPayload: null });
+    expect(await sendOne(deps)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(await attemptsOf()).toEqual([
+      { attempt: 1, id: wamid1, status: 'failed' },
+      { attempt: 2, id: 'wamid.slow', status: 'sent' },
+    ]);
+    expect(id).toBeDefined();
+    expect(workspaceId).toBeDefined();
+  });
+
+  it('lets a slow first call settle its own message and cancels the queued retry', async () => {
+    const f = await fixture();
+    const { deps, provider, db, workspaceId, conversationId, memberId, text, state, expireLease } =
+      f;
+    const input = text('Slow first call');
+    await sendMessage(workspaceId, db, input);
+    provider.mockImplementationOnce(async () => {
+      await expireLease();
+      await abandonStale(db);
+      const { message } = await state(input.clientMessageId);
+      await retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: message.id,
+        memberId,
+        acknowledgeDuplicate: true,
+        content: { kind: 'text', content: input.content },
+      });
+      return { providerMessageId: 'wamid.slow' };
+    });
+    await sendOne(deps);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({ deliveryStatus: 'sent', providerMessageId: 'wamid.slow' });
+    expect(row).toMatchObject({ status: 'sent', requestPayload: null, attempts: 1 });
+    expect(await sendOne(deps)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it('records both calls truthfully when a slow worker finishes after a newer dispatch', async () => {
+    const f = await fixture();
+    const { deps, provider, db, workspaceId, conversationId, memberId, text, state, expireLease } =
+      f;
+    const input = text('Slow then retried');
+    await sendMessage(workspaceId, db, input);
+    provider.mockImplementationOnce(async () => {
+      await expireLease();
+      await abandonStale(db);
+      const { message } = await state(input.clientMessageId);
+      await retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: message.id,
+        memberId,
+        acknowledgeDuplicate: true,
+        content: { kind: 'text', content: input.content },
+      });
+      // The retry is claimed and accepted while the first call is still outstanding.
+      await sendOne(deps);
+      return { providerMessageId: 'wamid.slow' };
+    });
+    provider.mockResolvedValueOnce({ providerMessageId: 'wamid.newer' });
+    await sendOne(deps);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(await sendOne(deps)).toBe(false);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({ deliveryStatus: 'sent', providerMessageId: 'wamid.newer' });
+    expect(row.status).toBe('sent');
+    const ids = (await db.select().from(inboxSendAttempts)).map(
+      (attempt) => attempt.providerMessageId
+    );
+    expect(ids.sort()).toEqual(['wamid.newer', 'wamid.slow']);
+  });
+
+  it('hides and refuses a retry once an earlier attempt is known to be accepted', async () => {
+    const { deps, provider, db, workspaceId, input, id, wamid1, retry, state } = await lateFailed();
+    await retry();
+    provider.mockRejectedValueOnce({
+      type: 'graph',
+      httpStatus: 400,
+      safeMessage: 'provider_rejected',
+    });
+    await sendOne(deps);
+    expect((await state(input.clientMessageId)).row.status).toBe('failed');
+    expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(true);
+    await db
+      .update(inboxSendAttempts)
+      .set({ status: 'delivered' })
+      .where(eq(inboxSendAttempts.providerMessageId, wamid1));
+    expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(false);
+    const settled = await retry();
+    expect(settled).toMatchObject({ id, deliveryStatus: 'delivered', providerMessageId: wamid1 });
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(await sendOne(deps)).toBe(false);
+    await expect(retry()).rejects.toThrow('retry_not_allowed');
+  });
+
+  it('settles on the first attempt when the retry is refused while that attempt was accepted', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    provider.mockImplementationOnce(async () => {
+      await delivery(workspaceId, db, id, 'delivered', wamid1);
+      throw { type: 'graph', httpStatus: 400, safeMessage: 'provider_rejected' };
+    });
+    await sendOne(deps);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: wamid1,
+      providerErrorCode: null,
+    });
+    expect(row).toMatchObject({ status: 'sent', requestPayload: null });
+    expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(false);
+    expect(await attemptsOf()).toEqual([{ attempt: 1, id: wamid1, status: 'delivered' }]);
+    expect(await sendOne(deps)).toBe(false);
+  });
+
+  it('settles on the first attempt when the retry is abandoned while that attempt was accepted', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, expireLease } =
+      await lateFailed();
+    await retry();
+    provider.mockImplementationOnce(async () => {
+      await delivery(workspaceId, db, id, 'delivered', wamid1);
+      throw ambiguous;
+    });
+    await sendOne(deps);
+    await expireLease();
+    expect(await abandonStale(db)).toBe(1);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: wamid1,
+      sendAbandoned: false,
+    });
+    expect(row.status).toBe('sent');
+    expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(false);
+    await expect(retry({ acknowledgeDuplicate: true })).rejects.toThrow('retry_not_allowed');
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a slow first call correct the failure of the retry that overtook it', async () => {
+    const { deps, provider, db, workspaceId, conversationId, memberId, text, state, expireLease } =
+      await fixture();
+    const input = text('Slow then refused');
+    await sendMessage(workspaceId, db, input);
+    provider.mockImplementationOnce(async () => {
+      await expireLease();
+      await abandonStale(db);
+      const { message } = await state(input.clientMessageId);
+      await retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: message.id,
+        memberId,
+        acknowledgeDuplicate: true,
+        content: { kind: 'text', content: input.content },
+      });
+      provider.mockRejectedValueOnce({
+        type: 'graph',
+        httpStatus: 400,
+        safeMessage: 'provider_rejected',
+      });
+      await sendOne(deps);
+      expect((await state(input.clientMessageId)).message.deliveryStatus).toBe('failed');
+      return { providerMessageId: 'wamid.slow' };
+    });
+    await sendOne(deps);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'sent',
+      providerMessageId: 'wamid.slow',
+      providerErrorCode: null,
+    });
+    expect(row.status).toBe('sent');
+    expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(false);
+  });
+
+  it('does not duplicate the message when an earlier attempt is echoed after a retry', async () => {
+    const { db, workspaceId, channelId, wamid1, retry } = await lateFailed();
+    await retry();
+    const before = (await db.select().from(inboxMessages)).length;
+    const result = await receive(workspaceId, db, {
+      channelId,
+      providerMessageId: wamid1,
+      kind: 'text',
+      origin: 'native_echo',
+      content: 'Accepted then failed',
+      identityRef: '919999999999',
+      providerCreatedAt: new Date(),
+    });
+    expect(result.status).toBe('duplicate');
+    expect(await db.select().from(inboxMessages)).toHaveLength(before);
+  });
+
+  it('applies a late first-attempt delivery after a locally failed retry', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input } = await lateFailed();
+    await retry();
+    await db.update(inboxChannels).set({ status: 'reauthorization_required' });
+    await sendOne(deps);
+    expect((await state(input.clientMessageId)).row.status).toBe('failed');
+    await delivery(workspaceId, db, id, 'delivered', wamid1);
+    expect((await state(input.clientMessageId)).message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: wamid1,
+    });
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Fenced local failure', () => {
+  it('leaves message and outbox consistent when the lease expires before the refusal is recorded', async () => {
+    const { deps, provider, db, text, workspaceId, state, expireLease } = await fixture();
+    const input = text('Lease lost');
+    await sendMessage(workspaceId, db, input);
+    provider.mockImplementationOnce(async () => {
+      await expireLease();
+      throw { type: 'graph', httpStatus: 400, safeMessage: 'provider_rejected' };
+    });
+    await sendOne(deps);
+    let current = await state(input.clientMessageId);
+    expect(current.row.status).toBe('sending');
+    expect(current.message).toMatchObject({ deliveryStatus: 'pending', providerErrorCode: null });
+    expect(await abandonStale(db)).toBe(1);
+    current = await state(input.clientMessageId);
+    expect(current.row.status).toBe('abandoned');
+    expect(current.message).toMatchObject({ deliveryStatus: 'pending', sendAbandoned: true });
+  });
+});
+
+describe('No sender configured', () => {
+  it('refuses new provider sends and retries before writing, but not notes or replays', async () => {
+    const { db, deps, workspaceId, memberId, conversationId, text, state } = await fixture();
+    const closed = createOutbound(false);
+    const accepted = text('Queued before');
+    await sendMessage(workspaceId, db, accepted);
+    await sendOne(deps);
+    const counts = async () => [
+      (await db.select().from(inboxMessages)).length,
+      (await db.select().from(inboxOutbox)).length,
+    ];
+    const before = await counts();
+    await expect(closed.sendMessage(workspaceId, db, text('Refused'))).rejects.toThrow(
+      'service_unavailable'
+    );
+    expect(await counts()).toEqual(before);
+    const replay = await closed.sendMessage(workspaceId, db, accepted);
+    expect(replay).toMatchObject({ replayed: true });
+    const note = await closed.sendMessage(workspaceId, db, {
+      ...text('Internal'),
+      isPrivate: true,
+    });
+    expect(note.message.isPrivate).toBe(true);
+    const { message } = await state(accepted.clientMessageId);
+    await delivery(workspaceId, db, message.id, 'failed', message.providerMessageId!, 'late');
+    await expect(
+      closed.retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: message.id,
+        memberId,
+        acknowledgeDuplicate: false,
+        content: { kind: 'text', content: accepted.content },
+      })
+    ).rejects.toThrow('service_unavailable');
+    expect((await state(accepted.clientMessageId)).row.status).toBe('failed');
+  });
+
+  it('answers 503 through the mounted router', async () => {
+    const { db, workspaceId, memberId, conversationId } = await fixture();
+    const app = new Hono().route(
+      '/',
+      createInboxRoutes({
+        db,
+        outbound: createOutbound(false),
+        getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+        findMembership: async () => ({ memberId, role: WorkspaceRole.AGENT }),
+      })
+    );
+    const response = await app.request(
+      `/api/workspaces/${workspaceId}/inbox/conversations/${conversationId}/messages`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clientMessageId: randomUUID(), text: 'Hello' }),
+      }
+    );
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe('service_unavailable');
+    expect(await db.select().from(inboxOutbox)).toHaveLength(0);
   });
 });
 
