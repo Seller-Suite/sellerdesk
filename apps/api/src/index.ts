@@ -1,3 +1,5 @@
+import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
+import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createDatabase } from '@repo/database';
 import Redis from 'ioredis';
 
@@ -10,7 +12,17 @@ import { initializeMail } from './modules/mail';
 import { createWorkspaceRoutes } from './modules/workspaces/routes';
 import { createWorkspacesDependencies } from './modules/workspaces/utils';
 import { createRateLimiter } from './rateLimit/utils';
+import { createShutdown } from './shutdown';
+import { metaWebhook } from './webhooks/metaWebhook';
 import type { BunRequestServer } from './types';
+
+// Keep the Bun runtime surface local to the server entry point.
+declare const Bun: {
+  serve(options: {
+    port: number;
+    fetch(request: Request, server: BunRequestServer): Response | Promise<Response>;
+  }): { stop(): Promise<void> };
+};
 
 const env = parseEnv(process.env);
 initializeMail(
@@ -22,7 +34,7 @@ initializeMail(
       }
     : undefined
 );
-const { db } = createDatabase(env.DATABASE_URL);
+const { db, close } = createDatabase(env.DATABASE_URL);
 const corsOrigins = parseCorsOrigins(env.CORS_ORIGIN);
 const redis = new Redis(env.REDIS_URL, {
   enableOfflineQueue: false,
@@ -38,9 +50,18 @@ const workspaceRoutes = createWorkspaceRoutes(
     createSessionUserReader(getSession, { requireVerifiedEmail: false })
   )
 );
-const app = createApp({ corsOrigins, authHandler: authRouter, workspaceRoutes });
+const app = createApp({
+  webhookRoutes: metaWebhook({
+    db,
+    provider: metaNative(env),
+    maxBytes: env.INBOX_WEBHOOK_MAX_BYTES,
+  }),
+  corsOrigins,
+  authHandler: authRouter,
+  workspaceRoutes,
+});
 
-export default {
+const server = Bun.serve({
   port: env.API_PORT,
   /** Adds the trusted connection address before dispatching the request. */
   fetch(request: Request, server: BunRequestServer) {
@@ -50,4 +71,24 @@ export default {
       : server.requestIP(request)?.address;
     return app.fetch(withAuthClientIp(request, address));
   },
-};
+});
+
+if (env.INBOX_LOOPS_ENABLED) {
+  const shutdown = createShutdown(
+    () => server.stop(),
+    startDrain(db),
+    async () => {
+      redis.disconnect();
+      await close();
+    }
+  );
+  // Wait for HTTP and the current receipt before exiting on either signal.
+  const terminate = () => {
+    void shutdown().then(
+      () => process.exit(0),
+      () => process.exit(1)
+    );
+  };
+  process.on('SIGTERM', terminate);
+  process.on('SIGINT', terminate);
+}

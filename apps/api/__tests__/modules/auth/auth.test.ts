@@ -1,6 +1,8 @@
 import { createDatabase } from '@repo/database';
 
 import { createApp } from '../../../src/app';
+import { metaWebhook } from '../../../src/webhooks/metaWebhook';
+import { PROVIDER, signed } from '../../utils/webhookFixtures';
 import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import { createAuthRouter } from '../../../src/modules/auth/router';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
@@ -20,6 +22,10 @@ function setupApp() {
   return {
     app: createApp({
       corsOrigins: [origin],
+      webhookRoutes: metaWebhook({
+        db: createDatabase('postgres://user:pass@localhost:5432/example').db,
+        provider: PROVIDER,
+      }),
       authHandler: createAuthRouter({
         auth: { handler: authHandler, api: { getSession: async () => null } },
         db: createDatabase('postgres://user:pass@localhost:5432/example').db,
@@ -44,6 +50,17 @@ function setupApp() {
     authHandler,
   };
 }
+
+it('mounts the signed webhook outside the auth dispatcher', async () => {
+  const { app, authHandler } = setupApp();
+  const path = '/webhooks/meta/whatsapp';
+  const query = '?hub.mode=subscribe&hub.verify_token=fixture&hub.challenge=42';
+  expect(await (await app.request(path + query)).text()).toBe('42');
+  const post = signed('{"object":"whatsapp_business_account","entry":[]}');
+  expect((await app.request(path, post)).status).toBe(200);
+  expect((await app.request(path, { ...post, body: post.body + ' ' })).status).toBe(401);
+  expect(authHandler).not.toHaveBeenCalled();
+});
 
 describe('auth routing', () => {
   it.each(['GET', 'POST'])('closes the starter public /auth endpoint for %s', async (method) => {

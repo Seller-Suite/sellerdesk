@@ -8,13 +8,19 @@ import { AUTH_BASE_PATH } from './modules/auth/constants';
 import { WORKSPACES_BASE_PATH } from './modules/workspaces/constants';
 import type { AppDependencies } from './types';
 
-/** Builds the API and mounts the auth and workspace endpoints under their prefixes. */
-export function createApp({ corsOrigins, authHandler, workspaceRoutes }: AppDependencies) {
+/** Builds the API and mounts the injected routers under their public prefixes. */
+export function createApp({
+  corsOrigins,
+  authHandler,
+  workspaceRoutes,
+  webhookRoutes = new Hono<RequestContext>(),
+}: AppDependencies) {
   return new Hono<RequestContext>()
     .use('*', requestIdMiddleware)
     .use('*', corsMiddleware(corsOrigins))
     .onError(errorHandler)
     .get('/health', (c) => c.json({ status: 'ok' }))
+    .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }
