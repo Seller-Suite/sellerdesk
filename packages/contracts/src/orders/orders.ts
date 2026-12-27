@@ -1,0 +1,180 @@
+import { z } from 'zod';
+import { COUNTRY_CODE_PATTERN } from '../workspaceDetails';
+import {
+  ADDRESS_NAME_MAX_LENGTH,
+  ADDRESS_PART_MAX_LENGTH,
+  INDIA_PIN_CODE_PATTERN,
+  ORDER_FULFILMENT_STATUSES,
+  ORDER_LINES_MAX,
+  ORDER_NOTES_MAX_LENGTH,
+  ORDER_PAYMENT_STATUSES,
+  ORDER_RETURN_STATUSES,
+  ORDER_STATUSES,
+  ORDER_TEXT_MAX_LENGTH,
+  PHONE_E164_PATTERN,
+  POSTAL_CODE_MAX_LENGTH,
+} from './constants';
+import {
+  basisPointsSchema,
+  minorUnitsSchema,
+  orderCurrencySchema,
+  orderQuantitySchema,
+} from './money';
+import { stableStringify } from './utils';
+
+/** A trimmed, non-empty string capped at the given length. */
+const trimmedText = (maxLength: number) => z.string().trim().min(1).max(maxLength);
+
+/** The shipping address as typed for one order; a snapshot, never a live link to the customer. */
+export const addressSnapshotSchema = z
+  .strictObject({
+    recipientName: trimmedText(ADDRESS_NAME_MAX_LENGTH),
+    phone: z.string().regex(PHONE_E164_PATTERN),
+    line1: trimmedText(ORDER_TEXT_MAX_LENGTH),
+    line2: trimmedText(ORDER_TEXT_MAX_LENGTH).optional(),
+    city: trimmedText(ADDRESS_PART_MAX_LENGTH),
+    state: trimmedText(ADDRESS_PART_MAX_LENGTH),
+    postalCode: trimmedText(POSTAL_CODE_MAX_LENGTH),
+    country: z.string().regex(COUNTRY_CODE_PATTERN),
+  })
+  .refine(
+    (address) => address.country !== 'IN' || INDIA_PIN_CODE_PATTERN.test(address.postalCode),
+    {
+      message: 'Indian addresses need a six-digit PIN code.',
+      path: ['postalCode'],
+    }
+  );
+
+export type AddressSnapshot = z.infer<typeof addressSnapshotSchema>;
+
+/**
+ * One requested line. Names, SKU, catalog price and tax rate are read from the catalog by the
+ * server and snapshotted; a client-sent tax rate, total or cost is rejected.
+ */
+export const createOrderLineInputSchema = z.strictObject({
+  variantId: z.uuid(),
+  quantity: orderQuantitySchema,
+  unitPriceMinor: minorUnitsSchema.optional(),
+  discountMinor: minorUnitsSchema.default(0),
+});
+
+/**
+ * A manual order from Orders, Customer details or a chat. The workspace comes from the path and
+ * the session, never from this body, and the currency is the workspace's (an optional value must
+ * match it, see `resolveOrderCurrency`); totals, numbers and every status are server-owned.
+ */
+export const createManualOrderInputSchema = z.strictObject({
+  customerId: z.uuid(),
+  conversationId: z.uuid().optional(),
+  currency: orderCurrencySchema.optional(),
+  lines: z.array(createOrderLineInputSchema).min(1).max(ORDER_LINES_MAX),
+  shippingMinor: minorUnitsSchema.default(0),
+  shippingAddress: addressSnapshotSchema,
+  notes: z.string().trim().max(ORDER_NOTES_MAX_LENGTH).optional(),
+});
+
+export type CreateManualOrderInput = z.infer<typeof createManualOrderInputSchema>;
+
+/** Server snapshot of one line. Catalog edits never rewrite it. */
+export const orderItemSnapshotSchema = z.strictObject({
+  lineId: z.uuid(),
+  variantId: z.uuid(),
+  productName: trimmedText(ORDER_TEXT_MAX_LENGTH),
+  variantLabel: trimmedText(ORDER_TEXT_MAX_LENGTH).nullable(),
+  sku: trimmedText(ORDER_TEXT_MAX_LENGTH).nullable(),
+  quantity: orderQuantitySchema,
+  unitPriceMinor: minorUnitsSchema,
+  taxBasisPoints: basisPointsSchema,
+  discountMinor: minorUnitsSchema,
+  grossMinor: minorUnitsSchema,
+  netMinor: minorUnitsSchema,
+  taxMinor: minorUnitsSchema,
+  totalMinor: minorUnitsSchema,
+});
+
+export const orderTotalsSchema = z.strictObject({
+  subtotalMinor: minorUnitsSchema,
+  discountMinor: minorUnitsSchema,
+  taxMinor: minorUnitsSchema,
+  shippingMinor: minorUnitsSchema,
+  totalMinor: minorUnitsSchema,
+});
+
+/** What the seller-facing API may return for an order: no tenant, actor, idempotency or cost fields. */
+export const publicOrderItemSchema = orderItemSnapshotSchema;
+
+export const publicOrderSchema = z.strictObject({
+  id: z.uuid(),
+  orderNumber: trimmedText(ORDER_TEXT_MAX_LENGTH),
+  customerId: z.uuid(),
+  conversationId: z.uuid().nullable(),
+  currency: orderCurrencySchema,
+  status: z.enum(ORDER_STATUSES),
+  paymentStatus: z.enum(ORDER_PAYMENT_STATUSES),
+  fulfilmentStatus: z.enum(ORDER_FULFILMENT_STATUSES),
+  returnStatus: z.enum(ORDER_RETURN_STATUSES),
+  items: z.array(publicOrderItemSchema),
+  totals: orderTotalsSchema,
+  shippingAddress: addressSnapshotSchema,
+  notes: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+
+export type PublicOrder = z.infer<typeof publicOrderSchema>;
+
+/** The stored order, including tenant, actor, idempotency and cost fields that never leave the server. */
+export const orderRecordSchema = publicOrderSchema.extend({
+  workspaceId: z.uuid(),
+  createdByUserId: z.uuid(),
+  idempotencyKey: z.string(),
+  requestHash: z.string(),
+  internalNote: z.string().nullable(),
+  items: z.array(
+    orderItemSnapshotSchema.extend({
+      purchasePriceMinor: minorUnitsSchema.nullable(),
+    })
+  ),
+});
+
+export type OrderRecord = z.infer<typeof orderRecordSchema>;
+
+/** Builds the response from an explicit allowlist, so a new internal column cannot leak by default. */
+export function toPublicOrder(record: OrderRecord): PublicOrder {
+  return publicOrderSchema.parse({
+    id: record.id,
+    orderNumber: record.orderNumber,
+    customerId: record.customerId,
+    conversationId: record.conversationId,
+    currency: record.currency,
+    status: record.status,
+    paymentStatus: record.paymentStatus,
+    fulfilmentStatus: record.fulfilmentStatus,
+    returnStatus: record.returnStatus,
+    items: record.items.map((item) => ({
+      lineId: item.lineId,
+      variantId: item.variantId,
+      productName: item.productName,
+      variantLabel: item.variantLabel,
+      sku: item.sku,
+      quantity: item.quantity,
+      unitPriceMinor: item.unitPriceMinor,
+      taxBasisPoints: item.taxBasisPoints,
+      discountMinor: item.discountMinor,
+      grossMinor: item.grossMinor,
+      netMinor: item.netMinor,
+      taxMinor: item.taxMinor,
+      totalMinor: item.totalMinor,
+    })),
+    totals: record.totals,
+    shippingAddress: record.shippingAddress,
+    notes: record.notes,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  });
+}
+
+/** Deterministic form of a create request, parsed first so defaults count; the API hashes it to detect a reused key. */
+export function canonicalizeCreateOrderInput(input: unknown): string {
+  return stableStringify(createManualOrderInputSchema.parse(input));
+}

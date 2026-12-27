@@ -1,0 +1,250 @@
+import {
+  addressSnapshotSchema,
+  canonicalizeCreateOrderInput,
+  createManualOrderInputSchema,
+  orderRecordSchema,
+  OrderDomainError,
+  publicOrderSchema,
+  toPublicOrder,
+  type OrderRecord,
+} from '../../src';
+
+/** A valid v4 UUID built from one repeated hex digit. */
+const ID = (digit: string) =>
+  `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
+
+const address = {
+  recipientName: 'Asha Rao',
+  phone: '+919812345678',
+  line1: '12 MG Road',
+  city: 'Bengaluru',
+  state: 'Karnataka',
+  postalCode: '560001',
+  country: 'IN',
+};
+
+const input = {
+  customerId: ID('1'),
+  lines: [{ variantId: ID('2'), quantity: 2 }],
+  shippingAddress: address,
+};
+
+const item = {
+  lineId: ID('3'),
+  variantId: ID('2'),
+  productName: 'Cotton kurta',
+  variantLabel: 'M / Blue',
+  sku: 'KUR-M-BL',
+  quantity: 2,
+  unitPriceMinor: 10_000,
+  taxBasisPoints: 500,
+  discountMinor: 0,
+  grossMinor: 20_000,
+  netMinor: 20_000,
+  taxMinor: 1_000,
+  totalMinor: 21_000,
+};
+
+const record: OrderRecord = {
+  id: ID('4'),
+  orderNumber: 'ORD-0001',
+  customerId: ID('1'),
+  conversationId: null,
+  currency: 'INR',
+  status: 'new',
+  paymentStatus: 'unpaid',
+  fulfilmentStatus: 'unfulfilled',
+  returnStatus: 'none',
+  items: [{ ...item, purchasePriceMinor: 6_000 }],
+  totals: {
+    subtotalMinor: 20_000,
+    discountMinor: 0,
+    taxMinor: 1_000,
+    shippingMinor: 0,
+    totalMinor: 21_000,
+  },
+  shippingAddress: address,
+  notes: null,
+  createdAt: '2026-12-28T10:00:00.000Z',
+  updatedAt: '2026-12-28T10:00:00.000Z',
+  workspaceId: ID('5'),
+  createdByUserId: ID('6'),
+  idempotencyKey: 'key-1',
+  requestHash: 'abc123',
+  internalNote: 'VIP, handle with care',
+};
+
+describe('addressSnapshotSchema', () => {
+  it('accepts an Indian address with a six-digit PIN and a foreign address with free-form code', () => {
+    expect(addressSnapshotSchema.safeParse(address).success).toBe(true);
+    expect(
+      addressSnapshotSchema.safeParse({
+        ...address,
+        country: 'GB',
+        postalCode: 'SW1A 1AA',
+        line2: 'Flat 2',
+      }).success
+    ).toBe(true);
+  });
+
+  it.each([
+    ['bad PIN', { ...address, postalCode: '56001' }],
+    ['PIN starting with zero', { ...address, postalCode: '060001' }],
+    ['bad phone', { ...address, phone: '9812345678' }],
+    ['bad country code', { ...address, country: 'india' }],
+    ['blank name', { ...address, recipientName: '  ' }],
+    ['unknown field', { ...address, landmark: 'x' }],
+  ])('rejects %s', (_label, value) => {
+    expect(addressSnapshotSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('createManualOrderInputSchema', () => {
+  it('applies money defaults and leaves the currency to the workspace', () => {
+    const parsed = createManualOrderInputSchema.parse(input);
+    expect(parsed.currency).toBeUndefined();
+    expect(parsed.shippingMinor).toBe(0);
+    expect(parsed.lines[0]?.discountMinor).toBe(0);
+  });
+
+  it('accepts a conversation link, notes and a price override', () => {
+    const parsed = createManualOrderInputSchema.parse({
+      ...input,
+      conversationId: ID('7'),
+      notes: '  Gift wrap  ',
+      shippingMinor: 4_900,
+      lines: [{ variantId: ID('2'), quantity: 1, unitPriceMinor: 9_900, discountMinor: 100 }],
+    });
+    expect(parsed.notes).toBe('Gift wrap');
+  });
+
+  it.each([
+    ['client workspace id', { ...input, workspaceId: ID('5') }],
+    ['client total', { ...input, totalMinor: 1 }],
+    ['client status', { ...input, status: 'confirmed' }],
+    ['client payment status', { ...input, paymentStatus: 'paid' }],
+    ['client order number', { ...input, orderNumber: 'ORD-9' }],
+    ['client tax rate on a line', { ...input, lines: [{ ...input.lines[0], taxBasisPoints: 0 }] }],
+    [
+      'client cost price on a line',
+      { ...input, lines: [{ ...input.lines[0], purchasePriceMinor: 1 }] },
+    ],
+    ['float quantity', { ...input, lines: [{ variantId: ID('2'), quantity: 1.5 }] }],
+    ['zero quantity', { ...input, lines: [{ variantId: ID('2'), quantity: 0 }] }],
+    [
+      'float price',
+      { ...input, lines: [{ variantId: ID('2'), quantity: 1, unitPriceMinor: 99.5 }] },
+    ],
+    ['negative shipping', { ...input, shippingMinor: -1 }],
+    ['unsupported currency', { ...input, currency: 'USD' }],
+    ['no lines', { ...input, lines: [] }],
+    ['too many lines', { ...input, lines: Array(101).fill(input.lines[0]) }],
+    ['missing customer', { ...input, customerId: undefined }],
+    ['non-uuid variant', { ...input, lines: [{ variantId: 'sku-1', quantity: 1 }] }],
+  ])('rejects %s', (_label, value) => {
+    expect(createManualOrderInputSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('public order privacy', () => {
+  it('returns exactly the allowlisted fields and no tenant, actor, idempotency or cost data', () => {
+    const publicOrder = toPublicOrder(record);
+    expect(Object.keys(publicOrder).sort()).toEqual(
+      [
+        'id',
+        'orderNumber',
+        'customerId',
+        'conversationId',
+        'currency',
+        'status',
+        'paymentStatus',
+        'fulfilmentStatus',
+        'returnStatus',
+        'items',
+        'totals',
+        'shippingAddress',
+        'notes',
+        'createdAt',
+        'updatedAt',
+      ].sort()
+    );
+    expect(Object.keys(publicOrder.items[0] ?? {})).not.toContain('purchasePriceMinor');
+    const serialized = JSON.stringify(publicOrder);
+    for (const secret of [
+      'workspaceId',
+      'createdByUserId',
+      'idempotencyKey',
+      'requestHash',
+      'internalNote',
+      'purchasePriceMinor',
+      'abc123',
+      'VIP',
+      ID('5'),
+      ID('6'),
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).not.toMatch(/outstanding|balance/i);
+  });
+
+  it('drops internal columns added later because the response is built from an allowlist', () => {
+    const withExtra = { ...record, supplierCostCentre: 'secret' } as OrderRecord;
+    expect(JSON.stringify(toPublicOrder(withExtra))).not.toContain('secret');
+  });
+
+  it('rejects a public response that carries an internal field', () => {
+    expect(
+      publicOrderSchema.safeParse({ ...toPublicOrder(record), workspaceId: ID('5') }).success
+    ).toBe(false);
+    expect(orderRecordSchema.safeParse(record).success).toBe(true);
+    expect(orderRecordSchema.safeParse({ ...record, workspaceId: 'x' }).success).toBe(false);
+  });
+});
+
+describe('canonicalizeCreateOrderInput', () => {
+  it('is the same for equal requests however their keys are ordered', () => {
+    const reordered = {
+      shippingAddress: { ...address, city: address.city },
+      lines: [{ quantity: 2, variantId: ID('2') }],
+      customerId: ID('1'),
+    };
+    expect(canonicalizeCreateOrderInput(reordered)).toBe(canonicalizeCreateOrderInput(input));
+  });
+
+  it('treats a default and its explicit value as the same request', () => {
+    expect(canonicalizeCreateOrderInput({ ...input, shippingMinor: 0 })).toBe(
+      canonicalizeCreateOrderInput(input)
+    );
+  });
+
+  it('changes when quantity, line order or customer changes', () => {
+    const base = canonicalizeCreateOrderInput(input);
+    expect(
+      canonicalizeCreateOrderInput({ ...input, lines: [{ variantId: ID('2'), quantity: 3 }] })
+    ).not.toBe(base);
+    expect(canonicalizeCreateOrderInput({ ...input, customerId: ID('8') })).not.toBe(base);
+    const two = {
+      ...input,
+      lines: [
+        { variantId: ID('2'), quantity: 1 },
+        { variantId: ID('9'), quantity: 1 },
+      ],
+    };
+    const swapped = { ...two, lines: [...two.lines].reverse() };
+    expect(canonicalizeCreateOrderInput(swapped)).not.toBe(canonicalizeCreateOrderInput(two));
+  });
+
+  it('refuses to canonicalize an invalid request', () => {
+    expect(() => canonicalizeCreateOrderInput({ ...input, shippingMinor: 1.5 })).toThrow();
+    expect(OrderDomainError.name).toBe('OrderDomainError');
+  });
+});
+
+describe('OrderDomainError', () => {
+  it('carries a stable code and name', () => {
+    const error = new OrderDomainError('OVERPAYMENT', 'x');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.code).toBe('OVERPAYMENT');
+    expect(error.name).toBe('OrderDomainError');
+  });
+});
