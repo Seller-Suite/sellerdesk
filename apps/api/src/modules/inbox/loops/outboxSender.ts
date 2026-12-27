@@ -165,6 +165,8 @@ async function prepare(deps: OutboxSenderDependencies, row: Row) {
       await failLocally(tx, row, code);
       return undefined;
     };
+    // An earlier attempt the provider already accepted means this send must not go out again.
+    if (await acceptedAttempt(workspaceId, tx, inboxMessageId)) return fail('unknown_outcome');
     const [context] = await tx
       .select({
         lastIncomingAt: threads.lastIncomingAt,
@@ -284,14 +286,18 @@ async function settle(
     if (!live) return;
     if (outcome.kind === 'failed') return failLocally(tx, row, outcome.code);
     const delay = BUDGET_BACKOFF_SECONDS[Math.min(row.attempts, BUDGET_BACKOFF_SECONDS.length) - 1];
-    await tx
+    const deferred = await tx
       .update(outbox)
       .set({
         status: 'pending',
         lockedUntil: sql`now()+${delay}*interval '1 second'`,
         updatedAt: new Date(),
       })
-      .where(owns(row));
+      .where(owns(row))
+      .returning({ id: outbox.id });
+    // A budget refusal sent nothing, but an earlier attempt may already have been accepted; settle
+    // on it now so the next tick cannot send a duplicate. Otherwise the normal backoff stands.
+    if (deferred.length) await adoptAccepted(tx, row);
   });
 }
 

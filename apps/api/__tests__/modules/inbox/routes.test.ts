@@ -12,7 +12,7 @@ const app = new Hono().route(
   '/',
   createInboxRoutes({
     db,
-    outbound: { sendMessage: jest.fn(), retryMessage: jest.fn() },
+    outbound: { providerSends: true, sendMessage: jest.fn(), retryMessage: jest.fn() },
     getSessionUser: async (headers) =>
       headers.has('anonymous') ? null : { id: 'user', name: 'Seller', role: 'user' },
     findMembership: async (id) =>
@@ -95,7 +95,7 @@ describe('Inbox member routes', () => {
     const onChange = jest.fn();
     const router = createInboxRoutes({
       db: fake.db,
-      outbound: { sendMessage: jest.fn(), retryMessage: jest.fn() },
+      outbound: { providerSends: true, sendMessage: jest.fn(), retryMessage: jest.fn() },
       onChange,
       getSessionUser: async () => ({ id: 'user', name: 'Test', role: 'user' }),
       findMembership: async (id) =>

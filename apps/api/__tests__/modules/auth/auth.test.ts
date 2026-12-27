@@ -21,7 +21,7 @@ function setupApp(memberId?: string) {
   ]);
   const inboxRoutes = createInboxRoutes({
     db,
-    outbound: { sendMessage: jest.fn(), retryMessage: jest.fn() },
+    outbound: { providerSends: true, sendMessage: jest.fn(), retryMessage: jest.fn() },
     getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
     findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
   });

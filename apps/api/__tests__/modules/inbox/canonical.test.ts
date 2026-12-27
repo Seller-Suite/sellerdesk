@@ -1,4 +1,5 @@
-import { canonicalHash, canonicalPayload } from '../../../src/modules/inbox/canonical';
+import { createHash } from 'node:crypto';
+import { canonicalHash, canonicalPayload, hashMatches } from '../../../src/modules/inbox/canonical';
 import { InboxError } from '../../../src/modules/inbox/errors';
 
 describe('canonical send payloads', () => {
@@ -39,5 +40,38 @@ describe('canonical send payloads', () => {
     expect(error.message).toBe('validation_failed');
     expect(error.fields).toEqual({ recipient: 'blocked' });
     expect(new InboxError('x').fields).toBeUndefined();
+  });
+});
+
+describe('hash matching across UUID letter case', () => {
+  const payload = { content: 'Hi' };
+  const upper = [
+    'AAAAAAAA-0000-4000-8000-000000000001',
+    'BBBBBBBB-0000-4000-8000-000000000002',
+  ] as const;
+  it('hashes ids in lowercase so a different case is the same request', () => {
+    expect(canonicalHash(upper[0], upper[1], 'text', false, payload)).toBe(
+      canonicalHash(upper[0].toLowerCase(), upper[1].toLowerCase(), 'text', false, payload)
+    );
+  });
+  it('still accepts a hash stored from the ids exactly as they were supplied', () => {
+    const legacy = createHash('sha256')
+      .update(JSON.stringify([upper[0], upper[1], 'text', false, payload]))
+      .digest('hex');
+    expect(hashMatches(legacy, upper[0], upper[1], 'text', false, payload)).toBe(true);
+    expect(
+      hashMatches(
+        canonicalHash(upper[0], upper[1], 'text', false, payload),
+        upper[0],
+        upper[1],
+        'text',
+        false,
+        payload
+      )
+    ).toBe(true);
+    expect(hashMatches(legacy, upper[0], upper[1], 'text', false, { content: 'Other' })).toBe(
+      false
+    );
+    expect(hashMatches(null, upper[0], upper[1], 'text', false, payload)).toBe(false);
   });
 });

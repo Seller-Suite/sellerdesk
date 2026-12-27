@@ -40,6 +40,8 @@ export type RetryInput = {
 };
 // Node-free port so the routes that feed the shared client types never import server-only code.
 export type OutboundService = {
+  /** Whether a sender runs; without one the timeline offers no retry. */
+  providerSends: boolean;
   sendMessage(
     workspaceId: string,
     db: Database,

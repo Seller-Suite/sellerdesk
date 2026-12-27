@@ -354,6 +354,7 @@ describe('Provider sends', () => {
       [sending],
       [],
       [],
+      [],
     ]);
     await delivery('w', db, 's', 'sent', 'mid');
     expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({ providerMessageId: 'mid' });
@@ -401,6 +402,7 @@ describe('Provider sends', () => {
         [{ ...cleared, deliveryStatus: 'pending' }],
         [{ status: 'sending', attempts: 2 }],
         [earlier],
+        [],
         [],
       ]);
       await delivery('w', db, 's', 'delivered', 'mid');
@@ -451,6 +453,7 @@ describe('Provider sends', () => {
         [cleared],
         [{ status: 'pending', attempts: 1 }],
         [{ ...earlier, status: 'failed' }],
+        [],
       ]);
       await delivery('w', db, 's', 'sent', 'mid');
       expect(argsOf(calls, 'set')).toHaveLength(0);
@@ -472,9 +475,32 @@ describe('Provider sends', () => {
         [{ ...cleared, providerMessageId: 'mid', deliveryStatus: 'sent' }],
         [{ status: 'pending', attempts: 1 }],
         [earlier],
+        [],
       ]);
       await delivery('w', repeat.db, 's', 'sent', 'mid');
       expect(argsOf(repeat.calls, 'set')).toHaveLength(0);
+    });
+    it('removes an echo of the earlier attempt and repairs the projection without touching the message', async () => {
+      const { db, calls } = createFakeDatabase([
+        [thread],
+        [channel],
+        [{ ...cleared, deliveryStatus: 'pending' }],
+        [{ status: 'sending', attempts: 2 }],
+        [],
+        [],
+        [{ seq: 9n }],
+        [{ message: { ...seller, seq: 4n }, name: null }],
+        [{ ...thread, lastHumanReplySeq: 9n }],
+        [],
+        [],
+        [],
+      ]);
+      await delivery('w', db, 's', 'sent', 'mid', undefined, 1);
+      expect(argsOf(calls, 'delete')).toHaveLength(1);
+      const sets = argsOf(calls, 'set').map((call) => call[0]);
+      expect(sets).toHaveLength(1);
+      expect(sets[0]).toMatchObject({ lastHumanReplySeq: expect.anything() });
+      expect(sets[0]).not.toHaveProperty('deliveryStatus');
     });
     it('keeps a slow earlier worker from settling over a newer claimed attempt', async () => {
       const { db, calls } = createFakeDatabase([
@@ -482,6 +508,7 @@ describe('Provider sends', () => {
         [channel],
         [{ ...cleared, deliveryStatus: 'pending' }],
         [{ status: 'sending', attempts: 2 }],
+        [],
         [],
         [],
       ]);

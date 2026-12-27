@@ -17,8 +17,19 @@ export function canonicalPayload(input: CanonicalContent) {
     : { content: input.content };
 }
 
-// Hash the sender, conversation, privacy mode and payload so a replay or retry can be proven identical.
+// Hash the request with ids in lowercase, so a UUID sent in another case is the same request.
 export function canonicalHash(
+  conversationId: string,
+  memberId: string,
+  kind: Message['kind'],
+  isPrivate: boolean,
+  payload: object
+) {
+  return legacyHash(conversationId.toLowerCase(), memberId.toLowerCase(), kind, isPrivate, payload);
+}
+
+// Hash exactly the supplied strings, as hashes stored before ids were normalised were computed.
+function legacyHash(
   conversationId: string,
   memberId: string,
   kind: Message['kind'],
@@ -28,4 +39,20 @@ export function canonicalHash(
   return createHash('sha256')
     .update(JSON.stringify([conversationId, memberId, kind, isPrivate, payload]))
     .digest('hex');
+}
+
+// Accept a stored hash made with normalised ids or with the ids as originally supplied.
+export function hashMatches(
+  stored: string | null,
+  conversationId: string,
+  memberId: string,
+  kind: Message['kind'],
+  isPrivate: boolean,
+  payload: object
+) {
+  return (
+    stored !== null &&
+    (stored === canonicalHash(conversationId, memberId, kind, isPrivate, payload) ||
+      stored === legacyHash(conversationId, memberId, kind, isPrivate, payload))
+  );
 }

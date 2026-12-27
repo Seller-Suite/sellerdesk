@@ -19,7 +19,7 @@ const app = new Hono().route(
   '/',
   createInboxRoutes({
     db,
-    outbound: { sendMessage: sendMock, retryMessage: retryMock },
+    outbound: { providerSends: true, sendMessage: sendMock, retryMessage: retryMock },
     getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
     findMembership: async (id) =>
       id === workspaceId ? { memberId, role: WorkspaceRole.AGENT } : null,

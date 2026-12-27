@@ -161,11 +161,11 @@ export const timelineItemSchema = z.discriminatedUnion('kind', [
 export const inboxChannelSchema = stubSchema;
 /** Interim rule (Q-META-12): outbound text may not carry template-engine markers. */
 const NO_TEMPLATE_MARKERS = (value: string) => !value.includes('{{') && !value.includes('{%');
-const outboundTextSchema = z
+const noteTextSchema = z
   .string()
   .max(OUTBOUND_TEXT_MAX_LENGTH)
-  .refine((value) => value.trim().length > 0)
-  .refine(NO_TEMPLATE_MARKERS);
+  .refine((value) => value.trim().length > 0);
+const outboundTextSchema = noteTextSchema.refine(NO_TEMPLATE_MARKERS);
 const outboundTemplateSchema = z.strictObject({
   name: z.string().min(1).max(512),
   language: z.string().min(1).max(32),
@@ -178,7 +178,10 @@ const outboundContentSchema = z.union([
 ]);
 const sendEnvelope = { clientMessageId: z.uuid(), isPrivate: z.boolean().default(false) };
 export const sendMessageInputSchema = z.union([
-  z.strictObject({ ...sendEnvelope, text: outboundTextSchema }),
+  // A private note stays in SellerDesk, so literal markers are allowed there; provider text is not.
+  z
+    .strictObject({ ...sendEnvelope, text: noteTextSchema })
+    .refine((body) => body.isPrivate || NO_TEMPLATE_MARKERS(body.text), { path: ['text'] }),
   z.strictObject({
     ...sendEnvelope,
     // Notes are text only; a template always goes to the provider.

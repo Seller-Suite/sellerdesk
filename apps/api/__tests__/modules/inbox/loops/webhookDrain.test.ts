@@ -49,6 +49,7 @@ it('holds an uncorrelated status and completes a correlated replay without regre
     [{ deliveryStatus: 'read' }],
     [],
     [],
+    [],
     []
   );
   await drainOne(replay.db);
@@ -68,6 +69,7 @@ it('resolves a status for an earlier attempt through the recorded attempts', asy
     [{ channelId: 'c' }],
     [CHANNEL],
     [{ deliveryStatus: 'read' }],
+    [],
     [],
     [],
     []

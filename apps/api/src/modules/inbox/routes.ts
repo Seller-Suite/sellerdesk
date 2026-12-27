@@ -329,7 +329,8 @@ export function createInboxRoutes({
         memberId,
         c.req.param('conversationId'),
         cursor?.s,
-        limit
+        limit,
+        outbound.providerSends
       );
       return c.json({
         items: result.items.map(timelineItem),

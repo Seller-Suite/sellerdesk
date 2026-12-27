@@ -18,7 +18,7 @@ import {
   previewFields,
   project,
 } from './repository';
-import { canonicalHash, canonicalPayload } from './canonical';
+import { canonicalHash, canonicalPayload, hashMatches } from './canonical';
 import { InboxError } from './errors';
 import type { Message, Receipt, Send, Transaction } from './types';
 import {
@@ -273,7 +273,7 @@ export function submit(workspaceId: string, db: Database, input: Send, providerS
     const payload = canonicalPayload(input);
     const requestHash = canonicalHash(conversationId, memberId, kind, isPrivate, payload);
     await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId + clientMessageId},0))`
+      sql`select pg_advisory_xact_lock(hashtextextended(${(workspaceId + clientMessageId).toLowerCase()},0))`
     );
     const [existing] = await tx
       .select()
@@ -284,7 +284,8 @@ export function submit(workspaceId: string, db: Database, input: Send, providerS
       .for('update');
     if (existing) {
       if (!existing.replayExpiresAt || existing.replayExpiresAt > new Date()) {
-        if (existing.requestHash !== requestHash) throw new Error('idempotency_conflict');
+        if (!hashMatches(existing.requestHash, conversationId, memberId, kind, isPrivate, payload))
+          throw new Error('idempotency_conflict');
         return { message: existing, replayed: true };
       }
       await tx
@@ -455,8 +456,10 @@ export function delivery(
         })
         .onConflictDoNothing();
     }
-    if (!settles || !moves(msg.deliveryStatus)) return;
-    // The webhook may have won the channel lock before the sender obtained its provider ID.
+    const applies = settles && moves(msg.deliveryStatus);
+    if (!applies && !accepted) return;
+    // The webhook may have won the channel lock before the sender obtained its provider ID. An
+    // echo of an earlier attempt is reconciled the same way, without touching the message state.
     const [echo] = await tx
       .delete(messages)
       .where(
@@ -470,29 +473,30 @@ export function delivery(
         )
       )
       .returning({ seq: messages.seq });
-    await tx
-      .update(messages)
-      .set({
-        deliveryStatus: status,
-        providerErrorCode: status === 'failed' ? (errorCode ?? 'provider_rejected') : null,
-        providerMessageId,
-        // A confirmed provider status resolves "Delivery unconfirmed".
-        sendAbandoned: accepted ? false : msg.sendAbandoned,
-        version: msg.version + 1,
-        replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
-      })
-      .where(
-        and(
-          where,
-          or(
-            isNull(messages.deliveryStatus),
-            inArray(
-              messages.deliveryStatus,
-              (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter(moves)
+    if (applies)
+      await tx
+        .update(messages)
+        .set({
+          deliveryStatus: status,
+          providerErrorCode: status === 'failed' ? (errorCode ?? 'provider_rejected') : null,
+          providerMessageId,
+          // A confirmed provider status resolves "Delivery unconfirmed".
+          sendAbandoned: accepted ? false : msg.sendAbandoned,
+          version: msg.version + 1,
+          replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
+        })
+        .where(
+          and(
+            where,
+            or(
+              isNull(messages.deliveryStatus),
+              inArray(
+                messages.deliveryStatus,
+                (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter(moves)
+              )
             )
           )
-        )
-      );
+        );
     // The retained template name survives acceptance clearing the request payload.
     const [latest] = echo
       ? await tx
@@ -515,24 +519,26 @@ export function delivery(
           .orderBy(desc(messages.seq))
           .limit(1)
       : [];
-    await tx
-      .update(outbox)
-      .set(
-        accepted
-          ? {
-              status: 'sent',
-              lastErrorCode: null,
-              providerMessageId,
-              requestPayload: null,
-              sentAt: sql`coalesce(sent_at,now())`,
-            }
-          : {
-              status: 'failed',
-              lastErrorCode: errorCode ?? 'provider_rejected',
-            }
-      )
-      .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));
-    const confirmed = accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
+    if (applies)
+      await tx
+        .update(outbox)
+        .set(
+          accepted
+            ? {
+                status: 'sent',
+                lastErrorCode: null,
+                providerMessageId,
+                requestPayload: null,
+                sentAt: sql`coalesce(sent_at,now())`,
+              }
+            : {
+                status: 'failed',
+                lastErrorCode: errorCode ?? 'provider_rejected',
+              }
+        )
+        .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));
+    const confirmed =
+      applies && accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
     if (!confirmed && !echo) return;
     const row = await lockThread(workspaceId, tx, msg.conversationId);
     const fields =

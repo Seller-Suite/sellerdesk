@@ -162,6 +162,25 @@ describe('send and retry schemas', () => {
   ])('rejects %j', (body) => {
     expect(sendMessageInputSchema.safeParse(body).success).toBe(false);
   });
+  it('allows literal template markers in private notes only', () => {
+    for (const text of ['Hi {{name}}', 'Hi {% if %}'])
+      expect(
+        sendMessageInputSchema.parse({ clientMessageId, isPrivate: true, text })
+      ).toMatchObject({
+        isPrivate: true,
+        text,
+      });
+    expect(
+      sendMessageInputSchema.safeParse({ clientMessageId, isPrivate: true, text: '   ' }).success
+    ).toBe(false);
+    expect(
+      sendMessageInputSchema.safeParse({ clientMessageId, isPrivate: false, text: 'Hi {{name}}' })
+        .success
+    ).toBe(false);
+    expect(retryMessageInputSchema.safeParse({ content: { text: 'Hi {{name}}' } }).success).toBe(
+      false
+    );
+  });
   it('parses a retry with optional resupplied content', () => {
     expect(retryMessageInputSchema.parse({})).toEqual({ acknowledgeDuplicate: false });
     expect(

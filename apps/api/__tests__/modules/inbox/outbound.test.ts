@@ -102,6 +102,18 @@ describe('sendMessage', () => {
     }
   });
 
+  it('offers no retry when no sender runs or the replay window closed during the reads', async () => {
+    submitMock.mockResolvedValue({ message, replayed: true } as never);
+    const closed = await createOutbound(false).sendMessage('w', createFakeDatabase([]).db, input);
+    expect(closed).toMatchObject({ replayed: true, retryEligible: false });
+    submitMock.mockResolvedValue({
+      message: { ...message, replayExpiresAt: new Date(Date.now() - 1) },
+      replayed: true,
+    } as never);
+    const expired = await sendMessage('w', createFakeDatabase([[failedRow], [], [open]]).db, input);
+    expect(expired.retryEligible).toBe(false);
+  });
+
   it('checks templates for the replayed send', async () => {
     const template = { ...message, kind: 'template' };
     const row = {

@@ -43,6 +43,7 @@ const live = [{ id: 'o' }];
 const prepared = (...overrides: unknown[][]) => [
   ...channelLock,
   live,
+  [],
   [context],
   ...overrides,
   [credential],
@@ -182,49 +183,57 @@ describe('sendOne', () => {
     ['a lost lease', [...channelLock, []], undefined, undefined],
     [
       'a disconnected channel',
-      [...channelLock, live, [context], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [context], [{ id: 'o' }], [], []],
       'channel_disconnected',
       { ...channel, status: 'disconnected' },
     ],
     [
       'an Instagram channel',
-      [...channelLock, live, [context], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [context], [{ id: 'o' }], [], []],
       'validation_failed',
       { ...channel, type: 'instagram' },
     ],
     [
       'a missing contact',
-      [...channelLock, live, [], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [], [{ id: 'o' }], [], []],
       'validation_failed',
       undefined,
     ],
     [
       'a phone mismatch',
-      [...channelLock, live, [{ ...context, phone: '+1' }], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [{ ...context, phone: '+1' }], [{ id: 'o' }], [], []],
       'validation_failed',
       undefined,
     ],
     [
       'a held identity',
-      [...channelLock, live, [{ ...context, hold: true }], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [{ ...context, hold: true }], [{ id: 'o' }], [], []],
       'validation_failed',
       undefined,
     ],
     [
       'an expired window',
-      [...channelLock, live, [{ ...context, lastIncomingAt: new Date(0) }], [{ id: 'o' }], [], []],
+      [
+        ...channelLock,
+        live,
+        [],
+        [{ ...context, lastIncomingAt: new Date(0) }],
+        [{ id: 'o' }],
+        [],
+        [],
+      ],
       'window_expired',
       undefined,
     ],
     [
       'no incoming message',
-      [...channelLock, live, [{ ...context, lastIncomingAt: null }], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [{ ...context, lastIncomingAt: null }], [{ id: 'o' }], [], []],
       'window_expired',
       undefined,
     ],
     [
       'no credential',
-      [...channelLock, live, [context], [], [{ id: 'o' }], [], []],
+      [...channelLock, live, [], [context], [], [{ id: 'o' }], [], []],
       'channel_disconnected',
       undefined,
     ],
@@ -252,6 +261,7 @@ describe('sendOne', () => {
       [{ ...row, requestPayload: null }],
       ...channelLock,
       live,
+      [],
       [context],
       [{ id: 'o' }],
       [],
@@ -270,6 +280,7 @@ describe('sendOne', () => {
         [templateRow],
         ...channelLock,
         live,
+        [],
         [context],
         approved,
         [{ id: 'o' }],
@@ -302,13 +313,68 @@ describe('sendOne', () => {
         ...prepared(),
         ...channelLock,
         live,
+        [{ id: 'o' }],
         [],
       ]);
       await sendOne({ db, secrets, provider });
       const sets = argsOf(calls, 'set').slice(1);
       expect(sets).toHaveLength(1);
       expect(sets[0]?.[0]).toMatchObject({ status: 'pending' });
+      expect(delivery).not.toHaveBeenCalled();
     }
+  });
+
+  it('settles a deferred send on an earlier accepted attempt so the next tick sends nothing', async () => {
+    provider.mockRejectedValue({ type: 'budget', httpStatus: 429, safeMessage: 'rate_limited' });
+    const accepted = { status: 'delivered', providerMessageId: 'wamid.0', attempt: 1 };
+    const { db } = createFakeDatabase([
+      ...claim,
+      ...prepared(),
+      ...channelLock,
+      live,
+      [{ id: 'o' }],
+      [accepted],
+    ]);
+    await sendOne({ db, secrets, provider });
+    expect(delivery).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'delivered',
+      'wamid.0',
+      undefined,
+      1
+    );
+  });
+
+  it('keeps a lost lease from adopting anything after a budget refusal', async () => {
+    provider.mockRejectedValue({ type: 'budget', httpStatus: 429, safeMessage: 'rate_limited' });
+    const { db } = createFakeDatabase([...claim, ...prepared(), ...channelLock, live, []]);
+    await sendOne({ db, secrets, provider });
+    expect(delivery).not.toHaveBeenCalled();
+  });
+
+  it('does not call the provider when an earlier attempt was already accepted', async () => {
+    const accepted = { status: 'sent', providerMessageId: 'wamid.0', attempt: 1 };
+    const { db } = createFakeDatabase([
+      ...claim,
+      ...channelLock,
+      live,
+      [accepted],
+      [{ id: 'o' }],
+      [accepted],
+    ]);
+    expect(await sendOne({ db, secrets, provider })).toBe(true);
+    expect(provider).not.toHaveBeenCalled();
+    expect(delivery).toHaveBeenCalledWith(
+      'w',
+      expect.anything(),
+      'm',
+      'sent',
+      'wamid.0',
+      undefined,
+      1
+    );
   });
 
   it('records a provider throttle as a failed send that keeps its payload', async () => {
@@ -375,6 +441,7 @@ describe('sendOne', () => {
       [{ ...templateRow, templateName: 'other' }],
       ...channelLock,
       live,
+      [],
       [context],
       [{ id: 'o' }],
       [],

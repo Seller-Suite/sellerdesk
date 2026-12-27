@@ -8,7 +8,7 @@ import {
   type Database,
 } from '@repo/database';
 import { and, eq, sql } from 'drizzle-orm';
-import { canonicalHash, canonicalPayload } from './canonical';
+import { canonicalPayload, hashMatches } from './canonical';
 import { InboxError } from './errors';
 import { delivery, submit } from './messages';
 import { acceptedAttempt, lockChannel, member } from './repository';
@@ -112,11 +112,10 @@ export async function sendMessage(
   providerSends: boolean
 ) {
   const { message, replayed } = await submit(workspaceId, db, input, providerSends);
-  return {
-    message,
-    replayed,
-    retryEligible: replayed ? await retryEligible(workspaceId, db, message) : false,
-  };
+  // A retry is offered only when a sender runs and the replay window is still open after the reads.
+  const eligible = replayed && providerSends && (await retryEligible(workspaceId, db, message));
+  const expired = message.replayExpiresAt !== null && message.replayExpiresAt <= new Date();
+  return { message, replayed, retryEligible: eligible && !expired };
 }
 
 // Rebuild the canonical payload from resupplied content in the same shape as the original send.
@@ -166,14 +165,17 @@ export function retryMessage(
       // A retry that cannot read the stored payload must prove it has the original request.
       if (!content) throw new InboxError('validation_failed', { content: 'required' });
       const supplied = suppliedPayload(content);
-      const hash = canonicalHash(
-        conversationId,
-        message.senderMemberId ?? row.memberId,
-        message.kind,
-        false,
-        supplied
-      );
-      if (hash !== message.requestHash) throw new Error('idempotency_conflict');
+      if (
+        !hashMatches(
+          message.requestHash,
+          conversationId,
+          message.senderMemberId ?? row.memberId,
+          message.kind,
+          false,
+          supplied
+        )
+      )
+        throw new Error('idempotency_conflict');
       payload = supplied;
     }
     // A provider id kept from an earlier attempt means that copy was accepted; never send another.
@@ -242,6 +244,7 @@ export function retryMessage(
 // Bind the send and retry operations to whether a sender is configured to deliver them.
 export function createOutbound(providerSends: boolean): OutboundService {
   return {
+    providerSends,
     sendMessage: (workspaceId, db, input) => sendMessage(workspaceId, db, input, providerSends),
     retryMessage: (workspaceId, db, input) => retryMessage(workspaceId, db, input, providerSends),
   };

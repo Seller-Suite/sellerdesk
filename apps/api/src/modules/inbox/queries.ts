@@ -173,7 +173,8 @@ export async function timeline(
   memberId: string,
   conversationId: string,
   before?: bigint,
-  limit = 30
+  limit = 30,
+  retryOffered = true
 ) {
   // Hold one snapshot across the membership check and both keyset scans.
   return db.transaction(
@@ -254,7 +255,12 @@ export async function timeline(
           .limit(limit + 1),
       ]);
       const rows = [
-        ...posts.map((post) => ({ ...post, seq: post.message.seq })),
+        ...posts.map((post) => ({
+          ...post,
+          // Without a sender nothing could be dispatched, so no retry is offered.
+          retryEligible: retryOffered && post.retryEligible,
+          seq: post.message.seq,
+        })),
         ...activity.map((event) => ({ event, seq: event.seq })),
       ].sort((a, b) => (a.seq > b.seq ? -1 : 1));
       return {

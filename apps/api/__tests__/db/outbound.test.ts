@@ -6,6 +6,7 @@ import {
   inboxChannelCredentials,
   inboxChannels,
   inboxContacts,
+  inboxConversations,
   inboxMessages,
   inboxOutbox,
   inboxSendAttempts,
@@ -901,6 +902,183 @@ describe('Attempt-scoped delivery correlation', () => {
     expect(await db.select().from(inboxMessages)).toHaveLength(before);
   });
 
+  it('sends nothing more when a budget refusal follows an old acceptance recorded mid-flight', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    provider.mockImplementationOnce(async () => {
+      await delivery(workspaceId, db, id, 'delivered', wamid1);
+      throw { type: 'budget', httpStatus: 429, safeMessage: 'rate_limited' };
+    });
+    await sendOne(deps);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({ deliveryStatus: 'delivered', providerMessageId: wamid1 });
+    expect(row).toMatchObject({ status: 'sent', requestPayload: null });
+    // Every later tick, even after any backoff, finds nothing to send.
+    await db.update(inboxOutbox).set({ lockedUntil: new Date(0) });
+    expect(await sendOne(deps)).toBe(false);
+    expect(await sendOne(deps)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(await attemptsOf()).toEqual([{ attempt: 1, id: wamid1, status: 'delivered' }]);
+  });
+
+  it('keeps the normal backoff for a budget refusal when no earlier attempt was accepted', async () => {
+    const { deps, provider, db, workspaceId, text, state } = await fixture();
+    const input = text('Budget only');
+    await sendMessage(workspaceId, db, input);
+    provider.mockRejectedValueOnce({
+      type: 'budget',
+      httpStatus: 429,
+      safeMessage: 'rate_limited',
+    });
+    await sendOne(deps);
+    const { row } = await state(input.clientMessageId);
+    expect(row.status).toBe('pending');
+    expect(row.lockedUntil!.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('does not call the provider when an earlier accepted attempt is already known', async () => {
+    const { deps, provider, db, workspaceId, channelId, id, retry, state, input } =
+      await lateFailed();
+    await retry();
+    await db.insert(inboxSendAttempts).values({
+      workspaceId,
+      channelId,
+      messageId: id,
+      attempt: 1,
+      providerMessageId: 'wamid.known',
+      status: 'delivered',
+    });
+    expect(await sendOne(deps)).toBe(true);
+    expect(provider).toHaveBeenCalledTimes(1);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: 'wamid.known',
+    });
+    expect(row.status).toBe('sent');
+    expect(await sendOne(deps)).toBe(false);
+  });
+
+  it('removes an early echo of an earlier attempt and repairs the preview without changing delivery state', async () => {
+    const f = await fixture();
+    const { deps, provider, db, workspaceId, channelId, conversationId, memberId, text, state } = f;
+    const input = text('Original wording');
+    await sendMessage(workspaceId, db, input);
+    provider.mockImplementationOnce(async () => {
+      await f.expireLease();
+      await abandonStale(db);
+      const { message } = await state(input.clientMessageId);
+      await retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: message.id,
+        memberId,
+        acknowledgeDuplicate: true,
+        content: { kind: 'text', content: input.content },
+      });
+      provider.mockImplementationOnce(async () => {
+        // The phone's echo of the first call lands before its provider id is known here.
+        const echo = await receive(workspaceId, db, {
+          channelId,
+          providerMessageId: 'wamid.slow',
+          kind: 'text',
+          origin: 'native_echo',
+          content: 'Echoed copy',
+          identityRef: '919999999999',
+          providerCreatedAt: new Date(),
+        });
+        expect(echo.status).toBe('inserted');
+        return { providerMessageId: 'wamid.newer' };
+      });
+      await sendOne(deps);
+      return { providerMessageId: 'wamid.slow' };
+    });
+    await sendOne(deps);
+    expect(provider).toHaveBeenCalledTimes(2);
+    const rows = await db.select().from(inboxMessages);
+    expect(rows.filter((row) => row.origin === 'native_echo')).toHaveLength(0);
+    const { message } = await state(input.clientMessageId);
+    expect(message).toMatchObject({ deliveryStatus: 'sent', providerMessageId: 'wamid.newer' });
+    const [thread] = await db
+      .select({ preview: inboxConversations.lastMessagePreview })
+      .from(inboxConversations);
+    expect(thread?.preview).toBe('Original wording');
+  });
+
+  it('repairs an early echo while the newer attempt is still sending and leaves the message pending', async () => {
+    const f = await fixture();
+    const { deps, provider, db, workspaceId, channelId, conversationId, memberId, text, state } = f;
+    const input = text('Original wording');
+    await sendMessage(workspaceId, db, input);
+    const humanReplySeq = async () =>
+      (await db.select({ seq: inboxConversations.lastHumanReplySeq }).from(inboxConversations))[0]!
+        .seq;
+    const during: {
+      message?: Awaited<ReturnType<typeof state>>;
+      echoes: number;
+      preview?: string | null;
+      seq?: bigint;
+      seqBefore?: bigint;
+    } = { echoes: -1 };
+    provider.mockImplementationOnce(async () => {
+      await f.expireLease();
+      await abandonStale(db);
+      const { message } = await state(input.clientMessageId);
+      await retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: message.id,
+        memberId,
+        acknowledgeDuplicate: true,
+        content: { kind: 'text', content: input.content },
+      });
+      provider.mockImplementationOnce(async () => {
+        during.seqBefore = await humanReplySeq();
+        const echo = await receive(workspaceId, db, {
+          channelId,
+          providerMessageId: 'wamid.slow',
+          kind: 'text',
+          origin: 'native_echo',
+          content: 'Echoed copy',
+          identityRef: '919999999999',
+          providerCreatedAt: new Date(),
+        });
+        expect(echo.status).toBe('inserted');
+        expect(await humanReplySeq()).not.toBe(during.seqBefore);
+        // The first call finishes while this attempt is still sending.
+        await delivery(workspaceId, db, message.id, 'sent', 'wamid.slow', undefined, 1);
+        during.message = await state(input.clientMessageId);
+        during.echoes = (await db.select().from(inboxMessages)).filter(
+          (row) => row.origin === 'native_echo'
+        ).length;
+        during.preview = (
+          await db
+            .select({ preview: inboxConversations.lastMessagePreview })
+            .from(inboxConversations)
+        )[0]!.preview;
+        during.seq = await humanReplySeq();
+        return { providerMessageId: 'wamid.newer' };
+      });
+      await sendOne(deps);
+      return { providerMessageId: 'wamid.slow' };
+    });
+    await sendOne(deps);
+    expect(during.echoes).toBe(0);
+    expect(during.preview).toBe('Original wording');
+    expect(during.seq).toBe(during.seqBefore);
+    expect(during.message?.message).toMatchObject({
+      deliveryStatus: 'pending',
+      providerMessageId: null,
+    });
+    expect(during.message?.row.status).toBe('sending');
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({ deliveryStatus: 'sent', providerMessageId: 'wamid.newer' });
+    expect(row.status).toBe('sent');
+    expect(
+      (await db.select().from(inboxSendAttempts)).map((attempt) => attempt.providerMessageId).sort()
+    ).toEqual(['wamid.newer', 'wamid.slow']);
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
   it('applies a late first-attempt delivery after a locally failed retry', async () => {
     const { deps, provider, db, workspaceId, id, wamid1, retry, state, input } = await lateFailed();
     await retry();
@@ -973,6 +1151,92 @@ describe('No sender configured', () => {
     expect((await state(accepted.clientMessageId)).row.status).toBe('failed');
   });
 
+  it('offers no retry on the timeline or a replay while no sender runs', async () => {
+    const { db, deps, workspaceId, memberId, conversationId, text, state } = await fixture();
+    const input = text('Failed late');
+    await sendMessage(workspaceId, db, input);
+    await sendOne(deps);
+    const { message } = await state(input.clientMessageId);
+    await delivery(workspaceId, db, message.id, 'failed', message.providerMessageId!, 'late');
+    const eligible = async (offered: boolean) => {
+      const items = (
+        await timeline(workspaceId, db, memberId, conversationId, undefined, 30, offered)
+      ).items;
+      const item = items.find((entry) => 'message' in entry && entry.message.id === message.id);
+      return item && 'retryEligible' in item ? item.retryEligible : undefined;
+    };
+    expect(await eligible(true)).toBe(true);
+    expect(await eligible(false)).toBe(false);
+    expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(true);
+    expect((await createOutbound(false).sendMessage(workspaceId, db, input)).retryEligible).toBe(
+      false
+    );
+  });
+
+  it('treats a UUID in another letter case as the same request', async () => {
+    const { db, deps, workspaceId, memberId, conversationId, text } = await fixture();
+    const input = text('Same request');
+    await sendMessage(workspaceId, db, input);
+    await sendOne(deps);
+    const shouted = {
+      ...input,
+      conversationId: conversationId.toUpperCase(),
+      memberId: memberId.toUpperCase(),
+      clientMessageId: input.clientMessageId.toUpperCase(),
+    };
+    expect(await sendMessage(workspaceId, db, shouted)).toMatchObject({ replayed: true });
+    await expect(
+      sendMessage(workspaceId, db, { ...shouted, content: 'Different' })
+    ).rejects.toThrow('idempotency_conflict');
+  });
+
+  it('replays instead of failing when the same UUID arrives concurrently in another case', async () => {
+    const { db, workspaceId, text } = await fixture();
+    const input = text('Racing');
+    const results = await Promise.allSettled([
+      sendMessage(workspaceId, db, input),
+      sendMessage(workspaceId, db, {
+        ...input,
+        clientMessageId: input.clientMessageId.toUpperCase(),
+      }),
+    ]);
+    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    const replayed = results.map(
+      (result) => (result as PromiseFulfilledResult<{ replayed: boolean }>).value.replayed
+    );
+    expect(replayed.sort()).toEqual([false, true]);
+    expect(await db.select().from(inboxOutbox)).toHaveLength(1);
+  });
+
+  it('accepts literal markers in a note over HTTP but refuses them for provider-bound text', async () => {
+    const { db, workspaceId, memberId, conversationId } = await fixture();
+    const app = new Hono().route(
+      '/',
+      createInboxRoutes({
+        db,
+        outbound: createOutbound(true),
+        getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+        findMembership: async () => ({ memberId, role: WorkspaceRole.AGENT }),
+      })
+    );
+    const post = (body: unknown) =>
+      app.request(`/api/workspaces/${workspaceId}/inbox/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const note = await post({
+      clientMessageId: randomUUID(),
+      text: 'Use {{1}} and {% x %}',
+      isPrivate: true,
+    });
+    expect(note.status).toBe(201);
+    const provider = await post({ clientMessageId: randomUUID(), text: 'Hi {{1}}' });
+    expect(provider.status).toBe(422);
+    expect((await provider.json()).error.code).toBe('validation_failed');
+    expect(await db.select().from(inboxOutbox)).toHaveLength(0);
+  });
+
   it('answers 503 through the mounted router', async () => {
     const { db, workspaceId, memberId, conversationId } = await fixture();
     const app = new Hono().route(
@@ -1010,7 +1274,7 @@ describe('Outbound HTTP', () => {
       '/',
       createInboxRoutes({
         db,
-        outbound: { sendMessage, retryMessage },
+        outbound: createOutbound(true),
         getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
         findMembership: async (id) =>
           members[id] ? { memberId: members[id], role: WorkspaceRole.AGENT } : null,
