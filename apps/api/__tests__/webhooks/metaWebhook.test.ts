@@ -1,6 +1,7 @@
+import { metaNative } from '../../src/modules/integrations/metaNative/metaWebhookVerifier';
 import { metaWebhook } from '../../src/webhooks/metaWebhook';
 import { parseWhatsapp } from '../../src/modules/integrations/metaNative/whatsapp/whatsappWebhookParser';
-import { createFakeDatabase } from '../utils/fakeDatabase';
+import { argsOf, createFakeDatabase } from '../utils/fakeDatabase';
 import { envelope, signed, MESSAGE, PROVIDER, FAKE } from '../utils/webhookFixtures';
 
 it('authenticates exact bytes, bounds requests and fails closed without logging payloads', async () => {
@@ -89,4 +90,118 @@ it('walks all entries and changes, strips extraneous data and preserves part ord
   ]);
   expect(events[11]?.payload).toMatchObject({ error: 'provider_100' });
   expect(JSON.stringify(events)).not.toContain('canary');
+});
+
+it('allows only matched aliases and normalizes echo recipients and timestamps', () => {
+  const value = {
+    contacts: [
+      { wa_id: '123', user_id: 'unrelated' },
+      { wa_id: '456', user_id: 'same', parent_user_id: 'parent' },
+    ],
+    message_echoes: [
+      {
+        ...MESSAGE,
+        to: '456',
+        to_user_id: 'same',
+        timestamp: '1700000000',
+        type: 'interactive',
+        interactive: { button_reply: { title: 'Yes' } },
+      },
+    ],
+  };
+  const events = parseWhatsapp(JSON.parse(envelope('id', value, 'smb_message_echoes')));
+  expect(events).toEqual([
+    {
+      route: 'id',
+      ref: MESSAGE.id,
+      payload: {
+        type: 'echo_message',
+        identityRef: '456',
+        timestamp: 1700000000000,
+        aliases: [
+          { aliasKind: 'bsuid', aliasRef: 'same' },
+          { aliasKind: 'parent_bsuid', aliasRef: 'parent' },
+        ],
+        parts: [{ kind: 'text', content: 'Yes' }],
+      },
+    },
+  ]);
+});
+
+it('keeps only usable changes, redacts unsafe error codes and leaves missing identities unresolved', () => {
+  const value = {
+    messages: [
+      { ...MESSAGE, errors: [{ title: 'canary' }] },
+      { id: 'alias', type: 'text', from_parent_user_id: 'parent', text: { body: 'Hello' } },
+    ],
+    statuses: [
+      { id: 'x', status: 'future' },
+      { id: 'y', status: 'read' },
+      { id: 'z', status: 'failed', errors: [{ code: -1, title: 'canary' }] },
+    ],
+  };
+  expect(parseWhatsapp(JSON.parse(envelope('id', value, 'history')))).toEqual([]);
+  const events = parseWhatsapp(JSON.parse(envelope('id', value)));
+  expect(events).toHaveLength(3);
+  expect(events[0]?.payload).toMatchObject({
+    identityRef: undefined,
+    aliases: [{ aliasKind: 'parent_bsuid', aliasRef: 'parent' }],
+  });
+  expect(events[1]?.payload).toEqual({ type: 'message_status', status: 'read' });
+  expect(events[2]?.payload).toEqual({
+    type: 'message_status',
+    status: 'failed',
+    error: 'provider_rejected',
+  });
+  expect(JSON.stringify(events)).not.toContain('canary');
+});
+
+it('rejects missing configuration and declared oversize bodies without hitting persistence', async () => {
+  const { db, calls } = createFakeDatabase([]);
+  const provider = metaNative({ META_APP_SECRET: ' ', META_WEBHOOK_VERIFY_TOKEN: ' ' });
+  const post = signed('{}');
+  expect(provider.verifyChallenge('subscribe', ' ')).toBe(false);
+  expect((await metaWebhook().request('/whatsapp', post)).status).toBe(401);
+  expect((await metaWebhook({ db, provider }).request('/whatsapp', post)).status).toBe(401);
+  const app = metaWebhook({ db, provider: PROVIDER, maxBytes: 16 });
+  expect(
+    (
+      await app.request('/whatsapp', {
+        ...post,
+        headers: { ...post.headers, 'content-length': '17' },
+      })
+    ).status
+  ).toBe(413);
+  for (const body of ['null', '42', '{}', '{"object":"x"}'])
+    expect((await app.request('/whatsapp', signed(body))).status).toBe(200);
+  expect(calls).toHaveLength(0);
+});
+
+it('routes only active registry entries and distinguishes status transitions in the dedupe key', async () => {
+  const channel = { id: 'c', workspaceId: 'w', route: 'active', status: 'connected' };
+  const { db, calls } = createFakeDatabase([
+    [channel, { ...channel, route: 'off', status: 'disconnected' }],
+    [],
+  ]);
+  const entry = ['unknown', 'off', 'active'].flatMap(
+    (route) =>
+      JSON.parse(
+        envelope(route, {
+          workspaceId: 'untrusted',
+          messages: [MESSAGE],
+          statuses: ['sent', 'read'].map((status) => ({ id: 'out', status })),
+        })
+      ).entry
+  );
+  const app = metaWebhook({ db, provider: PROVIDER });
+  const result = await app.request(
+    '/whatsapp',
+    signed(JSON.stringify({ object: 'whatsapp_business_account', entry }))
+  );
+  expect(result.status).toBe(200);
+  const rows = argsOf(calls, 'values')[0]?.[0] as { idempotencyKey: string }[];
+  expect(rows).toHaveLength(3);
+  expect(new Set(rows.map((row) => row.idempotencyKey)).size).toBe(3);
+  for (const row of rows) expect(row).toMatchObject({ channelId: 'c', workspaceId: 'w' });
+  expect(JSON.stringify(rows)).not.toMatch(/untrusted|canary/);
 });

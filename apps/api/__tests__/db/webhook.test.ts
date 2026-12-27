@@ -8,7 +8,7 @@ import {
 } from '@repo/database';
 import { metaWebhook } from '../../src/webhooks/metaWebhook';
 import { claim, drainOne } from '../../src/modules/inbox/loops/webhookDrain';
-import { send, delivery } from '../../src/modules/inbox/messages';
+import { send, delivery, receiveReceipt } from '../../src/modules/inbox/messages';
 import { list, timeline } from '../../src/modules/inbox/queries';
 import { inboxTenant } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
@@ -128,4 +128,40 @@ it('rejects a malformed item before committing any siblings in a signed batch', 
   const { db, post } = await fixture();
   expect((await post({ messages: [MESSAGE, { type: 'text' }] })).status).toBe(400);
   expect(await db.select().from(receipts)).toHaveLength(0);
+});
+
+it('fences expired and superseded attempts before inserting any message', async () => {
+  const { db, post, workspaceId, channelId } = await fixture();
+  expect((await post({ messages: [MESSAGE] })).status).toBe(200);
+  const original = await claim(db);
+  if (!original) throw new Error('Expected a receipt');
+  const parts = [
+    {
+      channelId,
+      providerMessageId: MESSAGE.id,
+      identityRef: MESSAGE.from,
+      origin: 'customer',
+      kind: 'text',
+      content: MESSAGE.text.body,
+    },
+  ] as const;
+  // Retry the same work with the original fencing token in both lease states.
+  const stale = () => receiveReceipt(workspaceId, db, original.id, [...parts], original.attempts);
+  await db
+    .update(receipts)
+    .set({ lockedUntil: new Date(0) })
+    .where(eq(receipts.id, original.id));
+  await expect(stale()).rejects.toThrow('invalid_receipt');
+  expect(await db.select().from(inboxMessages)).toHaveLength(0);
+  const replacement = await claim(db);
+  expect(replacement).toMatchObject({
+    id: original.id,
+    attempts: original.attempts + 1,
+    status: 'processing',
+  });
+  await expect(stale()).rejects.toThrow('invalid_receipt');
+  expect(await db.select().from(inboxMessages)).toHaveLength(0);
+  expect(await db.select().from(receipts)).toEqual([replacement]);
+  await receiveReceipt(workspaceId, db, original.id, [...parts], replacement!.attempts);
+  expect(await db.select().from(inboxMessages)).toHaveLength(1);
 });
