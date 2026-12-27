@@ -1,0 +1,393 @@
+import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
+import { command } from '../../../src/modules/inbox/commands';
+import { delivery, receive, receiveReceipt, send } from '../../../src/modules/inbox/messages';
+import { list, timeline } from '../../../src/modules/inbox/queries';
+import { disconnect } from '../../../src/modules/inbox/repository';
+import type { Receipt } from '../../../src/modules/inbox/types';
+
+const now = new Date();
+const actor = { joinedAt: new Date(0) };
+const channel = { type: 'whatsapp', status: 'connected', connectedAt: now, isCoexistence: true };
+const thread = {
+  id: 't',
+  channelId: 'c',
+  lastIncomingSeq: 2n,
+  lastIncomingAt: now,
+  lastHumanReplySeq: 0n,
+  needsActionClearedThroughSeq: 0n,
+  needsActionManual: false,
+  status: 'open',
+  sortAt: now,
+  version: 1,
+};
+const contact = { id: 'person', identityRef: '919999999999', phoneE164: '+919999999999' };
+const input: Receipt = {
+  channelId: 'c',
+  providerMessageId: 'mid',
+  origin: 'customer',
+  kind: 'text',
+  content: 'hello',
+  identityRef: contact.identityRef,
+};
+const receipt = {
+  source: 'whatsapp',
+  providerEventRef: 'mid',
+  status: 'processing',
+  eventType: 'inbound_message',
+  receivedAt: now,
+};
+const message = { ...input, id: 'm', seq: 3n, providerCreatedAt: now };
+const request = {
+  conversationId: 't',
+  memberId: 'a',
+  clientMessageId: 'key',
+  kind: 'text',
+  content: 'reply',
+  isPrivate: false,
+} as const;
+const seller = {
+  ...request,
+  origin: 'seller',
+  id: 's',
+  providerCreatedAt: now,
+  seq: 4n,
+  deliveryStatus: 'pending',
+  version: 1,
+};
+
+describe('Inbox receipt ownership', () => {
+  it('only completes a matching claim and removes its payload after the last part', async () => {
+    const { db, calls } = createFakeDatabase([
+      [channel],
+      [receipt],
+      [channel],
+      [],
+      [],
+      [],
+      [contact],
+      [thread],
+      [{ ...thread, status: 'snoozed' }],
+      [{ seq: '3' }],
+      [message],
+      [{ phone: contact.phoneE164 }],
+      [],
+      [channel],
+      [{ id: 'duplicate' }],
+      [],
+    ]);
+    const result = await receiveReceipt('w', db, 'event', [input, input]);
+    expect(result.map((r) => r.status)).toEqual(['inserted', 'duplicate']);
+    expect(argsOf(calls, 'set')).toMatchObject([
+      [{ status: 'open', needsAction: true, lastMessagePreview: 'hello' }],
+      [{ status: 'done', payloadRedacted: null, lockedUntil: null }],
+    ]);
+  });
+  it.each([
+    { status: 'done' },
+    { providerEventRef: 'another' },
+    { source: 'instagram' },
+    { eventType: 'echo_message' },
+  ])('rejects a mismatched claim %j', async (patch) => {
+    const { db, calls } = createFakeDatabase([[channel], [{ ...receipt, ...patch }]]);
+    await expect(receiveReceipt('w', db, 'event', [input])).rejects.toThrow('invalid_receipt');
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
+  it('does not complete a claim on ambiguous identity', async () => {
+    const { db, calls } = createFakeDatabase([
+      [channel],
+      [receipt],
+      [channel],
+      [],
+      [contact],
+      [{ id: 'other' }],
+    ]);
+    expect(await receiveReceipt('w', db, 'event', [input])).toEqual([{ status: 'held' }]);
+    expect(argsOf(calls, 'set')).toHaveLength(0);
+  });
+  it('rejects empty and misordered batches', async () => {
+    for (const parts of [[], [{ ...input, providerPartIndex: 1 }]]) {
+      await expect(
+        receiveReceipt('w', createFakeDatabase([[channel], [receipt]]).db, 'event', parts)
+      ).rejects.toThrow('invalid_receipt');
+    }
+  });
+  it('holds changed phone references without adding aliases', async () => {
+    const { db, calls } = createFakeDatabase([[channel], [], [], [contact], [contact]]);
+    expect(
+      await receive('w', db, {
+        ...input,
+        identityRef: '123456789',
+        aliases: [{ aliasKind: 'bsuid', aliasRef: 'alias' }],
+      })
+    ).toEqual({ status: 'held' });
+    expect(argsOf(calls, 'set')).toEqual([[{ identityReviewPending: true }]]);
+  });
+  it('applies alias-only echoes without changing the customer window', async () => {
+    const echo = {
+      ...message,
+      origin: 'native_echo',
+      providerCreatedAt: new Date(now.getTime() + 1),
+    };
+    const { db, calls } = createFakeDatabase([
+      [channel],
+      [],
+      [],
+      [contact],
+      [contact],
+      [],
+      [],
+      [thread],
+      [{ ...thread }],
+      [{ seq: '3' }],
+      [echo],
+      [],
+      [],
+    ]);
+    await receive('w', db, {
+      ...input,
+      origin: 'native_echo',
+      identityRef: undefined,
+      aliases: [
+        { aliasKind: 'parent_bsuid', aliasRef: 'b' },
+        { aliasKind: 'bsuid', aliasRef: 'a' },
+      ],
+    });
+    expect(argsOf(calls, 'set')[0]?.[0]).toMatchObject({
+      lastHumanReplySeq: 3n,
+      lastIncomingAt: now,
+      needsAction: false,
+    });
+  });
+  it.each([
+    [[], 'not_found'],
+    [[{ ...channel, status: 'disconnected' }], 'channel_disconnected'],
+    [[{ ...channel, isCoexistence: false }], 'unexpected_echo'],
+  ] as const)('checks the channel %j', async (rows, error) => {
+    await expect(
+      receive('w', createFakeDatabase([rows]).db, { ...input, origin: 'native_echo' })
+    ).rejects.toThrow(error);
+  });
+  it('holds missing senders and orphaned aliases', async () => {
+    for (const alias of [undefined, 'orphan']) {
+      const { db } = createFakeDatabase([[{ ...channel, type: 'instagram' }], [], [], []]);
+      expect(
+        await receive('w', db, {
+          ...input,
+          identityRef: undefined,
+          aliases: alias ? [{ aliasKind: 'bsuid', aliasRef: alias }] : [],
+        })
+      ).toEqual({ status: 'held' });
+    }
+  });
+});
+
+describe('Provider sends', () => {
+  const template = {
+    ...request,
+    kind: 'template',
+    name: 'welcome',
+    language: 'en',
+    content: '',
+  } as const;
+  const prefix = [[actor], [thread], [channel], [], [], [thread]];
+  it('queues canonical parameters and projects a named preview', async () => {
+    const { db, calls } = createFakeDatabase([
+      ...prefix,
+      [contact],
+      [{ components: [{ type: 'BODY', text: '{{1}}' }] }],
+      [{ seq: '4' }],
+      [{ ...seller, ...template }],
+      [],
+      [],
+      [],
+    ]);
+    await send('w', db, { ...template, params: ['Alex'] });
+    expect(argsOf(calls, 'values')[1]?.[0]).toMatchObject({
+      requestPayload: { name: 'welcome', params: ['Alex'] },
+    });
+    expect(argsOf(calls, 'set')[0]?.[0]).toMatchObject({ lastMessagePreview: 'Template: welcome' });
+  });
+  it('rejects invalid templates, recipients, windows and stale channels before writing', async () => {
+    const cases: [unknown[], typeof request | typeof template, string][] = [
+      [[[]], request, 'not_found'],
+      [[[actor], []], request, 'not_found'],
+      [[...prefix, [contact], []], template, 'template_not_approved'],
+      [[...prefix, [contact], [{ components: [] }]], template, 'template_params_invalid'],
+      [
+        [...prefix, [contact], [{ components: [{ type: 'BODY', text: '{{1}}' }] }]],
+        template,
+        'template_params_invalid',
+      ],
+      [[...prefix, [{ ...contact, identityReviewPending: true }]], request, 'validation_failed'],
+      [[...prefix.slice(0, 5), [{ ...thread, lastIncomingAt: null }]], request, 'window_expired'],
+      [
+        [[actor], [thread], [{ ...channel, status: 'connecting' }], [], [], [thread]],
+        request,
+        'channel_disconnected',
+      ],
+      [[...prefix.slice(0, 4), [seller]], request, 'idempotency_conflict'],
+    ];
+    for (const [results, body, error] of cases) {
+      const { db, calls } = createFakeDatabase(results);
+      await expect(send('w', db, body)).rejects.toThrow(error);
+      expect(argsOf(calls, 'insert')).toHaveLength(0);
+    }
+  });
+  it('reclaims expired keys for private notes without an outbox or public projection', async () => {
+    const { db, calls } = createFakeDatabase([
+      ...prefix.slice(0, 4),
+      [{ ...seller, replayExpiresAt: new Date(0) }],
+      [],
+      [],
+      [thread],
+      [{ seq: '5' }],
+      [{ ...seller, isPrivate: true }],
+    ]);
+    await send('w', db, { ...request, isPrivate: true });
+    expect(argsOf(calls, 'insert')).toHaveLength(1);
+    expect(argsOf(calls, 'set')).toEqual([
+      [{ clientMessageId: null, requestHash: null, replayExpiresAt: null }],
+    ]);
+  });
+  it('merges an echo and updates the reply cursor on acceptance', async () => {
+    const { db, calls } = createFakeDatabase([
+      [thread],
+      [channel],
+      [seller],
+      [{ seq: 5n }],
+      [],
+      [{ message: seller }],
+      [],
+      [{ ...thread, status: 'resolved', lastHumanReplySeq: 5n }],
+      [],
+      [],
+      [],
+    ]);
+    await delivery('w', db, 's', 'sent', 'mid');
+    expect(argsOf(calls, 'set')).toMatchObject([
+      [{ deliveryStatus: 'sent' }],
+      [{ status: 'sent', requestPayload: null }],
+      [{ lastHumanReplySeq: 4n, status: 'open' }],
+    ]);
+  });
+  it('retains retry data on a refusal and ignores repeated receipts', async () => {
+    const { db, calls } = createFakeDatabase([
+      [thread],
+      [channel],
+      [seller],
+      [],
+      [],
+      [],
+      [thread],
+      [channel],
+      [{ ...seller, deliveryStatus: 'failed' }],
+    ]);
+    await delivery('w', db, 's', 'failed', 'mid');
+    await delivery('w', db, 's', 'failed', 'mid');
+    expect(argsOf(calls, 'set')).toHaveLength(2);
+    expect(argsOf(calls, 'set')[1]?.[0]).not.toHaveProperty('requestPayload');
+  });
+  it('rejects a provider id change', async () => {
+    const { db } = createFakeDatabase([
+      [thread],
+      [channel],
+      [{ ...seller, providerMessageId: 'x' }],
+    ]);
+    await expect(delivery('w', db, 's', 'sent', 'mid')).rejects.toThrow('provider_mismatch');
+  });
+  it('disconnects without releasing the channel identity', async () => {
+    const { db, calls } = createFakeDatabase([[channel], [], []]);
+    await disconnect('w', db, 'c');
+    expect(argsOf(calls, 'delete')).toHaveLength(1);
+    expect(argsOf(calls, 'set')).toMatchObject([[{ status: 'disconnected' }]]);
+  });
+});
+
+describe('Inbox navigation', () => {
+  it.each(['resolve', 'reopen', 'flag', 'unflag', 'arrival', 'read', 'unread'] as const)(
+    'persists %s under the conversation lock',
+    async (action) => {
+      const { db, calls } = createFakeDatabase([
+        [actor],
+        [{ ...thread }],
+        [channel],
+        [{ seq: '2' }],
+        [{ seq: '1' }],
+        [],
+      ]);
+      await command('w', db, 'a', 't', action);
+      if (['arrival', 'read', 'unread'].includes(action))
+        expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({
+          forcedUnread: action === 'unread',
+          lastReadSeq: action === 'unread' ? 1n : 2n,
+        });
+      else
+        expect(argsOf(calls, 'set')[0]?.[0]).toMatchObject({
+          status: action === 'resolve' ? 'resolved' : 'open',
+          needsActionManual: action === 'flag',
+        });
+    }
+  );
+  it('checks read targets and resolved flags', async () => {
+    for (const found of [true, false]) {
+      const { db, calls } = createFakeDatabase([[actor], [thread], found ? [message] : [], []]);
+      const result = command('w', db, 'a', 't', 'read', 'm');
+      if (!found) await expect(result).rejects.toThrow('message_not_found');
+      else {
+        await result;
+        expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({ lastReadSeq: 3n });
+      }
+    }
+    await expect(
+      command(
+        'w',
+        createFakeDatabase([[actor], [{ ...thread, status: 'resolved' }]]).db,
+        'a',
+        't',
+        'flag'
+      )
+    ).rejects.toThrow('validation_failed');
+  });
+  it('pages filtered conversations with the last visible sort key', async () => {
+    const id = '81b82e4b-2ff0-487d-94bf-40c9a4383f09';
+    const row = { conversation: { ...thread, id } };
+    const { db } = createFakeDatabase([
+      [actor],
+      [{ all: 2 }],
+      [row, row],
+      [actor],
+      [{ all: 2 }],
+      [row],
+    ]);
+    const first = await list('w', db, 'a', { limit: 1 });
+    expect(first.items).toEqual([row]);
+    expect(first.cursor).toBeTruthy();
+    const next = await list('w', db, 'a', {
+      cursor: first.cursor,
+      channelId: id,
+      q: 'Alex',
+      from: now,
+      to: now,
+    });
+    expect(next.cursor).toBeNull();
+  });
+  it('merges events and messages into a bounded timeline', async () => {
+    const { db } = createFakeDatabase([
+      [actor],
+      [thread],
+      [{ message }],
+      [{ seq: 4n }, { seq: 1n }],
+      [actor],
+      [thread],
+      [],
+      [],
+    ]);
+    const page = await timeline('w', db, 'a', 't', undefined, 2);
+    expect(page.items.map((i) => i.seq)).toEqual([4n, 3n]);
+    expect(page.cursor).toBe('3');
+    expect((await timeline('w', db, 'a', 't', 3n)).cursor).toBeNull();
+    await expect(timeline('w', createFakeDatabase([[actor], []]).db, 'a', 't')).rejects.toThrow(
+      'not_found'
+    );
+  });
+});

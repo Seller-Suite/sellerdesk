@@ -11,3 +11,4 @@ export {
   workspaceMembers,
   workspaces,
 } from './schema';
+export * from './schema/inbox';

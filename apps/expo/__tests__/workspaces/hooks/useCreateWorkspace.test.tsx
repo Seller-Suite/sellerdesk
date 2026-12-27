@@ -5,7 +5,7 @@ import {
   WorkspaceRole,
   type CreateWorkspaceRequest,
 } from '@repo/contracts';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
 
@@ -81,23 +81,37 @@ describe('useCreateWorkspace', () => {
   it('sends a valid idempotency key and refreshes the workspace list on success', async () => {
     const { result, sentKeys, invalidate, queryClient } = await setup([created()]);
     const queryKey = [...WORKSPACES_QUERY_KEY, 'user-1'];
-    queryClient.setQueryData(queryKey, []);
-    queryClient.setQueryData([...WORKSPACES_QUERY_KEY, 'user-2'], []);
-
-    await act(async () => {
-      await result.current.mutateAsync(INPUT);
+    // With gcTime: 0, only subscribed lists survive advancing the fake clock.
+    const offline = jest.fn(async () => {
+      throw new TypeError('Offline');
     });
+    const lists = [queryKey, [...WORKSPACES_QUERY_KEY, 'user-2']].map((key) =>
+      new QueryObserver(queryClient, {
+        queryKey: key,
+        queryFn: offline,
+        initialData: [],
+        staleTime: Infinity,
+      }).subscribe(() => {})
+    );
+    try {
+      await act(async () => {
+        await result.current.mutateAsync(INPUT);
+      });
 
-    expect(sentKeys()).toHaveLength(1);
-    expect(sentKeys()[0]).toMatch(/^[\x21-\x7E]{1,128}$/);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey, exact: true });
-    await expect(
-      queryClient.fetchQuery({ queryKey, queryFn: () => Promise.reject(new TypeError('Offline')) })
-    ).rejects.toThrow('Offline');
-    expect(queryClient.getQueryData(queryKey)).toEqual([WORKSPACE]);
-    expect(queryClient.getQueryData([...WORKSPACES_QUERY_KEY, 'user-2'])).toEqual([]);
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toMatchObject({ replayed: false });
+      expect(sentKeys()).toHaveLength(1);
+      expect(sentKeys()[0]).toMatch(/^[\x21-\x7E]{1,128}$/);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey, exact: true });
+      await waitFor(() =>
+        expect(queryClient.getQueryState(queryKey)?.error).toEqual(new TypeError('Offline'))
+      );
+      expect(offline).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(queryKey)).toEqual([WORKSPACE]);
+      expect(queryClient.getQueryData([...WORKSPACES_QUERY_KEY, 'user-2'])).toEqual([]);
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(result.current.data).toMatchObject({ replayed: false });
+    } finally {
+      lists.forEach((unsubscribe) => unsubscribe());
+    }
   });
 
   it('retries a network failure with the same key and creates one workspace', async () => {

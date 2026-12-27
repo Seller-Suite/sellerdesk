@@ -63,7 +63,7 @@ Routes: inbox API routes live under `/api/workspaces/:workspaceId/inbox/...`. Me
 
 ### 1.2 Channels and credentials
 
-**`inbox_channels`** (Class B). `type text not null` check (`whatsapp`, `instagram`). `provider_identity_ref text not null` (WhatsApp `phone_number_id`; Instagram account id). `waba_id text null` (WhatsApp). `display_name text not null` check 1–120. `handle text null`. `status text not null default 'connecting'` check (`connecting`, `connected`, `reauthorization_required`, `disconnected`, `error`). `status_reason text null` ≤ 200, safe text only. `quality_rating text null` (WhatsApp). `connected_at timestamptz null` (unread baseline). `last_health_at timestamptz null`. `version integer not null default 1`. Keys: `unique (workspace_id, id)`; `unique (type, provider_identity_ref)` globally, so one number or account cannot be claimed by two workspaces. A reconnect in the same workspace reuses the row. Index `(workspace_id, status)` serves the channel list and channel health. Disconnect sets `status` and deletes the credentials row in one transaction; the channel row is kept.
+**`inbox_channels`** (Class B). `type text not null` check (`whatsapp`, `instagram`). `provider_identity_ref text not null` (WhatsApp `phone_number_id`; Instagram account id). `waba_id text null` (WhatsApp). `is_coexistence boolean not null default false` (WhatsApp only, check `not is_coexistence or type = 'whatsapp'`). Refresh from verified onboarding on reconnect. `display_name text not null` check 1–120. `handle text null`. `status text not null default 'connecting'` check (`connecting`, `connected`, `reauthorization_required`, `disconnected`, `error`). `status_reason text null` ≤ 200, safe text only. `quality_rating text null` (WhatsApp). `connected_at timestamptz null` (unread baseline). `last_health_at timestamptz null`. `version integer not null default 1`. Keys: `unique (workspace_id, id)`; `unique (type, provider_identity_ref)` globally, so one number or account cannot be claimed by two workspaces. A reconnect in the same workspace reuses the row. Index `(workspace_id, status)` serves the channel list and channel health. Disconnect sets `status` and deletes the credentials row in one transaction; the channel row is kept.
 
 **`inbox_channel_credentials`** (Class S). `channel_id uuid not null`, composite FK `(workspace_id, channel_id)` → `inbox_channels` CASCADE. `access_token_enc text not null` (AES-256-GCM envelope; AAD `workspaceId|table|column|rowId`). `key_id text not null`. `token_expires_at timestamptz null` (Instagram long-lived token [SP-03]; WhatsApp value [SP-02]). `refreshed_at timestamptz null`. Keys: `unique (channel_id)`. Decrypt only inside `metaNative`. Never in DTOs, logs or payloads. Retention: deleted on disconnect, which destroys the token.
 
@@ -198,7 +198,7 @@ commit
 
 - A WhatsApp contact-card receipt applies the message insert and projection to each entry in array order under the same conversation lock, then marks the receipt done once. The raw provider message id stays unchanged.
 - Inbound lock order is channel → contact → conversation. Every identity or alias writer (including identity-change events) must take the same channel row lock before lookup or mutation, and check both namespaces before inserting or changing either. A collision holds the receipt; it never selects or merges either contact. Two concurrent first messages serialize on that lock and reuse the same contact and conversation. No network I/O inside the transaction. Media download and profile fetch run outside it.
-- Receipts are claimed with `SKIP LOCKED`, so processing order across replicas may differ from arrival order. `seq` reflects processing commit order. Provider time is kept for display and the window.
+- Receipts are claimed with `SKIP LOCKED`, so processing order across replicas may differ from arrival order. `seq` reflects processing commit order. Provider time is kept for display and the window. Needs Action follows processing order conservatively. A late customer message always counts as new work, even when its provider timestamp precedes an already processed echo. A late echo cannot clear a customer message with a newer provider timestamp.
 
 ### 2.2 Why `seq` is safe as a cursor
 
@@ -254,17 +254,17 @@ recompute(conv):   -- called inside every write tx, on the locked row
   conv.needs_action_reason := null if not needs_action; 'manual' if manual; else 'customer_waiting'
 ```
 
-| Event (inside its tx)                              | Effect on stored fields                                                                                                 |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Inbound public message                             | `last_incoming_seq = seq`; reopen if resolved or snoozed; recompute                                                     |
-| Seller send accepted by Meta (`pending` → `sent`)  | `last_human_reply_seq = max(…, msg.seq)`; if resolved, `status = 'open'` (Q-DB-5); recompute                            |
-| Send refused (`failed`) or ambiguous (`abandoned`) | No change. The customer is still waiting                                                                                |
-| Private note                                       | No change                                                                                                               |
-| Echo (`native_echo`) accepted                      | `last_human_reply_seq = max(…, seq)`; recompute                                                                         |
-| Resolve (SellerDesk action)                        | `needs_action_cleared_through_seq = last_incoming_seq`; `needs_action_manual = false`; `status = 'resolved'`; recompute |
-| Reopen (SellerDesk action)                         | `status = 'open'`; recompute (no new inbound means auto stays false)                                                    |
-| `PUT needs-action {value: true}` on resolved       | 422 `validation_failed`, `fields.status`                                                                                |
-| `PUT needs-action {value}` otherwise               | `needs_action_manual = value`; recompute                                                                                |
+| Event (inside its tx)                              | Effect on stored fields                                                                                                                |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Inbound public message                             | `last_incoming_seq = seq`; reopen if resolved or snoozed; recompute                                                                    |
+| Seller send accepted by Meta (`pending` → `sent`)  | `last_human_reply_seq = max(…, msg.seq)`; if resolved, `status = 'open'` (Q-DB-5); recompute                                           |
+| Send refused (`failed`) or ambiguous (`abandoned`) | No change. The customer is still waiting                                                                                               |
+| Private note                                       | No change                                                                                                                              |
+| Echo (`native_echo`) accepted                      | Advance `last_human_reply_seq` only if the echo is at least as recent as `last_incoming_at` or there is no incoming message. Recompute |
+| Resolve (SellerDesk action)                        | `needs_action_cleared_through_seq = last_incoming_seq`; `needs_action_manual = false`; `status = 'resolved'`; recompute                |
+| Reopen (SellerDesk action)                         | `status = 'open'`; recompute (no new inbound means auto stays false)                                                                   |
+| `PUT needs-action {value: true}` on resolved       | 422 `validation_failed`, `fields.status`                                                                                               |
+| `PUT needs-action {value}` otherwise               | `needs_action_manual = value`; recompute                                                                                               |
 
 - A live receipt that promotes an imported row (planned, post-launch; `01` F7) has the effects of the inbound public message row above, applied once (§2.3).
 - A reply's seq is the seq assigned when the send row was written (DB-7), so it is correct even when Meta accepts the send late. A customer message with a higher seq is still later than the reply, so it sets auto again (test 37).

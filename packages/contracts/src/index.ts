@@ -170,3 +170,4 @@ export {
 export { COUNTRIES, type CountryCode } from './countries';
 export { CURRENCIES, type CurrencyCode } from './currencies';
 export { COUNTRY_DEFAULT_CURRENCY } from './countryCurrencies';
+export * from './inbox/constants';
