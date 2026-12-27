@@ -44,9 +44,9 @@ async function reserve(deps: Dependencies, { workspaceId, channelId }: Scope) {
     )
       return;
   } catch {
-    throw failure(503, 'service_unavailable');
+    throw { ...failure(503, 'service_unavailable'), type: 'budget' };
   }
-  throw failure(429, 'rate_limited');
+  throw { ...failure(429, 'rate_limited'), type: 'budget' };
 }
 
 // Never propagate response text, request headers or transport exceptions.

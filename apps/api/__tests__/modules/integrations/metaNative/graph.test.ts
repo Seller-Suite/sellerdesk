@@ -15,7 +15,10 @@ it('fails closed before dispatch and never retries ambiguous POSTs', async () =>
   const { call, redis, request, scope } = fixture();
   const input = { ...scope, method: 'POST', endpoint: 'messages', body: 'fixture' } as const;
   redis.eval.mockRejectedValueOnce(new Error('canary')).mockResolvedValueOnce(0);
-  await expect(call(input)).rejects.toMatchObject({ safeMessage: 'service_unavailable' });
+  await expect(call(input)).rejects.toMatchObject({
+    type: 'budget',
+    safeMessage: 'service_unavailable',
+  });
   await expect(call(input)).rejects.toMatchObject({ safeMessage: 'rate_limited' });
   expect(request).not.toHaveBeenCalled();
   await expect(call(input)).rejects.toMatchObject({ safeMessage: 'unknown_outcome' });
@@ -50,4 +53,60 @@ it('reserves a new budget for every idempotent retry', async () => {
     id: '12',
   });
   expect(redis.eval).toHaveBeenCalledTimes(2);
+});
+
+it('rejects an invalid version, unsafe id or blank token before reserving budget', async () => {
+  const { call, scope, request, redis } = fixture();
+  for (const version of [undefined, 'v1/extra']) {
+    expect(() =>
+      graphClient(
+        { META_GRAPH_API_VERSION: version },
+        { request, redis, timeoutMs: 500, workspaceLimit: 1, channelLimit: 1 }
+      )
+    ).toThrow(expect.objectContaining({ safeMessage: 'service_unavailable' }));
+  }
+  for (const invalid of [{ id: '12?token=bad' }, { token: '  ' }]) {
+    await expect(
+      call({ ...scope, ...invalid, method: 'GET', endpoint: 'health' })
+    ).rejects.toMatchObject({ safeMessage: 'validation_failed' });
+  }
+  expect(redis.eval).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('distinguishes budget deferral from a Graph throttle after dispatch', async () => {
+  const { call, scope, request, redis } = fixture();
+  const input = { ...scope, method: 'POST', endpoint: 'media', body: 'fixture' } as const;
+  redis.eval.mockResolvedValueOnce(0);
+  await expect(call(input)).rejects.toMatchObject({
+    type: 'budget',
+    httpStatus: 429,
+    safeMessage: 'rate_limited',
+  });
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(
+    Response.json({ error: { code: 4, error_subcode: 17, message: 'canary' } }, { status: 429 })
+  );
+  await expect(call(input)).rejects.toEqual({
+    type: 'graph',
+    httpStatus: 429,
+    safeMessage: 'rate_limited',
+    code: 4,
+    subcode: 17,
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('bounds read retries on timeouts and malformed success responses', async () => {
+  const { call, scope, request, redis } = fixture();
+  request
+    .mockResolvedValueOnce(new Response('', { status: 408 }))
+    .mockResolvedValueOnce(new Response('not JSON'))
+    .mockRejectedValueOnce(new Error('canary'));
+  await expect(call({ ...scope, method: 'GET', endpoint: 'templates' })).rejects.toMatchObject({
+    httpStatus: 0,
+    safeMessage: 'provider_unavailable',
+  });
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(redis.eval).toHaveBeenCalledTimes(3);
 });

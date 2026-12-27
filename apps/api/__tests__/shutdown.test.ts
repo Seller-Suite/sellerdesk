@@ -13,7 +13,7 @@ it.each(['http', 'drain'])('keeps clients open while waiting for %s', async (las
   expect(shutdown()).toBe(stopping);
   expect(stopHttp).toHaveBeenCalledTimes(1);
   expect(stopDrain).toHaveBeenCalledTimes(1);
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(closeClients).not.toHaveBeenCalled();
   finish();
   await stopping;
