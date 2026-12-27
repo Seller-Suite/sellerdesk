@@ -72,7 +72,20 @@ describe('DTO stubs', () => {
   });
 
   it('accepts only message and event timeline kinds', () => {
-    expect(timelineItemSchema.safeParse({ kind: 'event' }).success).toBe(true);
+    expect(
+      timelineItemSchema.safeParse({
+        kind: 'event',
+        seq: '1',
+        event: {
+          id: UUID,
+          eventType: 'linked',
+          subjectType: 'customer',
+          subjectId: null,
+          actorMemberId: null,
+          occurredAt: '2026-01-01T00:00:00Z',
+        },
+      }).success
+    ).toBe(true);
     expect(timelineItemSchema.safeParse({ kind: 'note' }).success).toBe(false);
   });
 });

@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+import {
+  ACTION_REASONS,
+  CONVERSATION_STATES,
+  INBOX_CHANNEL_TYPES,
+  MESSAGE_DIRECTIONS,
+  MESSAGE_KINDS,
+  MESSAGE_ORIGINS,
+  DELIVERY_STATES,
+} from './inbox/constants';
 import { WindowState, WorkspaceRole } from './enums';
 import { PERMISSIONS } from './permissions';
 import { workspaceBusinessDetailsSchema } from './workspaceDetails';
@@ -90,11 +99,69 @@ export type WindowInfo = z.infer<typeof windowInfoSchema>;
 // Stubs: later tasks (API-02 to API-08, META-*) replace each one with its full field list. Only the id is certain today.
 const stubSchema = z.object({ id: z.uuid() });
 
-export const inboxConversationListItemSchema = stubSchema;
-export const inboxConversationDetailSchema = stubSchema;
-export const inboxMessageSchema = stubSchema;
+// Decimal strings retain the full precision of PostgreSQL bigint sequence numbers.
+const sequence = z.string().regex(/^\d+$/);
+export const inboxConversationListItemSchema = stubSchema.extend({
+  channelId: z.uuid(),
+  channelType: z.enum(INBOX_CHANNEL_TYPES),
+  contact: stubSchema.extend({
+    displayName: z.string().nullable(),
+    handle: z.string().nullable(),
+    phone: z.string().nullable(),
+  }),
+  customer: stubSchema.extend({ displayName: z.string() }).nullable(),
+  status: z.enum(CONVERSATION_STATES),
+  needsAction: z.boolean(),
+  needsActionReason: z.enum(ACTION_REASONS).nullable(),
+  unreadCount: inboxCountSchema,
+  sortAt: z.iso.datetime(),
+  lastMessagePreview: z.string().nullable(),
+  lastMessageKind: z.enum(MESSAGE_KINDS).nullable(),
+  lastMessageDirection: z.enum(MESSAGE_DIRECTIONS).nullable(),
+  version: z.int(),
+});
+export const inboxConversationDetailSchema = inboxConversationListItemSchema.extend({
+  lastReadSeq: sequence.nullable(),
+  forcedUnread: z.boolean(),
+  lastIncomingSeq: sequence,
+  needsActionManual: z.boolean(),
+  window: windowInfoSchema,
+});
+export const inboxMessageSchema = stubSchema.extend({
+  conversationId: z.uuid(),
+  seq: sequence,
+  version: z.int(),
+  clientMessageId: z.uuid().nullable(),
+  origin: z.enum(MESSAGE_ORIGINS),
+  kind: z.enum(MESSAGE_KINDS),
+  direction: z.enum(MESSAGE_DIRECTIONS),
+  content: z.string(),
+  contentTruncated: z.boolean(),
+  isPrivate: z.boolean(),
+  isDeleted: z.boolean(),
+  senderMemberId: z.uuid().nullable(),
+  providerCreatedAt: z.iso.datetime(),
+  deliveryStatus: z.enum(DELIVERY_STATES).nullable(),
+  deliveryError: z.object({ code: z.string() }).nullable(),
+  retryEligible: z.boolean(),
+  partialDelivery: z.boolean(),
+  sendAbandoned: z.boolean(),
+});
 export const inboxMessageAttachmentSchema = stubSchema;
-export const timelineItemSchema = z.object({ kind: z.enum(['message', 'event']) });
+export const timelineItemSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('message'), seq: sequence, message: inboxMessageSchema }),
+  z.object({
+    kind: z.literal('event'),
+    seq: sequence,
+    event: stubSchema.extend({
+      eventType: z.string(),
+      subjectType: z.string(),
+      subjectId: z.uuid().nullable(),
+      actorMemberId: z.uuid().nullable(),
+      occurredAt: z.iso.datetime(),
+    }),
+  }),
+]);
 export const inboxChannelSchema = stubSchema;
 export const sendMessageInputSchema = z.object({ clientMessageId: z.string().min(1) });
 export const sendMessageResultSchema = stubSchema;

@@ -1,4 +1,7 @@
-import { createDatabase } from '@repo/database';
+import { createInboxRoutes } from '../../../src/modules/inbox/routes';
+import { createFakeDatabase } from '../../utils/fakeDatabase';
+import { WorkspaceRole } from '@repo/contracts';
+import { randomUUID } from 'node:crypto';
 
 import { createApp } from '../../../src/app';
 import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
@@ -6,23 +9,29 @@ import { createAuthRouter } from '../../../src/modules/auth/router';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
 
-jest.mock('@repo/database', () => ({
-  createDatabase: () => ({ db: { select: jest.fn() } }),
-}));
-
 const origin = 'http://localhost:8081';
 
 /** Mounts the real auth router with stubbed Better Auth and database access. */
-function setupApp() {
+function setupApp(memberId?: string) {
+  const { db } = createFakeDatabase([
+    [{ joinedAt: new Date(0) }],
+    [{ all: 0, unread: 0, resolved: 0, needsAction: 0 }],
+  ]);
+  const inboxRoutes = createInboxRoutes({
+    db,
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
+  });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
   );
   return {
     app: createApp({
+      inboxRoutes,
       corsOrigins: [origin],
       authHandler: createAuthRouter({
         auth: { handler: authHandler, api: { getSession: async () => null } },
-        db: createDatabase('postgres://user:pass@localhost:5432/example').db,
+        db,
         socialProviders: [],
         mailEnabled: false,
         otpGuards: createOtpGuards(createMemoryRateLimiter()),
@@ -46,6 +55,22 @@ function setupApp() {
 }
 
 describe('auth routing', () => {
+  it('mounts inbox counts behind session auth before the broader workspace router', async () => {
+    const path = '/api/workspaces/' + randomUUID() + '/inbox/counts';
+    expect((await setupApp().app.request(path)).status).toBe(401);
+    const memberId = randomUUID();
+    const { app, authHandler } = setupApp(memberId);
+    const result = await app.request(path);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({
+      currentMemberId: memberId,
+      all: 0,
+      unread: 0,
+      resolved: 0,
+      needsAction: 0,
+    });
+    expect(authHandler).not.toHaveBeenCalled();
+  });
   it.each(['GET', 'POST'])('closes the starter public /auth endpoint for %s', async (method) => {
     const { app, authHandler } = setupApp();
 

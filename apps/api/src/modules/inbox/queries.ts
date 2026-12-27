@@ -17,30 +17,9 @@ import { WINDOW_MS, SAFETY_MS } from './constants';
 import { member } from './repository';
 import { searchPattern } from './utils';
 
-// Page a filtered list but keep counts scoped to all conversations for this member.
-export async function list(
-  workspaceId: string,
-  db: Database,
-  memberId: string,
-  options: unknown = {}
-) {
+// Share the same membership baseline across list, detail and counts.
+async function memberScope(workspaceId: string, db: Database, memberId: string) {
   const actor = await member(workspaceId, db, memberId);
-  const { tab, q, channelId, from, to, cursor, limit } = z
-    .strictObject({
-      tab: z.enum(InboxTab).default(InboxTab.ALL),
-      q: z.string().optional(),
-      channelId: z.uuid().optional(),
-      from: z.date().optional(),
-      to: z.date().optional(),
-      cursor: z.string().max(256).optional(),
-      limit: z.int().min(1).max(100).default(30),
-    })
-    .parse(options);
-  const after = cursor
-    ? z
-        .object({ t: z.iso.datetime(), id: z.uuid() })
-        .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString()))
-    : null;
   const scope = eq(threads.workspaceId, workspaceId);
   const onChannel = and(eq(channels.workspaceId, workspaceId), eq(channels.id, threads.channelId));
   const onRead = and(
@@ -51,12 +30,15 @@ export async function list(
   const baseline = sql`greatest(${actor.joinedAt.toISOString()}::timestamptz,${channels.connectedAt})`;
   const unread = sql<boolean>`case when ${reads.id} is null then coalesce(${threads.lastIncomingAt}>${baseline},false) else ${reads.forcedUnread} or ${threads.lastIncomingSeq}>${reads.lastReadSeq} end`;
   const resolved = eq(threads.status, 'resolved');
-  const predicates = {
-    all: undefined,
-    unread,
-    [InboxTab.NEEDS_ACTION]: eq(threads.needsAction, true),
-    resolved,
-  };
+  return { workspaceId, scope, onChannel, onRead, baseline, unread, resolved };
+}
+type MemberScope = Awaited<ReturnType<typeof memberScope>>;
+
+// Counts ignore pagination, search and tab filters.
+async function countRows(
+  db: Database,
+  { scope, onChannel, onRead, unread, resolved }: MemberScope
+) {
   const [counts] = await db
     .select({
       all: sql<number>`least(${INBOX_COUNT_CAP}::int, count(*))::int`,
@@ -68,10 +50,23 @@ export async function list(
     .innerJoin(channels, onChannel)
     .leftJoin(reads, onRead)
     .where(scope);
+  return counts!;
+}
+
+// Avoid fetching conversation rows for the standalone counts endpoint.
+export async function countsForMember(workspaceId: string, db: Database, memberId: string) {
+  return countRows(db, await memberScope(workspaceId, db, memberId));
+}
+
+// Join only the requesting member's cursor and the workspace's visible contacts.
+function conversationRows(db: Database, { workspaceId, onChannel, onRead, baseline }: MemberScope) {
   const unreadCount = sql<number>`greatest(case when ${reads.forcedUnread} then 1 else 0 end,(select count(*)::int from (select 1 from ${messages} m where m.workspace_id=${workspaceId} and m.conversation_id=${threads.id} and m.direction='incoming' and case when ${reads.id} is null then m.provider_created_at>${baseline} else m.seq>${reads.lastReadSeq} end limit 100) pending))`;
-  const rows = await db
+  return db
     .select({
       conversation: threads,
+      channelType: channels.type,
+      forcedUnread: reads.forcedUnread,
+      lastReadSeq: reads.lastReadSeq,
       unreadCount,
       contact: {
         id: contacts.id,
@@ -95,7 +90,50 @@ export async function list(
         eq(customers.id, contacts.customerId),
         isNull(customers.erasedAt)
       )
-    )
+    );
+}
+
+// Detail does not depend on the conversation's position in the list.
+export async function detail(workspaceId: string, db: Database, memberId: string, id: string) {
+  const context = await memberScope(workspaceId, db, memberId);
+  const [row] = await conversationRows(db, context).where(and(context.scope, eq(threads.id, id)));
+  if (!row) throw new Error('not_found');
+  return row;
+}
+
+// Page a filtered list but keep counts scoped to all conversations for this member.
+export async function list(
+  workspaceId: string,
+  db: Database,
+  memberId: string,
+  options: unknown = {}
+) {
+  const context = await memberScope(workspaceId, db, memberId);
+  const { scope, unread, resolved } = context;
+  const { tab, q, channelId, from, to, cursor, limit } = z
+    .strictObject({
+      tab: z.enum(InboxTab).default(InboxTab.ALL),
+      q: z.string().optional(),
+      channelId: z.uuid().optional(),
+      from: z.date().optional(),
+      to: z.date().optional(),
+      cursor: z.string().max(256).optional(),
+      limit: z.int().min(1).max(100).default(30),
+    })
+    .parse(options);
+  const after = cursor
+    ? z
+        .object({ t: z.iso.datetime(), id: z.uuid() })
+        .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString()))
+    : null;
+  const predicates = {
+    all: undefined,
+    unread,
+    [InboxTab.NEEDS_ACTION]: eq(threads.needsAction, true),
+    resolved,
+  };
+  const counts = await countRows(db, context);
+  const rows = await conversationRows(db, context)
     .where(
       and(
         scope,

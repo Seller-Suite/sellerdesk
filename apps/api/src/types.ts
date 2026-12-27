@@ -1,3 +1,4 @@
+import type { createInboxRoutes } from './modules/inbox/routes';
 import type { Receiver } from './webhooks/metaWebhook';
 import type { createApp } from './app';
 import type { createAuthRouter } from './modules/auth/router';
@@ -7,6 +8,7 @@ export type AppDependencies = {
   receiver?: Receiver;
   corsOrigins: string[];
   authHandler: ReturnType<typeof createAuthRouter>;
+  inboxRoutes: ReturnType<typeof createInboxRoutes>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
 };
 

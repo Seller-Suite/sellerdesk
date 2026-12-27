@@ -9,10 +9,11 @@ import { AUTH_BASE_PATH } from './modules/auth/constants';
 import { WORKSPACES_BASE_PATH } from './modules/workspaces/constants';
 import type { AppDependencies } from './types';
 
-/** Builds the API and mounts the auth and workspace endpoints under their prefixes. */
+/** Builds the API and mounts auth, inbox and workspace endpoints under their prefixes. */
 export function createApp({
   corsOrigins,
   authHandler,
+  inboxRoutes,
   workspaceRoutes,
   receiver,
 }: AppDependencies) {
@@ -23,6 +24,7 @@ export function createApp({
     .get('/health', (c) => c.json({ status: 'ok' }))
     .route('/webhooks/meta', metaWebhook(receiver))
     .route(AUTH_BASE_PATH, authHandler)
+    .route('/', inboxRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }
 
