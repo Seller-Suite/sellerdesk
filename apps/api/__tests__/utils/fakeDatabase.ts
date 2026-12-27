@@ -5,6 +5,9 @@ export type RecordedCall = { method: string; args: unknown[] };
 type FakeDatabase = {
   select: () => object;
   insert: (table: unknown) => object;
+  execute: (query: unknown) => object;
+  update: (table: unknown) => object;
+  delete: (table: unknown) => object;
   transaction: <T>(run: (tx: FakeDatabase) => Promise<T>) => Promise<T>;
 };
 
@@ -41,7 +44,18 @@ export function createFakeDatabase(results: unknown[]) {
     return query;
   }
 
+  // Record writes and raw statements with the same result queue as reads.
+  function recorded(method: string) {
+    return (argument: unknown) => {
+      calls.push({ method, args: [argument] });
+      return createQuery();
+    };
+  }
+
   const fake: FakeDatabase = {
+    update: recorded('update'),
+    delete: recorded('delete'),
+    execute: recorded('execute'),
     select: () => createQuery(),
     insert: (table: unknown) => {
       calls.push({ method: 'insert', args: [table] });

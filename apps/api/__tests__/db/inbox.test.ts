@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { inboxChannelCredentials, inboxOutbox } from '@repo/database';
+import { eq } from 'drizzle-orm';
+import {
+  inboxChannelCredentials,
+  inboxOutbox,
+  inboxChannels,
+  inboxWebhookEvents,
+  whatsappTemplates,
+  inboxConversations,
+} from '@repo/database';
 import { command } from '../../src/modules/inbox/commands';
-import { receive, send, delivery } from '../../src/modules/inbox/messages';
+import { receiveReceipt, receive, send, delivery } from '../../src/modules/inbox/messages';
 import { list, timeline } from '../../src/modules/inbox/queries';
 import { disconnect } from '../../src/modules/inbox/repository';
 import { inboxTenant } from '../utils/inboxFixtures';
@@ -77,6 +85,21 @@ describe('Inbox transactions', () => {
     });
     expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(1);
   });
+  it('surfaces delayed customer messages even after a newer echo was processed', async () => {
+    const { workspaceId, db, memberId, receipt } = await seed();
+    await receive(workspaceId, db, {
+      ...receipt,
+      origin: 'native_echo',
+      providerMessageId: 'reply',
+      providerCreatedAt: new Date(),
+    });
+    await receive(workspaceId, db, {
+      ...receipt,
+      providerMessageId: 'late',
+      providerCreatedAt: new Date(1),
+    });
+    expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(1);
+  });
   it('preserves forced unread on arrival and clears it on explicit read', async () => {
     const { workspaceId, memberId, conversationId, db } = await seed();
     await command(workspaceId, db, memberId, conversationId, 'unread');
@@ -105,5 +128,126 @@ describe('Inbox transactions', () => {
       'idempotency_conflict'
     );
     expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(0);
+  });
+
+  it.each(['connecting', 'reauthorization_required'] as const)(
+    'receives while %s but blocks dispatch',
+    async (status) => {
+      const { workspaceId, db, channelId, memberId, conversationId, receipt } = await seed();
+      await db.update(inboxChannels).set({ status }).where(eq(inboxChannels.id, channelId));
+      expect(
+        (await receive(workspaceId, db, { ...receipt, providerMessageId: 'second' })).status
+      ).toBe('inserted');
+      await expect(
+        send(workspaceId, db, {
+          conversationId,
+          memberId,
+          clientMessageId: randomUUID(),
+          kind: 'text',
+          isPrivate: false,
+          content: 'Hi',
+        })
+      ).rejects.toThrow('channel_disconnected');
+    }
+  );
+  it('rolls back incomplete receipts and completes all cards together', async () => {
+    const { workspaceId, db, channelId, memberId, conversationId, receipt } = await seed();
+    const [event] = await db
+      .insert(inboxWebhookEvents)
+      .values({
+        workspaceId,
+        channelId,
+        source: 'whatsapp',
+        eventType: 'inbound_message',
+        providerEventRef: 'cards',
+        idempotencyKey: 'cards',
+        status: 'processing',
+      })
+      .returning();
+    const card = { ...receipt, kind: 'contact_card', providerMessageId: 'cards' } as const;
+    await expect(
+      receiveReceipt(workspaceId, db, event!.id, [card, { ...card, providerPartIndex: 3 }])
+    ).rejects.toThrow('invalid_receipt');
+    expect((await timeline(workspaceId, db, memberId, conversationId)).items).toHaveLength(1);
+    expect(
+      (await receiveReceipt(workspaceId, db, event!.id, [card, card])).map((r) => r.status)
+    ).toEqual(['inserted', 'inserted']);
+    expect((await db.select().from(inboxWebhookEvents))[0]?.status).toBe('done');
+  });
+  it('merges an early echo into the original seller send and blocks retries without a payload', async () => {
+    const { workspaceId, db, memberId, conversationId, receipt } = await seed();
+    const msg = await send(workspaceId, db, {
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'text',
+      isPrivate: false,
+      content: 'Hi',
+    });
+    const echo = {
+      ...receipt,
+      providerMessageId: 'echo',
+      origin: 'native_echo',
+      content: 'Hi',
+    } as const;
+    await receive(workspaceId, db, echo);
+    await delivery(workspaceId, db, msg.id, 'sent', 'echo');
+    expect(await receive(workspaceId, db, echo)).toEqual({ status: 'duplicate', id: msg.id });
+    await delivery(workspaceId, db, msg.id, 'failed', 'echo');
+    const { items } = await timeline(workspaceId, db, memberId, conversationId);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      message: { id: msg.id, origin: 'seller' },
+      retryEligible: false,
+    });
+  });
+  it('rechecks the current reply window on failed sends', async () => {
+    const { workspaceId, db, memberId, conversationId } = await seed();
+    const msg = await send(workspaceId, db, {
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'text',
+      isPrivate: false,
+      content: 'Hi',
+    });
+    await delivery(workspaceId, db, msg.id, 'failed', 'failure');
+    const latest = async () => (await timeline(workspaceId, db, memberId, conversationId)).items[0];
+    expect(await latest()).toMatchObject({ retryEligible: true });
+    await db
+      .update(inboxConversations)
+      .set({ lastIncomingAt: new Date(0) })
+      .where(eq(inboxConversations.id, conversationId));
+    expect(await latest()).toMatchObject({ retryEligible: false });
+  });
+  it('validates approved templates before queueing and hashes their parameters', async () => {
+    const { workspaceId, db, channelId, memberId, conversationId } = await seed();
+    const input = {
+      conversationId,
+      memberId,
+      clientMessageId: randomUUID(),
+      kind: 'template',
+      isPrivate: false,
+      content: '',
+      name: 'welcome',
+      language: 'en',
+    } as const;
+    await db.insert(whatsappTemplates).values({
+      workspaceId,
+      channelId,
+      name: 'welcome',
+      language: 'en',
+      status: 'APPROVED',
+      components: [{ type: 'BODY', text: 'Hello {{1}}' }],
+      lastSyncedAt: new Date(),
+    });
+    await expect(send(workspaceId, db, input)).rejects.toThrow('template_params_invalid');
+    await send(workspaceId, db, { ...input, params: ['Alex'] });
+    expect((await db.select().from(inboxOutbox))[0]?.requestPayload).toMatchObject({
+      params: ['Alex'],
+    });
+    await expect(send(workspaceId, db, { ...input, params: ['Sam'] })).rejects.toThrow(
+      'idempotency_conflict'
+    );
   });
 });

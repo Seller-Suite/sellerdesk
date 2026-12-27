@@ -1,5 +1,7 @@
 import {
   actionState,
+  providerTime,
+  validTemplateParams,
   advances,
   normalize,
   preview,
@@ -50,5 +52,30 @@ describe('Inbox projections', () => {
     expect(searchPattern('+91 (234)')).toBe('%91234%');
     expect(() => searchPattern('ab')).toThrow('validation_failed');
     expect(preview('text', '🥭'.repeat(121))).toBe('🥭'.repeat(120));
+  });
+});
+
+describe('Provider validation', () => {
+  it('keeps timestamps up to the inclusive skew boundary', () => {
+    const now = new Date(1000);
+    expect(providerTime(new Date(301000), now)).toEqual(new Date(301000));
+    for (const value of [undefined, new Date(NaN), new Date(301001)])
+      expect(providerTime(value, now)).toBe(now);
+  });
+  it('counts template slots by component and rejects missing or blank values', () => {
+    const components = [
+      { type: 'HEADER', text: 'Hi {{1}}' },
+      { type: 'BODY', text: '{{1}} {{1}}' },
+      { type: 'BUTTONS', buttons: [{ url: 'https://example.test/{{1}}' }] },
+    ];
+    expect(validTemplateParams(components, ['a', 'b', 'c'])).toBe(true);
+    for (const params of [undefined, ['a'], ['a', 'b', ' '], ['a', 'b', 'c', 'd']])
+      expect(validTemplateParams(components, params)).toBe(false);
+    expect(validTemplateParams([])).toBe(true);
+    expect(validTemplateParams([], ['extra'])).toBe(false);
+  });
+  it('labels empty templates while preserving custom previews', () => {
+    expect(preview('template', ' ', 'welcome')).toBe('Template: welcome');
+    expect(preview('template', 'Hello', 'welcome')).toBe('Hello');
   });
 });

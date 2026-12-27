@@ -25,6 +25,6 @@ export type Send = {
   content: string;
 } & (
   | { kind: 'text'; isPrivate: boolean }
-  | { kind: 'template'; name: string; language: string; isPrivate: false }
+  | { kind: 'template'; name: string; language: string; params?: string[]; isPrivate: false }
 );
 export type Command = 'resolve' | 'reopen' | 'flag' | 'unflag' | 'unread' | 'read' | 'arrival';

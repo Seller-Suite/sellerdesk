@@ -198,7 +198,7 @@ commit
 
 - A WhatsApp contact-card receipt applies the message insert and projection to each entry in array order under the same conversation lock, then marks the receipt done once. The raw provider message id stays unchanged.
 - Inbound lock order is channel → contact → conversation. Every identity or alias writer (including identity-change events) must take the same channel row lock before lookup or mutation, and check both namespaces before inserting or changing either. A collision holds the receipt; it never selects or merges either contact. Two concurrent first messages serialize on that lock and reuse the same contact and conversation. No network I/O inside the transaction. Media download and profile fetch run outside it.
-- Receipts are claimed with `SKIP LOCKED`, so processing order across replicas may differ from arrival order. `seq` reflects processing commit order. Provider time is kept for display and the window.
+- Receipts are claimed with `SKIP LOCKED`, so processing order across replicas may differ from arrival order. `seq` reflects processing commit order. Provider time is kept for display and the window. Needs Action follows processing order conservatively. A late customer message always counts as new work, even when its provider timestamp precedes an already processed echo. A late echo cannot clear a customer message with a newer provider timestamp.
 
 ### 2.2 Why `seq` is safe as a cursor
 
@@ -254,17 +254,17 @@ recompute(conv):   -- called inside every write tx, on the locked row
   conv.needs_action_reason := null if not needs_action; 'manual' if manual; else 'customer_waiting'
 ```
 
-| Event (inside its tx)                              | Effect on stored fields                                                                                                 |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Inbound public message                             | `last_incoming_seq = seq`; reopen if resolved or snoozed; recompute                                                     |
-| Seller send accepted by Meta (`pending` → `sent`)  | `last_human_reply_seq = max(…, msg.seq)`; if resolved, `status = 'open'` (Q-DB-5); recompute                            |
-| Send refused (`failed`) or ambiguous (`abandoned`) | No change. The customer is still waiting                                                                                |
-| Private note                                       | No change                                                                                                               |
-| Echo (`native_echo`) accepted                      | `last_human_reply_seq = max(…, seq)`; recompute                                                                         |
-| Resolve (SellerDesk action)                        | `needs_action_cleared_through_seq = last_incoming_seq`; `needs_action_manual = false`; `status = 'resolved'`; recompute |
-| Reopen (SellerDesk action)                         | `status = 'open'`; recompute (no new inbound means auto stays false)                                                    |
-| `PUT needs-action {value: true}` on resolved       | 422 `validation_failed`, `fields.status`                                                                                |
-| `PUT needs-action {value}` otherwise               | `needs_action_manual = value`; recompute                                                                                |
+| Event (inside its tx)                              | Effect on stored fields                                                                                                                |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Inbound public message                             | `last_incoming_seq = seq`; reopen if resolved or snoozed; recompute                                                                    |
+| Seller send accepted by Meta (`pending` → `sent`)  | `last_human_reply_seq = max(…, msg.seq)`; if resolved, `status = 'open'` (Q-DB-5); recompute                                           |
+| Send refused (`failed`) or ambiguous (`abandoned`) | No change. The customer is still waiting                                                                                               |
+| Private note                                       | No change                                                                                                                              |
+| Echo (`native_echo`) accepted                      | Advance `last_human_reply_seq` only if the echo is at least as recent as `last_incoming_at` or there is no incoming message. Recompute |
+| Resolve (SellerDesk action)                        | `needs_action_cleared_through_seq = last_incoming_seq`; `needs_action_manual = false`; `status = 'resolved'`; recompute                |
+| Reopen (SellerDesk action)                         | `status = 'open'`; recompute (no new inbound means auto stays false)                                                                   |
+| `PUT needs-action {value: true}` on resolved       | 422 `validation_failed`, `fields.status`                                                                                               |
+| `PUT needs-action {value}` otherwise               | `needs_action_manual = value`; recompute                                                                                               |
 
 - A live receipt that promotes an imported row (planned, post-launch; `01` F7) has the effects of the inbound public message row above, applied once (§2.3).
 - A reply's seq is the seq assigned when the send row was written (DB-7), so it is correct even when Meta accepts the send late. A customer message with a higher seq is still later than the reply, so it sets auto again (test 37).

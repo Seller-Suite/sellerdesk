@@ -6,11 +6,13 @@ import {
   inboxMessages as messages,
   inboxOutbox as outbox,
   inboxChannels as channels,
+  whatsappTemplates as templates,
   inboxConversationReads as reads,
   type Database,
 } from '@repo/database';
 import { and, desc, eq, gte, ilike, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { WINDOW_MS, SAFETY_MS } from './constants';
 import { member } from './repository';
 import { searchPattern } from './utils';
 
@@ -138,9 +140,39 @@ export async function timeline(
     db
       .select({
         message: messages,
-        retryEligible: sql<boolean>`coalesce(${outbox.status}='failed' and not ${outbox.retryBlocked} and ${outbox.partsAccepted}=0 and not ${messages.partialDelivery} and not ${messages.sendAbandoned} and (${messages.replayExpiresAt} is null or ${messages.replayExpiresAt}>now()),false)`,
+        retryEligible: sql<boolean>`coalesce(
+          ${messages.deliveryStatus}='failed' and not ${messages.isPrivate}
+          and ${outbox.status}='failed' and ${outbox.requestPayload} is not null
+          and not ${outbox.retryBlocked} and ${outbox.partsAccepted}=0
+          and not ${messages.partialDelivery} and not ${messages.sendAbandoned}
+          and (${messages.replayExpiresAt} is null or ${messages.replayExpiresAt}>now())
+          and ${channels.status}='connected'
+          and (${channels.type}<>'whatsapp' or (
+            not ${contacts.identityReviewPending} and ${contacts.phoneE164}='+' || ${contacts.identityRef}
+          ))
+          and case when ${messages.kind}='template' then
+            ${channels.type}='whatsapp' and exists (
+              select 1 from ${templates} where ${templates.workspaceId}=${messages.workspaceId}
+              and ${templates.channelId}=${messages.channelId} and ${templates.status}='APPROVED'
+              and ${templates.name}=${outbox.requestPayload}->>'name'
+              and ${templates.language}=${outbox.requestPayload}->>'language'
+            )
+          else ${threads.lastIncomingAt} + ${WINDOW_MS - SAFETY_MS}::int * interval '1 millisecond' > now() end,
+          false)`,
       })
       .from(messages)
+      .innerJoin(
+        threads,
+        and(eq(threads.workspaceId, workspaceId), eq(threads.id, messages.conversationId))
+      )
+      .innerJoin(
+        channels,
+        and(eq(channels.workspaceId, workspaceId), eq(channels.id, messages.channelId))
+      )
+      .innerJoin(
+        contacts,
+        and(eq(contacts.workspaceId, workspaceId), eq(contacts.id, threads.contactId))
+      )
       .leftJoin(
         outbox,
         and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, messages.id))

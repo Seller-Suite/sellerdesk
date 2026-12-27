@@ -76,7 +76,8 @@ export async function project(
   workspaceId: string,
   tx: Transaction,
   row: Conversation,
-  msg: Message
+  msg: Message,
+  templateName?: string
 ) {
   if (msg.isPrivate) return;
   const [profile] = await tx
@@ -96,7 +97,7 @@ export async function project(
       )
     )
     .where(and(eq(contacts.workspaceId, workspaceId), eq(contacts.id, row.contactId)));
-  const lastMessagePreview = preview(msg.kind, msg.content);
+  const lastMessagePreview = preview(msg.kind, msg.content, templateName);
   const searchText = normalize(
     [
       profile?.name,
