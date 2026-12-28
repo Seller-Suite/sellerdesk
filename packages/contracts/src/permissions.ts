@@ -3,6 +3,7 @@ import { WorkspaceRole } from './enums';
 /** Every permission a route can require; code checks these, never a role name (docs/unified-inbox/08 §1). */
 export const PERMISSIONS = [
   'inbox.read',
+  'products.read',
   'inbox.reply',
   'customers.write',
   'customers.erase',
@@ -21,6 +22,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const AGENT_PERMISSIONS: readonly Permission[] = [
   'inbox.read',
+  'products.read',
   'inbox.reply',
   'customers.write',
   'members.view',

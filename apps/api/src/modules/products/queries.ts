@@ -1,0 +1,120 @@
+import {
+  availableStock,
+  catalogProductsPageSchema,
+  catalogVariantsPageSchema,
+  type CatalogListQuery,
+  type CatalogVariantsQuery,
+} from '@repo/contracts';
+import { products, productVariants, workspaces, type Database } from '@repo/database';
+import { and, asc, eq, exists, gt, ilike, or } from 'drizzle-orm';
+
+const DEFAULT_PAGE_SIZE = 25;
+
+/** Escapes SQL LIKE metacharacters so search is a literal, case-insensitive substring. */
+function pattern(q: string) {
+  return '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+}
+
+/** Limits results and uses the last returned UUID as the exclusive stable page boundary. */
+function page<T extends { id: string }>(rows: T[], limit: number) {
+  const items = rows.slice(0, limit);
+  return { items, cursor: rows.length > limit ? items.at(-1)!.id : null };
+}
+
+/** Lists active products, matching only active variant labels/SKUs as well as product details. */
+export async function listProducts(db: Database, workspaceId: string, query: CatalogListQuery) {
+  const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+  const term = query.q ? pattern(query.q) : undefined;
+  const rows = await db
+    .select({
+      id: products.id,
+      name: products.name,
+      description: products.description,
+      category: products.category,
+      version: products.version,
+    })
+    .from(products)
+    .where(
+      and(
+        eq(products.workspaceId, workspaceId),
+        eq(products.status, 'active'),
+        query.cursor ? gt(products.id, query.cursor) : undefined,
+        term
+          ? or(
+              ilike(products.name, term),
+              ilike(products.category, term),
+              ilike(products.description, term),
+              exists(
+                db
+                  .select({ id: productVariants.id })
+                  .from(productVariants)
+                  .where(
+                    and(
+                      eq(productVariants.workspaceId, workspaceId),
+                      eq(productVariants.productId, products.id),
+                      eq(productVariants.status, 'active'),
+                      or(ilike(productVariants.sku, term), ilike(productVariants.label, term))
+                    )
+                  )
+              )
+            )
+          : undefined
+      )
+    )
+    .orderBy(asc(products.id))
+    .limit(limit + 1);
+  return catalogProductsPageSchema.parse(page(rows, limit));
+}
+
+/** Lists active sellable variants of active tenant products, with a single-snapshot stock and sale price projection. */
+export async function listVariants(db: Database, workspaceId: string, query: CatalogVariantsQuery) {
+  const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+  const term = query.q ? pattern(query.q) : undefined;
+  const rows = await db
+    .select({
+      id: productVariants.id,
+      productId: productVariants.productId,
+      productName: products.name,
+      sku: productVariants.sku,
+      label: productVariants.label,
+      currency: workspaces.currency,
+      salePriceMinor: productVariants.salePriceMinor,
+      taxBasisPoints: productVariants.taxBasisPoints,
+      onHand: productVariants.onHand,
+      reserved: productVariants.reserved,
+      version: productVariants.version,
+    })
+    .from(productVariants)
+    .innerJoin(
+      products,
+      and(
+        eq(products.id, productVariants.productId),
+        eq(products.workspaceId, productVariants.workspaceId)
+      )
+    )
+    .innerJoin(workspaces, eq(workspaces.id, productVariants.workspaceId))
+    .where(
+      and(
+        eq(productVariants.workspaceId, workspaceId),
+        eq(productVariants.status, 'active'),
+        eq(products.status, 'active'),
+        query.productId ? eq(productVariants.productId, query.productId) : undefined,
+        query.cursor ? gt(productVariants.id, query.cursor) : undefined,
+        term
+          ? or(
+              ilike(products.name, term),
+              ilike(productVariants.label, term),
+              ilike(productVariants.sku, term)
+            )
+          : undefined
+      )
+    )
+    .orderBy(asc(productVariants.id))
+    .limit(limit + 1);
+  return catalogVariantsPageSchema.parse(
+    page(
+      rows.map((row) => ({ ...row, available: availableStock(row) })),
+      limit
+    )
+  );
+}
