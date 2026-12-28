@@ -26,6 +26,7 @@ import {
   unpackOrder,
 } from '../../src/modules/orders/fulfilOrder';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
+import { approveReturn, rejectReturn, requestReturn } from '../../src/modules/orders/returnOrder';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import { createOrderPaymentRoutes } from '../../src/modules/orderPayments';
 import { recordLedgerEntry } from '../../src/modules/orderPayments/recordLedgerEntry';
@@ -131,6 +132,9 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
         deliverOrder: (request) => deliverOrder(db, request),
         unpackOrder: (request) => unpackOrder(db, request),
         returnOrderToOrigin: (request) => returnOrderToOrigin(db, request),
+        requestReturn: (request) => requestReturn(db, request),
+        approveReturn: (request) => approveReturn(db, request),
+        rejectReturn: (request) => rejectReturn(db, request),
       }),
       orderPaymentRoutes: createOrderPaymentRoutes({
         getSessionUser,
@@ -894,6 +898,256 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
         expect((await raw(closed, orderId, name, good)).status).toBe(503);
       }
       expect(await snapshot()).toEqual(before);
+    });
+  });
+
+  describe('return request, approval and rejection', () => {
+    const RETURN_STEPS = ['request', 'approve', 'reject'] as const;
+    const DELIVERED = ['process', 'pack', 'ship', 'deliver'] as const;
+    const RTO = ['process', 'pack', 'ship', 'return-to-origin'] as const;
+
+    /** Posts one return step as the given user (the agent by default). */
+    function ret(
+      app: App,
+      orderId: string,
+      name: (typeof RETURN_STEPS)[number],
+      user?: CatalogActor
+    ) {
+      return send(app, `/orders/${orderId}/return/${name}`, { method: 'POST', user });
+    }
+
+    /** The stored return status and the independent states beside it. */
+    async function states(orderId: string) {
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      return {
+        status: row!.status,
+        fulfilmentStatus: row!.fulfilmentStatus,
+        returnStatus: row!.returnStatus,
+        paymentStatus: row!.paymentStatus,
+        version: row!.version,
+      };
+    }
+
+    it.each([
+      ['delivered', DELIVERED, { status: 'delivered', fulfilmentStatus: 'delivered' }],
+      ['returned to origin', RTO, { status: 'shipped', fulfilmentStatus: 'rto' }],
+    ] as const)(
+      'requests and approves a return on a %s order, changing only the return status and version',
+      async (_label, path, parcel) => {
+        const app = composeApp({ orders: true });
+        const { orderId } = await orderAt(app, [...path]);
+        const before = await snapshot();
+        const stockBefore = await level();
+        const v0 = await versionOf(orderId);
+
+        const requested = await ret(app, orderId, 'request');
+        expect(requested.status).toBe(200);
+        expect((await requested.json()).order).toMatchObject({
+          ...parcel,
+          returnStatus: 'requested',
+          version: v0 + 1,
+        });
+        const approved = await ret(app, orderId, 'approve');
+        expect(approved.status).toBe(200);
+        expect((await approved.json()).order).toMatchObject({
+          ...parcel,
+          returnStatus: 'approved',
+          version: v0 + 2,
+        });
+
+        expect(await states(orderId)).toMatchObject({ ...parcel, returnStatus: 'approved' });
+        const after = await snapshot();
+        expect(after.variants).toEqual(before.variants);
+        expect(after.movements).toEqual(before.movements);
+        expect(after.payments).toEqual(before.payments);
+        expect(await level()).toEqual(stockBefore);
+        expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+        const detail = await send(app, `/orders/${orderId}`);
+        expect((await detail.json()).order.returnStatus).toBe('approved');
+      }
+    );
+
+    it('rejects a requested return terminally: nothing can decide or re-request it afterwards', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED]);
+      expect((await ret(app, orderId, 'request')).status).toBe(200);
+      expect((await ret(app, orderId, 'reject')).status).toBe(200);
+      const before = await snapshot();
+      for (const name of ['approve', 'request'] as const) {
+        const response = await ret(app, orderId, name);
+        expect(response.status).toBe(422);
+        expect((await response.json()).error.fields).toHaveProperty('returnStatus');
+      }
+      expect((await ret(app, orderId, 'reject')).status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+      expect((await states(orderId)).returnStatus).toBe('rejected');
+    });
+
+    it('refuses to reject an approved return and never lets a late retry re-apply an earlier step', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED]);
+      await ret(app, orderId, 'request');
+      await ret(app, orderId, 'approve');
+      const before = await snapshot();
+      for (const name of ['reject', 'request'] as const) {
+        expect((await ret(app, orderId, name)).status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+      expect((await states(orderId)).returnStatus).toBe('approved');
+    });
+
+    it('replays every step with 200 and writes nothing, not even the version', async () => {
+      const app = composeApp({ orders: true });
+      const requested = await orderAt(app, [...DELIVERED]);
+      await ret(app, requested.orderId, 'request');
+      const rejected = await orderAt(app, [...DELIVERED], 1);
+      await ret(app, rejected.orderId, 'request');
+      await ret(app, rejected.orderId, 'reject');
+      const approved = await orderAt(app, [...DELIVERED], 1);
+      await ret(app, approved.orderId, 'request');
+      await ret(app, approved.orderId, 'approve');
+      const before = await snapshot();
+      expect((await ret(app, requested.orderId, 'request')).status).toBe(200);
+      expect((await ret(app, rejected.orderId, 'reject')).status).toBe(200);
+      expect((await ret(app, approved.orderId, 'approve')).status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses a decision with no request, and a request on an order that was never delivered, writing nothing', async () => {
+      const app = composeApp({ orders: true });
+      const delivered = await orderAt(app, [...DELIVERED], 1);
+      const confirmed = await orderAt(app, [], 1);
+      const packed = await orderAt(app, ['process', 'pack'], 1);
+      const shipped = await orderAt(app, ['process', 'pack', 'ship'], 1);
+      const cancelled = await orderAt(app, [], 1);
+      await step(app, cancelled.orderId, 'cancel');
+      const before = await snapshot();
+      for (const { orderId } of [confirmed, packed, shipped, cancelled]) {
+        const response = await ret(app, orderId, 'request');
+        expect(response.status).toBe(422);
+        expect((await response.json()).error.fields).toHaveProperty('returnStatus');
+      }
+      for (const name of ['approve', 'reject'] as const) {
+        for (const { orderId } of [delivered, confirmed, packed, shipped, cancelled]) {
+          expect((await ret(app, orderId, name)).status).toBe(422);
+        }
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('answers 503 for all three steps while the gate is off, even for a malformed id, and writes nothing', async () => {
+      const closed = composeApp({ orders: false });
+      const open = composeApp({ orders: true });
+      const { orderId } = await orderAt(open, [...DELIVERED], 1);
+      await ret(open, orderId, 'request');
+      const before = await snapshot();
+      for (const name of RETURN_STEPS) {
+        expect((await ret(closed, orderId, name)).status).toBe(503);
+        expect(
+          (await send(closed, `/orders/not-a-uuid/return/${name}`, { method: 'POST' })).status
+        ).toBe(503);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('answers 401 and a foreign workspace 404 before the gate, and a malformed id with the missing-order 404', async () => {
+      const closed = composeApp({ orders: false });
+      const open = composeApp({ orders: true });
+      for (const name of RETURN_STEPS) {
+        const signedOut = await closed.request(
+          `/api/workspaces/${admin.workspaceId}/orders/${randomUUID()}/return/${name}`,
+          { method: 'POST' }
+        );
+        expect(signedOut.status).toBe(401);
+        expect((await ret(closed, randomUUID(), name, outsider)).status).toBe(404);
+        const missing = await ret(open, randomUUID(), name);
+        const malformed = await send(open, `/orders/not-a-uuid/return/${name}`, { method: 'POST' });
+        expect(missing.status).toBe(404);
+        expect(malformed.status).toBe(404);
+        expect(await malformed.json()).toEqual(await missing.json());
+      }
+    });
+
+    it('refuses a cross-tenant caller with 404 and a removed member with 403, writing nothing', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED], 1);
+      await ret(app, orderId, 'request');
+      const before = await snapshot();
+      for (const name of RETURN_STEPS) {
+        expect((await ret(app, orderId, name, outsider)).status).toBe(404);
+      }
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.id, agent.memberId));
+      for (const name of RETURN_STEPS) {
+        expect((await ret(app, orderId, name)).status).toBe(403);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('lets exactly one of a concurrent approve and reject win, and the loser is refused', async () => {
+      const app = composeApp({ orders: true });
+      let approvals = 0;
+      let rejections = 0;
+      for (let round = 0; round < 6; round += 1) {
+        const { orderId } = await orderAt(app, [...DELIVERED], 1);
+        await ret(app, orderId, 'request');
+        const [approved, rejected] = await Promise.all([
+          ret(app, orderId, 'approve'),
+          ret(app, orderId, 'reject'),
+        ]);
+        expect([approved.status, rejected.status].sort()).toEqual([200, 422]);
+        const expected = approved.status === 200 ? 'approved' : 'rejected';
+        if (approved.status === 200) approvals += 1;
+        else rejections += 1;
+        expect((await states(orderId)).returnStatus).toBe(expected);
+      }
+      expect(approvals + rejections).toBe(6);
+      expect(await level()).toEqual({ onHand: 4, reserved: 0 });
+    });
+
+    it('moves the order once when many identical requests or approvals arrive together', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED], 1);
+      const v0 = await versionOf(orderId);
+      const requests = await Promise.all(
+        Array.from({ length: 6 }, () => ret(app, orderId, 'request'))
+      );
+      expect(requests.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect(await versionOf(orderId)).toBe(v0 + 1);
+      const approvals = await Promise.all(
+        Array.from({ length: 6 }, () => ret(app, orderId, 'approve'))
+      );
+      expect(approvals.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect(await versionOf(orderId)).toBe(v0 + 2);
+    });
+
+    it('leaves payments independent in both directions and never refunds or restocks', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, totalMinor } = await orderAt(app, [...DELIVERED]);
+      const half = Math.floor(totalMinor / 2);
+      const pay = (key: string, amountMinor: number) =>
+        send(app, `/orders/${orderId}/payments`, {
+          method: 'POST',
+          key,
+          body: { amountMinor, method: 'cash', reference: key.toUpperCase() },
+        });
+      expect((await pay('pay-ret-1', half)).status).toBe(201);
+      await ret(app, orderId, 'request');
+      const afterRequest = await states(orderId);
+      expect(afterRequest.paymentStatus).toBe('partially_paid');
+      // A payment between the request and the decision neither blocks nor is changed by the decision.
+      expect((await pay('pay-ret-2', totalMinor - half)).status).toBe(201);
+      const versionBeforeDecision = await versionOf(orderId);
+      expect(versionBeforeDecision).toBe(afterRequest.version);
+      const ledger = await db.select().from(orderPaymentEntries);
+      expect((await ret(app, orderId, 'approve')).status).toBe(200);
+      expect(await db.select().from(orderPaymentEntries)).toEqual(ledger);
+      expect(ledger.every((entry) => entry.kind === 'payment')).toBe(true);
+      expect((await states(orderId)).paymentStatus).toBe('paid');
+      expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+      expect(await movementKinds()).toEqual(['deduct', 'reserve']);
     });
   });
 });
