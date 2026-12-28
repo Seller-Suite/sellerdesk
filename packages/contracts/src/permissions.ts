@@ -6,6 +6,8 @@ export const PERMISSIONS = [
   'inbox.reply',
   'customers.write',
   'customers.erase',
+  'orders.create',
+  'orders.priceOverride',
   'quickReplies.manage',
   'members.view',
   'members.invite',
@@ -23,6 +25,7 @@ const AGENT_PERMISSIONS: readonly Permission[] = [
   'inbox.read',
   'inbox.reply',
   'customers.write',
+  'orders.create',
   'members.view',
   'plan.view',
 ];
@@ -31,6 +34,7 @@ const MODERATOR_PERMISSIONS: readonly Permission[] = [...AGENT_PERMISSIONS, 'qui
 
 const ADMIN_PERMISSIONS: readonly Permission[] = [
   ...MODERATOR_PERMISSIONS,
+  'orders.priceOverride',
   'customers.erase',
   'members.invite',
   'members.manage',

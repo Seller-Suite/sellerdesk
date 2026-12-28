@@ -25,6 +25,11 @@ export function isOutboundSenderEnabled(
   return env.INBOX_LOOPS_ENABLED && env.INBOX_OUTBOUND_SENDER_ENABLED;
 }
 
+/** Reports whether live order creation is explicitly on; it is off unless ORDERS_CREATE_ENABLED=true. */
+export function isOrderCreateEnabled(env: Pick<Env, 'ORDERS_CREATE_ENABLED'>) {
+  return env.ORDERS_CREATE_ENABLED;
+}
+
 /** Fails with the names that are missing when an inbox feature is on or when a group of names is only partly set. */
 export function assertInboxEnv(env: Env) {
   for (const group of INBOX_REQUIRED_TOGETHER) {
