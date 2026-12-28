@@ -79,3 +79,26 @@ it('preserves the membership error envelope', async () => {
     code: 'forbidden',
   });
 });
+
+it('omits optional filters for a default product list and sends only requested variant limit and cursor', async () => {
+  const products = setup(Response.json({ items: [], cursor: null }));
+  await listCatalogProducts(products.client, WORKSPACE);
+  const url = new URL(String(products.fetchMock.mock.calls[0]![0]));
+  expect(url.search).toBe('');
+  const variants = setup(Response.json({ items: [], cursor: null }));
+  await listCatalogVariants(variants.client, WORKSPACE, { limit: 10, cursor: CURSOR });
+  const variantsUrl = new URL(String(variants.fetchMock.mock.calls[0]![0]));
+  expect(variantsUrl.searchParams.get('limit')).toBe('10');
+  expect(variantsUrl.searchParams.get('cursor')).toBe(CURSOR);
+  expect(variantsUrl.searchParams.has('productId')).toBe(false);
+});
+
+it('preserves a rejected variant list response instead of presenting an empty inventory', async () => {
+  const { client } = setup(
+    Response.json({ error: { code: 'not_found', message: 'Missing workspace' } }, { status: 404 })
+  );
+  await expect(listCatalogVariants(client, WORKSPACE)).rejects.toMatchObject({
+    status: 404,
+    code: 'not_found',
+  });
+});

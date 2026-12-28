@@ -1,18 +1,28 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { ThemeModeProvider } from '@repo/ui';
-import { useState, type PropsWithChildren } from 'react';
+import { useEffect, useState, type PropsWithChildren } from 'react';
 
 import CatalogRoute from '@/app/(workspace)/products';
 
 const mockProducts = jest.fn();
 const mockVariants = jest.fn();
-let mockWorkspace = { id: 'workspace-test-1', permissions: ['products.read'] };
+let mockWorkspace: { id: string; permissions: string[] } | undefined = {
+  id: 'workspace-test-1',
+  permissions: ['products.read'],
+};
+let mockSelectionReady = true;
+let mockUserId: string | undefined = 'test-user';
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: mockSelectionReady,
+  }),
 }));
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => ({ data: { user: { id: 'test-user' } } }) },
+  authClient: {
+    useSession: () => ({ data: mockUserId ? { user: { id: mockUserId } } : undefined }),
+  },
 }));
 jest.mock('@repo/api-client', () => ({
   useApiClient: () => ({}),
@@ -44,8 +54,9 @@ const variant = {
 /** Uses the actual route and React Query with a synthetic read-only transport. */
 function Wrapper({ children }: PropsWithChildren) {
   const [client] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
   );
+  useEffect(() => () => client.clear(), [client]);
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -55,6 +66,8 @@ function Wrapper({ children }: PropsWithChildren) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSelectionReady = true;
+  mockUserId = 'test-user';
   mockWorkspace = { id: 'workspace-test-1', permissions: ['products.read'] };
   mockProducts.mockResolvedValue({ items: [product], cursor: null });
   mockVariants.mockResolvedValue({ items: [variant], cursor: null });
@@ -132,4 +145,73 @@ it('retries a failed products list instead of misreporting zero products', async
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load products.');
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('No products yet')).toBeOnTheScreen();
+});
+
+it.each(['selection', 'user', 'workspace'])(
+  'does not query while the %s is unavailable',
+  async (missing) => {
+    if (missing === 'selection') mockSelectionReady = false;
+    if (missing === 'user') mockUserId = undefined;
+    if (missing === 'workspace') mockWorkspace = undefined;
+    await render(<CatalogRoute />, { wrapper: Wrapper });
+    expect(screen.getByText('Loading catalog…')).toBeOnTheScreen();
+    expect(mockProducts).not.toHaveBeenCalled();
+    expect(mockVariants).not.toHaveBeenCalled();
+  }
+);
+
+it('pages products, applies valid product search only on submission, and clears it', async () => {
+  const plain = {
+    ...product,
+    id: 'test-product-2',
+    name: 'TEST-ONLY Plain',
+    category: null,
+    description: null,
+  };
+  mockProducts
+    .mockResolvedValueOnce({ items: [product], cursor: 'product-page-2' })
+    .mockResolvedValueOnce({ items: [plain], cursor: null })
+    .mockResolvedValueOnce({ items: [], cursor: null })
+    .mockResolvedValue({ items: [plain], cursor: null });
+  await render(<CatalogRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+  expect(
+    await screen.findByRole('button', { name: 'View variants for TEST-ONLY Plain' })
+  ).toBeOnTheScreen();
+  expect(mockProducts.mock.calls[1]?.[2]).toMatchObject({ cursor: 'product-page-2' });
+  await fireEvent.changeText(screen.getByLabelText('Search products or SKU'), 'TEST missing');
+  expect(mockProducts).toHaveBeenCalledTimes(2);
+  await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByText('No matching products')).toBeOnTheScreen();
+  expect(mockProducts.mock.calls.at(-1)?.[2]).toMatchObject({ q: 'TEST missing' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
+  await waitFor(() => expect(mockProducts.mock.calls.at(-1)?.[2]).toMatchObject({ q: undefined }));
+  expect(
+    await screen.findByRole('button', { name: 'View variants for TEST-ONLY Plain' })
+  ).toBeOnTheScreen();
+  expect(screen.queryByText('TEST-ONLY Description')).toBeNull();
+});
+
+it('blocks a NUL-containing search instead of contacting the catalog API', async () => {
+  await render(<CatalogRoute />, { wrapper: Wrapper });
+  await screen.findByRole('button', { name: 'View variants for TEST-ONLY Product' });
+  await fireEvent.changeText(screen.getByLabelText('Search products or SKU'), 'TEST\0invalid');
+  expect(screen.getByRole('alert')).toHaveTextContent('Remove unsupported characters.');
+  expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+  expect(mockProducts).toHaveBeenCalledTimes(1);
+});
+
+it('recovers failed inventory and shows default label and missing SKU truthfully', async () => {
+  const plain = { ...variant, label: null, sku: null, onHand: 0, reserved: 0, available: 0 };
+  mockVariants
+    .mockRejectedValueOnce(new Error('TEST-ONLY inventory failure'))
+    .mockResolvedValue({ items: [plain], cursor: null });
+  await render(<CatalogRoute />, { wrapper: Wrapper });
+  await fireEvent.press(screen.getByRole('tab', { name: 'Inventory' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load inventory.');
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('Default variant')).toBeOnTheScreen();
+  expect(screen.getByText('No SKU')).toBeOnTheScreen();
+  expect(screen.getAllByText('0')).toHaveLength(3);
 });
