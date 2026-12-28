@@ -30,6 +30,11 @@ export function isOrderCreateEnabled(env: Pick<Env, 'ORDERS_CREATE_ENABLED'>) {
   return env.ORDERS_CREATE_ENABLED;
 }
 
+/** Reports whether live product creation is explicitly on; it is off unless CATALOG_WRITES_ENABLED=true. */
+export function isCatalogWritesEnabled(env: Pick<Env, 'CATALOG_WRITES_ENABLED'>) {
+  return env.CATALOG_WRITES_ENABLED;
+}
+
 /** Fails with the names that are missing when an inbox feature is on or when a group of names is only partly set. */
 export function assertInboxEnv(env: Env) {
   for (const group of INBOX_REQUIRED_TOGETHER) {

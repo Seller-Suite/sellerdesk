@@ -7,7 +7,7 @@ import { createProduct } from '../../../src/modules/productManagement/createProd
 import { ProductRequestError } from '../../../src/modules/productManagement/errors';
 import {
   denyCatalogWrites,
-  interimCatalogWritePolicy,
+  catalogWritePolicy,
 } from '../../../src/modules/productManagement/policy';
 import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
 
@@ -73,23 +73,19 @@ describe('createProduct (database-free)', () => {
   it('refuses a malformed actor without touching the database', async () => {
     const { db, calls } = createFakeDatabase([]);
     const error = await refusal(
-      createProduct(
-        db,
-        { actor: { ...ACTOR, userId: 'nope' }, input: INPUT },
-        interimCatalogWritePolicy
-      )
+      createProduct(db, { actor: { ...ACTOR, userId: 'nope' }, input: INPUT }, catalogWritePolicy)
     );
     expect(error.kind).toBe('forbidden');
     expect(argsOf(calls, 'insert')).toHaveLength(0);
   });
 
   it.each([
-    ['no active membership', [[]], interimCatalogWritePolicy],
+    ['no active membership', [[]], catalogWritePolicy],
     ['a role the policy denies', [MEMBER], denyCatalogWrites],
     [
       'a role without the permission',
       [[{ role: WorkspaceRole.AGENT, currency: 'INR' }]],
-      interimCatalogWritePolicy,
+      catalogWritePolicy,
     ],
     ['an unknown stored role', [[{ role: 'superuser', currency: 'INR' }]], () => true],
   ])('is forbidden with %s, before any write', async (_label, queue, policy) => {
@@ -102,11 +98,7 @@ describe('createProduct (database-free)', () => {
   it('reports a field-level validation error and writes nothing', async () => {
     const { db, calls } = createFakeDatabase([MEMBER]);
     const error = await refusal(
-      createProduct(
-        db,
-        { actor: ACTOR, input: { name: '', variants: [] } },
-        interimCatalogWritePolicy
-      )
+      createProduct(db, { actor: ACTOR, input: { name: '', variants: [] } }, catalogWritePolicy)
     );
     expect(error.kind).toBe('validation_failed');
     expect(Object.keys(error.fields ?? {}).sort()).toEqual(['name', 'variants']);
@@ -116,7 +108,7 @@ describe('createProduct (database-free)', () => {
   it('refuses a workspace currency the launch allowlist does not support', async () => {
     const { db, calls } = createFakeDatabase([[{ role: WorkspaceRole.OWNER, currency: 'USD' }]]);
     const error = await refusal(
-      createProduct(db, { actor: ACTOR, input: INPUT }, interimCatalogWritePolicy)
+      createProduct(db, { actor: ACTOR, input: INPUT }, catalogWritePolicy)
     );
     expect(error.fields).toHaveProperty('currency');
     expect(argsOf(calls, 'insert')).toHaveLength(0);
@@ -125,7 +117,7 @@ describe('createProduct (database-free)', () => {
   it('reports an already-used SKU by field and writes nothing', async () => {
     const { db, calls } = createFakeDatabase([MEMBER, [{ sku: 'SKU-M' }]]);
     const error = await refusal(
-      createProduct(db, { actor: ACTOR, input: INPUT }, interimCatalogWritePolicy)
+      createProduct(db, { actor: ACTOR, input: INPUT }, catalogWritePolicy)
     );
     expect(error.kind).toBe('sku_conflict');
     expect(error.fields).toEqual({ 'variants.0.sku': expect.any(String) });
@@ -142,11 +134,7 @@ describe('createProduct (database-free)', () => {
       echoVariants([{ id: variantId }]),
     ]);
 
-    const { product } = await createProduct(
-      db,
-      { actor: ACTOR, input: INPUT },
-      interimCatalogWritePolicy
-    );
+    const { product } = await createProduct(db, { actor: ACTOR, input: INPUT }, catalogWritePolicy);
 
     expect(argsOf(calls, 'insert')).toEqual([[products], [productVariants]]);
     const written = calls.filter((call) => call.method === 'values').map((call) => call.args[0]);
@@ -174,7 +162,7 @@ describe('createProduct (database-free)', () => {
     });
     const { db } = createFakeDatabase([MEMBER, [], [PRODUCT_ROW], violation, [{ sku: 'SKU-M' }]]);
     const error = await refusal(
-      createProduct(db, { actor: ACTOR, input: INPUT }, interimCatalogWritePolicy)
+      createProduct(db, { actor: ACTOR, input: INPUT }, catalogWritePolicy)
     );
     expect(error.kind).toBe('sku_conflict');
     expect(error.fields).toEqual({ 'variants.0.sku': expect.any(String) });
@@ -187,7 +175,7 @@ describe('createProduct (database-free)', () => {
     });
     const { db } = createFakeDatabase([MEMBER, [], [PRODUCT_ROW], violation, []]);
     const error = await refusal(
-      createProduct(db, { actor: ACTOR, input: INPUT }, interimCatalogWritePolicy)
+      createProduct(db, { actor: ACTOR, input: INPUT }, catalogWritePolicy)
     );
     expect(error.fields).toEqual({ variants: expect.any(String) });
   });
@@ -196,7 +184,7 @@ describe('createProduct (database-free)', () => {
     const failure = new Error('connection lost');
     const { db } = createFakeDatabase([MEMBER, [], failure]);
     await expect(
-      createProduct(db, { actor: ACTOR, input: INPUT }, interimCatalogWritePolicy)
+      createProduct(db, { actor: ACTOR, input: INPUT }, catalogWritePolicy)
     ).rejects.toBe(failure);
   });
 
@@ -207,7 +195,7 @@ describe('createProduct (database-free)', () => {
       createProduct(
         db,
         { actor: ACTOR, input: { name: 'Gift wrap', variants: [{ salePriceMinor: 5 }] } },
-        interimCatalogWritePolicy
+        catalogWritePolicy
       )
     ).rejects.toBe(failure);
     expect(calls.filter((call) => call.method === 'from')).toHaveLength(1);

@@ -19,6 +19,7 @@ describe('API_ERROR_CODES', () => {
         'validation_failed',
         'payload_too_large',
         'idempotency_conflict',
+        'sku_conflict',
         'retry_not_allowed',
         'connect_attempt_invalid',
         'window_expired',
@@ -38,6 +39,12 @@ describe('API_ERROR_CODES', () => {
     for (const code of Object.values(API_ERROR_CODES)) {
       expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
     }
+  });
+
+  it('keeps the SKU conflict code distinct from validation and idempotency conflicts', () => {
+    expect(API_ERROR_CODES.SKU_CONFLICT).toBe('sku_conflict');
+    expect(API_ERROR_CODES.SKU_CONFLICT).not.toBe(API_ERROR_CODES.VALIDATION_FAILED);
+    expect(API_ERROR_CODES.SKU_CONFLICT).not.toBe(API_ERROR_CODES.IDEMPOTENCY_CONFLICT);
   });
 
   it('shares the validation code with the auth routes', () => {

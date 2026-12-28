@@ -4,6 +4,8 @@ import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
 import { createOrderRoutes } from './modules/orders/routes';
+import { createProduct } from './modules/productManagement/createProduct';
+import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
@@ -22,7 +24,12 @@ import Redis from 'ioredis';
 
 import { createApp } from './app';
 import { parseEnv } from './env';
-import { isOrderCreateEnabled, isOutboundSenderEnabled, parseCorsOrigins } from './env/utils';
+import {
+  isCatalogWritesEnabled,
+  isOrderCreateEnabled,
+  isOutboundSenderEnabled,
+  parseCorsOrigins,
+} from './env/utils';
 import { createAuthHandler } from './modules/auth/authHandler';
 import { createSessionUserReader, withAuthClientIp } from './modules/auth/utils';
 import { initializeMail } from './modules/mail';
@@ -110,6 +117,8 @@ const productRoutes = createProductRoutes({
   db,
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
+  createProduct: (request) => createProduct(db, request, catalogWritePolicy),
+  createEnabled: isCatalogWritesEnabled(env),
 });
 const app = createApp({
   webhookRoutes: metaWebhook({

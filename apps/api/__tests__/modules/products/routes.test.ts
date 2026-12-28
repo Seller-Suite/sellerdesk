@@ -20,6 +20,10 @@ function setup(results: unknown[]) {
         headers.has('anonymous') ? null : { id: 'synthetic', name: 'Seller', role: 'user' },
       findMembership: async (id) =>
         id === workspaceId ? { memberId: randomUUID(), role: WorkspaceRole.AGENT } : null,
+      createProduct: async () => {
+        throw new Error('reads never create products');
+      },
+      createEnabled: false,
     })
   );
   return { app, calls: fake.calls };

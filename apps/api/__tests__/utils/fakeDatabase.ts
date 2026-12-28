@@ -4,6 +4,7 @@ export type RecordedCall = { method: string; args: unknown[] };
 
 type FakeDatabase = {
   select: () => object;
+  selectDistinct: () => object;
   insert: (table: unknown) => object;
   execute: (query: unknown) => object;
   update: (table: unknown) => object;
@@ -57,6 +58,7 @@ export function createFakeDatabase(results: unknown[]) {
     delete: recorded('delete'),
     execute: recorded('execute'),
     select: () => createQuery(),
+    selectDistinct: () => createQuery(),
     insert: (table: unknown) => {
       calls.push({ method: 'insert', args: [table] });
       return createQuery();

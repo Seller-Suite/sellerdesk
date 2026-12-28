@@ -4,6 +4,7 @@ import { WorkspaceRole } from './enums';
 export const PERMISSIONS = [
   'inbox.read',
   'products.read',
+  'products.write',
   'inbox.reply',
   'customers.write',
   'customers.erase',
@@ -38,6 +39,7 @@ const MODERATOR_PERMISSIONS: readonly Permission[] = [...AGENT_PERMISSIONS, 'qui
 
 const ADMIN_PERMISSIONS: readonly Permission[] = [
   ...MODERATOR_PERMISSIONS,
+  'products.write',
   'orders.priceOverride',
   'customers.erase',
   'members.invite',

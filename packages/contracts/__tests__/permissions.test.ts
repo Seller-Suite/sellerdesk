@@ -18,6 +18,7 @@ const ROLES = [OWNER, ADMIN, MODERATOR, AGENT];
 const EXPECTED: Record<Permission, WorkspaceRole[]> = {
   'inbox.read': [OWNER, ADMIN, MODERATOR, AGENT],
   'products.read': [OWNER, ADMIN, MODERATOR, AGENT],
+  'products.write': [OWNER, ADMIN],
   'inbox.reply': [OWNER, ADMIN, MODERATOR, AGENT],
   'customers.write': [OWNER, ADMIN, MODERATOR, AGENT],
   'customers.erase': [OWNER, ADMIN],
