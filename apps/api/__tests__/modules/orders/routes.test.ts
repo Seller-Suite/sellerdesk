@@ -630,10 +630,14 @@ describe('POST /api/workspaces/:workspaceId/orders/:orderId/cancel', () => {
 describe.each([
   ['process', 'processOrder'],
   ['pack', 'packOrder'],
+  ['unpack', 'unpackOrder'],
   ['ship', 'shipOrder'],
   ['deliver', 'deliverOrder'],
+  ['return-to-origin', 'returnOrderToOrigin'],
 ] as const)('POST /api/workspaces/:workspaceId/orders/:orderId/%s', (step, dependency) => {
   const STEP_PATH = `${LIST_PATH}/${ORDER_ID}/${step}`;
+  const needsVersion = step === 'pack' || step === 'unpack';
+  const EXPECTED_VERSION = 7;
   type StepRequest = Parameters<(typeof UNUSED_FULFILMENT_STEPS)[typeof dependency]>[0];
   type StepResult = Awaited<ReturnType<(typeof UNUSED_FULFILMENT_STEPS)[typeof dependency]>>;
   const moved = { order: FAKE_ORDER, replayed: false } as StepResult;
@@ -646,9 +650,15 @@ describe.each([
     return buildApp(jest.fn(), { ...options, fulfilment: { [dependency]: stepFake } });
   }
 
-  /** Posts the step with no body, as the client does. */
+  /** Posts the step as the client does: pack and unpack carry the order version they saw, the others have no body. */
   function stepRequest(app: ReturnType<typeof buildApp>, path = STEP_PATH) {
-    return app.request(path, { method: 'POST' });
+    return needsVersion
+      ? app.request(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ expectedVersion: EXPECTED_VERSION }),
+        })
+      : app.request(path, { method: 'POST' });
   }
 
   it('runs with the workspace, member and permissions from the session, never the request', async () => {
@@ -666,6 +676,9 @@ describe.each([
       orderId: ORDER_ID,
     });
     expect(request.permissions).toContain('orders.create');
+    if (needsVersion) {
+      expect(request).toMatchObject({ expectedVersion: EXPECTED_VERSION });
+    }
   });
 
   it('answers 200 with the same body on a replay', async () => {
@@ -766,3 +779,77 @@ describe.each([
     }
   });
 });
+
+describe.each([
+  ['pack', 'packOrder'],
+  ['unpack', 'unpackOrder'],
+] as const)(
+  'POST /api/workspaces/:workspaceId/orders/:orderId/%s version precondition',
+  (step, dependency) => {
+    const STEP_PATH = `${LIST_PATH}/${ORDER_ID}/${step}`;
+    const moved = { order: FAKE_ORDER, replayed: false } as never;
+
+    /** Builds the app with the step replaced by a fake, and posts the given raw body. */
+    function post(
+      body: string | undefined,
+      options: { createEnabled?: boolean; fake?: jest.Mock } = {}
+    ) {
+      const fake = options.fake ?? jest.fn(async () => moved);
+      const app = buildApp(jest.fn(), {
+        createEnabled: options.createEnabled,
+        fulfilment: { [dependency]: fake },
+      });
+      return {
+        fake,
+        response: app.request(STEP_PATH, {
+          method: 'POST',
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          body,
+        }),
+      };
+    }
+
+    it('requires a JSON body with a positive integer expectedVersion, and never calls the service without one', async () => {
+      const invalid: [string | undefined, number][] = [
+        [undefined, 400],
+        ['not json', 400],
+        ['{}', 422],
+        [JSON.stringify({ expectedVersion: 0 }), 422],
+        [JSON.stringify({ expectedVersion: -1 }), 422],
+        [JSON.stringify({ expectedVersion: 1.5 }), 422],
+        [JSON.stringify({ expectedVersion: '3' }), 422],
+        [JSON.stringify({ expectedVersion: 2_147_483_648 }), 422],
+        [JSON.stringify({ expectedVersion: 3, extra: true }), 422],
+      ];
+      for (const [body, status] of invalid) {
+        const { fake, response } = post(body);
+        expect((await response).status).toBe(status);
+        expect(fake).not.toHaveBeenCalled();
+      }
+    });
+
+    it('passes the validated expectedVersion to the service', async () => {
+      const { fake, response } = post(JSON.stringify({ expectedVersion: 41 }));
+      expect((await response).status).toBe(200);
+      expect(fake.mock.calls[0]![0]).toMatchObject({ orderId: ORDER_ID, expectedVersion: 41 });
+    });
+
+    it('answers a stale version with 409 order_version_conflict', async () => {
+      const fake = jest.fn(async () => {
+        throw new OrderRequestError('version_conflict');
+      });
+      const { response } = post(JSON.stringify({ expectedVersion: 1 }), { fake });
+      const result = await response;
+      expect(result.status).toBe(409);
+      expect((await result.json()).error.code).toBe('order_version_conflict');
+    });
+
+    it('answers the gate with 503 before reading or validating the body', async () => {
+      for (const body of [undefined, 'not json', '{}', JSON.stringify({ expectedVersion: 1 })]) {
+        const { fake, response } = post(body, { createEnabled: false });
+        expect((await response).status).toBe(503);
+        expect(fake).not.toHaveBeenCalled();
+      }
+    });
+  }
+);

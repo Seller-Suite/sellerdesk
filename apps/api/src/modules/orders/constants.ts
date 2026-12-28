@@ -21,6 +21,9 @@ export const ORDER_MESSAGES = {
   ORDER_NOT_PACKABLE: 'This order is not ready to be packed.',
   ORDER_NOT_SHIPPABLE: 'This order is not ready to be shipped.',
   ORDER_NOT_DELIVERABLE: 'This order is not ready to be marked delivered.',
+  VERSION_CONFLICT: 'This order changed since you loaded it. Reload it and try again.',
+  ORDER_NOT_UNPACKABLE: 'This order is not packed, so it cannot be unpacked.',
+  ORDER_NOT_RETURNABLE_TO_ORIGIN: 'This order is not shipped, so it cannot be returned to origin.',
 } as const;
 
 /** Version tag inside the opaque order cursor, so the format can change without breaking old tokens silently. */
@@ -52,3 +55,9 @@ export const ORDER_PROCESS_PERMISSION: Permission = 'orders.create';
 
 /** Packing is a fulfilment step of the same kind, so it needs the same permission as placing one. */
 export const ORDER_PACK_PERMISSION: Permission = 'orders.create';
+
+/** Unpacking is a fulfilment step of the same kind, so it needs the same permission as placing one. */
+export const ORDER_UNPACK_PERMISSION: Permission = 'orders.create';
+
+/** Marking a shipped parcel returned to origin is a fulfilment step of the same kind, so it needs the same permission as placing one. */
+export const ORDER_RETURN_TO_ORIGIN_PERMISSION: Permission = 'orders.create';

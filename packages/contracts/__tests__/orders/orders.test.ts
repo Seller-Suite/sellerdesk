@@ -4,6 +4,7 @@ import {
   createManualOrderInputSchema,
   orderRecordSchema,
   OrderDomainError,
+  orderVersionPreconditionSchema,
   publicOrderSchema,
   toPublicOrder,
   type OrderRecord,
@@ -14,9 +15,9 @@ const ID = (digit: string) =>
   `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
 
 const address = {
-  recipientName: 'Asha Rao',
-  phone: '+919812345678',
-  line1: '12 MG Road',
+  recipientName: 'Test Recipient',
+  phone: '+12025550123',
+  line1: '1 Example Road',
   city: 'Bengaluru',
   state: 'Karnataka',
   postalCode: '560001',
@@ -47,6 +48,7 @@ const item = {
 
 const record: OrderRecord = {
   id: ID('4'),
+  version: 3,
   orderNumber: 'ORD-0001',
   customerId: ID('1'),
   conversationId: null,
@@ -90,7 +92,7 @@ describe('addressSnapshotSchema', () => {
   it.each([
     ['bad PIN', { ...address, postalCode: '56001' }],
     ['PIN starting with zero', { ...address, postalCode: '060001' }],
-    ['bad phone', { ...address, phone: '9812345678' }],
+    ['bad phone', { ...address, phone: '2025550123' }],
     ['bad country code', { ...address, country: 'india' }],
     ['blank name', { ...address, recipientName: '  ' }],
     ['unknown field', { ...address, landmark: 'x' }],
@@ -152,6 +154,7 @@ describe('public order privacy', () => {
     expect(Object.keys(publicOrder).sort()).toEqual(
       [
         'id',
+        'version',
         'orderNumber',
         'customerId',
         'conversationId',
@@ -246,5 +249,34 @@ describe('OrderDomainError', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.code).toBe('OVERPAYMENT');
     expect(error.name).toBe('OrderDomainError');
+  });
+});
+
+describe('order version precondition', () => {
+  it('accepts a positive whole expectedVersion and nothing else', () => {
+    expect(orderVersionPreconditionSchema.parse({ expectedVersion: 4 })).toEqual({
+      expectedVersion: 4,
+    });
+    for (const value of [
+      {},
+      { expectedVersion: 0 },
+      { expectedVersion: -1 },
+      { expectedVersion: 1.5 },
+      { expectedVersion: '4' },
+      { expectedVersion: null },
+      { expectedVersion: Number.MAX_SAFE_INTEGER },
+      { expectedVersion: 4, status: 'packed' },
+    ]) {
+      expect(orderVersionPreconditionSchema.safeParse(value).success).toBe(false);
+    }
+  });
+
+  it('exposes the order version publicly and requires it to be a positive whole number', () => {
+    expect(toPublicOrder(record).version).toBe(3);
+    expect(publicOrderSchema.safeParse({ ...toPublicOrder(record), version: 0 }).success).toBe(
+      false
+    );
+    const { version: _omitted, ...withoutVersion } = toPublicOrder(record);
+    expect(publicOrderSchema.safeParse(withoutVersion).success).toBe(false);
   });
 });

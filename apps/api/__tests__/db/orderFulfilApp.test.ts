@@ -10,7 +10,7 @@ import {
   workspaceMembers,
   type Database,
 } from '@repo/database';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 
 import { createApp } from '../../src/app';
@@ -21,7 +21,9 @@ import {
   deliverOrder,
   packOrder,
   processOrder,
+  returnOrderToOrigin,
   shipOrder,
+  unpackOrder,
 } from '../../src/modules/orders/fulfilOrder';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
@@ -47,6 +49,7 @@ const ADDRESS = {
   country: 'IN',
 };
 const STEPS = ['process', 'pack', 'ship', 'deliver'] as const;
+const ALL_STEPS = [...STEPS, 'unpack', 'return-to-origin'] as const;
 
 describe('composed app: fulfilment progression over HTTP (real Postgres)', () => {
   let test: TestDatabase;
@@ -126,6 +129,8 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
         packOrder: (request) => packOrder(db, request),
         shipOrder: (request) => shipOrder(db, request),
         deliverOrder: (request) => deliverOrder(db, request),
+        unpackOrder: (request) => unpackOrder(db, request),
+        returnOrderToOrigin: (request) => returnOrderToOrigin(db, request),
       }),
       orderPaymentRoutes: createOrderPaymentRoutes({
         getSessionUser,
@@ -180,14 +185,28 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     return created;
   }
 
-  /** Posts one fulfilment step (or cancel) for an order. */
-  function step(
+  /** The stored version of an order, as a caller that just read it would see it. */
+  async function versionOf(orderId: string): Promise<number> {
+    const [row] = await db
+      .select({ version: orders.version })
+      .from(orders)
+      .where(eq(orders.id, orderId));
+    return row?.version ?? 1;
+  }
+
+  /** Posts one fulfilment step (or cancel); pack and unpack carry the version the caller saw, by default the current one. */
+  async function step(
     app: App,
     orderId: string,
-    name: (typeof STEPS)[number] | 'cancel',
-    user?: CatalogActor
+    name: (typeof ALL_STEPS)[number] | 'cancel',
+    user?: CatalogActor,
+    seenVersion?: number
   ) {
-    return send(app, `/orders/${orderId}/${name}`, { method: 'POST', user });
+    const versioned = name === 'pack' || name === 'unpack';
+    const body = versioned
+      ? { expectedVersion: seenVersion ?? (await versionOf(orderId)) }
+      : undefined;
+    return send(app, `/orders/${orderId}/${name}`, { method: 'POST', user, body });
   }
 
   /** Everything a fulfilment step may write: orders, stock, ledgers and payments, in a stable order. */
@@ -257,10 +276,11 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     const app = composeApp({ orders: true });
     const { orderId } = await createConfirmedOrder(app, 2);
     for (const name of STEPS) {
-      const first = await step(app, orderId, name);
+      const seen = await versionOf(orderId);
+      const first = await step(app, orderId, name, undefined, seen);
       expect(first.status).toBe(200);
       const before = await snapshot();
-      const replay = await step(app, orderId, name);
+      const replay = await step(app, orderId, name, undefined, seen);
       expect(replay.status).toBe(200);
       expect((await replay.json()).order).toEqual((await first.json()).order);
       expect(await snapshot()).toEqual(before);
@@ -306,7 +326,7 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     await step(open, orderId, 'process');
     const before = await snapshot();
     const closed = composeApp({ orders: false });
-    for (const name of STEPS) {
+    for (const name of ALL_STEPS) {
       expect((await step(closed, orderId, name)).status).toBe(503);
       expect((await send(closed, `/orders/not-a-uuid/${name}`, { method: 'POST' })).status).toBe(
         503
@@ -321,7 +341,7 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
   it('answers 401 and 404 before the gate and a malformed id with the same 404 as a missing order', async () => {
     const closed = composeApp({ orders: false });
     const open = composeApp({ orders: true });
-    for (const name of STEPS) {
+    for (const name of ALL_STEPS) {
       const signedOut = await closed.request(
         `/api/workspaces/${admin.workspaceId}/orders/${randomUUID()}/${name}`,
         { method: 'POST' }
@@ -333,7 +353,10 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
       });
       expect(stranger.status).toBe(404);
       const missing = await step(open, randomUUID(), name);
-      const malformed = await send(open, `/orders/not-a-uuid/${name}`, { method: 'POST' });
+      const malformed = await send(open, `/orders/not-a-uuid/${name}`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(missing.status).toBe(404);
       expect(malformed.status).toBe(404);
       expect(await malformed.json()).toEqual(await missing.json());
@@ -402,7 +425,7 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     expect((await step(app, orderId, 'cancel')).status).toBe(200);
     expect(await level()).toEqual({ onHand: 10, reserved: 0 });
     const before = await snapshot();
-    for (const name of STEPS) {
+    for (const name of ALL_STEPS) {
       const response = await step(app, orderId, name);
       expect(response.status).toBe(422);
       expect((await response.json()).error.fields).toHaveProperty('status');
@@ -442,14 +465,14 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     await step(app, orderId, 'process');
     await step(app, orderId, 'pack');
     const before = await snapshot();
-    for (const name of STEPS) {
+    for (const name of ALL_STEPS) {
       expect((await step(app, orderId, name, outsider)).status).toBe(404);
     }
     await db
       .update(workspaceMembers)
       .set({ removedAt: new Date() })
       .where(eq(workspaceMembers.id, agent.memberId));
-    for (const name of STEPS) {
+    for (const name of ALL_STEPS) {
       expect((await step(app, orderId, name)).status).toBe(403);
     }
     expect(await snapshot()).toEqual(before);
@@ -475,11 +498,16 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     for (let round = 0; round < 8; round += 1) {
       const { orderId } = await createConfirmedOrder(app, 1);
       await step(app, orderId, 'process');
+      const seen = await versionOf(orderId);
       const [packed, cancelled] = await Promise.all([
-        step(app, orderId, 'pack'),
+        step(app, orderId, 'pack', undefined, seen),
         step(app, orderId, 'cancel'),
       ]);
-      expect([packed.status, cancelled.status].sort()).toEqual([200, 422]);
+      // The loser of the race is refused deterministically: a pack that lost to the cancel is stale (409),
+      // a cancel that lost to the pack finds a packed order (422).
+      expect([packed.status, cancelled.status]).toEqual(
+        packed.status === 200 ? [200, 422] : [409, 200]
+      );
       const shipped = await step(app, orderId, 'ship');
       if (packed.status === 200) {
         packWins += 1;
@@ -513,5 +541,359 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
     expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200]);
     expect(await level()).toEqual({ onHand: 0, reserved: 0 });
     expect((await movementKinds()).filter((kind) => kind === 'deduct')).toHaveLength(2);
+  });
+
+  /** Walks a fresh confirmed order up to the given step and returns it. */
+  async function orderAt(app: App, upTo: (typeof ALL_STEPS)[number][], quantity = 3) {
+    const created = await createConfirmedOrder(app, quantity);
+    for (const name of upTo) {
+      expect((await step(app, created.orderId, name)).status).toBe(200);
+    }
+    return created;
+  }
+
+  describe('unpack', () => {
+    it('moves a packed order back to unfulfilled with no stock move, then lets it be packed and shipped again', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process', 'pack']);
+      const before = await snapshot();
+      const response = await step(app, orderId, 'unpack');
+      expect(response.status).toBe(200);
+      expect((await response.json()).order).toMatchObject({
+        status: 'processing',
+        fulfilmentStatus: 'unfulfilled',
+      });
+      expect(await level()).toEqual({ onHand: 10, reserved: 3 });
+      const after = await snapshot();
+      expect(after.movements).toEqual(before.movements);
+      expect(after.variants).toEqual(before.variants);
+      expect(after.payments).toEqual(before.payments);
+      expect(await movementKinds()).toEqual(['reserve']);
+
+      expect((await step(app, orderId, 'ship')).status).toBe(422);
+      expect((await step(app, orderId, 'pack')).status).toBe(200);
+      expect((await step(app, orderId, 'ship')).status).toBe(200);
+      expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+      expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+    });
+
+    it('replays with 200 and writes nothing, and a many-way concurrent unpack changes the order once', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process', 'pack']);
+      const seen = await versionOf(orderId);
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => step(app, orderId, 'unpack', undefined, seen))
+      );
+      expect(responses.map((response) => response.status)).toEqual(Array(6).fill(200));
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(row).toMatchObject({ status: 'processing', fulfilmentStatus: 'unfulfilled' });
+      const before = await snapshot();
+      const replay = await step(app, orderId, 'unpack', undefined, seen);
+      expect(replay.status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses a confirmed, shipped, rto, delivered or cancelled order with 422 and writes nothing', async () => {
+      const app = composeApp({ orders: true });
+      const confirmed = await orderAt(app, [], 1);
+      const shipped = await orderAt(app, ['process', 'pack', 'ship'], 1);
+      const returned = await orderAt(app, ['process', 'pack', 'ship', 'return-to-origin'], 1);
+      const delivered = await orderAt(app, ['process', 'pack', 'ship', 'deliver'], 1);
+      const cancelled = await orderAt(app, [], 1);
+      await step(app, cancelled.orderId, 'cancel');
+      const before = await snapshot();
+      for (const { orderId } of [confirmed, shipped, returned, delivered, cancelled]) {
+        const response = await step(app, orderId, 'unpack');
+        expect(response.status).toBe(422);
+        expect((await response.json()).error.fields).toHaveProperty('status');
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('leaves an unpacked order cancellable, releasing exactly its reservation', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process', 'pack']);
+      expect((await step(app, orderId, 'cancel')).status).toBe(422);
+      await step(app, orderId, 'unpack');
+      expect((await step(app, orderId, 'cancel')).status).toBe(200);
+      expect(await level()).toEqual({ onHand: 10, reserved: 0 });
+      expect(await movementKinds()).toEqual(['release', 'reserve']);
+    });
+
+    it('leaves payments independent: a part payment stays as recorded', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, totalMinor } = await orderAt(app, ['process', 'pack']);
+      await send(app, `/orders/${orderId}/payments`, {
+        method: 'POST',
+        key: 'pay-unpack',
+        body: { amountMinor: Math.floor(totalMinor / 2), method: 'cash', reference: 'CASH-9' },
+      });
+      const ledger = await db.select().from(orderPaymentEntries);
+      expect((await step(app, orderId, 'unpack')).status).toBe(200);
+      expect(await db.select().from(orderPaymentEntries)).toEqual(ledger);
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(row!.paymentStatus).toBe('partially_paid');
+    });
+
+    it('lets exactly one of a concurrent unpack and ship win and keeps stock consistent', async () => {
+      const app = composeApp({ orders: true });
+      let shipWins = 0;
+      let unpackWins = 0;
+      for (let round = 0; round < 8; round += 1) {
+        const { orderId } = await orderAt(app, ['process', 'pack'], 1);
+        const seen = await versionOf(orderId);
+        const [unpacked, shipped] = await Promise.all([
+          step(app, orderId, 'unpack', undefined, seen),
+          step(app, orderId, 'ship'),
+        ]);
+        // A ship that lost to the unpack finds an unpacked order (422); an unpack that lost to the ship is stale (409).
+        expect([unpacked.status, shipped.status]).toEqual(
+          unpacked.status === 200 ? [200, 422] : [409, 200]
+        );
+        if (shipped.status === 200) shipWins += 1;
+        else unpackWins += 1;
+      }
+      const kinds = await movementKinds();
+      expect(kinds.filter((kind) => kind === 'deduct')).toHaveLength(shipWins);
+      expect(kinds.filter((kind) => kind === 'reserve')).toHaveLength(8);
+      expect(await level()).toEqual({ onHand: 10 - shipWins, reserved: unpackWins });
+    });
+  });
+
+  describe('return to origin', () => {
+    it('marks a shipped parcel rto with the order still shipped, the deduction kept and no restock, refund or return', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, totalMinor } = await orderAt(app, ['process', 'pack']);
+      await send(app, `/orders/${orderId}/payments`, {
+        method: 'POST',
+        key: 'pay-rto',
+        body: { amountMinor: totalMinor, method: 'upi', reference: 'UPI-RTO' },
+      });
+      await step(app, orderId, 'ship');
+      const before = await snapshot();
+      const response = await step(app, orderId, 'return-to-origin');
+      expect(response.status).toBe(200);
+      expect((await response.json()).order).toMatchObject({
+        status: 'shipped',
+        fulfilmentStatus: 'rto',
+        returnStatus: 'none',
+        paymentStatus: 'paid',
+      });
+      expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+      const after = await snapshot();
+      expect(after.movements).toEqual(before.movements);
+      expect(after.variants).toEqual(before.variants);
+      expect(after.payments).toEqual(before.payments);
+      expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+    });
+
+    it('replays with 200 and writes nothing, and concurrent requests change the order once', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process', 'pack', 'ship']);
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => step(app, orderId, 'return-to-origin'))
+      );
+      expect(responses.map((response) => response.status)).toEqual(Array(6).fill(200));
+      const before = await snapshot();
+      const replay = await step(app, orderId, 'return-to-origin');
+      expect(replay.status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses an unshipped, delivered or cancelled order with 422 and writes nothing', async () => {
+      const app = composeApp({ orders: true });
+      const confirmed = await orderAt(app, [], 1);
+      const processing = await orderAt(app, ['process'], 1);
+      const packed = await orderAt(app, ['process', 'pack'], 1);
+      const delivered = await orderAt(app, ['process', 'pack', 'ship', 'deliver'], 1);
+      const cancelled = await orderAt(app, [], 1);
+      await step(app, cancelled.orderId, 'cancel');
+      const before = await snapshot();
+      for (const { orderId } of [confirmed, processing, packed, delivered, cancelled]) {
+        const response = await step(app, orderId, 'return-to-origin');
+        expect(response.status).toBe(422);
+        expect((await response.json()).error.fields).toHaveProperty('status');
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('is terminal for fulfilment: deliver, ship, pack, process, unpack and cancel are refused afterwards', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process', 'pack', 'ship', 'return-to-origin']);
+      const before = await snapshot();
+      for (const name of ['deliver', 'ship', 'pack', 'process', 'unpack', 'cancel'] as const) {
+        expect((await step(app, orderId, name)).status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+      expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+    });
+
+    it('lets exactly one of a concurrent deliver and return-to-origin win', async () => {
+      const app = composeApp({ orders: true });
+      let delivered = 0;
+      let returned = 0;
+      for (let round = 0; round < 8; round += 1) {
+        const { orderId } = await orderAt(app, ['process', 'pack', 'ship'], 1);
+        const [deliver, rto] = await Promise.all([
+          step(app, orderId, 'deliver'),
+          step(app, orderId, 'return-to-origin'),
+        ]);
+        expect([deliver.status, rto.status].sort()).toEqual([200, 422]);
+        if (deliver.status === 200) delivered += 1;
+        else returned += 1;
+        const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+        expect(row).toMatchObject(
+          deliver.status === 200
+            ? { status: 'delivered', fulfilmentStatus: 'delivered' }
+            : { status: 'shipped', fulfilmentStatus: 'rto' }
+        );
+      }
+      expect(delivered + returned).toBe(8);
+      expect(await level()).toEqual({ onHand: 2, reserved: 0 });
+      expect((await movementKinds()).filter((kind) => kind === 'deduct')).toHaveLength(8);
+    });
+  });
+
+  describe('expected-version precondition on pack and unpack', () => {
+    /** Posts pack or unpack with exactly the given raw body (no body when undefined). */
+    function raw(app: App, orderId: string, name: 'pack' | 'unpack', body?: unknown) {
+      return send(app, `/orders/${orderId}/${name}`, { method: 'POST', body });
+    }
+
+    /** Bumps the order version the way any other transition would, leaving every other column alone. */
+    async function bumpVersion(orderId: string) {
+      await db
+        .update(orders)
+        .set({ version: sql`${orders.version} + 1` })
+        .where(eq(orders.id, orderId));
+    }
+
+    it('refuses a delayed first pack and a delayed first unpack after pack, unpack and repack, writing nothing', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process']);
+      const first = await versionOf(orderId);
+      expect((await step(app, orderId, 'pack', undefined, first)).status).toBe(200);
+      expect((await step(app, orderId, 'unpack', undefined, first + 1)).status).toBe(200);
+
+      // Unpacked: a delayed first pack (expects the version before the unpack) must not repack.
+      let before = await snapshot();
+      const latePack = await step(app, orderId, 'pack', undefined, first);
+      expect(latePack.status).toBe(409);
+      expect((await latePack.json()).error.code).toBe('order_version_conflict');
+      expect(await snapshot()).toEqual(before);
+
+      expect((await step(app, orderId, 'pack', undefined, first + 2)).status).toBe(200);
+      expect(await versionOf(orderId)).toBe(first + 3);
+
+      // Repacked: delayed first unpack and delayed first pack are both stale and neither undoes the repack.
+      before = await snapshot();
+      for (const [name, seen] of [
+        ['unpack', first + 1],
+        ['pack', first],
+        ['unpack', first],
+        ['pack', first + 1],
+      ] as const) {
+        const late = await step(app, orderId, name, undefined, seen);
+        expect(late.status).toBe(409);
+        expect((await late.json()).error.code).toBe('order_version_conflict');
+      }
+      expect(await snapshot()).toEqual(before);
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      expect(row).toMatchObject({
+        status: 'processing',
+        fulfilmentStatus: 'packed',
+        version: first + 3,
+      });
+
+      // The exact retry of the latest move still replays, and the current version still works.
+      expect((await step(app, orderId, 'pack', undefined, first + 2)).status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+      expect((await step(app, orderId, 'unpack', undefined, first + 3)).status).toBe(200);
+    });
+
+    it('treats a duplicate request at the current version as one move, however many arrive together', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process']);
+      const seenPack = await versionOf(orderId);
+      const packs = await Promise.all(
+        Array.from({ length: 6 }, () => step(app, orderId, 'pack', undefined, seenPack))
+      );
+      expect(packs.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect(await versionOf(orderId)).toBe(seenPack + 1);
+
+      const unpacks = await Promise.all(
+        Array.from({ length: 6 }, () => step(app, orderId, 'unpack', undefined, seenPack + 1))
+      );
+      expect(unpacks.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect(await versionOf(orderId)).toBe(seenPack + 2);
+      expect(await movementKinds()).toEqual(['reserve']);
+    });
+
+    it('refuses a stale request when an unrelated change bumped the version, and does not apply it later', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process']);
+      const seen = await versionOf(orderId);
+      await bumpVersion(orderId);
+      let before = await snapshot();
+      const stalePack = await step(app, orderId, 'pack', undefined, seen);
+      expect(stalePack.status).toBe(409);
+      expect(await snapshot()).toEqual(before);
+
+      expect((await step(app, orderId, 'pack', undefined, seen + 1)).status).toBe(200);
+      await bumpVersion(orderId);
+      before = await snapshot();
+      expect((await step(app, orderId, 'unpack', undefined, seen + 1)).status).toBe(409);
+      // Even the replay of the pack that already happened is stale once something else moved the order.
+      expect((await step(app, orderId, 'pack', undefined, seen + 1)).status).toBe(409);
+      expect(await snapshot()).toEqual(before);
+      expect((await step(app, orderId, 'unpack', undefined, seen + 3)).status).toBe(200);
+    });
+
+    it('is not blocked or bumped by a payment, which does not change the order version', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, totalMinor } = await orderAt(app, ['process']);
+      const seen = await versionOf(orderId);
+      const paid = await send(app, `/orders/${orderId}/payments`, {
+        method: 'POST',
+        key: 'pay-aba',
+        body: { amountMinor: Math.floor(totalMinor / 2), method: 'cash', reference: 'CASH-ABA' },
+      });
+      expect(paid.status).toBe(201);
+      expect(await versionOf(orderId)).toBe(seen);
+      expect((await step(app, orderId, 'pack', undefined, seen)).status).toBe(200);
+    });
+
+    it('rejects a missing, malformed or extra expectedVersion before touching the order', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, ['process', 'pack']);
+      const before = await snapshot();
+      for (const name of ['pack', 'unpack'] as const) {
+        expect((await raw(app, orderId, name)).status).toBe(400);
+        const missing = await raw(app, orderId, name, {});
+        expect(missing.status).toBe(422);
+        expect((await missing.json()).error.code).toBe('validation_failed');
+        for (const bad of [0, -1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 2, true]) {
+          expect((await raw(app, orderId, name, { expectedVersion: bad })).status).toBe(422);
+        }
+        const extra = await raw(app, orderId, name, { expectedVersion: 1, status: 'packed' });
+        expect(extra.status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('keeps the default-off gate in front of the body: 503 with no body, a bad body or a good one', async () => {
+      const closed = composeApp({ orders: false });
+      const open = composeApp({ orders: true });
+      const { orderId } = await orderAt(open, ['process', 'pack']);
+      const before = await snapshot();
+      for (const name of ['pack', 'unpack'] as const) {
+        expect((await raw(closed, orderId, name)).status).toBe(503);
+        expect((await raw(closed, orderId, name, {})).status).toBe(503);
+        expect((await raw(closed, orderId, name, { expectedVersion: 'x' })).status).toBe(503);
+        const good = { expectedVersion: await versionOf(orderId) };
+        expect((await raw(closed, orderId, name, good)).status).toBe(503);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
   });
 });

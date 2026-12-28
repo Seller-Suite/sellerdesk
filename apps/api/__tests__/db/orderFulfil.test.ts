@@ -110,6 +110,28 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
     await db.update(orders).set(state).where(eq(orders.id, orderId));
   }
 
+  /** The stored version of an order, or 1 when it does not exist, as a caller that just read it would send. */
+  async function versionOf(orderId: string): Promise<number> {
+    const [row] = await db
+      .select({ version: orders.version })
+      .from(orders)
+      .where(eq(orders.id, orderId));
+    return row?.version ?? 1;
+  }
+
+  /** Packs with the order's current version unless the caller passes the version it saw earlier. */
+  async function pack(packRequest: ShipOrderRequest, seenVersion?: number) {
+    return packOrder(db, {
+      ...packRequest,
+      expectedVersion: seenVersion ?? (await versionOf(packRequest.orderId)),
+    });
+  }
+
+  /** Retries a pack as a caller would that sent it at the version just before the order's current one. */
+  async function packReplay(packRequest: ShipOrderRequest) {
+    return pack(packRequest, (await versionOf(packRequest.orderId)) - 1);
+  }
+
   /** Places an order, reserves its stock through the real confirm service, moves it through the real process and pack services, so it is ready to ship. */
   async function placeShippableOrder(
     lines: LineSpec[],
@@ -123,7 +145,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       orderId,
     });
     await processOrder(db, request(orderId, {}, owner));
-    await packOrder(db, request(orderId, {}, owner));
+    await pack(request(orderId, {}, owner));
     return orderId;
   }
 
@@ -347,7 +369,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       const secondBefore = await level(second);
       const ledgerBefore = await movements();
 
-      const result = await packOrder(db, request(orderId));
+      const result = await pack(request(orderId));
       expect(result.replayed).toBe(false);
       expect(result.order).toMatchObject({ status: 'processing', fulfilmentStatus: 'packed' });
       expect(await orderState(orderId)).toMatchObject({
@@ -364,13 +386,14 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
 
     it('replays a packed order and serialises concurrent packs so exactly one moves it', async () => {
       const orderId = await placeProcessingOrder([{ quantity: 2 }]);
+      const seen = await versionOf(orderId);
       const results = await Promise.all([
-        packOrder(db, request(orderId)),
-        packOrder(db, request(orderId)),
-        packOrder(db, request(orderId)),
+        pack(request(orderId), seen),
+        pack(request(orderId), seen),
+        pack(request(orderId), seen),
       ]);
       expect(results.filter((result) => !result.replayed)).toHaveLength(1);
-      const again = await packOrder(db, request(orderId));
+      const again = await pack(request(orderId), seen);
       expect(again.replayed).toBe(true);
       expect(again.order).toEqual(results.find((result) => !result.replayed)!.order);
       expect((await orderState(orderId)).version).toBe(4);
@@ -387,12 +410,12 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
         .update(products)
         .set({ status: 'archived' })
         .where(eq(products.id, tenant.productId));
-      expect((await packOrder(db, request(orderId))).order.fulfilmentStatus).toBe('packed');
+      expect((await pack(request(orderId))).order.fulfilmentStatus).toBe('packed');
     });
 
     it('leaves a packed order uncancellable by the existing cancel step and keeps its reservation', async () => {
       const orderId = await placeProcessingOrder([{ quantity: 2 }]);
-      await packOrder(db, request(orderId));
+      await pack(request(orderId));
       expect((await refusal(cancelOrder(db, request(orderId)))).kind).toBe('validation_failed');
       expect(await level(tenant.variantId)).toMatchObject({ onHand: 10, reserved: 2 });
       expect(await movementsOfKind('release')).toHaveLength(0);
@@ -401,7 +424,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
     it('leaves payments untouched', async () => {
       const orderId = await placeProcessingOrder([{ quantity: 2 }]);
       await addPaymentEntry(db, tenant, orderId, 'payment', 5_000);
-      const result = await packOrder(db, request(orderId));
+      const result = await pack(request(orderId));
       expect(result.order.paymentStatus).toBe('partially_paid');
       expect(await db.select().from(orderPaymentEntries)).toHaveLength(1);
     });
@@ -425,7 +448,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       const before = await orderState(orderId);
       const variantBefore = await level(tenant.variantId);
       const ledgerBefore = await movements();
-      expect(await refusal(packOrder(db, request(orderId)))).toEqual(NOT_PACKABLE);
+      expect(await refusal(pack(request(orderId)))).toEqual(NOT_PACKABLE);
       expect(await orderState(orderId)).toEqual(before);
       expect(await level(tenant.variantId)).toEqual(variantBefore);
       expect(await movements()).toHaveLength(ledgerBefore.length);
@@ -435,9 +458,9 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
     it('fails closed on a processing order without its reservation, and on a packed replay that lost it', async () => {
       const orderId = await placeOrder(tenant, [{ quantity: 2 }]);
       await forceState(orderId, { status: 'processing' });
-      await expect(packOrder(db, request(orderId))).rejects.toThrow('order_ledger_inconsistent');
+      await expect(pack(request(orderId))).rejects.toThrow('order_ledger_inconsistent');
       await forceState(orderId, { fulfilmentStatus: 'packed' });
-      await expect(packOrder(db, request(orderId))).rejects.toThrow('order_ledger_inconsistent');
+      await expect(packReplay(request(orderId))).rejects.toThrow('order_ledger_inconsistent');
       expect(await movements()).toHaveLength(0);
       await expectNoLeakedTransactions();
     });
@@ -457,9 +480,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
         .update(productVariants)
         .set({ reserved: 2 })
         .where(eq(productVariants.id, tenant.variantId));
-      await expect(packOrder(db, request(wrongQuantity))).rejects.toThrow(
-        'order_ledger_inconsistent'
-      );
+      await expect(pack(request(wrongQuantity))).rejects.toThrow('order_ledger_inconsistent');
 
       for (const kind of ['release', 'deduct'] as const) {
         const orderId = await placeProcessingOrder([{ quantity: 1 }]);
@@ -471,9 +492,9 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
           kind,
           quantity: 1,
         });
-        await expect(packOrder(db, request(orderId))).rejects.toThrow('order_ledger_inconsistent');
+        await expect(pack(request(orderId))).rejects.toThrow('order_ledger_inconsistent');
         await forceState(orderId, { fulfilmentStatus: 'packed' });
-        await expect(packOrder(db, request(orderId))).rejects.toThrow('order_ledger_inconsistent');
+        await expect(packReplay(request(orderId))).rejects.toThrow('order_ledger_inconsistent');
       }
       expect((await orderState(wrongQuantity)).fulfilmentStatus).toBe('unfulfilled');
       await expectNoLeakedTransactions();
@@ -487,7 +508,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       ]);
       await db.update(productVariants).set({ reserved: 1 }).where(eq(productVariants.id, second));
       const ledgerBefore = await movements();
-      await expect(packOrder(db, request(orderId))).rejects.toThrow('order_stock_corrupt');
+      await expect(pack(request(orderId))).rejects.toThrow('order_stock_corrupt');
       expect(await orderState(orderId)).toMatchObject({
         status: 'processing',
         fulfilmentStatus: 'unfulfilled',
@@ -501,21 +522,21 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       const orderId = await placeProcessingOrder([{ quantity: 1 }]);
       const foreignOrder = await placeProcessingOrder([{ quantity: 1 }], other);
       const readOnly: Permission[] = ['orders.read', 'inbox.read'];
-      expect((await refusal(packOrder(db, request(orderId, { permissions: readOnly })))).kind).toBe(
+      expect((await refusal(pack(request(orderId, { permissions: readOnly })))).kind).toBe(
         'forbidden'
       );
-      expect(
-        (await refusal(packOrder(db, request(orderId, { memberId: other.memberId })))).kind
-      ).toBe('forbidden');
-      const crossTenant = await refusal(packOrder(db, request(foreignOrder)));
-      const missing = await refusal(packOrder(db, request(randomUUID())));
+      expect((await refusal(pack(request(orderId, { memberId: other.memberId })))).kind).toBe(
+        'forbidden'
+      );
+      const crossTenant = await refusal(pack(request(foreignOrder)));
+      const missing = await refusal(pack(request(randomUUID())));
       expect(crossTenant).toEqual({ kind: 'not_found', fields: undefined });
       expect(crossTenant).toEqual(missing);
       await db
         .update(workspaceMembers)
         .set({ removedAt: new Date() })
         .where(eq(workspaceMembers.id, tenant.memberId));
-      expect((await refusal(packOrder(db, request(orderId)))).kind).toBe('forbidden');
+      expect((await refusal(pack(request(orderId)))).kind).toBe('forbidden');
       for (const id of [orderId, foreignOrder]) {
         expect(await orderState(id)).toMatchObject({
           status: 'processing',
@@ -528,8 +549,9 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
     it('returns the linked conversation only to a member with inbox.read, on pack and replay', async () => {
       const withoutInbox: Permission[] = AGENT.filter((permission) => permission !== 'inbox.read');
       const orderId = await placeProcessingOrder([{ quantity: 1 }]);
-      const first = await packOrder(db, request(orderId, { permissions: withoutInbox }));
-      const replay = await packOrder(db, request(orderId, { permissions: withoutInbox }));
+      const seen = await versionOf(orderId);
+      const first = await pack(request(orderId, { permissions: withoutInbox }), seen);
+      const replay = await pack(request(orderId, { permissions: withoutInbox }), seen);
       expect(first.order.conversationId).toBeNull();
       expect(replay.order.conversationId).toBeNull();
     });
@@ -577,14 +599,15 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
         status: 'processing',
         fulfilmentStatus: 'unfulfilled',
       });
-      await packOrder(db, request(orderId));
+      const seenBeforePack = await versionOf(orderId);
+      await pack(request(orderId), seenBeforePack);
       expect(await states()).toMatchObject({ status: 'processing', fulfilmentStatus: 'packed' });
       expect(await movements()).toEqual(afterConfirm);
       expect(await levels()).toEqual(heldLevels);
 
       // Duplicate process and pack calls are replays that still write nothing.
       expect((await processOrder(db, request(orderId))).replayed).toBe(true);
-      expect((await packOrder(db, request(orderId))).replayed).toBe(true);
+      expect((await pack(request(orderId), seenBeforePack)).replayed).toBe(true);
       expect(await movements()).toEqual(afterConfirm);
 
       const shipped = await shipOrder(db, request(orderId));
@@ -625,7 +648,7 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       expect(await db.select().from(orderPaymentEntries)).toHaveLength(0);
       expect((await states()).paymentStatus).toBe('unpaid');
       expect(await refusal(processOrder(db, request(orderId)))).toEqual(NOT_PROCESSABLE);
-      expect(await refusal(packOrder(db, request(orderId)))).toEqual(NOT_PACKABLE);
+      expect(await refusal(pack(request(orderId)))).toEqual(NOT_PACKABLE);
       expect(await refusal(shipOrder(db, request(orderId)))).toEqual(NOT_SHIPPABLE);
       expect((await refusal(cancelOrder(db, request(orderId)))).kind).toBe('validation_failed');
       expect(await movements()).toHaveLength(6);
@@ -639,7 +662,8 @@ describe('order shipping, stock deduction and delivery (real Postgres)', () => {
       for (const step of [
         confirmOrder,
         processOrder,
-        packOrder,
+        (database: typeof db, packRequest: ShipOrderRequest) =>
+          packOrder(database, { ...packRequest, expectedVersion: 1 }),
         shipOrder,
         deliverOrder,
       ] as const) {

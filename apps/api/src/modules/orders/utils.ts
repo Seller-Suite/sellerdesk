@@ -82,6 +82,7 @@ export function toOrderRecord(
   }
   return {
     id: order.id,
+    version: order.version,
     orderNumber: order.orderNumber,
     customerId: order.customerId,
     conversationId: order.conversationId,
