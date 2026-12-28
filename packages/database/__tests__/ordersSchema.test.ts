@@ -1,7 +1,7 @@
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import * as schema from '../src/schema/orders';
 import { users } from '../src/schema/auth';
-import { workspaces } from '../src/schema/workspaces';
+import { workspaceMembers, workspaces } from '../src/schema/workspaces';
 
 const tables = Object.values(schema);
 
@@ -36,15 +36,23 @@ describe('order tables tenant isolation', () => {
     ]);
   });
 
-  it('only references users for the acting user, never as a tenant link', () => {
+  it('never references users: the acting party is a workspace member that outlives the account', () => {
     for (const table of tables) {
       for (const key of getTableConfig(table).foreignKeys) {
-        const ref = key.reference();
-        if (ref.foreignTable !== users) continue;
-        expect(ref.columns.map((column) => column.name)).toEqual(
-          expect.arrayContaining([expect.stringMatching(/_by_user_id$/)])
-        );
+        expect(key.reference().foreignTable).not.toBe(users);
       }
+    }
+    for (const [table, column] of [
+      [schema.orders, 'created_by_member_id'],
+      [schema.orderPaymentEntries, 'recorded_by_member_id'],
+    ] as const) {
+      const actorKeys = getTableConfig(table).foreignKeys.filter((key) =>
+        key.reference().columns.some((c) => c.name === column)
+      );
+      expect(actorKeys).toHaveLength(1);
+      const ref = actorKeys[0]!.reference();
+      expect(ref.foreignTable).toBe(workspaceMembers);
+      expect(ref.columns.map((c) => c.name)).toEqual(['workspace_id', column]);
     }
   });
 });

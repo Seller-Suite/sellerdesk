@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { calculateLineAmounts, calculateOrderTotals } from '@repo/contracts';
+import { calculateLineAmounts, calculateOrderTotals, derivePaymentStatus } from '@repo/contracts';
 import {
   type Database,
   customers,
@@ -9,9 +9,8 @@ import {
   orders,
   productVariants,
   products,
-  workspaceMembers,
 } from '@repo/database';
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 
 import { inboxTenant } from './inboxFixtures';
 
@@ -32,18 +31,13 @@ export function fakeRequestHash() {
 
 export type OrderTenant = Awaited<ReturnType<typeof orderTenant>>;
 
-/** A synthetic tenant (or an existing inbox tenant, extended) with an actor user, a customer and one active product variant holding 10 units. */
+/** A synthetic tenant (or an existing inbox tenant, extended) with an acting member, a customer and one active product variant holding 10 units. */
 export async function orderTenant(
   db: Database,
   onHand = 10,
   tenant?: Awaited<ReturnType<typeof inboxTenant>>
 ) {
   tenant ??= await inboxTenant(db);
-  const [member] = await db
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(eq(workspaceMembers.id, tenant.memberId));
-  const userId = member!.userId!;
   const [customer] = await db
     .insert(customers)
     .values({ workspaceId: tenant.workspaceId, displayName: 'Synthetic Customer' })
@@ -66,7 +60,6 @@ export async function orderTenant(
     .returning();
   return {
     ...tenant,
-    userId,
     customerId: customer!.id,
     productId: product!.id,
     variantId: variant!.id,
@@ -97,8 +90,11 @@ export function buildOrder(
     taxMinor: totals.taxMinor,
     shippingMinor: totals.shippingMinor,
     totalMinor: totals.totalMinor,
+    lineCount: specs.length,
+    // The contract's status for an empty ledger: unpaid, or paid when the total is zero.
+    paymentStatus: derivePaymentStatus(totals.totalMinor, []),
     ...SHIPPING_ADDRESS,
-    createdByUserId: tenant.userId,
+    createdByMemberId: tenant.memberId,
     idempotencyKey: 'order-' + randomUUID(),
     requestHash: fakeRequestHash(),
   };
@@ -163,7 +159,7 @@ export function addPaymentEntry(
     kind,
     amountMinor,
     method: 'upi',
-    recordedByUserId: tenant.userId,
+    recordedByMemberId: tenant.memberId,
     idempotencyKey,
     requestHash: fakeRequestHash(),
   });

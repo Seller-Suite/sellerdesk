@@ -40,7 +40,7 @@ describe('recordLedgerEntryInputSchema', () => {
     ['fractional amount', { ...valid, amountMinor: 1.5 }],
     ['unknown method such as a gateway', { ...valid, method: 'razorpay' }],
     ['blank reference', { ...valid, reference: '   ' }],
-    ['server-owned actor', { ...valid, recordedByUserId: 'x' }],
+    ['server-owned actor', { ...valid, recordedByMemberId: 'x' }],
     ['server-owned time', { ...valid, recordedAt: '2026-12-28T00:00:00Z' }],
   ])('rejects %s', (_label, input) => {
     expect(recordLedgerEntryInputSchema.safeParse(input).success).toBe(false);

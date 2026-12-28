@@ -749,7 +749,7 @@ describe('order foundation schema (real Postgres)', () => {
         kind: 'payment' as const,
         amountMinor: 1,
         method: 'cod' as const,
-        recordedByUserId: tenant.userId,
+        recordedByMemberId: tenant.memberId,
         idempotencyKey: 'shape-' + randomUUID(),
         requestHash: fakeRequestHash(),
       };

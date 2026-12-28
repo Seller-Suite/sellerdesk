@@ -14,7 +14,6 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-import { users } from './auth';
 import { customers, inboxConversations } from './inbox';
 import { inList, matches } from './utils';
 import { workspaceMembers, workspaces } from './workspaces';
@@ -129,6 +128,7 @@ export const orderCounters = pgTable(
 /**
  * An order. Customer, totals, currency, number and shipping address are a snapshot fixed at
  * creation (a trigger refuses to change them); only the four states and notes move afterwards.
+ * `payment_status` is derived from the ledger: a deferred trigger requires it to equal the ledger at commit.
  */
 export const orders = pgTable(
   'orders',
@@ -143,9 +143,9 @@ export const orders = pgTable(
     conversationId: uuid('conversation_id'),
     currency: text('currency', { enum: domain.ORDER_CURRENCIES }).notNull(),
     status: text('status', { enum: domain.ORDER_STATUSES }).notNull().default('new'),
-    paymentStatus: text('payment_status', { enum: domain.ORDER_PAYMENT_STATUSES })
-      .notNull()
-      .default('unpaid'),
+    // No default: the right initial value depends on the total (a zero-total order is paid), so the
+    // inserter supplies it and a deferred trigger requires it to equal the ledger-derived status.
+    paymentStatus: text('payment_status', { enum: domain.ORDER_PAYMENT_STATUSES }).notNull(),
     fulfilmentStatus: text('fulfilment_status', { enum: domain.ORDER_FULFILMENT_STATUSES })
       .notNull()
       .default('unfulfilled'),
@@ -157,6 +157,8 @@ export const orders = pgTable(
     taxMinor: integer('tax_minor').notNull(),
     shippingMinor: integer('shipping_minor').notNull(),
     totalMinor: integer('total_minor').notNull(),
+    // The number of lines the order was created with; a deferred trigger keeps its lines equal to it, so none can be added later.
+    lineCount: integer('line_count').notNull(),
     shipRecipientName: text('ship_recipient_name').notNull(),
     shipPhone: text('ship_phone').notNull(),
     shipLine1: text('ship_line1').notNull(),
@@ -167,9 +169,8 @@ export const orders = pgTable(
     shipCountry: text('ship_country').notNull(),
     notes: text('notes'),
     internalNote: text('internal_note'),
-    createdByUserId: uuid('created_by_user_id')
-      .notNull()
-      .references(() => users.id),
+    // The creating member. A membership row is retained (and detached from its user) when a member leaves, so this stays valid.
+    createdByMemberId: uuid('created_by_member_id').notNull(),
     idempotencyKey: text('idempotency_key').notNull(),
     requestHash: text('request_hash').notNull(),
     version: integer('version').notNull().default(1),
@@ -185,6 +186,11 @@ export const orders = pgTable(
       name: 'orders_conversation_id_fk',
       columns: [t.workspaceId, t.conversationId],
       foreignColumns: [inboxConversations.workspaceId, inboxConversations.id],
+    }),
+    foreignKey({
+      name: 'orders_created_by_member_id_fk',
+      columns: [t.workspaceId, t.createdByMemberId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.id],
     }),
     unique('orders_key_0').on(t.workspaceId, t.id),
     unique('orders_key_1').on(t.workspaceId, t.orderSequence),
@@ -232,6 +238,7 @@ export const orders = pgTable(
     ),
     check('orders_rule_9', matches('idempotency_key', domain.IDEMPOTENCY_KEY_PATTERN)),
     check('orders_rule_10', sql`request_hash ~ '^[0-9a-f]{64}$'`),
+    check('orders_rule_11', sql.raw(`line_count between 1 and ${domain.ORDER_LINES_MAX}`)),
     // Mirrors the contract guards so a combination the services forbid can never be stored.
     check(
       'orders_state_combination',
@@ -286,6 +293,8 @@ export const orderItems = pgTable(
     }),
     unique('order_items_key_0').on(t.workspaceId, t.id),
     unique('order_items_key_1').on(t.workspaceId, t.orderId, t.position),
+    // Target of the stock movement foreign key, which pins a movement's variant to its line's variant.
+    unique('order_items_key_2').on(t.workspaceId, t.id, t.variantId),
     index('order_items_idx_0').on(t.workspaceId, t.variantId),
     check('order_items_rule_0', sql.raw(`position between 1 and ${domain.ORDER_LINES_MAX}`)),
     check(
@@ -344,10 +353,11 @@ export const stockMovements = pgTable(
       columns: [t.workspaceId, t.variantId],
       foreignColumns: [productVariants.workspaceId, productVariants.id],
     }),
+    // Composite so a line's movement must name the line's own variant (MATCH SIMPLE: an adjustment has no line and skips it).
     foreignKey({
-      name: 'stock_movements_order_item_id_fk',
-      columns: [t.workspaceId, t.orderItemId],
-      foreignColumns: [orderItems.workspaceId, orderItems.id],
+      name: 'stock_movements_order_item_variant_id_fk',
+      columns: [t.workspaceId, t.orderItemId, t.variantId],
+      foreignColumns: [orderItems.workspaceId, orderItems.id, orderItems.variantId],
     }),
     foreignKey({
       name: 'stock_movements_created_by_member_id_fk',
@@ -366,17 +376,22 @@ export const stockMovements = pgTable(
       )
     ),
     check('stock_movements_rule_1', sql`kind <> 'restock' or inspected`),
-    check('stock_movements_rule_2', sql`kind = 'adjustment' or reason is null`),
+    // An adjustment always carries a reason and every other movement never does.
+    check('stock_movements_rule_2', sql`(kind = 'adjustment') = (reason is not null)`),
+    // A reason, when present, is 1 to the maximum length and not only whitespace.
     check(
       'stock_movements_rule_3',
-      sql.raw(`char_length(reason) between 1 and ${domain.STOCK_REASON_MAX_LENGTH}`)
+      sql.raw(
+        `reason is null or (char_length(reason) between 1 and ${domain.STOCK_REASON_MAX_LENGTH} and reason ~ '[^[:space:]]')`
+      )
     ),
   ]
 ).enableRLS();
 
 /**
- * Append-only money ledger: a payment or refund per row, never edited. A trigger refuses an
- * overpayment or a refund above the net paid and keeps `orders.payment_status` in step.
+ * Append-only money ledger: a payment or refund per row, never edited. A before-insert trigger
+ * refuses an overpayment or a refund above the net paid; an after-insert trigger keeps
+ * `orders.payment_status` in step with the rows that were actually inserted.
  */
 export const orderPaymentEntries = pgTable(
   'order_payment_entries',
@@ -388,9 +403,8 @@ export const orderPaymentEntries = pgTable(
     amountMinor: integer('amount_minor').notNull(),
     method: text('method', { enum: domain.PAYMENT_METHODS }).notNull(),
     reference: text('reference'),
-    recordedByUserId: uuid('recorded_by_user_id')
-      .notNull()
-      .references(() => users.id),
+    // The recording member; retained through member removal like orders.created_by_member_id.
+    recordedByMemberId: uuid('recorded_by_member_id').notNull(),
     idempotencyKey: text('idempotency_key').notNull(),
     requestHash: text('request_hash').notNull(),
     recordedAt: timestamp('recorded_at', { withTimezone: true, precision: 3 })
@@ -402,6 +416,11 @@ export const orderPaymentEntries = pgTable(
       name: 'order_payment_entries_order_id_fk',
       columns: [t.workspaceId, t.orderId],
       foreignColumns: [orders.workspaceId, orders.id],
+    }),
+    foreignKey({
+      name: 'order_payment_entries_recorded_by_member_id_fk',
+      columns: [t.workspaceId, t.recordedByMemberId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.id],
     }),
     unique('order_payment_entries_key_0').on(t.workspaceId, t.idempotencyKey),
     index('order_payment_entries_idx_0').on(t.workspaceId, t.orderId, t.recordedAt),
