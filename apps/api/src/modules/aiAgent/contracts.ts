@@ -1,3 +1,4 @@
+import { MAX_MINOR_UNITS } from '@repo/contracts';
 import { z } from 'zod';
 import {
   MAX_DRAFT_LINES,
@@ -49,3 +50,20 @@ export const agentActionSchema = z.discriminatedUnion('kind', [
 export type AgentScope = z.infer<typeof agentScopeSchema>;
 export type AgentContext = z.infer<typeof agentContextSchema>;
 export type AgentAction = z.infer<typeof agentActionSchema>;
+
+/**
+ * A catalog row as the server-authorized resolver reports it. Strict, so an unexpected field fails safe,
+ * and it names its workspace so a row from another tenant is refused even if the resolver misbehaves.
+ */
+export const catalogVariantSchema = z.strictObject({
+  workspaceId: z.uuid(),
+  variantId: z.uuid(),
+  status: z.enum(['active', 'archived']),
+  productName: boundedText(),
+  variantLabel: boundedText().nullable(),
+  unitPriceMinor: z.int().min(0).max(MAX_MINOR_UNITS),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  availableQuantity: z.int().min(0).max(MAX_MINOR_UNITS),
+});
+
+export type CatalogVariant = z.infer<typeof catalogVariantSchema>;
