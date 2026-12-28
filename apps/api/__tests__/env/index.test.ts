@@ -1,6 +1,7 @@
 import { parseEnv } from '../../src/env';
 import {
   assertInboxEnv,
+  isCatalogWritesEnabled,
   isInboxEnabled,
   isOrderCreateEnabled,
   isOutboundSenderEnabled,
@@ -26,6 +27,7 @@ describe('parseEnv', () => {
       INBOX_LOOPS_ENABLED: false,
       INBOX_OUTBOUND_SENDER_ENABLED: false,
       ORDERS_CREATE_ENABLED: false,
+      CATALOG_WRITES_ENABLED: false,
       INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,
       INBOX_WINDOW_CLOSING_SOON_SECONDS: 7200,
       INBOX_OUTBOX_STALE_AFTER_SECONDS: 120,
@@ -135,6 +137,23 @@ describe('parseEnv inbox names', () => {
       true
     );
     expect(() => parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'yes' })).toThrow();
+  });
+
+  it('keeps product creation gated off unless CATALOG_WRITES_ENABLED is explicitly true', () => {
+    expect(isCatalogWritesEnabled(parseEnv(requiredEnv))).toBe(false);
+    expect(isCatalogWritesEnabled(parseEnv({ ...requiredEnv, CATALOG_WRITES_ENABLED: '' }))).toBe(
+      false
+    );
+    expect(
+      isCatalogWritesEnabled(parseEnv({ ...requiredEnv, CATALOG_WRITES_ENABLED: 'false' }))
+    ).toBe(false);
+    expect(
+      isCatalogWritesEnabled(parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'true' }))
+    ).toBe(false);
+    expect(
+      isCatalogWritesEnabled(parseEnv({ ...requiredEnv, CATALOG_WRITES_ENABLED: 'true' }))
+    ).toBe(true);
+    expect(() => parseEnv({ ...requiredEnv, CATALOG_WRITES_ENABLED: 'yes' })).toThrow();
   });
 
   it('keeps the outbound sender off unless it is explicitly enabled', () => {

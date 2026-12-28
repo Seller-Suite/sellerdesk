@@ -37,6 +37,8 @@ function setupApp(memberId?: string) {
       memberId && workspaceId === productWorkspaceId
         ? { memberId, role: WorkspaceRole.AGENT }
         : null,
+    createProduct: jest.fn(),
+    createEnabled: false,
   });
   const createOrder = jest.fn();
   const listOrders = jest.fn(async () => ({ items: [], nextCursor: null }));

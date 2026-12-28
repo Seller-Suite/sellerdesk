@@ -10,10 +10,7 @@ import { eq, sql } from 'drizzle-orm';
 
 import { createProduct } from '../../src/modules/productManagement/createProduct';
 import { ProductRequestError } from '../../src/modules/productManagement/errors';
-import {
-  denyCatalogWrites,
-  interimCatalogWritePolicy,
-} from '../../src/modules/productManagement/policy';
+import { denyCatalogWrites, catalogWritePolicy } from '../../src/modules/productManagement/policy';
 import type { CatalogWriteActor } from '../../src/modules/productManagement/types';
 import {
   addCatalogMember,
@@ -60,7 +57,7 @@ describe('product creation (real Postgres)', () => {
 
   /** Creates a product for an actor under the proposed owner/admin policy. */
   function create(input: unknown, actor: CatalogWriteActor = tenant) {
-    return createProduct(db, { actor, input }, interimCatalogWritePolicy);
+    return createProduct(db, { actor, input }, catalogWritePolicy);
   }
 
   describe('success', () => {
@@ -130,11 +127,7 @@ describe('product creation (real Postgres)', () => {
     it('allows the same SKU in different workspaces', async () => {
       const variants = [{ sku: 'SHARED-1', salePriceMinor: 100 }];
       await create({ name: 'A', variants });
-      await createProduct(
-        db,
-        { actor: other, input: { name: 'B', variants } },
-        interimCatalogWritePolicy
-      );
+      await createProduct(db, { actor: other, input: { name: 'B', variants } }, catalogWritePolicy);
       expect((await catalogCounts(db)).variants).toBe(2);
     });
   });
