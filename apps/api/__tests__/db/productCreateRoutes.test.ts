@@ -83,6 +83,9 @@ describe('product creation over HTTP (real Postgres)', () => {
         confirmOrder: async () => {
           throw new Error('orders are never confirmed here');
         },
+        cancelOrder: async () => {
+          throw new Error('orders are never cancelled here');
+        },
         createEnabled: false,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),

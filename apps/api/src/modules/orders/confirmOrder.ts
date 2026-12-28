@@ -1,70 +1,20 @@
 import {
   applyStockMovement,
   assertOrderStatusTransition,
-  isWorkspaceRole,
   OrderDomainError,
-  roleHasPermission,
-  toPublicOrder,
-  WorkspaceStatus,
   type StockLevel,
   type StockMovement,
 } from '@repo/contracts';
-import {
-  orderItems,
-  orders,
-  productVariants,
-  products,
-  stockMovements,
-  workspaceMembers,
-  workspaces,
-  type Database,
-} from '@repo/database';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import { orderItems, orders, productVariants, stockMovements, type Database } from '@repo/database';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 
 import { ORDER_CONFIRM_PERMISSION, ORDER_MESSAGES, ORDER_STATUS_FIELD } from './constants';
 import { OrderRequestError } from './errors';
-import type { ConfirmOrderRequest, ConfirmOrderResult } from './types';
-import { toOrderRecord } from './utils';
+import type { ConfirmOrderRequest, ConfirmOrderResult, Tx } from './types';
+import { authorizeOrderActor, lockVariantLevels, toMemberVisibleOrder } from './utils';
 
-type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type OrderRow = typeof orders.$inferSelect;
 type ItemRow = typeof orderItems.$inferSelect;
-
-const actorIdSchema = z.uuid();
-
-/**
- * Confirms, inside the open transaction and before any order is read, that the acting member is still an
- * active member of this active workspace and that their stored role grants the confirm permission. The
- * member row is share-locked until the transaction ends, so a concurrent removal waits for this write.
- * Returns whether the stored role may read the inbox, which the request's own claim can only narrow.
- */
-async function authorizeActor(tx: Tx, request: ConfirmOrderRequest): Promise<boolean> {
-  const { workspaceId, memberId } = request;
-  if (!actorIdSchema.safeParse(workspaceId).success || !actorIdSchema.safeParse(memberId).success) {
-    throw new OrderRequestError('forbidden');
-  }
-  const [member] = await tx
-    .select({ role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.id, memberId),
-        isNull(workspaceMembers.removedAt),
-        eq(workspaces.status, WorkspaceStatus.ACTIVE)
-      )
-    )
-    .for('share', { of: workspaceMembers });
-  if (!member || !isWorkspaceRole(member.role)) {
-    throw new OrderRequestError('forbidden');
-  }
-  if (!roleHasPermission(member.role, ORDER_CONFIRM_PERMISSION)) {
-    throw new OrderRequestError('forbidden');
-  }
-  return roleHasPermission(member.role, 'inbox.read');
-}
 
 /** Builds the response for an order row, hiding the linked conversation from a member who cannot read the inbox. */
 function toConfirmResult(
@@ -74,15 +24,8 @@ function toConfirmResult(
   canReadInbox: boolean,
   replayed: boolean
 ): ConfirmOrderResult {
-  const publicOrder = toPublicOrder(toOrderRecord(order, items));
   return {
-    order: {
-      ...publicOrder,
-      conversationId:
-        canReadInbox && request.permissions.includes('inbox.read')
-          ? publicOrder.conversationId
-          : null,
-    },
+    order: toMemberVisibleOrder(order, items, request.permissions, canReadInbox),
     replayed,
   };
 }
@@ -129,91 +72,6 @@ async function assertReservationsRecorded(
   if (!matches) {
     throw new Error('order_reservation_missing');
   }
-}
-
-type LockedVariants = {
-  levels: Map<string, StockLevel>;
-  /** Variant ids that are archived, or whose product is archived, at the moment of confirmation. */
-  unavailable: Set<string>;
-};
-
-/**
- * Locks the products of the variants `FOR SHARE` in id order and returns their status as of the lock.
- * A share lock lets confirmations run in parallel but blocks a concurrent product update until this
- * transaction ends, so a product archived before the lock is seen and one archived after it waits.
- */
-async function lockProductStatuses(
-  tx: Tx,
-  workspaceId: string,
-  variantIds: string[]
-): Promise<Map<string, string>> {
-  const owners = await tx
-    .selectDistinct({ productId: productVariants.productId })
-    .from(productVariants)
-    .where(
-      and(eq(productVariants.workspaceId, workspaceId), inArray(productVariants.id, variantIds))
-    );
-  if (owners.length === 0) {
-    return new Map();
-  }
-  const rows = await tx
-    .select({ id: products.id, status: products.status })
-    .from(products)
-    .where(
-      and(
-        eq(products.workspaceId, workspaceId),
-        inArray(
-          products.id,
-          owners.map((owner) => owner.productId)
-        )
-      )
-    )
-    .orderBy(asc(products.id))
-    .for('share');
-  return new Map(rows.map((row) => [row.id, row.status]));
-}
-
-/**
- * Locks the products first (parent before child, in id order) and then the variants in id order, so
- * concurrent confirmations take shared rows in one sequence and cannot deadlock, and a product cannot
- * be archived between the status check and the reservation.
- */
-async function lockVariantLevels(
-  tx: Tx,
-  workspaceId: string,
-  variantIds: string[]
-): Promise<LockedVariants> {
-  const productStatuses = await lockProductStatuses(tx, workspaceId, variantIds);
-  const rows = await tx
-    .select({
-      id: productVariants.id,
-      productId: productVariants.productId,
-      onHand: productVariants.onHand,
-      reserved: productVariants.reserved,
-      variantStatus: productVariants.status,
-    })
-    .from(productVariants)
-    .where(
-      and(eq(productVariants.workspaceId, workspaceId), inArray(productVariants.id, variantIds))
-    )
-    .orderBy(asc(productVariants.id))
-    .for('update');
-  if (rows.length !== variantIds.length) {
-    throw new Error('order_variant_missing');
-  }
-  if (rows.some((row) => !productStatuses.has(row.productId))) {
-    throw new Error('order_product_changed');
-  }
-  return {
-    levels: new Map(rows.map((row) => [row.id, { onHand: row.onHand, reserved: row.reserved }])),
-    unavailable: new Set(
-      rows
-        .filter(
-          (row) => row.variantStatus !== 'active' || productStatuses.get(row.productId) !== 'active'
-        )
-        .map((row) => row.id)
-    ),
-  };
 }
 
 /** Refuses the confirmation, naming each line whose variant or product was archived after the order was placed. */
@@ -274,7 +132,7 @@ async function confirmInTransaction(
   request: ConfirmOrderRequest
 ): Promise<ConfirmOrderResult> {
   const { workspaceId, orderId, memberId } = request;
-  const canReadInbox = await authorizeActor(tx, request);
+  const canReadInbox = await authorizeOrderActor(tx, request, ORDER_CONFIRM_PERMISSION);
   const [order] = await tx
     .select()
     .from(orders)

@@ -278,7 +278,7 @@ DTO: 201 when created, 200 on replay.
   A transaction-scoped advisory lock on the workspace id (lowercased, as Postgres matches a uuid in any case) and the exact key serialises concurrent retries; the first
   creates, the rest replay the stored order. The same key with another request or member is 409. A
   refused request rolls back and burns no number.
-- **Not in scope yet:** confirm (O1-E, section 12), cancel and other state changes, payments, stock reservation, plan
+- **Not in scope yet:** confirm (O1-E, section 12), cancel (O1-F, section 13) and other state changes, payments, stock reservation, plan
   limits (`orders.max`), draft orders, order editing.
 
 ## 11. Order read endpoints (O1-D)
@@ -381,8 +381,65 @@ holds the ledger, the `reserved` column and every guard this needs.
 - **Not in scope:** pack, ship and deduct, cancel and release, return and restock, payment entries,
   UI and provider messages.
 
-## 13. Next slice
+## 13. Cancel order and release stock (O1-F)
 
-Order state services and endpoints: pack, ship and deduct, cancel and release, return and inspected
-restock, and payment entries on the ledger. A payment-history read (entries with method, time and actor)
-and customer-name search belong to those slices.
+`POST /api/workspaces/:workspaceId/orders/:orderId/cancel` (no body), in `apps/api/src/modules/orders/`
+(`cancelOrder.ts`, `routes.ts`). Response `{ order }` (the public order, status
+`cancelled`), 200 for a first cancellation and for a replay. No migration: the O1-A schema already holds the
+ledger, the `release` kind, the unique (`workspace, order line, kind`) index and the append-only trigger.
+
+- **Write gate (default OFF):** cancellation releases stock and changes an order, so it sits behind the same
+  default-OFF `ORDERS_CREATE_ENABLED` gate as create and confirm. While it is off the route answers 503
+  `service_unavailable` after authentication, membership and `orders.create` are checked and before the
+  service is called: no order, stock or ledger row changes, and a replay is refused too. Enable it only in a
+  disposable development or test configuration; the retention and erasure pre-live blocker is unchanged.
+- **Access and tenancy:** a signed-in active member with `orders.create` (every role), the same decision as
+  confirm (a dedicated permission is a one-line change); the service re-checks it. The order is looked up by
+  workspace and id together, so a missing, malformed or other-workspace id is one identical 404.
+- **Actor revalidation:** the same shared check as confirm (section 12), first in the transaction and before
+  any order is read, so a first cancellation and a replay are treated alike: the member id must belong to the
+  request's workspace and not be removed, the workspace must be `active`, and the stored role must grant
+  `orders.create`. The member row is read `FOR SHARE` until the transaction ends, so a removal waits for an
+  in-flight cancellation and a removal already in flight is waited for and then refused (403 `forbidden`,
+  nothing read or written). `conversationId` needs the stored role to hold `inbox.read` as well as the
+  request's own claim.
+- **State:** the contract decides (`assertOrderStatusTransition(…, 'cancelled')`). `new`, `confirmed` and
+  `processing` orders with fulfilment `unfulfilled` can be cancelled. Packed, shipped, delivered, returned
+  and any other state are refused with 422 on field `status`; cancelling never moves fulfilment (a packed
+  order must be unpacked by its own step first, so there is no pack or ship transition here). A cancelled
+  order replays (200, nothing written).
+- **Locking:** one transaction share-locks the acting member, locks the order row `FOR UPDATE`, then, only
+  when stock is held, the product rows `FOR SHARE` and the variant rows `FOR UPDATE` in `id` order, the same
+  sequence and the same shared helper as confirm. Confirm and cancel of one order serialise
+  on the order lock: if cancel wins, confirm finds a cancelled order and is refused; if confirm wins, cancel
+  releases what it reserved.
+- **Release:** a `new` order holds no stock, so no release is written. A `confirmed` or `processing` order
+  gets one immutable `release` row per line, whose quantity is the quantity of that line's recorded
+  `reserve` row, which must equal the line quantity (a mismatch is a ledger fault, below), attributed to the
+  acting member of the workspace (the database refuses a member of another workspace or a variant other than
+  the line's). `reserved -= quantity` per variant with a version bump, and the status change, all happen in
+  one transaction. Variants are locked in sorted id order. A variant or product archived after confirmation
+  does not block the release (unlike confirm). The unique ledger index means a line can never
+  be released twice even if the service guard were bypassed. Reserve rows stay; the reservation history is
+  never rewritten. Nothing is deducted or restocked.
+- **Fail closed (500, nothing written):** a ledger that does not match the order state: a `new` order with a
+  reservation, a `confirmed` or `processing` order missing any line's reservation (all lines must agree), a
+  reserve or release on another variant than the line, a reserve whose quantity differs from the line, more
+  than one reserve or release for a line, a release without a matching reserve, a release of another quantity, a pre-existing release or deduct before cancelling, a cancelled order that still holds
+  its reservation, or any deduct/restock row on an order being cancelled. A variant whose `reserved` cannot
+  cover the recorded reservation is refused through the contract stock rules, and the whole transaction,
+  including the other variants, rolls back.
+- **Payments:** untouched. Per the contract, payment never gates an order move and a cancelled order with
+  money received is refunded through the ledger, not by a state change. Cancel does not read, write or derive
+  payment state: `paymentStatus` and every ledger entry stay as they were, and a refund can still be recorded
+  against the cancelled order afterwards. No refund, payment-link or provider call is made.
+- **Errors:** no new API error codes. A state refusal is 422 `validation_failed` with `fields.status`, like
+  confirm.
+- **Not in scope:** pack and ship (with deduct), return and inspected restock, payment and refund entries,
+  customer messages on cancel, UI.
+
+## 14. Next slice
+
+Order state services and endpoints: pack, ship and deduct, return and inspected restock, and payment entries
+on the ledger. A payment-history read (entries with method, time and actor) and customer-name search belong
+to those slices.

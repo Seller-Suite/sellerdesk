@@ -4,10 +4,12 @@ import { Hono } from 'hono';
 import { OrderRequestError } from '../../../src/modules/orders/errors';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import type {
+  CancelOrderRequest,
   ConfirmOrderRequest,
   CreateOrderRequest,
   GetOrderRequest,
   ListOrdersRequest,
+  OrderCanceller,
   OrderConfirmer,
   OrderCreator,
   OrderLister,
@@ -44,6 +46,7 @@ function buildApp(
     listOrders?: OrderLister;
     readOrder?: OrderReader;
     confirmOrder?: OrderConfirmer;
+    cancelOrder?: OrderCanceller;
   } = {}
 ) {
   const {
@@ -63,6 +66,7 @@ function buildApp(
       listOrders: options.listOrders ?? jest.fn(),
       readOrder: options.readOrder ?? jest.fn(),
       confirmOrder: options.confirmOrder ?? jest.fn(),
+      cancelOrder: options.cancelOrder ?? jest.fn(),
     })
   );
 }
@@ -501,6 +505,118 @@ describe('POST /api/workspaces/:workspaceId/orders/:orderId/confirm', () => {
       expect(response.status).toBe(403);
       expect((await response.json()).error.code).toBe('forbidden');
       expect(confirmOrder).not.toHaveBeenCalled();
+    } finally {
+      matrix[WorkspaceRole.AGENT] = original;
+    }
+  });
+});
+
+describe('POST /api/workspaces/:workspaceId/orders/:orderId/cancel', () => {
+  const CANCEL_PATH = `${LIST_PATH}/${ORDER_ID}/cancel`;
+  const cancelled = { order: FAKE_ORDER, replayed: false };
+
+  /** Posts a cancellation with no body, as the client does. */
+  function cancelRequest(app: ReturnType<typeof buildApp>, path = CANCEL_PATH) {
+    return app.request(path, { method: 'POST' });
+  }
+
+  it('cancels with the workspace, member and permissions from the session, never the request', async () => {
+    const cancelOrder = jest.fn<ReturnType<OrderCanceller>, [CancelOrderRequest]>(
+      async () => cancelled
+    );
+    const response = await cancelRequest(
+      buildApp(jest.fn(), { cancelOrder }),
+      `${LIST_PATH}/${ORDER_ID.toUpperCase()}/cancel`
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: FAKE_ORDER });
+    const request = cancelOrder.mock.calls[0]![0];
+    expect(request).toMatchObject({
+      workspaceId: WORKSPACE_ID,
+      memberId: MEMBER_ID,
+      orderId: ORDER_ID,
+    });
+    expect(request.permissions).toContain('orders.create');
+  });
+
+  it('answers 200 with the same body when the order was already cancelled', async () => {
+    const response = await cancelRequest(
+      buildApp(jest.fn(), { cancelOrder: async () => ({ order: FAKE_ORDER, replayed: true }) })
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: FAKE_ORDER });
+  });
+
+  it('answers a malformed id with the same 404 as a missing order, without calling the service', async () => {
+    const cancelOrder = jest.fn<ReturnType<OrderCanceller>, [CancelOrderRequest]>(async () => {
+      throw new OrderRequestError('not_found');
+    });
+    const app = buildApp(jest.fn(), { cancelOrder });
+    const missing = await cancelRequest(app);
+    const malformed = await cancelRequest(app, `${LIST_PATH}/not-a-uuid/cancel`);
+    expect(missing.status).toBe(404);
+    expect(malformed.status).toBe(404);
+    expect(await missing.json()).toEqual(await malformed.json());
+    expect(cancelOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a refused cancellation to the validation envelope with its fields', async () => {
+    const response = await cancelRequest(
+      buildApp(jest.fn(), {
+        cancelOrder: async () => {
+          throw new OrderRequestError('validation_failed', { status: 'Too late.' });
+        },
+      })
+    );
+    expect(response.status).toBe(422);
+    const { error } = await response.json();
+    expect(error.code).toBe('validation_failed');
+    expect(error.fields).toEqual({ status: 'Too late.' });
+  });
+
+  it('answers 503 and never calls the service while the global order-write gate is off', async () => {
+    const cancelOrder = jest.fn();
+    const response = await cancelRequest(
+      buildApp(jest.fn(), { createEnabled: false, cancelOrder })
+    );
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe('service_unavailable');
+    expect(cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it('still answers 401, 404 and 403 before the disabled gate reveals anything', async () => {
+    const cancelOrder = jest.fn();
+    const closed = { createEnabled: false, cancelOrder };
+    expect((await cancelRequest(buildApp(jest.fn(), { ...closed, signedIn: false }))).status).toBe(
+      401
+    );
+    expect((await cancelRequest(buildApp(jest.fn(), { ...closed, member: false }))).status).toBe(
+      404
+    );
+    expect(cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it('requires a signed-in member of the workspace', async () => {
+    const cancelOrder = jest.fn();
+    expect(
+      (await cancelRequest(buildApp(jest.fn(), { signedIn: false, cancelOrder }))).status
+    ).toBe(401);
+    expect((await cancelRequest(buildApp(jest.fn(), { member: false, cancelOrder }))).status).toBe(
+      404
+    );
+    expect(cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it('requires the orders.create permission', async () => {
+    const original = ROLE_PERMISSIONS[WorkspaceRole.AGENT];
+    const matrix = ROLE_PERMISSIONS as Record<WorkspaceRole, readonly Permission[]>;
+    matrix[WorkspaceRole.AGENT] = original.filter((permission) => permission !== 'orders.create');
+    try {
+      const cancelOrder = jest.fn();
+      const response = await cancelRequest(buildApp(jest.fn(), { cancelOrder }));
+      expect(response.status).toBe(403);
+      expect((await response.json()).error.code).toBe('forbidden');
+      expect(cancelOrder).not.toHaveBeenCalled();
     } finally {
       matrix[WorkspaceRole.AGENT] = original;
     }

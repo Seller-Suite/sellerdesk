@@ -14,6 +14,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 
+import { cancelOrder } from '../../src/modules/orders/cancelOrder';
 import { confirmOrder } from '../../src/modules/orders/confirmOrder';
 import { OrderRequestError } from '../../src/modules/orders/errors';
 import { receive } from '../../src/modules/inbox/messages';
@@ -785,6 +786,7 @@ describe('order confirmation and stock reservation (real Postgres)', () => {
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
           confirmOrder: (confirmed) => confirmOrder(db, confirmed),
+          cancelOrder: (cancelled) => cancelOrder(db, cancelled),
         })
       );
     }

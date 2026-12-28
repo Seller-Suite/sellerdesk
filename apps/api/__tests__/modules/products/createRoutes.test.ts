@@ -65,6 +65,7 @@ function buildApp(options: Options = {}) {
       ...dependencies,
       createOrder: orderCreate,
       confirmOrder: orderConfirm,
+      cancelOrder: jest.fn(),
       createEnabled: false,
       listOrders: async () => ({ items: [], nextCursor: null }),
       readOrder: async () => null,

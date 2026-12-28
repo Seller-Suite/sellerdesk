@@ -30,6 +30,16 @@ const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 const INTERNAL_NOTE = 'internal-note-for-staff-only';
 const LEDGER_REFERENCE = 'UTR-SECRET-REFERENCE-123';
 const COST_PRICE = 777;
+/** Explicit synthetic recipient for the detail test: TEST-ONLY text and a reserved fictional phone number. */
+const TEST_SHIPPING_ADDRESS = {
+  recipientName: 'TEST-ONLY Recipient',
+  phone: '+12025550101',
+  line1: 'TEST-ONLY Address Line',
+  city: 'TEST-ONLY City',
+  state: 'TEST-ONLY State',
+  postalCode: '999999',
+  country: 'IN',
+};
 
 type OrderRow = typeof orders.$inferSelect;
 type OrderOverrides = Partial<typeof orders.$inferInsert>;
@@ -73,6 +83,9 @@ describe('order read API (real Postgres)', () => {
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
         confirmOrder: async () => {
+          throw new Error('Not used by the read tests.');
+        },
+        cancelOrder: async () => {
           throw new Error('Not used by the read tests.');
         },
       })
@@ -324,7 +337,7 @@ describe('order read API (real Postgres)', () => {
     });
 
     it('rejects unknown parameters, including a workspace', async () => {
-      for (const query of [`?workspaceId=${other.workspaceId}`, '?q=asha', '?sort=asc']) {
+      for (const query of [`?workspaceId=${other.workspaceId}`, '?q=test-only', '?sort=asc']) {
         const refused = await list(query);
         expect(refused.status).toBe(422);
         expect(refused.body.error.code).toBe('validation_failed');
@@ -420,6 +433,9 @@ describe('order read API (real Postgres)', () => {
           confirmOrder: async () => {
             throw new Error('Not used.');
           },
+          cancelOrder: async () => {
+            throw new Error('Not used.');
+          },
         })
       );
       expect((await signedOut.request(base())).status).toBe(401);
@@ -445,6 +461,13 @@ describe('order read API (real Postgres)', () => {
           .values({
             ...built.order,
             orderSequence: rows[0]!.allocate_order_sequence,
+            shipRecipientName: TEST_SHIPPING_ADDRESS.recipientName,
+            shipPhone: TEST_SHIPPING_ADDRESS.phone,
+            shipLine1: TEST_SHIPPING_ADDRESS.line1,
+            shipCity: TEST_SHIPPING_ADDRESS.city,
+            shipState: TEST_SHIPPING_ADDRESS.state,
+            shipPostalCode: TEST_SHIPPING_ADDRESS.postalCode,
+            shipCountry: TEST_SHIPPING_ADDRESS.country,
             notes: 'Please gift wrap',
             internalNote: INTERNAL_NOTE,
           })
@@ -474,15 +497,7 @@ describe('order read API (real Postgres)', () => {
         fulfilmentStatus: 'unfulfilled',
         returnStatus: 'none',
         notes: 'Please gift wrap',
-        shippingAddress: {
-          recipientName: 'Asha Rao',
-          phone: '+919812345678',
-          line1: '12 MG Road',
-          city: 'Bengaluru',
-          state: 'Karnataka',
-          postalCode: '560001',
-          country: 'IN',
-        },
+        shippingAddress: TEST_SHIPPING_ADDRESS,
         totals: {
           subtotalMinor: order.subtotalMinor,
           discountMinor: 200,
