@@ -33,6 +33,7 @@ import { createOrderRoutes } from '../../src/modules/orders/routes';
 import type { CreateOrderRequest } from '../../src/modules/orders/types';
 import { orderTenant, type OrderTenant } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 const ADMIN = permissionsForRole(WorkspaceRole.ADMIN);
@@ -647,6 +648,7 @@ describe('manual order creation (real Postgres)', () => {
       return new Hono().route(
         '/',
         createOrderRoutes({
+          ...UNUSED_FULFILMENT_STEPS,
           getSessionUser: async () => ({ id: randomUUID(), name: 'Seller', role: 'user' }),
           findMembership: async (workspaceId) =>
             workspaceId === tenant.workspaceId ? { memberId: tenant.memberId, role } : null,

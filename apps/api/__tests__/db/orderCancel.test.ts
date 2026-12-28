@@ -23,6 +23,7 @@ import { createOrderRoutes } from '../../src/modules/orders/routes';
 import type { CancelOrderRequest } from '../../src/modules/orders/types';
 import { addPaymentEntry, buildOrder, orderTenant, type OrderTenant } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 
@@ -1004,6 +1005,7 @@ describe('order cancellation and stock release (real Postgres)', () => {
       return new Hono().route(
         '/',
         createOrderRoutes({
+          ...UNUSED_FULFILMENT_STEPS,
           getSessionUser: async () => ({
             id: randomUUID(),
             name: 'Seller',

@@ -35,6 +35,7 @@ import {
 } from '../utils/productFixtures';
 import { createMemoryRateLimiter } from '../utils/memoryRateLimiter';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const ADDRESS = {
   recipientName: 'TEST-ONLY Recipient',
@@ -136,6 +137,7 @@ describe('composed app: catalog, create, confirm and cancel over HTTP (real Post
         listMembers: async () => [],
       }),
       orderRoutes: createOrderRoutes({
+        ...UNUSED_FULFILMENT_STEPS,
         getSessionUser,
         findMembership,
         createOrder: (request) => createManualOrder(db, request),

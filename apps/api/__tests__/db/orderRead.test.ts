@@ -25,6 +25,7 @@ import {
   type OrderTenant,
 } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 const INTERNAL_NOTE = 'internal-note-for-staff-only';
@@ -68,6 +69,7 @@ describe('order read API (real Postgres)', () => {
     return new Hono().route(
       '/',
       createOrderRoutes({
+        ...UNUSED_FULFILMENT_STEPS,
         getSessionUser: async () => ({
           id: randomUUID(),
           name: 'Seller',
@@ -422,6 +424,7 @@ describe('order read API (real Postgres)', () => {
       const signedOut = new Hono().route(
         '/',
         createOrderRoutes({
+          ...UNUSED_FULFILMENT_STEPS,
           getSessionUser: async () => null,
           findMembership: async () => null,
           createOrder: async () => {

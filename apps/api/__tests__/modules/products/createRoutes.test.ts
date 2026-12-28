@@ -12,6 +12,7 @@ import type {
 } from '../../../src/modules/productManagement/types';
 import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../../utils/fulfilmentRouteStubs';
 
 const WORKSPACE_ID = randomUUID();
 const MEMBER_ID = randomUUID();
@@ -64,6 +65,7 @@ function buildApp(options: Options = {}) {
     inboxRoutes: new Hono() as never,
     workspaceRoutes: new Hono() as never,
     orderRoutes: createOrderRoutes({
+      ...UNUSED_FULFILMENT_STEPS,
       ...dependencies,
       createOrder: orderCreate,
       confirmOrder: orderConfirm,

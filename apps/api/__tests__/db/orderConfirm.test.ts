@@ -23,6 +23,7 @@ import { createOrderRoutes } from '../../src/modules/orders/routes';
 import type { ConfirmOrderRequest } from '../../src/modules/orders/types';
 import { buildOrder, orderTenant, type OrderTenant } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 
@@ -770,6 +771,7 @@ describe('order confirmation and stock reservation (real Postgres)', () => {
       return new Hono().route(
         '/',
         createOrderRoutes({
+          ...UNUSED_FULFILMENT_STEPS,
           getSessionUser: async () => ({
             id: randomUUID(),
             name: 'Seller',

@@ -21,6 +21,7 @@ import {
   type CatalogActor,
 } from '../utils/productFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const ZERO_COUNTS = { products: 0, variants: 0, stockMovements: 0, orders: 0, auditEvents: 0 };
 const USER_HEADER = 'x-test-user';
@@ -77,6 +78,7 @@ describe('product creation over HTTP (real Postgres)', () => {
       inboxRoutes: new Hono() as never,
       workspaceRoutes: new Hono() as never,
       orderRoutes: createOrderRoutes({
+        ...UNUSED_FULFILMENT_STEPS,
         ...dependencies,
         createOrder: async () => {
           throw new Error('orders are never created here');
