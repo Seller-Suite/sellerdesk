@@ -22,6 +22,7 @@ const BODY = {
   name: 'Cotton kurta',
   variants: [{ sku: 'KUR-1', salePriceMinor: 129900, purchasePriceMinor: 70000 }],
 };
+const KEY = 'create-key-1';
 const CREATED = { product: { id: 'product-1', name: 'Cotton kurta', variants: [] } };
 
 type Options = {
@@ -31,6 +32,7 @@ type Options = {
   createEnabled?: boolean;
   createProduct?: ProductCreator;
   results?: unknown[];
+  replayed?: boolean;
 };
 
 /** Builds the real catalog router inside the real app with a fake creator and a synthetic member. */
@@ -47,7 +49,7 @@ function buildApp(options: Options = {}) {
     options.createProduct ??
     (async (request) => {
       requests.push(request);
-      return CREATED as never;
+      return { ...CREATED, replayed: options.replayed ?? false } as never;
     });
   const dependencies = {
     getSessionUser: async () => (signedIn ? { id: USER_ID, name: 'Seller', role: 'user' } : null),
@@ -84,11 +86,11 @@ function buildApp(options: Options = {}) {
 function post(
   app: ReturnType<typeof buildApp>['app'],
   body: unknown,
-  contentType = 'application/json'
+  headers: Record<string, string> = { 'Idempotency-Key': KEY }
 ) {
   return app.request(PATH, {
     method: 'POST',
-    headers: { 'content-type': contentType },
+    headers: { 'content-type': 'application/json', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
@@ -111,7 +113,7 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
       async (role) => {
         for (const createEnabled of [true, false]) {
           const { app, requests } = buildApp({ role, createEnabled });
-          const response = await post(app, 'not json');
+          const response = await post(app, 'not json', {});
           expect(response.status).toBe(403);
           expect((await response.json()).error.code).toBe('forbidden');
           expect(requests).toHaveLength(0);
@@ -134,6 +136,16 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
       for (const role of [WorkspaceRole.OWNER, WorkspaceRole.ADMIN]) {
         const { app, requests } = buildApp({ role, createEnabled: false });
         for (const body of [BODY, 'not json', {}]) {
+          const headerSets: Record<string, string>[] = [
+            { 'Idempotency-Key': KEY },
+            {},
+            { 'Idempotency-Key': 'bad key' },
+          ];
+          for (const headers of headerSets) {
+            const response = await post(app, body, headers);
+            expect(response.status).toBe(503);
+            expect((await response.json()).error.code).toBe('service_unavailable');
+          }
           const response = await post(app, body);
           expect(response.status).toBe(503);
           expect(await response.json()).toEqual({
@@ -145,6 +157,42 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
         }
         expect(requests).toHaveLength(0);
       }
+    });
+  });
+
+  describe('idempotency key', () => {
+    it.each([
+      ['missing', {}],
+      ['empty', { 'Idempotency-Key': '' }],
+      ['containing a space', { 'Idempotency-Key': 'two words' }],
+      ['over 128 characters', { 'Idempotency-Key': 'k'.repeat(129) }],
+    ])(
+      'answers 422 for a %s key, before the body is read or the service called',
+      async (_label, headers) => {
+        const { app, requests } = buildApp();
+        for (const body of [BODY, 'not json']) {
+          const response = await post(app, body, headers);
+          expect(response.status).toBe(422);
+          const error = (await response.json()).error;
+          expect(error.code).toBe('validation_failed');
+          expect(Object.keys(error.fields)).toEqual(['Idempotency-Key']);
+        }
+        expect(requests).toHaveLength(0);
+      }
+    );
+
+    it('accepts a key of 128 printable characters and forwards it exactly', async () => {
+      const key = 'z'.repeat(128);
+      const { app, requests } = buildApp();
+      expect((await post(app, BODY, { 'Idempotency-Key': key })).status).toBe(201);
+      expect(requests[0]!.idempotencyKey).toBe(key);
+    });
+
+    it('answers 200 with the same body for a replay', async () => {
+      const { app } = buildApp({ replayed: true });
+      const response = await post(app, BODY);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(CREATED);
     });
   });
 
@@ -195,6 +243,7 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
       expect(requests).toEqual([
         {
           actor: { workspaceId: WORKSPACE_ID, memberId: MEMBER_ID, userId: USER_ID },
+          idempotencyKey: KEY,
           input: { ...BODY, variants: [{ ...BODY.variants[0], taxBasisPoints: 0 }] },
         },
       ]);
@@ -224,6 +273,17 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
       const response = await post(failing(new ProductRequestError('sku_conflict', fields)), BODY);
       expect(response.status).toBe(409);
       expect((await response.json()).error).toMatchObject({ code: 'sku_conflict', fields });
+    });
+
+    it('maps an idempotency conflict to 409 with its own code, distinct from a SKU conflict', async () => {
+      const response = await post(failing(new ProductRequestError('idempotency_conflict')), BODY);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'idempotency_conflict',
+          message: 'This request does not match the original.',
+        },
+      });
     });
 
     it('maps a service validation failure to 422 with its fields', async () => {

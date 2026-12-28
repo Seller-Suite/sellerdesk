@@ -30,6 +30,7 @@ describe('order tables tenant isolation', () => {
       'order_items',
       'order_payment_entries',
       'orders',
+      'product_create_requests',
       'product_variants',
       'products',
       'stock_movements',

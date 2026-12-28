@@ -152,7 +152,11 @@ describe('composed app: catalog, create, confirm and cancel over HTTP (real Post
   async function seedCatalog() {
     const { product } = await createProduct(
       db,
-      { actor: admin, input: productBody() },
+      {
+        actor: admin,
+        idempotencyKey: 'lifecycle-seed-' + crypto.randomUUID(),
+        input: productBody(),
+      },
       catalogWritePolicy
     );
     const variantId = product.variants[0]!.id;
@@ -315,7 +319,12 @@ describe('composed app: catalog, create, confirm and cancel over HTTP (real Post
 
   it('keeps the catalog-write gate and the order-write gate independent, both off by default', async () => {
     const missingOrder = randomUUID();
-    const createInput = { method: 'POST', body: productBody(), user: admin } as const;
+    const createInput = {
+      method: 'POST',
+      body: productBody(),
+      user: admin,
+      key: 'gate-independence-' + randomUUID(),
+    } as const;
 
     const catalogOnly = composeApp({ orders: false, catalog: true });
     expect((await send(catalogOnly, '/products', createInput)).status).toBe(201);

@@ -1,5 +1,6 @@
 /** Why a product request was refused; the future route turns each kind into one error envelope. */
-export type ProductRequestErrorKind = 'validation_failed' | 'forbidden' | 'sku_conflict';
+export type ProductRequestErrorKind =
+  'validation_failed' | 'forbidden' | 'sku_conflict' | 'idempotency_conflict';
 
 export class ProductRequestError extends Error {
   readonly kind: ProductRequestErrorKind;

@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
+
 import type { productVariants, products } from '@repo/database';
 import { z } from 'zod';
 
-import { PG_UNIQUE_VIOLATION, SKU_UNIQUE_INDEX } from './constants';
+import { PG_UNIQUE_VIOLATION, PRODUCT_CREATE_HASH_OPERATION, SKU_UNIQUE_INDEX } from './constants';
+import type { CreateProductInput } from './schema';
 import type { PublicProduct, PublicProductVariant } from './types';
 
 const uuidSchema = z.uuid();
@@ -63,4 +66,51 @@ export function toPublicProduct(
     updatedAt: product.updatedAt.toISOString(),
     variants: variants.map(toPublicVariant),
   };
+}
+
+/**
+ * Hashes the validated request with the workspace and acting member, so only the same member can replay
+ * a key. Fields are written in a fixed order with absent values as null, and variants keep request order,
+ * so equal requests give equal hashes however the JSON was keyed.
+ */
+export function hashProductRequest(
+  workspaceId: string,
+  memberId: string,
+  input: CreateProductInput
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        PRODUCT_CREATE_HASH_OPERATION,
+        workspaceId.toLowerCase(),
+        memberId.toLowerCase(),
+        input.name,
+        input.description ?? null,
+        input.category ?? null,
+        input.variants.map((variant) => [
+          variant.label ?? null,
+          variant.sku ?? null,
+          variant.salePriceMinor,
+          variant.purchasePriceMinor ?? null,
+          variant.taxBasisPoints,
+        ]),
+      ])
+    )
+    .digest('hex');
+}
+
+/**
+ * Puts stored variants back in the order the request listed them. Variants have no stored position, but a
+ * product with several variants needs a distinct label for each, so the label identifies the request slot.
+ */
+export function orderVariantsLikeRequest(
+  rows: (typeof productVariants.$inferSelect)[],
+  input: CreateProductInput
+): (typeof productVariants.$inferSelect)[] {
+  const slotByLabel = new Map(
+    input.variants.map((variant, index) => [(variant.label ?? '').toLowerCase(), index])
+  );
+  const slotOf = (row: typeof productVariants.$inferSelect) =>
+    slotByLabel.get((row.label ?? '').toLowerCase()) ?? slotByLabel.size;
+  return [...rows].sort((first, second) => slotOf(first) - slotOf(second));
 }

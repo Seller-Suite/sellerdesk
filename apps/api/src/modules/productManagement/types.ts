@@ -12,6 +12,8 @@ export type CatalogWritePolicy = (role: WorkspaceRole) => boolean;
 
 export type CreateProductRequest = {
   actor: CatalogWriteActor;
+  /** The caller's Idempotency-Key; the service re-checks its format and scopes it to the workspace. */
+  idempotencyKey: string;
   /** The untrusted body; the service validates it itself. */
   input: unknown;
 };
@@ -45,7 +47,8 @@ export type PublicProduct = {
   variants: PublicProductVariant[];
 };
 
-export type CreateProductResult = { product: PublicProduct };
+/** `replayed` is true when the key had already created this product and nothing new was written. */
+export type CreateProductResult = { product: PublicProduct; replayed: boolean };
 
 /** Creates one product for a verified actor; the route injects it so it never touches the database itself. */
 export type ProductCreator = (request: CreateProductRequest) => Promise<CreateProductResult>;
