@@ -31,25 +31,35 @@ decoder, and routing dependency tests cover query round trips and bounded malfor
 This advisory is fixed, not suppressed. Remove the patch and override when Expo Router adopts a
 compatible fixed decoder upstream.
 
-### Temporary image-size exceptions
+### Removed image-size exceptions
 
-`pnpm audit:dependencies` remains a blocking CI gate. Two high-severity `image-size`
-denial-of-service advisories are temporarily excluded because GitHub currently lists no patched npm
-release:
+`pnpm audit:dependencies` remains a blocking CI gate with no ignored advisories. The two
+`image-size` denial-of-service exceptions that were previously listed in
+`pnpm.auditConfig.ignoreCves` were removed on **2026-12-28** because they are obsolete:
 
 - `CVE-2025-71329` / `GHSA-5p2g-fcmc-qvqq`
 - `CVE-2025-71330` / `GHSA-w3rx-r6r6-pgpr`
 
-Both arrive through the React Native/Expo development-time Metro toolchain. The starter does not
-process user-supplied images on a server, and application assets remain repository-controlled,
-which limits the exposed path while upstream is unpatched. Do not feed untrusted ICNS, JXL, or HEIF
-assets into Metro.
+GitHub's advisory database now lists `image-size` 2.0.3 as the first patched npm release for both
+advisories, and `pnpm-lock.yaml` has no `image-size` entry, so neither advisory applies to the
+resolved dependency graph. Do not re-add these entries unless `image-size` returns to the lockfile
+at a vulnerable version.
 
-The exception owner is the starter maintainers. Both upstream advisories were rechecked on
-**2026-09-11** and still list no patched release. Recheck the advisories and the Metro dependency
-path by **2026-10-11**, or immediately when Expo, React Native, or `image-size` publishes a fix.
-Remove the corresponding entries from `pnpm.auditConfig.ignoreCves` in the root `package.json` as
-soon as a patched compatibility set is available.
+### Adding a future audit exception
+
+Prefer upgrading or adding a scoped `pnpm.overrides` entry over ignoring an advisory. When an
+exception is unavoidable, add it to `pnpm.auditConfig.ignoreCves` (or `ignoreGhsas`) and document it
+in this file in the same pull request. Each record must state:
+
+- the advisory IDs, severity, affected package and the dependency path that pulls it in;
+- why the exposure is limited and why no patched compatible release can be used yet;
+- the owner, which is the starter maintainers unless a named maintainer is assigned;
+- the date the advisory was last checked and a review date no more than 30 days later;
+- the removal criterion, such as the upstream release that fixes it.
+
+On or before the review date, recheck the advisory and the dependency path, then either renew the
+record with a new date or remove the exception. Remove an exception as soon as a patched release is
+available or the package leaves `pnpm-lock.yaml`.
 
 ## License review exceptions
 

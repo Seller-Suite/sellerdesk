@@ -98,12 +98,6 @@
       "xcode>uuid": "11.1.1",
       "zod@>=4.0.0 <4.6.6": "4.6.6"
     },
-    "auditConfig": {
-      "ignoreCves": [
-        "CVE-2025-71329",
-        "CVE-2025-71330"
-      ]
-    },
     "patchedDependencies": {
       "@jest/reporters@29.7.0": "patches/@jest+reporters@29.7.0.patch",
       "jest-runtime@29.7.0": "patches/jest-runtime@29.7.0.patch",
