@@ -20,6 +20,7 @@ describe('API_ERROR_CODES', () => {
         'payload_too_large',
         'idempotency_conflict',
         'sku_conflict',
+        'stock_conflict',
         'order_version_conflict',
         'retry_not_allowed',
         'connect_attempt_invalid',

@@ -3,10 +3,13 @@ import type { productVariants, products } from '@repo/database';
 import { createProductInputSchema } from '../../../src/modules/productManagement/schema';
 import {
   hashProductRequest,
+  hashStockAdjustmentRequest,
   isSkuConflict,
   isUuid,
   orderVariantsLikeRequest,
+  toPublicAdjustedVariant,
   toPublicProduct,
+  toPublicStockAdjustment,
 } from '../../../src/modules/productManagement/utils';
 
 const NOW = new Date('2026-01-02T03:04:05.678Z');
@@ -177,5 +180,79 @@ describe('orderVariantsLikeRequest', () => {
   it('keeps a single unlabeled variant as it is', () => {
     const single = createProductInputSchema.parse({ name: 'K', variants: [{ salePriceMinor: 1 }] });
     expect(orderVariantsLikeRequest([row('a', null)], single).map((v) => v.id)).toEqual(['a']);
+  });
+});
+
+describe('stock adjustment helpers', () => {
+  const MEMBER_ID = '44444444-4444-4444-8444-444444444444';
+  const INPUT = { quantity: 5, reason: 'Recount' };
+  const HASH_ARGS = [WORKSPACE_ID, MEMBER_ID, VARIANT.id, INPUT] as const;
+
+  it('hashes to 64 hex characters, ignoring id case', () => {
+    const hash = hashStockAdjustmentRequest(...HASH_ARGS);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(
+      hashStockAdjustmentRequest(
+        WORKSPACE_ID.toUpperCase(),
+        MEMBER_ID.toUpperCase(),
+        VARIANT.id.toUpperCase(),
+        INPUT
+      )
+    ).toBe(hash);
+  });
+
+  it('changes with the workspace, member, variant, quantity or reason, and apart from product hashes', () => {
+    const hash = hashStockAdjustmentRequest(...HASH_ARGS);
+    const other = '55555555-5555-4555-8555-555555555555';
+    for (const changed of [
+      hashStockAdjustmentRequest(other, MEMBER_ID, VARIANT.id, INPUT),
+      hashStockAdjustmentRequest(WORKSPACE_ID, other, VARIANT.id, INPUT),
+      hashStockAdjustmentRequest(WORKSPACE_ID, MEMBER_ID, other, INPUT),
+      hashStockAdjustmentRequest(WORKSPACE_ID, MEMBER_ID, VARIANT.id, { ...INPUT, quantity: 6 }),
+      hashStockAdjustmentRequest(WORKSPACE_ID, MEMBER_ID, VARIANT.id, {
+        ...INPUT,
+        reason: 'Other',
+      }),
+    ]) {
+      expect(changed).not.toBe(hash);
+    }
+  });
+
+  it('projects an allowlisted adjustment: no member, no workspace', () => {
+    const projected = toPublicStockAdjustment({
+      id: '66666666-6666-4666-8666-666666666666',
+      workspaceId: WORKSPACE_ID,
+      variantId: VARIANT.id,
+      orderItemId: null,
+      kind: 'adjustment',
+      quantity: -2,
+      inspected: false,
+      reason: 'Damaged',
+      createdByMemberId: MEMBER_ID,
+      createdAt: NOW,
+    });
+    expect(projected).toEqual({
+      id: '66666666-6666-4666-8666-666666666666',
+      variantId: VARIANT.id,
+      quantity: -2,
+      reason: 'Damaged',
+      createdAt: NOW.toISOString(),
+    });
+  });
+
+  it('projects an allowlisted variant: stock but no prices', () => {
+    const projected = toPublicAdjustedVariant({ ...VARIANT, onHand: 9, reserved: 4 });
+    expect(Object.keys(projected).sort()).toEqual([
+      'id',
+      'label',
+      'productId',
+      'sku',
+      'status',
+      'stock',
+      'updatedAt',
+      'version',
+    ]);
+    expect(projected.stock).toEqual({ onHand: 9, reserved: 4, available: 5 });
+    expect(JSON.stringify(projected)).not.toContain('Price');
   });
 });

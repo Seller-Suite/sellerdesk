@@ -78,6 +78,7 @@ function buildApp(options: Options = {}) {
       db: createFakeDatabase(results).db,
       ...dependencies,
       createProduct,
+      adjustStock: jest.fn(),
       createEnabled,
     }),
   });

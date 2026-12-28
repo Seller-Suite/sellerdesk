@@ -1,17 +1,88 @@
 import { createHash } from 'node:crypto';
 
-import type { productVariants, products } from '@repo/database';
+import {
+  IDEMPOTENCY_KEY_HEADER,
+  IDEMPOTENCY_KEY_PATTERN,
+  isWorkspaceRole,
+  WorkspaceStatus,
+} from '@repo/contracts';
+import {
+  workspaceMembers,
+  workspaces,
+  type productVariants,
+  type products,
+  type stockMovements,
+} from '@repo/database';
+import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { PG_UNIQUE_VIOLATION, PRODUCT_CREATE_HASH_OPERATION, SKU_UNIQUE_INDEX } from './constants';
-import type { CreateProductInput } from './schema';
-import type { PublicProduct, PublicProductVariant } from './types';
+import {
+  PG_UNIQUE_VIOLATION,
+  PRODUCT_CREATE_HASH_OPERATION,
+  PRODUCT_MESSAGES,
+  SKU_UNIQUE_INDEX,
+  STOCK_ADJUST_HASH_OPERATION,
+} from './constants';
+import { ProductRequestError } from './errors';
+import type { AdjustStockInput, CreateProductInput } from './schema';
+import type {
+  CatalogWritePolicy,
+  CreateProductRequest,
+  PublicAdjustedVariant,
+  PublicProduct,
+  PublicProductVariant,
+  PublicStockAdjustment,
+  Tx,
+} from './types';
 
 const uuidSchema = z.uuid();
 
 /** Reports whether a value is a well-formed UUID, so a malformed actor id is refused before any query. */
 export function isUuid(value: unknown): value is string {
   return uuidSchema.safeParse(value).success;
+}
+
+/**
+ * Confirms, inside the open transaction, that the actor is an active member of an active workspace and
+ * that the policy lets their stored role write the catalog. Returns the workspace currency.
+ * The member row stays share-locked, so a concurrent removal waits for this write to finish.
+ */
+export async function authorizeActor(
+  tx: Tx,
+  request: Pick<CreateProductRequest, 'actor'>,
+  canWriteCatalog: CatalogWritePolicy
+): Promise<string> {
+  const { workspaceId, memberId, userId } = request.actor;
+  if (!isUuid(workspaceId) || !isUuid(memberId) || !isUuid(userId)) {
+    throw new ProductRequestError('forbidden');
+  }
+  const [member] = await tx
+    .select({ role: workspaceMembers.role, currency: workspaces.currency })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.id, memberId),
+        eq(workspaceMembers.userId, userId),
+        isNull(workspaceMembers.removedAt),
+        eq(workspaces.status, WorkspaceStatus.ACTIVE)
+      )
+    )
+    .for('share', { of: workspaceMembers });
+  if (!member || !isWorkspaceRole(member.role) || !canWriteCatalog(member.role)) {
+    throw new ProductRequestError('forbidden');
+  }
+  return member.currency;
+}
+
+/** Refuses a key that is not 1 to 128 printable ASCII characters, whichever caller reached the service. */
+export function assertIdempotencyKey(idempotencyKey: string): void {
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    throw new ProductRequestError('validation_failed', {
+      [IDEMPOTENCY_KEY_HEADER]: PRODUCT_MESSAGES.IDEMPOTENCY_KEY_REQUIRED,
+    });
+  }
 }
 
 /** Reads a Postgres error's code and constraint name, looking through Drizzle's wrapper error. */
@@ -97,6 +168,52 @@ export function hashProductRequest(
       ])
     )
     .digest('hex');
+}
+
+/**
+ * Hashes the validated stock adjustment with the workspace, acting member and variant, so only the same
+ * member can replay a key and only for the same variant, quantity and reason.
+ */
+export function hashStockAdjustmentRequest(
+  workspaceId: string,
+  memberId: string,
+  variantId: string,
+  input: AdjustStockInput
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        STOCK_ADJUST_HASH_OPERATION,
+        workspaceId.toLowerCase(),
+        memberId.toLowerCase(),
+        variantId.toLowerCase(),
+        input.quantity,
+        input.reason,
+      ])
+    )
+    .digest('hex');
+}
+
+/** Builds the public adjustment from a stored movement by allowlist; the member and workspace are left out. */
+export function toPublicStockAdjustment(
+  movement: typeof stockMovements.$inferSelect
+): PublicStockAdjustment {
+  return {
+    id: movement.id,
+    variantId: movement.variantId,
+    quantity: movement.quantity,
+    // An adjustment always carries a reason (stock_movements_rule_2).
+    reason: movement.reason!,
+    createdAt: movement.createdAt.toISOString(),
+  };
+}
+
+/** Builds the public variant after an adjustment from a stored row by allowlist; prices and cost are left out. */
+export function toPublicAdjustedVariant(
+  variant: typeof productVariants.$inferSelect
+): PublicAdjustedVariant {
+  const { id, productId, sku, label, status, stock, version, updatedAt } = toPublicVariant(variant);
+  return { id, productId, sku, label, status, stock, version, updatedAt };
 }
 
 /**
