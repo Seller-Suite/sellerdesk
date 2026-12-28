@@ -2,6 +2,7 @@ import { parseEnv } from '../../src/env';
 import {
   assertInboxEnv,
   isInboxEnabled,
+  isOrderCreateEnabled,
   isOutboundSenderEnabled,
   parseCorsOrigins,
 } from '../../src/env/utils';
@@ -24,6 +25,7 @@ describe('parseEnv', () => {
       CORS_ORIGIN: 'http://localhost:8081',
       INBOX_LOOPS_ENABLED: false,
       INBOX_OUTBOUND_SENDER_ENABLED: false,
+      ORDERS_CREATE_ENABLED: false,
       INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,
       INBOX_WINDOW_CLOSING_SOON_SECONDS: 7200,
       INBOX_OUTBOX_STALE_AFTER_SECONDS: 120,
@@ -114,6 +116,25 @@ describe('parseEnv inbox names', () => {
     expect(env.INBOX_LOOPS_ENABLED).toBe(true);
     expect(env.INBOX_WEBHOOK_MAX_BYTES).toBe(1048576);
     expect(env.STORAGE_FORCE_PATH_STYLE).toBe(true);
+  });
+
+  it('keeps order creation gated off unless ORDERS_CREATE_ENABLED is explicitly true', () => {
+    expect(isOrderCreateEnabled(parseEnv(requiredEnv))).toBe(false);
+    expect(isOrderCreateEnabled(parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: '' }))).toBe(
+      false
+    );
+    expect(isOrderCreateEnabled(parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'false' }))).toBe(
+      false
+    );
+    expect(
+      isOrderCreateEnabled(
+        parseEnv({ ...requiredEnv, ...inboxEnabledEnv, INBOX_LOOPS_ENABLED: 'true' })
+      )
+    ).toBe(false);
+    expect(isOrderCreateEnabled(parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'true' }))).toBe(
+      true
+    );
+    expect(() => parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'yes' })).toThrow();
   });
 
   it('keeps the outbound sender off unless it is explicitly enabled', () => {

@@ -226,9 +226,49 @@ requests for workspaces with orders must be refused rather than worked around.
 - **Currency:** the database stores the order currency (INR allowlist); the workspace currency match
   is a service rule (§2).
 
-## 10. Next slice
+## 10. Manual create-order endpoint (O1-C)
 
-Transaction services and the create-order API: allocate the sequence, snapshot catalog and customer
-data, compute totals with `@repo/contracts`, reserve stock on confirmation, apply state changes with
-the contract guards, record ledger entries, and `POST /workspaces/:id/orders` with `orders.read` and
-`orders.write` permissions.
+`POST /api/workspaces/:workspaceId/orders` (`apps/api/src/modules/orders/`), body
+`createManualOrderInputSchema`, header `Idempotency-Key` (required), response `{ order }` as the public
+DTO: 201 when created, 200 on replay.
+
+- **Write gate (default OFF):** the retention and erasure pathway above does not exist, so live order
+  writes are gated by `ORDERS_CREATE_ENABLED` (a true/false flag in `apps/api/src/env`, default `false`,
+  the same pattern as `INBOX_OUTBOUND_SENDER_ENABLED`). While it is off the route answers 503
+  `service_unavailable` after authentication, membership and `orders.create` are checked and before the
+  body is read, and the service is never called: no order, line, number, stock or ledger row is written.
+  Enable it only in a disposable development or test configuration, never against live seller data
+  and never in production. Lifting the gate needs, first, the governed and audited retention and
+  erasure pathway in the section above (with the legal retention period for financial records
+  confirmed), exercised by tests; this slice adds none of that and no deletion or bypass.
+
+- **Access:** a signed-in active member; `orders.create` (every role). The order records the acting
+  member (`orders.created_by_member_id`, from the validated membership), never a client-supplied value. Linking a conversation also
+  needs `inbox.read`. A line price that differs from the catalog needs `orders.priceOverride` (owner and
+  admin); a price equal to the catalog is not an override, but any non-zero discount also needs it, so an
+  agent cannot sell at zero (a default the owner can relax with a separate discount permission). Everything else is refused with 403.
+- **Tenancy, fail closed:** the workspace comes from the validated membership. The customer (not
+  erased), each variant (active, on an active product) and the conversation must belong to the
+  workspace, and the conversation's contact must be linked to that same customer; otherwise 422 with
+  the field named. There is no inline new customer yet, so an existing customer ID is required.
+- **Server-owned values:** unit price, tax rate, cost price, names and SKU come from the locked catalog
+  rows; totals, number, statuses and currency come from the server. The currency is the workspace's
+  (`resolveOrderCurrency`). Client totals, tax, cost, status or workspace fields are rejected (422).
+- **Result:** one transaction allocates the number and writes the order and its immutable line
+  snapshots. It stores the line count it was created with (`line_count`, sealing the lines at commit)
+  and the payment status for an empty ledger, `derivePaymentStatus(totalMinor, [])`: unpaid, or paid
+  only when the total is zero (a fully discounted order; owner or admin). The order is new, unfulfilled,
+  with no return and no stock reserved (stock is reserved when the order is confirmed, in a later
+  slice). No payment entry is written, and nothing else marks it paid.
+- **Idempotency:** the hash is SHA-256 over workspace, acting member and the canonical input (ids lowercased).
+  A transaction-scoped advisory lock on workspace and key serialises concurrent retries; the first
+  creates, the rest replay the stored order. The same key with another request or member is 409. A
+  refused request rolls back and burns no number.
+- **Not in scope yet:** confirm, cancel and other state changes, payments, stock reservation, plan
+  limits (`orders.max`), draft orders, order editing.
+
+## 11. Next slice
+
+Order state services and endpoints: confirm (reserve stock and apply the contract guards), pack, ship
+and deduct, cancel and release, return and inspected restock, and payment entries on the ledger, plus
+`orders.read` listing and detail.
