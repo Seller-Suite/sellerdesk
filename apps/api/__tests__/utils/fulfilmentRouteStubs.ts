@@ -2,7 +2,10 @@ import type {
   OrderDeliverer,
   OrderPacker,
   OrderProcessor,
+  OrderReturnApprover,
   OrderReturnedToOriginMarker,
+  OrderReturnRejecter,
+  OrderReturnRequester,
   OrderShipper,
   OrderUnpacker,
 } from '../../src/modules/orders/types';
@@ -22,6 +25,9 @@ export const UNUSED_FULFILMENT_STEPS: {
   deliverOrder: OrderDeliverer;
   unpackOrder: OrderUnpacker;
   returnOrderToOrigin: OrderReturnedToOriginMarker;
+  requestReturn: OrderReturnRequester;
+  approveReturn: OrderReturnApprover;
+  rejectReturn: OrderReturnRejecter;
 } = {
   processOrder: unexpectedStep('processOrder'),
   packOrder: unexpectedStep('packOrder'),
@@ -29,4 +35,7 @@ export const UNUSED_FULFILMENT_STEPS: {
   deliverOrder: unexpectedStep('deliverOrder'),
   unpackOrder: unexpectedStep('unpackOrder'),
   returnOrderToOrigin: unexpectedStep('returnOrderToOrigin'),
+  requestReturn: unexpectedStep('requestReturn'),
+  approveReturn: unexpectedStep('approveReturn'),
+  rejectReturn: unexpectedStep('rejectReturn'),
 };

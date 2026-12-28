@@ -18,6 +18,7 @@ import {
   unpackOrder,
 } from '../../src/modules/orders/fulfilOrder';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
+import { approveReturn, rejectReturn, requestReturn } from '../../src/modules/orders/returnOrder';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import { adjustStock } from '../../src/modules/productManagement/adjustStock';
 import { createProduct } from '../../src/modules/productManagement/createProduct';
@@ -118,6 +119,9 @@ describe('composed app: manual stock adjustment against order reserve, deduct an
         deliverOrder: (request) => deliverOrder(db, request),
         unpackOrder: (request) => unpackOrder(db, request),
         returnOrderToOrigin: (request) => returnOrderToOrigin(db, request),
+        requestReturn: (request) => requestReturn(db, request),
+        approveReturn: (request) => approveReturn(db, request),
+        rejectReturn: (request) => rejectReturn(db, request),
       }),
       productRoutes: createProductRoutes({
         db,
@@ -345,6 +349,76 @@ describe('composed app: manual stock adjustment against order reserve, deduct an
       200, 201, 201, 201, 201, 201, 201,
     ]);
     expect(await level()).toEqual({ onHand: 16, reserved: 0 });
+  });
+
+  it('keeps manual stock adjustments and a return lifecycle independent: neither changes the other', async () => {
+    const app = composeApp({ orders: true, catalog: true });
+    const orderId = await confirmedOrder(app, 3);
+    for (const name of ['process', 'pack', 'ship', 'deliver']) {
+      expect((await fulfil(app, orderId, name)).status).toBe(200);
+    }
+    expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+    const post = (name: string) =>
+      send(app, `/orders/${orderId}/return/${name}`, { method: 'POST' });
+
+    expect((await post('request')).status).toBe(200);
+    // A manual adjustment between the request and the decision neither blocks nor is changed by the decision.
+    expect((await adjust(app, 4)).status).toBe(201);
+    expect(await level()).toEqual({ onHand: 11, reserved: 0 });
+    const kindsBefore = await movementKinds();
+    const approved = await post('approve');
+    expect(approved.status).toBe(200);
+    expect((await approved.json()).order).toMatchObject({
+      status: 'delivered',
+      returnStatus: 'approved',
+    });
+    expect(await level()).toEqual({ onHand: 11, reserved: 0 });
+    expect(await movementKinds()).toEqual(kindsBefore);
+    expect(kindsBefore).toEqual(['adjustment', 'deduct', 'reserve']);
+
+    // Removing stock afterwards is not blocked by an approved return, which holds no reservation.
+    expect((await adjust(app, -11)).status).toBe(201);
+    expect(await level()).toEqual({ onHand: 0, reserved: 0 });
+    expect((await post('approve')).status).toBe(200);
+    expect(await level()).toEqual({ onHand: 0, reserved: 0 });
+  });
+
+  it('settles racing adjustments and return steps without losing stock or a decision', async () => {
+    const app = composeApp({ orders: true, catalog: true });
+    const orderId = await confirmedOrder(app, 2);
+    for (const name of ['process', 'pack', 'ship', 'deliver']) {
+      expect((await fulfil(app, orderId, name)).status).toBe(200);
+    }
+    const post = (name: string) =>
+      send(app, `/orders/${orderId}/return/${name}`, { method: 'POST' });
+    expect((await post('request')).status).toBe(200);
+    const [approve, reject, first, second] = await Promise.all([
+      post('approve'),
+      post('reject'),
+      adjust(app, 3),
+      adjust(app, -2),
+    ]);
+    expect([approve.status, reject.status].sort()).toEqual([200, 422]);
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(await level()).toEqual({ onHand: 9, reserved: 0 });
+    expect(await movementKinds()).toEqual(['adjustment', 'adjustment', 'deduct', 'reserve']);
+  });
+
+  it('keeps the return routes behind the order gate, whatever the catalog gate says', async () => {
+    const closed = composeApp({ orders: false, catalog: true });
+    const open = composeApp({ orders: true, catalog: false });
+    const orderId = await confirmedOrder(open, 1);
+    for (const name of ['process', 'pack', 'ship', 'deliver']) {
+      expect((await fulfil(open, orderId, name)).status).toBe(200);
+    }
+    for (const name of ['request', 'approve', 'reject']) {
+      expect(
+        (await send(closed, `/orders/${orderId}/return/${name}`, { method: 'POST' })).status
+      ).toBe(503);
+    }
+    expect((await send(open, `/orders/${orderId}/return/request`, { method: 'POST' })).status).toBe(
+      200
+    );
   });
 
   it('keeps the catalog gate independent of the order gate and refuses a member without products.write', async () => {
