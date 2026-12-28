@@ -246,7 +246,11 @@ DTO: 201 when created, 200 on replay.
   member (`orders.created_by_member_id`, from the validated membership), never a client-supplied value. Linking a conversation also
   needs `inbox.read`. A line price that differs from the catalog needs `orders.priceOverride` (owner and
   admin); a price equal to the catalog is not an override, but any non-zero discount also needs it, so an
-  agent cannot sell at zero (a default the owner can relax with a separate discount permission). Everything else is refused with 403.
+  agent cannot discount a line or sell it below its catalog price, including down to zero (a default the
+  owner can relax with a separate discount permission). A variant whose catalog price is itself zero
+  (allowed, `sale_price_minor` is 0 or more) sells at that price with no override, because that is not
+  a change from the catalog; who may set a catalog price is the catalog's own permission, not this
+  slice's. Everything else is refused with 403.
 - **Tenancy, fail closed:** the workspace comes from the validated membership. The customer (not
   erased), each variant (active, on an active product) and the conversation must belong to the
   workspace, and the conversation's contact must be linked to that same customer; otherwise 422 with
@@ -257,11 +261,11 @@ DTO: 201 when created, 200 on replay.
 - **Result:** one transaction allocates the number and writes the order and its immutable line
   snapshots. It stores the line count it was created with (`line_count`, sealing the lines at commit)
   and the payment status for an empty ledger, `derivePaymentStatus(totalMinor, [])`: unpaid, or paid
-  only when the total is zero (a fully discounted order; owner or admin). The order is new, unfulfilled,
+  only when the total is zero (a fully discounted order, which needs the override permission, or lines whose catalog price is zero). The order is new, unfulfilled,
   with no return and no stock reserved (stock is reserved when the order is confirmed, in a later
   slice). No payment entry is written, and nothing else marks it paid.
 - **Idempotency:** the hash is SHA-256 over workspace, acting member and the canonical input (ids lowercased).
-  A transaction-scoped advisory lock on workspace and key serialises concurrent retries; the first
+  A transaction-scoped advisory lock on the workspace id (lowercased, as Postgres matches a uuid in any case) and the exact key serialises concurrent retries; the first
   creates, the rest replay the stored order. The same key with another request or member is 409. A
   refused request rolls back and burns no number.
 - **Not in scope yet:** confirm, cancel and other state changes, payments, stock reservation, plan

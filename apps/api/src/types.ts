@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import type { RequestContext } from './middleware/types';
 import type { createOrderRoutes } from './modules/orders/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
+import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
 import type { createAuthRouter } from './modules/auth/router';
 import type { createWorkspaceRoutes } from './modules/workspaces/routes';
@@ -11,6 +12,7 @@ export type AppDependencies = {
   corsOrigins: string[];
   authHandler: ReturnType<typeof createAuthRouter>;
   inboxRoutes: ReturnType<typeof createInboxRoutes>;
+  productRoutes: ReturnType<typeof createProductRoutes>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
   orderRoutes?: ReturnType<typeof createOrderRoutes>;
 };

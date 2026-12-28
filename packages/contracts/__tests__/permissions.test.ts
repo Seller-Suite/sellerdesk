@@ -17,6 +17,7 @@ const ROLES = [OWNER, ADMIN, MODERATOR, AGENT];
 // Mirrors docs/unified-inbox/08 §1.1; a change to the real matrix must change this table too.
 const EXPECTED: Record<Permission, WorkspaceRole[]> = {
   'inbox.read': [OWNER, ADMIN, MODERATOR, AGENT],
+  'products.read': [OWNER, ADMIN, MODERATOR, AGENT],
   'inbox.reply': [OWNER, ADMIN, MODERATOR, AGENT],
   'customers.write': [OWNER, ADMIN, MODERATOR, AGENT],
   'customers.erase': [OWNER, ADMIN],

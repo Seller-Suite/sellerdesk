@@ -1,4 +1,6 @@
 import { createInboxRoutes } from '../../../src/modules/inbox/routes';
+import { createOrderRoutes } from '../../../src/modules/orders/routes';
+import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
 import { WorkspaceRole } from '@repo/contracts';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +14,8 @@ import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
 
 const origin = 'http://localhost:8081';
+const productWorkspaceId = randomUUID();
+const productWorkspaceOrderId = randomUUID();
 
 /** Mounts the real auth router with stubbed Better Auth and database access. */
 function setupApp(memberId?: string) {
@@ -25,12 +29,39 @@ function setupApp(memberId?: string) {
     getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
     findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
   });
+  const productDb = createFakeDatabase([[], []]);
+  const productRoutes = createProductRoutes({
+    db: productDb.db,
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async (workspaceId) =>
+      memberId && workspaceId === productWorkspaceId
+        ? { memberId, role: WorkspaceRole.AGENT }
+        : null,
+  });
+  const createOrder = jest.fn();
+  const listOrders = jest.fn(async () => ({ items: [], nextCursor: null }));
+  const readOrder = jest.fn(async ({ orderId }: { orderId: string }) =>
+    orderId === productWorkspaceOrderId ? ({ id: orderId } as never) : null
+  );
+  const orderRoutes = createOrderRoutes({
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async (workspaceId) =>
+      memberId && workspaceId === productWorkspaceId
+        ? { memberId, role: WorkspaceRole.AGENT }
+        : null,
+    createOrder,
+    createEnabled: false,
+    listOrders,
+    readOrder,
+  });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
   );
   return {
     app: createApp({
       inboxRoutes,
+      productRoutes,
+      orderRoutes,
       corsOrigins: [origin],
       webhookRoutes: metaWebhook({
         db,
@@ -58,6 +89,10 @@ function setupApp(memberId?: string) {
       }),
     }),
     authHandler,
+    productCalls: productDb.calls,
+    createOrder,
+    listOrders,
+    readOrder,
   };
 }
 
@@ -106,6 +141,37 @@ describe('auth routing', () => {
     });
     expect(authHandler).not.toHaveBeenCalled();
   });
+  it('serves order reads and both catalog reads while gated order create stays closed', async () => {
+    const path = '/api/workspaces/' + productWorkspaceId + '/products';
+    expect((await setupApp().app.request(path)).status).toBe(401);
+    const { app, authHandler, productCalls, createOrder, listOrders, readOrder } =
+      setupApp(randomUUID());
+    expect((await app.request(path.replace(productWorkspaceId, randomUUID()))).status).toBe(404);
+    expect(productCalls).toHaveLength(0);
+    const ordersPath = path.replace('/products', '/orders');
+    expect((await app.request(ordersPath.replace(productWorkspaceId, randomUUID()))).status).toBe(
+      404
+    );
+    expect(listOrders).not.toHaveBeenCalled();
+    const orderList = await app.request(ordersPath);
+    expect(orderList.status).toBe(200);
+    expect(await orderList.json()).toEqual({ items: [], nextCursor: null });
+    const orderDetail = await app.request(ordersPath + '/' + productWorkspaceOrderId);
+    expect(orderDetail.status).toBe(200);
+    expect(await orderDetail.json()).toEqual({ order: { id: productWorkspaceOrderId } });
+    expect((await app.request(ordersPath + '/' + randomUUID())).status).toBe(404);
+    expect(readOrder).toHaveBeenCalledTimes(2);
+    for (const suffix of ['', '/variants']) {
+      const result = await app.request(path + suffix);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ items: [], cursor: null });
+    }
+    const gated = await app.request(ordersPath, { method: 'POST' });
+    expect(gated.status).toBe(503);
+    expect(createOrder).not.toHaveBeenCalled();
+    expect(authHandler).not.toHaveBeenCalled();
+  });
+
   it.each(['GET', 'POST'])('closes the starter public /auth endpoint for %s', async (method) => {
     const { app, authHandler } = setupApp();
 
