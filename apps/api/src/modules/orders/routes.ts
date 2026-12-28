@@ -21,9 +21,20 @@ import type {
 } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
-import { ORDER_CONFIRM_PERMISSION, ORDER_MESSAGES, ORDERS_ROUTE_SEGMENT } from './constants';
+import {
+  ORDER_CANCEL_PERMISSION,
+  ORDER_CONFIRM_PERMISSION,
+  ORDER_MESSAGES,
+  ORDERS_ROUTE_SEGMENT,
+} from './constants';
 import { OrderRequestError } from './errors';
-import type { OrderConfirmer, OrderCreator, OrderLister, OrderReader } from './types';
+import type {
+  OrderCanceller,
+  OrderConfirmer,
+  OrderCreator,
+  OrderLister,
+  OrderReader,
+} from './types';
 
 type Dependencies = {
   getSessionUser: SessionUserReader;
@@ -34,11 +45,12 @@ type Dependencies = {
   listOrders: OrderLister;
   readOrder: OrderReader;
   confirmOrder: OrderConfirmer;
+  cancelOrder: OrderCanceller;
 };
 
 const orderIdSchema = z.uuid();
 
-/** Mounts the authenticated order endpoints (create, list, detail, confirm) under the workspace path; create and confirm answer 503 until the write gate is on, reads need only orders.read. */
+/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel) under the workspace path; create, confirm and cancel answer 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
   findMembership,
@@ -47,6 +59,7 @@ export function createOrderRoutes({
   listOrders,
   readOrder,
   confirmOrder,
+  cancelOrder,
 }: Dependencies) {
   /** Refuses with 503 before reading a body or touching the database while the global order-write gate is off. */
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
@@ -173,6 +186,26 @@ export function createOrderRoutes({
         }
         const { workspaceId, memberId, permissions } = c.get('workspace');
         const result = await confirmOrder({
+          workspaceId,
+          memberId,
+          permissions,
+          orderId: orderId.data.toLowerCase(),
+        });
+        return c.json({ order: result.order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/cancel',
+      requirePermission(ORDER_CANCEL_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        // A malformed id is the same 404 as a missing or cross-workspace one, so ids reveal nothing.
+        const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
+        if (!orderId.success) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        const { workspaceId, memberId, permissions } = c.get('workspace');
+        const result = await cancelOrder({
           workspaceId,
           memberId,
           permissions,

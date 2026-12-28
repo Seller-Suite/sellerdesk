@@ -3,7 +3,7 @@ import type { Permission } from '@repo/contracts';
 export const ORDERS_ROUTE_SEGMENT = 'orders';
 
 export const ORDER_MESSAGES = {
-  WRITES_DISABLED: 'Creating and confirming orders is not available yet.',
+  WRITES_DISABLED: 'Creating, confirming and cancelling orders is not available yet.',
   VALIDATION_FAILED: 'Check the order details.',
   IDEMPOTENCY_CONFLICT: 'This request does not match the original.',
   IDEMPOTENCY_KEY_REQUIRED: 'Send an Idempotency-Key header of printable characters, up to 128.',
@@ -16,6 +16,7 @@ export const ORDER_MESSAGES = {
   ORDER_NOT_CONFIRMABLE: 'This order can no longer be confirmed.',
   INSUFFICIENT_STOCK: 'Not enough stock is available.',
   VARIANT_UNAVAILABLE: 'This product variant is no longer available.',
+  ORDER_NOT_CANCELLABLE: 'This order can no longer be cancelled.',
 } as const;
 
 /** Version tag inside the opaque order cursor, so the format can change without breaking old tokens silently. */
@@ -32,3 +33,6 @@ export const ORDER_STATUS_FIELD = 'status';
 
 /** Confirming reserves stock for an order, so it needs the same permission as placing one (no separate confirm permission exists). */
 export const ORDER_CONFIRM_PERMISSION: Permission = 'orders.create';
+
+/** Cancelling releases the stock an order holds, so it needs the same permission as placing one (no separate cancel permission exists). */
+export const ORDER_CANCEL_PERMISSION: Permission = 'orders.create';

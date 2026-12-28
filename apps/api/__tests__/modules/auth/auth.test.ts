@@ -42,6 +42,7 @@ function setupApp(memberId?: string) {
   });
   const createOrder = jest.fn();
   const confirmOrder = jest.fn();
+  const cancelOrder = jest.fn();
   const listOrders = jest.fn(async () => ({ items: [], nextCursor: null }));
   const readOrder = jest.fn(async ({ orderId }: { orderId: string }) =>
     orderId === productWorkspaceOrderId ? ({ id: orderId } as never) : null
@@ -57,6 +58,7 @@ function setupApp(memberId?: string) {
     listOrders,
     readOrder,
     confirmOrder,
+    cancelOrder,
   });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
@@ -98,6 +100,7 @@ function setupApp(memberId?: string) {
     listOrders,
     readOrder,
     confirmOrder,
+    cancelOrder,
   };
 }
 
@@ -146,11 +149,19 @@ describe('auth routing', () => {
     });
     expect(authHandler).not.toHaveBeenCalled();
   });
-  it('serves order reads and both catalog reads while gated order create and confirm stay closed', async () => {
+  it('serves order reads and both catalog reads while gated order create, confirm and cancel stay closed', async () => {
     const path = '/api/workspaces/' + productWorkspaceId + '/products';
     expect((await setupApp().app.request(path)).status).toBe(401);
-    const { app, authHandler, productCalls, createOrder, confirmOrder, listOrders, readOrder } =
-      setupApp(randomUUID());
+    const {
+      app,
+      authHandler,
+      productCalls,
+      createOrder,
+      confirmOrder,
+      cancelOrder,
+      listOrders,
+      readOrder,
+    } = setupApp(randomUUID());
     expect((await app.request(path.replace(productWorkspaceId, randomUUID()))).status).toBe(404);
     expect(productCalls).toHaveLength(0);
     const ordersPath = path.replace('/products', '/orders');
@@ -182,6 +193,11 @@ describe('auth routing', () => {
     );
     expect(gatedConfirm.status).toBe(503);
     expect(confirmOrder).not.toHaveBeenCalled();
+    const gatedCancel = await app.request(ordersPath + '/' + productWorkspaceOrderId + '/cancel', {
+      method: 'POST',
+    });
+    expect(gatedCancel.status).toBe(503);
+    expect(cancelOrder).not.toHaveBeenCalled();
     expect(authHandler).not.toHaveBeenCalled();
   });
 
@@ -198,7 +214,7 @@ describe('auth routing', () => {
     const result = await app.request('/api/auth/sign-in/email-otp', {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'asha@example.com', code: '123456' }),
+      body: JSON.stringify({ email: 'test-only@example.test', code: '123456' }),
     });
 
     expect(result.status).toBe(200);

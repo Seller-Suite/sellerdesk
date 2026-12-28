@@ -24,6 +24,7 @@ import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 
 import { receive } from '../../src/modules/inbox/messages';
+import { cancelOrder } from '../../src/modules/orders/cancelOrder';
 import { confirmOrder } from '../../src/modules/orders/confirmOrder';
 import { createManualOrder } from '../../src/modules/orders/createOrder';
 import { OrderRequestError } from '../../src/modules/orders/errors';
@@ -654,6 +655,7 @@ describe('manual order creation (real Postgres)', () => {
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
           confirmOrder: (confirmed) => confirmOrder(db, confirmed),
+          cancelOrder: (cancelled) => cancelOrder(db, cancelled),
         })
       );
     }

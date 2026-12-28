@@ -1,5 +1,6 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
@@ -112,6 +113,7 @@ const orderRoutes = createOrderRoutes({
   listOrders: (request) => listOrders(db, request),
   readOrder: (request) => getOrder(db, request),
   confirmOrder: (request) => confirmOrder(db, request),
+  cancelOrder: (request) => cancelOrder(db, request),
 });
 const productRoutes = createProductRoutes({
   db,
