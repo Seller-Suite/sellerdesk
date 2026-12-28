@@ -3,11 +3,12 @@ import {
   inboxChannelCredentials as credentials,
   inboxConversations as conversations,
   inboxContacts as contacts,
+  inboxSendAttempts as attempts,
   customers,
   workspaceMembers,
   type Database,
 } from '@repo/database';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { Conversation, Message, Transaction } from './types';
 import { actionState, normalize, preview } from './utils';
 
@@ -20,6 +21,30 @@ export async function lockChannel(workspaceId: string, tx: Transaction, id: stri
     .for('update');
   if (!channel) throw new Error('not_found');
   return channel;
+}
+
+// Find a send attempt the provider already accepted, the most advanced one first.
+export async function acceptedAttempt(
+  workspaceId: string,
+  tx: Transaction | Database,
+  messageId: string
+) {
+  const [found] = await tx
+    .select()
+    .from(attempts)
+    .where(
+      and(
+        eq(attempts.workspaceId, workspaceId),
+        eq(attempts.messageId, messageId),
+        ne(attempts.status, 'failed')
+      )
+    )
+    .orderBy(
+      sql`case ${attempts.status} when 'read' then 2 when 'delivered' then 1 else 0 end desc`,
+      desc(attempts.attempt)
+    )
+    .limit(1);
+  return found;
 }
 
 // Require an active member before accepting member-specific commands.

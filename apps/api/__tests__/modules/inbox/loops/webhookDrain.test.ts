@@ -34,7 +34,7 @@ it('does not complete a superseded status claim', async () => {
 });
 
 it('holds an uncorrelated status and completes a correlated replay without regressing it', async () => {
-  const held = claimed(STATUS, [CHANNEL], [STATUS], [], [{ id: 'event' }]);
+  const held = claimed(STATUS, [CHANNEL], [STATUS], [], [], [{ id: 'event' }]);
   await drainOne(held.db);
   expect(argsOf(held.calls, 'set')[1]).toMatchObject([
     { status: 'failed', lastErrorCode: 'status_held', lockedUntil: null },
@@ -47,10 +47,35 @@ it('holds an uncorrelated status and completes a correlated replay without regre
     [{ channelId: 'c' }],
     [CHANNEL],
     [{ deliveryStatus: 'read' }],
+    [],
+    [],
+    [],
     []
   );
   await drainOne(replay.db);
   expect(argsOf(replay.calls, 'set')).toMatchObject([
+    [{ status: 'processing' }],
+    [{ status: 'done', payloadRedacted: null, lockedUntil: null }],
+  ]);
+});
+
+it('resolves a status for an earlier attempt through the recorded attempts', async () => {
+  const { db, calls } = claimed(
+    STATUS,
+    [CHANNEL],
+    [STATUS],
+    [],
+    [{ id: 'm' }],
+    [{ channelId: 'c' }],
+    [CHANNEL],
+    [{ deliveryStatus: 'read' }],
+    [],
+    [],
+    [],
+    []
+  );
+  await drainOne(db);
+  expect(argsOf(calls, 'set')).toMatchObject([
     [{ status: 'processing' }],
     [{ status: 'done', payloadRedacted: null, lockedUntil: null }],
   ]);

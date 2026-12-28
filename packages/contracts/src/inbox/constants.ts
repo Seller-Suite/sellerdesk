@@ -41,6 +41,19 @@ export const WEBHOOK_KINDS = ['inbound_message', 'echo_message', 'message_status
 export const RECEIPT_STATES = ['pending', 'processing', 'done', 'failed', 'dead'] as const;
 export const SEND_KINDS = ['text', 'media', 'template'] as const;
 export const OUTBOX_STATES = ['pending', 'sending', 'sent', 'failed', 'abandoned'] as const;
+export const SEND_FAILURE_CODES = [
+  'provider_rejected',
+  'provider_unavailable',
+  'channel_disconnected',
+  'rate_limited',
+  'unknown_outcome',
+  'validation_failed',
+  'window_expired',
+  'template_not_approved',
+] as const;
+export type SendFailureCode = (typeof SEND_FAILURE_CODES)[number];
+/** Longest outbound text body (matches the message content check). */
+export const OUTBOUND_TEXT_MAX_LENGTH = 10_000;
 export const RETURN_TARGETS = ['web', 'native'] as const;
 export const CONNECT_STATES = [
   'open',

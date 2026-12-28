@@ -700,6 +700,9 @@ export const inboxOutbox = pgTable(
     partsAccepted: integer('parts_accepted').notNull().default(0),
     partsTotal: integer('parts_total'),
     retryBlocked: boolean('retry_blocked').notNull().default(false),
+    // Template identity survives the payload being cleared; parameters are never kept outside it.
+    templateName: text('template_name'),
+    templateLanguage: text('template_language'),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
@@ -732,12 +735,48 @@ export const inboxOutbox = pgTable(
       sql`parts_accepted>=0 and (parts_total is null or parts_total>=parts_accepted)`
     ),
     check('inbox_outbox_rule_2', sql`attempts>=0`),
+    check(
+      'inbox_outbox_rule_3',
+      sql`(template_name is null and template_language is null) or (kind='template' and template_name is not null and template_language is not null and char_length(template_name)<=512 and char_length(template_language)<=32)`
+    ),
     index('inbox_outbox_idx_0')
       .on(t.createdAt, t.id)
       .where(sql`status='pending'`),
     index('inbox_outbox_idx_1')
       .on(t.lockedUntil)
       .where(sql`status='sending'`),
+  ]
+).enableRLS();
+export const inboxSendAttempts = pgTable(
+  'inbox_send_attempts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    channelId: uuid('channel_id').notNull(),
+    messageId: uuid('message_id').notNull(),
+    attempt: integer('attempt').notNull(),
+    providerMessageId: text('provider_message_id').notNull(),
+    status: text('status').notNull().default('sent'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'inbox_send_attempts_channel_id_fk',
+      columns: [t.workspaceId, t.channelId],
+      foreignColumns: [inboxChannels.workspaceId, inboxChannels.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'inbox_send_attempts_message_id_fk',
+      columns: [t.workspaceId, t.messageId],
+      foreignColumns: [inboxMessages.workspaceId, inboxMessages.id],
+    }).onDelete('cascade'),
+    check('inbox_send_attempts_status_valid', sql`status in ('sent','delivered','read','failed')`),
+    check('inbox_send_attempts_rule_0', sql`attempt>=0`),
+    unique('inbox_send_attempts_key_0').on(t.workspaceId, t.channelId, t.providerMessageId),
+    index('inbox_send_attempts_idx_0').on(t.workspaceId, t.messageId, t.attempt),
   ]
 ).enableRLS();
 export const inboxConnectAttempts = pgTable(

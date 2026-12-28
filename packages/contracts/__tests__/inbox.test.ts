@@ -3,6 +3,9 @@ import {
   cursorSchema,
   INBOX_COUNT_CAP,
   inboxCountsSchema,
+  retryMessageInputSchema,
+  sendMessageInputSchema,
+  sendMessageResultSchema,
   timelineItemSchema,
   windowInfoSchema,
   workspaceListItemSchema,
@@ -121,5 +124,81 @@ describe('workspaceMemberSchema', () => {
     };
     expect(workspaceMemberSchema.parse(member)).toEqual(member);
     expect(workspaceMemberSchema.safeParse({ ...member, role: 'root' }).success).toBe(false);
+  });
+});
+
+describe('send and retry schemas', () => {
+  const clientMessageId = '5b2f0c1e-8a43-4c1f-9d57-3a6f2f0a1b11';
+  it('accepts text or a template and defaults the optional fields', () => {
+    expect(sendMessageInputSchema.parse({ clientMessageId, text: 'Hello' })).toEqual({
+      clientMessageId,
+      isPrivate: false,
+      text: 'Hello',
+    });
+    expect(
+      sendMessageInputSchema.parse({ clientMessageId, text: 'Note', isPrivate: true }).isPrivate
+    ).toBe(true);
+    expect(
+      sendMessageInputSchema.parse({
+        clientMessageId,
+        template: { name: 'welcome', language: 'en' },
+      })
+    ).toEqual({
+      clientMessageId,
+      isPrivate: false,
+      template: { name: 'welcome', language: 'en', params: [] },
+    });
+  });
+  it.each([
+    [{ clientMessageId: 'x', text: 'Hi' }],
+    [{ clientMessageId }],
+    [{ clientMessageId, text: '   ' }],
+    [{ clientMessageId, text: 'x'.repeat(10001) }],
+    [{ clientMessageId, text: 'Hi {{name}}' }],
+    [{ clientMessageId, text: 'Hi {% if %}' }],
+    [{ clientMessageId, text: 'Hi', attachments: [] }],
+    [{ clientMessageId, text: 'Hi', template: { name: 'a', language: 'en' } }],
+    [{ clientMessageId, isPrivate: true, template: { name: 'a', language: 'en' } }],
+  ])('rejects %j', (body) => {
+    expect(sendMessageInputSchema.safeParse(body).success).toBe(false);
+  });
+  it('allows literal template markers in private notes only', () => {
+    for (const text of ['Hi {{name}}', 'Hi {% if %}'])
+      expect(
+        sendMessageInputSchema.parse({ clientMessageId, isPrivate: true, text })
+      ).toMatchObject({
+        isPrivate: true,
+        text,
+      });
+    expect(
+      sendMessageInputSchema.safeParse({ clientMessageId, isPrivate: true, text: '   ' }).success
+    ).toBe(false);
+    expect(
+      sendMessageInputSchema.safeParse({ clientMessageId, isPrivate: false, text: 'Hi {{name}}' })
+        .success
+    ).toBe(false);
+    expect(retryMessageInputSchema.safeParse({ content: { text: 'Hi {{name}}' } }).success).toBe(
+      false
+    );
+  });
+  it('parses a retry with optional resupplied content', () => {
+    expect(retryMessageInputSchema.parse({})).toEqual({ acknowledgeDuplicate: false });
+    expect(
+      retryMessageInputSchema.parse({ content: { text: 'Hello' }, acknowledgeDuplicate: true })
+    ).toEqual({ content: { text: 'Hello' }, acknowledgeDuplicate: true });
+    expect(retryMessageInputSchema.safeParse({ extra: 1 }).success).toBe(false);
+  });
+  it('describes a send result without provider identifiers', () => {
+    const result = {
+      id: clientMessageId,
+      conversationId: clientMessageId,
+      deliveryStatus: 'pending',
+      retryEligible: false,
+      partialDelivery: false,
+      sendAbandoned: false,
+    };
+    expect(sendMessageResultSchema.parse({ ...result, providerMessageId: 'wamid' })).toEqual(
+      result
+    );
   });
 });

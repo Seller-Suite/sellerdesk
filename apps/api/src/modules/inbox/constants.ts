@@ -10,3 +10,13 @@ export const PREVIEWS = {
   unsupported: 'Unsupported message',
   template: 'Template',
 };
+export const OUTBOX_LEASE_SECONDS = 120;
+export const OUTBOX_SWEEP_INTERVAL_MS = 5000;
+export const OUTBOX_SWEEP_BATCH = 25;
+export const ABANDONED_REPLAY_DAYS = 90;
+// Delay after a local budget deferral, indexed by attempt number (capped at the last entry).
+export const BUDGET_BACKOFF_SECONDS = [15, 30, 60, 120, 300];
+// Default Graph request budgets per minute and the per-call timeout. Proposals pending Meta limits (G27).
+export const GRAPH_WORKSPACE_LIMIT_PER_MINUTE = 500;
+export const GRAPH_CHANNEL_LIMIT_PER_MINUTE = 80;
+export const GRAPH_TIMEOUT_MS = 15_000;

@@ -1,4 +1,8 @@
-import { INBOX_REQUIRED_TOGETHER, INBOX_REQUIRED_WHEN_ENABLED } from './constants';
+import {
+  INBOX_REQUIRED_FOR_SENDER,
+  INBOX_REQUIRED_TOGETHER,
+  INBOX_REQUIRED_WHEN_ENABLED,
+} from './constants';
 import type { Env } from './types';
 
 /** Splits the configured list into non-empty browser origins. */
@@ -14,12 +18,30 @@ export function isInboxEnabled(env: Pick<Env, 'INBOX_LOOPS_ENABLED'>) {
   return env.INBOX_LOOPS_ENABLED;
 }
 
+/** Reports whether the outbound sender is explicitly on; it never starts from the loops switch alone. */
+export function isOutboundSenderEnabled(
+  env: Pick<Env, 'INBOX_LOOPS_ENABLED' | 'INBOX_OUTBOUND_SENDER_ENABLED'>
+) {
+  return env.INBOX_LOOPS_ENABLED && env.INBOX_OUTBOUND_SENDER_ENABLED;
+}
+
 /** Fails with the names that are missing when an inbox feature is on or when a group of names is only partly set. */
 export function assertInboxEnv(env: Env) {
   for (const group of INBOX_REQUIRED_TOGETHER) {
     const configured = group.filter((name) => Boolean(env[name]));
     if (configured.length > 0 && configured.length < group.length) {
       throw new Error(`Configure all of ${group.join(', ')} together.`);
+    }
+  }
+  if (env.INBOX_OUTBOUND_SENDER_ENABLED) {
+    if (!isInboxEnabled(env)) {
+      throw new Error('INBOX_OUTBOUND_SENDER_ENABLED requires INBOX_LOOPS_ENABLED.');
+    }
+    const absent = INBOX_REQUIRED_FOR_SENDER.filter((name) => !env[name]);
+    if (absent.length > 0) {
+      throw new Error(
+        `INBOX_OUTBOUND_SENDER_ENABLED is on but these names are not set: ${absent.join(', ')}.`
+      );
     }
   }
   if (isInboxEnabled(env)) {

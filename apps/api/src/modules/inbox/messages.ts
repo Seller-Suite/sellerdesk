@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   inboxWebhookEvents as receipts,
   inboxContacts as contacts,
@@ -6,11 +5,13 @@ import {
   inboxConversations as threads,
   inboxMessages as messages,
   inboxOutbox as outbox,
+  inboxSendAttempts as attempts,
   whatsappTemplates as templates,
   type Database,
 } from '@repo/database';
 import { and, desc, eq, inArray, sql, or, isNull } from 'drizzle-orm';
 import {
+  acceptedAttempt,
   lockChannel,
   lockThread,
   member,
@@ -18,7 +19,9 @@ import {
   previewFields,
   project,
 } from './repository';
-import type { Receipt, Send, Transaction } from './types';
+import { canonicalHash, canonicalPayload, hashMatches } from './canonical';
+import { InboxError } from './errors';
+import type { Message, Receipt, Send, Transaction } from './types';
 import {
   actionState,
   advances,
@@ -201,6 +204,20 @@ async function receivePart(workspaceId: string, tx: Transaction, input: Receipt,
       )
     );
   if (duplicate) return { status: 'duplicate', id: duplicate.id } as const;
+  if (origin === 'native_echo') {
+    // After a retry the message no longer holds an earlier attempt's id; its attempt row still does.
+    const [sent] = await tx
+      .select({ id: attempts.messageId })
+      .from(attempts)
+      .where(
+        and(
+          eq(attempts.workspaceId, workspaceId),
+          eq(attempts.channelId, channelId),
+          eq(attempts.providerMessageId, providerMessageId)
+        )
+      );
+    if (sent && providerPartIndex === 0) return { status: 'duplicate', id: sent.id } as const;
+  }
   const contact = await resolveContact(workspaceId, tx, input, channel.type === 'whatsapp');
   if (!contact) return { status: 'held' } as const;
   const providerCreatedAt = providerTime(input.providerCreatedAt, receivedAt);
@@ -237,7 +254,13 @@ async function receivePart(workspaceId: string, tx: Transaction, input: Receipt,
 }
 
 // Replay the stored send before evaluating the current connection and reply window.
-export function send(workspaceId: string, db: Database, input: Send) {
+export async function send(workspaceId: string, db: Database, input: Send) {
+  return (await submit(workspaceId, db, input)).message;
+}
+
+// Report whether the stored send was replayed so routes can answer 200 instead of 202.
+// With providerSends off, a new provider send is refused before any row is written.
+export function submit(workspaceId: string, db: Database, input: Send, providerSends = true) {
   return db.transaction(async (tx) => {
     const { conversationId, memberId, clientMessageId, kind, content, isPrivate } = input;
     await member(workspaceId, tx, memberId);
@@ -248,15 +271,10 @@ export function send(workspaceId: string, db: Database, input: Send) {
     if (!thread) throw new Error('not_found');
     const { channelId } = thread;
     const channel = await lockChannel(workspaceId, tx, channelId);
-    const payload =
-      kind === 'template'
-        ? { name: input.name, language: input.language, content, params: input.params ?? [] }
-        : { content };
-    const requestHash = createHash('sha256')
-      .update(JSON.stringify([conversationId, memberId, kind, isPrivate, payload]))
-      .digest('hex');
+    const payload = canonicalPayload(input);
+    const requestHash = canonicalHash(conversationId, memberId, kind, isPrivate, payload);
     await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId + clientMessageId},0))`
+      sql`select pg_advisory_xact_lock(hashtextextended(${(workspaceId + clientMessageId).toLowerCase()},0))`
     );
     const [existing] = await tx
       .select()
@@ -267,8 +285,9 @@ export function send(workspaceId: string, db: Database, input: Send) {
       .for('update');
     if (existing) {
       if (!existing.replayExpiresAt || existing.replayExpiresAt > new Date()) {
-        if (existing.requestHash !== requestHash) throw new Error('idempotency_conflict');
-        return existing;
+        if (!hashMatches(existing.requestHash, conversationId, memberId, kind, isPrivate, payload))
+          throw new Error('idempotency_conflict');
+        return { message: existing, replayed: true };
       }
       await tx
         .delete(outbox)
@@ -286,8 +305,11 @@ export function send(workspaceId: string, db: Database, input: Send) {
     }
     const row = await lockThread(workspaceId, tx, conversationId);
     const now = new Date();
+    if (!isPrivate && !providerSends) throw new Error('service_unavailable');
     if (!isPrivate) {
       if (channel.status !== 'connected') throw new Error('channel_disconnected');
+      // Instagram provider sends stay blocked until the Instagram slice ships (Q-DB-9).
+      if (channel.type !== 'whatsapp') throw new Error('window_expired');
       if (kind === 'text' && replyWindow(row.lastIncomingAt, now).status === 'expired')
         throw new Error('window_expired');
       if (channel.type === 'whatsapp') {
@@ -300,7 +322,7 @@ export function send(workspaceId: string, db: Database, input: Send) {
           contact.phoneE164 !== '+' + contact.identityRef ||
           contact.identityReviewPending
         )
-          throw new Error('validation_failed');
+          throw new InboxError('validation_failed', { recipient: 'blocked' });
       }
       if (kind === 'template') {
         const [approved] = await tx
@@ -352,20 +374,27 @@ export function send(workspaceId: string, db: Database, input: Send) {
         clientMessageId,
         kind,
         requestPayload: payload,
+        // Template identity outlives the payload; parameters are never stored outside it.
+        templateName: kind === 'template' ? input.name : null,
+        templateLanguage: kind === 'template' ? input.language : null,
       });
     await project(workspaceId, tx, row, msg!, kind === 'template' ? input.name : undefined);
-    return msg!;
+    return { message: msg!, replayed: false };
   });
 }
 
 // Apply confirmed provider progress once and keep pending or failed sends from clearing Needs Action.
+// Each provider id is tied to the send attempt that produced it. A receipt for an older attempt is
+// recorded on that attempt and never settles the message while a newer attempt is in flight or its
+// outcome is unknown; a definitive failure of the newest attempt falls back to the best earlier acceptance.
 export function delivery(
   workspaceId: string,
   db: Database | Transaction,
   id: string,
   status: 'sent' | 'delivered' | 'read' | 'failed',
   providerMessageId: string,
-  errorCode?: string
+  errorCode?: string,
+  attempt?: number
 ) {
   return db.transaction(async (tx) => {
     const where = and(
@@ -378,10 +407,82 @@ export function delivery(
     if (!target) return;
     await lockChannel(workspaceId, tx, target.channelId);
     const [msg] = await tx.select().from(messages).where(where).for('update');
-    if (!msg || !advances(msg.deliveryStatus, status)) return;
-    if (msg.providerMessageId && msg.providerMessageId !== providerMessageId)
-      throw new Error('provider_mismatch');
-    // The webhook may have won the channel lock before the sender obtained its provider ID.
+    if (!msg) return;
+    const [queued] = await tx
+      .select()
+      .from(outbox)
+      .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)))
+      .for('update');
+    const [known] = await tx
+      .select()
+      .from(attempts)
+      .where(
+        and(
+          eq(attempts.workspaceId, workspaceId),
+          eq(attempts.channelId, msg.channelId),
+          eq(attempts.providerMessageId, providerMessageId)
+        )
+      );
+    if (known && known.messageId !== id) throw new Error('provider_mismatch');
+    const accepted = status !== 'failed';
+    const ownsMessage = msg.providerMessageId === providerMessageId;
+    const live = attempt ?? known?.attempt;
+    // An id may take over a message that holds none, but a receipt for an earlier attempt only
+    // when it is an acceptance, and never while a newer attempt is claimed and in flight or was
+    // abandoned with an unknown outcome: that warning is cleared only by the newest attempt itself.
+    const newerUnresolved =
+      live !== undefined &&
+      !!queued &&
+      live < queued.attempts &&
+      (queued.status === 'sending' || queued.status === 'abandoned');
+    const idle = !newerUnresolved;
+    // A failed attempt is revived only by a status that advances it, never by a repeated acceptance.
+    const revivable =
+      !known || (accepted && (known.status !== 'failed' || advances('failed', status)));
+    // A message left failed by the definitive failure of another attempt may be settled by an acceptance.
+    const replaceable =
+      accepted && !ownsMessage && !!msg.providerMessageId && msg.deliveryStatus === 'failed';
+    const [holder] = replaceable
+      ? await tx
+          .select({ status: attempts.status })
+          .from(attempts)
+          .where(
+            and(
+              eq(attempts.workspaceId, workspaceId),
+              eq(attempts.channelId, msg.channelId),
+              eq(attempts.providerMessageId, msg.providerMessageId!)
+            )
+          )
+      : [];
+    const holdsFailure = replaceable && (!holder || holder.status === 'failed');
+    const settles = ownsMessage || ((!msg.providerMessageId || holdsFailure) && revivable && idle);
+    // An acceptance with no id of its own, or replacing a failed attempt's id, corrects that failure.
+    const takeover = (!msg.providerMessageId || holdsFailure) && accepted;
+    const moves = (current: Message['deliveryStatus']) =>
+      advances(current, status) || (takeover && current === 'failed');
+    if (known) {
+      if (advances(known.status as 'sent', status))
+        await tx
+          .update(attempts)
+          .set({ status, updatedAt: new Date() })
+          .where(eq(attempts.id, known.id));
+    } else if (accepted) {
+      await tx
+        .insert(attempts)
+        .values({
+          workspaceId,
+          channelId: msg.channelId,
+          messageId: id,
+          attempt: live ?? queued?.attempts ?? 0,
+          providerMessageId,
+          status,
+        })
+        .onConflictDoNothing();
+    }
+    const applies = settles && moves(msg.deliveryStatus);
+    if (!applies && !accepted) return;
+    // The webhook may have won the channel lock before the sender obtained its provider ID. An
+    // echo of an earlier attempt is reconciled the same way, without touching the message state.
     const [echo] = await tx
       .delete(messages)
       .where(
@@ -395,36 +496,36 @@ export function delivery(
         )
       )
       .returning({ seq: messages.seq });
-    const accepted = status !== 'failed';
-    await tx
-      .update(messages)
-      .set({
-        deliveryStatus: status,
-        providerErrorCode: status === 'failed' ? (errorCode ?? 'provider_rejected') : null,
-        providerMessageId,
-        version: msg.version + 1,
-        replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
-      })
-      .where(
-        and(
-          where,
-          or(
-            isNull(messages.deliveryStatus),
-            inArray(
-              messages.deliveryStatus,
-              (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter((current) =>
-                advances(current, status)
+    if (applies)
+      await tx
+        .update(messages)
+        .set({
+          deliveryStatus: status,
+          providerErrorCode: status === 'failed' ? (errorCode ?? 'provider_rejected') : null,
+          providerMessageId,
+          // A confirmed provider status resolves "Delivery unconfirmed".
+          sendAbandoned: accepted ? false : msg.sendAbandoned,
+          version: msg.version + 1,
+          replayExpiresAt: accepted ? (msg.replayExpiresAt ?? sql`now()+interval '30 days'`) : null,
+        })
+        .where(
+          and(
+            where,
+            or(
+              isNull(messages.deliveryStatus),
+              inArray(
+                messages.deliveryStatus,
+                (['pending', 'sent', 'failed', 'delivered', 'read'] as const).filter(moves)
               )
             )
           )
-        )
-      );
-    // Read the template name before acceptance clears the request payload.
+        );
+    // The retained template name survives acceptance clearing the request payload.
     const [latest] = echo
       ? await tx
           .select({
             message: messages,
-            name: sql<string | null>`${outbox.requestPayload}->>'name'`,
+            name: outbox.templateName,
           })
           .from(messages)
           .leftJoin(
@@ -441,25 +542,41 @@ export function delivery(
           .orderBy(desc(messages.seq))
           .limit(1)
       : [];
-    await tx
-      .update(outbox)
-      .set(
-        accepted
-          ? {
-              status: 'sent',
-              lastErrorCode: null,
-              providerMessageId,
-              requestPayload: null,
-              sentAt: sql`coalesce(sent_at,now())`,
-            }
-          : {
-              status: 'failed',
-              lastErrorCode: errorCode ?? 'provider_rejected',
-              retryBlocked: sql`retry_blocked or request_payload is null`,
-            }
-      )
-      .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));
-    const confirmed = accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
+    if (applies)
+      await tx
+        .update(outbox)
+        .set(
+          accepted
+            ? {
+                status: 'sent',
+                lastErrorCode: null,
+                providerMessageId,
+                requestPayload: null,
+                sentAt: sql`coalesce(sent_at,now())`,
+              }
+            : {
+                status: 'failed',
+                lastErrorCode: errorCode ?? 'provider_rejected',
+              }
+        )
+        .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));
+    // The newest attempt failed definitively: an earlier accepted attempt is the truth, whatever
+    // order the receipts arrived in. The ledger already holds it, so nothing is sent again.
+    if (applies && !accepted) {
+      const prior = await acceptedAttempt(workspaceId, tx, id);
+      if (prior && prior.providerMessageId !== providerMessageId)
+        await delivery(
+          workspaceId,
+          tx,
+          id,
+          prior.status as 'sent' | 'delivered' | 'read',
+          prior.providerMessageId,
+          undefined,
+          prior.attempt
+        );
+    }
+    const confirmed =
+      applies && accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
     if (!confirmed && !echo) return;
     const row = await lockThread(workspaceId, tx, msg.conversationId);
     const fields =

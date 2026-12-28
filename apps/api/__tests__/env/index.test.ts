@@ -1,5 +1,10 @@
 import { parseEnv } from '../../src/env';
-import { isInboxEnabled, parseCorsOrigins } from '../../src/env/utils';
+import {
+  assertInboxEnv,
+  isInboxEnabled,
+  isOutboundSenderEnabled,
+  parseCorsOrigins,
+} from '../../src/env/utils';
 
 const requiredEnv = {
   REDIS_URL: 'redis://localhost:6379',
@@ -18,6 +23,7 @@ describe('parseEnv', () => {
       MAIL_FROM_NAME: 'SellerDesk',
       CORS_ORIGIN: 'http://localhost:8081',
       INBOX_LOOPS_ENABLED: false,
+      INBOX_OUTBOUND_SENDER_ENABLED: false,
       INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,
       INBOX_WINDOW_CLOSING_SOON_SECONDS: 7200,
       INBOX_OUTBOX_STALE_AFTER_SECONDS: 120,
@@ -108,6 +114,51 @@ describe('parseEnv inbox names', () => {
     expect(env.INBOX_LOOPS_ENABLED).toBe(true);
     expect(env.INBOX_WEBHOOK_MAX_BYTES).toBe(1048576);
     expect(env.STORAGE_FORCE_PATH_STYLE).toBe(true);
+  });
+
+  it('keeps the outbound sender off unless it is explicitly enabled', () => {
+    const loopsOnly = parseEnv({ ...requiredEnv, ...inboxEnabledEnv, INBOX_LOOPS_ENABLED: 'true' });
+    expect(loopsOnly.INBOX_LOOPS_ENABLED).toBe(true);
+    expect(loopsOnly.INBOX_OUTBOUND_SENDER_ENABLED).toBe(false);
+    expect(isOutboundSenderEnabled(loopsOnly)).toBe(false);
+    const both = parseEnv({
+      ...requiredEnv,
+      ...inboxEnabledEnv,
+      INBOX_LOOPS_ENABLED: 'true',
+      INBOX_OUTBOUND_SENDER_ENABLED: 'true',
+    });
+    expect(isOutboundSenderEnabled(both)).toBe(true);
+  });
+
+  it('rejects the outbound sender without the loops or its configuration', () => {
+    expect(() =>
+      parseEnv({ ...requiredEnv, ...inboxEnabledEnv, INBOX_OUTBOUND_SENDER_ENABLED: 'true' })
+    ).toThrow('INBOX_OUTBOUND_SENDER_ENABLED requires INBOX_LOOPS_ENABLED.');
+    expect(() => parseEnv({ ...requiredEnv, INBOX_OUTBOUND_SENDER_ENABLED: 'true' })).toThrow(
+      /requires INBOX_LOOPS_ENABLED/
+    );
+    expect(() => parseEnv({ ...requiredEnv, INBOX_OUTBOUND_SENDER_ENABLED: 'yes' })).toThrow();
+  });
+
+  it('names what the enabled sender is missing', () => {
+    const base = {
+      ...requiredEnv,
+      INBOX_LOOPS_ENABLED: 'true',
+      INBOX_OUTBOUND_SENDER_ENABLED: 'true',
+    };
+    const { META_GRAPH_API_VERSION: _version, ...withoutVersion } = inboxEnabledEnv;
+    // The loops check reports first; the sender check stands on its own too.
+    expect(() => parseEnv({ ...base, ...withoutVersion })).toThrow(/not set/);
+    expect(() =>
+      assertInboxEnv({
+        ...parseEnv({ ...requiredEnv, ...inboxEnabledEnv }),
+        INBOX_LOOPS_ENABLED: true,
+        INBOX_OUTBOUND_SENDER_ENABLED: true,
+        META_GRAPH_API_VERSION: undefined,
+      })
+    ).toThrow(
+      /INBOX_OUTBOUND_SENDER_ENABLED is on but these names are not set: META_GRAPH_API_VERSION\./
+    );
   });
 
   it('fails visibly when INBOX_LOOPS_ENABLED is set without the required names', () => {

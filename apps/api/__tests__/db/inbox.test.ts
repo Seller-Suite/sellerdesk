@@ -266,7 +266,7 @@ describe('Inbox transactions', () => {
     expect((await list(workspaceId, db, memberId, { q: 'beta' })).items).toHaveLength(1);
     expect((await list(workspaceId, db, memberId, { q: 'selleralpha' })).items).toHaveLength(0);
   });
-  it('merges an early echo into the original seller send and blocks retries without a payload', async () => {
+  it('merges an early echo into the original seller send and offers a late-failure retry that needs the original request', async () => {
     const { workspaceId, db, memberId, conversationId, receipt } = await seed();
     const msg = await send(workspaceId, db, {
       conversationId,
@@ -290,7 +290,7 @@ describe('Inbox transactions', () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
       message: { id: msg.id, origin: 'seller' },
-      retryEligible: false,
+      retryEligible: true,
     });
   });
   it('rechecks the current reply window on failed sends', async () => {

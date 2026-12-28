@@ -1,12 +1,23 @@
+import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
+import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
+import { startOutboxSender } from './modules/inbox/loops/outboxSender';
+import {
+  GRAPH_CHANNEL_LIMIT_PER_MINUTE,
+  GRAPH_TIMEOUT_MS,
+  GRAPH_WORKSPACE_LIMIT_PER_MINUTE,
+} from './modules/inbox/constants';
+import { graphClient } from './modules/integrations/metaNative/metaGraphClient';
+import { whatsappSendMessage } from './modules/integrations/metaNative/whatsapp/whatsappSendMessage';
+import { createSecretBoxFromEnv } from './secrets';
 import { createDatabase } from '@repo/database';
 import Redis from 'ioredis';
 
 import { createApp } from './app';
 import { parseEnv } from './env';
-import { parseCorsOrigins } from './env/utils';
+import { isOutboundSenderEnabled, parseCorsOrigins } from './env/utils';
 import { createAuthHandler } from './modules/auth/authHandler';
 import { createSessionUserReader, withAuthClientIp } from './modules/auth/utils';
 import { initializeMail } from './modules/mail';
@@ -50,8 +61,34 @@ const workspaceDependencies = createWorkspacesDependencies(
   createSessionUserReader(getSession, { requireVerifiedEmail: false })
 );
 const workspaceRoutes = createWorkspaceRoutes(workspaceDependencies);
+// The sender runs only when explicitly enabled; build it before serving so a misconfigured one
+// stops startup. The receive drain follows INBOX_LOOPS_ENABLED alone.
+const senderDeps = isOutboundSenderEnabled(env)
+  ? {
+      db,
+      secrets: createSecretBoxFromEnv(env),
+      provider: whatsappSendMessage(
+        graphClient(env, {
+          redis,
+          request: fetch,
+          workspaceLimit: GRAPH_WORKSPACE_LIMIT_PER_MINUTE,
+          channelLimit: GRAPH_CHANNEL_LIMIT_PER_MINUTE,
+          timeoutMs: GRAPH_TIMEOUT_MS,
+        })
+      ),
+      leaseSeconds: env.INBOX_OUTBOX_STALE_AFTER_SECONDS,
+    }
+  : undefined;
+const loops = createInboxLoops({
+  loopsEnabled: env.INBOX_LOOPS_ENABLED,
+  startDrain: () => startDrain(db),
+  senderDeps,
+  startSender: startOutboxSender,
+});
 const inboxRoutes = createInboxRoutes({
   db,
+  // Provider sends are accepted only when a sender runs; otherwise they would queue unseen.
+  outbound: createOutbound(loops.providerSends),
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
@@ -79,10 +116,11 @@ const server = Bun.serve({
   },
 });
 
-if (env.INBOX_LOOPS_ENABLED) {
+const stopLoops = loops.start();
+if (stopLoops) {
   const shutdown = createShutdown(
     () => server.stop(),
-    startDrain(db),
+    stopLoops,
     async () => {
       redis.disconnect();
       await close();
