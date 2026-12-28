@@ -2,6 +2,7 @@ import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { createManualOrder } from './modules/orders/createOrder';
 import { createOrderRoutes } from './modules/orders/routes';
+import { createProductRoutes } from './modules/products/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
@@ -100,6 +101,11 @@ const orderRoutes = createOrderRoutes({
   createOrder: (request) => createManualOrder(db, request),
   createEnabled: isOrderCreateEnabled(env),
 });
+const productRoutes = createProductRoutes({
+  db,
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -109,6 +115,7 @@ const app = createApp({
   corsOrigins,
   authHandler: authRouter,
   inboxRoutes,
+  productRoutes,
   workspaceRoutes,
   orderRoutes,
 });

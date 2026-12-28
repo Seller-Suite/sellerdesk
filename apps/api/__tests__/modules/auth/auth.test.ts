@@ -1,4 +1,6 @@
 import { createInboxRoutes } from '../../../src/modules/inbox/routes';
+import { createOrderRoutes } from '../../../src/modules/orders/routes';
+import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
 import { WorkspaceRole } from '@repo/contracts';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +14,7 @@ import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
 
 const origin = 'http://localhost:8081';
+const productWorkspaceId = randomUUID();
 
 /** Mounts the real auth router with stubbed Better Auth and database access. */
 function setupApp(memberId?: string) {
@@ -25,12 +28,33 @@ function setupApp(memberId?: string) {
     getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
     findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
   });
+  const productDb = createFakeDatabase([[], []]);
+  const productRoutes = createProductRoutes({
+    db: productDb.db,
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async (workspaceId) =>
+      memberId && workspaceId === productWorkspaceId
+        ? { memberId, role: WorkspaceRole.AGENT }
+        : null,
+  });
+  const createOrder = jest.fn();
+  const orderRoutes = createOrderRoutes({
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async (workspaceId) =>
+      memberId && workspaceId === productWorkspaceId
+        ? { memberId, role: WorkspaceRole.AGENT }
+        : null,
+    createOrder,
+    createEnabled: false,
+  });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
   );
   return {
     app: createApp({
       inboxRoutes,
+      productRoutes,
+      orderRoutes,
       corsOrigins: [origin],
       webhookRoutes: metaWebhook({
         db,
@@ -58,6 +82,8 @@ function setupApp(memberId?: string) {
       }),
     }),
     authHandler,
+    productCalls: productDb.calls,
+    createOrder,
   };
 }
 
@@ -106,6 +132,23 @@ describe('auth routing', () => {
     });
     expect(authHandler).not.toHaveBeenCalled();
   });
+  it('mounts both catalog reads before generic workspace auth and checks tenant access', async () => {
+    const path = '/api/workspaces/' + productWorkspaceId + '/products';
+    expect((await setupApp().app.request(path)).status).toBe(401);
+    const { app, authHandler, productCalls, createOrder } = setupApp(randomUUID());
+    expect((await app.request(path.replace(productWorkspaceId, randomUUID()))).status).toBe(404);
+    expect(productCalls).toHaveLength(0);
+    for (const suffix of ['', '/variants']) {
+      const result = await app.request(path + suffix);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ items: [], cursor: null });
+    }
+    const gated = await app.request(path.replace('/products', '/orders'), { method: 'POST' });
+    expect(gated.status).toBe(503);
+    expect(createOrder).not.toHaveBeenCalled();
+    expect(authHandler).not.toHaveBeenCalled();
+  });
+
   it.each(['GET', 'POST'])('closes the starter public /auth endpoint for %s', async (method) => {
     const { app, authHandler } = setupApp();
 

@@ -182,3 +182,4 @@ export * from './orders/stock';
 export * from './orders/payments';
 export * from './orders/orders';
 export { stableStringify } from './orders/utils';
+export * from './orders/catalog';
