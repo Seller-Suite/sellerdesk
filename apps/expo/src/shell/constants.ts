@@ -63,7 +63,8 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     label: shellStrings.navOrders,
     icon: 'package',
     mobileTab: 'primary',
-    isBuilt: false,
+    isBuilt: true,
+    href: '/orders',
   },
   {
     key: 'products',

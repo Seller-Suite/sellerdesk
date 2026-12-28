@@ -68,14 +68,16 @@ describe('ShellBottomNav', () => {
     await fireEvent.press(screen.getByRole('tab', { name: 'Inbox' }));
 
     expect(onNavigate).toHaveBeenCalledWith('/inbox');
+    await fireEvent.press(screen.getByRole('tab', { name: 'Orders' }));
+    expect(onNavigate).toHaveBeenCalledWith('/orders');
   });
 
   it('says a planned tab is coming soon, and does not navigate', async () => {
     const { onNavigate } = await renderBottomNav(undefined);
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'Orders' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'Customers' }));
 
-    expect(await screen.findByText('Orders is coming soon.')).toBeOnTheScreen();
+    expect(await screen.findByText('Customers is coming soon.')).toBeOnTheScreen();
     expect(onNavigate).not.toHaveBeenCalled();
   });
 

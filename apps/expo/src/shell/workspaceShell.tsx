@@ -61,6 +61,7 @@ export function WorkspaceShell() {
             >
               <Stack.Screen name="home" options={{ title: shellStrings.overviewScreenTitle }} />
               <Stack.Screen name="inbox" options={{ headerShown: false }} />
+              <Stack.Screen name="orders" options={{ title: shellStrings.navOrders }} />
               <Stack.Screen
                 name="account-settings"
                 options={{ title: shellStrings.accountSettingsScreenTitle }}
