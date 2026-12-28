@@ -1,5 +1,6 @@
 /** Why an order request was refused; the route turns each into one error envelope. */
-export type OrderRequestErrorKind = 'validation_failed' | 'forbidden' | 'idempotency_conflict';
+export type OrderRequestErrorKind =
+  'validation_failed' | 'forbidden' | 'idempotency_conflict' | 'not_found';
 
 /** A refused order request with optional per-field messages, safe to return to the caller. */
 export class OrderRequestError extends Error {

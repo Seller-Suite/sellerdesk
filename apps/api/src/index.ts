@@ -1,5 +1,6 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
 import { createOrderRoutes } from './modules/orders/routes';
@@ -110,6 +111,7 @@ const orderRoutes = createOrderRoutes({
   createEnabled: isOrderCreateEnabled(env),
   listOrders: (request) => listOrders(db, request),
   readOrder: (request) => getOrder(db, request),
+  confirmOrder: (request) => confirmOrder(db, request),
 });
 const productRoutes = createProductRoutes({
   db,

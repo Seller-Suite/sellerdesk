@@ -251,6 +251,16 @@ DTO: 201 when created, 200 on replay.
   (allowed, `sale_price_minor` is 0 or more) sells at that price with no override, because that is not
   a change from the catalog; who may set a catalog price is the catalog's own permission, not this
   slice's. Everything else is refused with 403.
+- **Actor revalidation:** the first thing the transaction does, before any order is read (so confirm and
+  replay are treated alike), is re-check the acting member in the database: the member id must belong to
+  the request's workspace, not be removed, the workspace must be `active`, and the stored role must grant
+  `orders.create`. The member row is read `FOR SHARE` and kept until the transaction ends (the lock
+  convention of the catalog write service), so a removal waits for an in-flight confirmation and a removal
+  already in flight is waited for and then refused. A failed check is 403 `forbidden`, with no read or write
+  of the order, stock or ledger. `conversationId` also needs the stored role to hold `inbox.read`. The
+  request carries the member id only (resolved from the session by the middleware), so no user id is
+  compared. Lock order is member, order, products, variants. Every current role holds `orders.create`, so
+  the stored-role check cannot refuse today; it is a guard for a future role or permission change.
 - **Tenancy, fail closed:** the workspace comes from the validated membership. The customer (not
   erased), each variant (active, on an active product) and the conversation must belong to the
   workspace, and the conversation's contact must be linked to that same customer; otherwise 422 with
@@ -268,7 +278,7 @@ DTO: 201 when created, 200 on replay.
   A transaction-scoped advisory lock on the workspace id (lowercased, as Postgres matches a uuid in any case) and the exact key serialises concurrent retries; the first
   creates, the rest replay the stored order. The same key with another request or member is 409. A
   refused request rolls back and burns no number.
-- **Not in scope yet:** confirm, cancel and other state changes, payments, stock reservation, plan
+- **Not in scope yet:** confirm (O1-E, section 12), cancel and other state changes, payments, stock reservation, plan
   limits (`orders.max`), draft orders, order editing.
 
 ## 11. Order read endpoints (O1-D)
@@ -317,9 +327,62 @@ payment action, stock movement or provider call.
 - **Limitation:** the shipping address snapshot of an order keeps its personal data after the customer is
   erased; erasure handling for order snapshots needs its own decision.
 
-## 12. Next slice
+## 12. Confirm order and reserve stock (O1-E)
 
-Order state services and endpoints: confirm (reserve stock and apply the contract guards), pack, ship
-and deduct, cancel and release, return and inspected restock, and payment entries on the ledger. A
-payment-history read (entries with method, time and actor) and customer-name search belong to those
-slices.
+`POST /api/workspaces/:workspaceId/orders/:orderId/confirm` (no body), in
+`apps/api/src/modules/orders/` (`confirmOrder.ts`, `routes.ts`). Response `{ order }` (the public order,
+status `confirmed`), 200 for a first confirmation and for a replay. No migration: the O1-A schema already
+holds the ledger, the `reserved` column and every guard this needs.
+
+- **Access:** a signed-in active member with `orders.create` (every role). No separate confirm permission
+  exists, so confirming needs the permission that places an order (**decision to confirm**; a dedicated
+  `orders.confirm` is a one-line change). The service re-checks it. `conversationId` is returned only to a
+  member who also has `inbox.read`, otherwise `null`.
+- **Tenancy, fail closed:** the order is looked up by workspace and id together. A missing, malformed or
+  other-workspace order id is one identical 404 `not_found`; a non-member gets 404 (workspace).
+- **State:** only `new` can be confirmed, through `assertOrderStatusTransition`. `confirmed` replays; every
+  other status (processing, shipped, delivered, cancelled, returned) is refused with 422 on field `status`.
+  Payment, fulfilment and return states are not changed, and nothing is deducted: stock is deducted when
+  the order ships (A2).
+- **Locking:** one transaction locks the order row `FOR UPDATE` first, then the products of the order's
+  variants `FOR SHARE` in product `id` order, then the variant rows `FOR UPDATE` in `id` order (parent
+  before child). Concurrent confirmations of one order serialise on the order lock, and confirmations of
+  different orders take shared products (compatible share locks) and variants in one sequence, so they
+  cannot deadlock. State, catalog status and stock are read after the locks are held. Any future writer
+  that archives a product must take the product row before its variant rows, or it can deadlock with this.
+- **Stock:** available is `on_hand − reserved` of the locked row. Lines of one variant are checked against
+  their combined quantity. Any shortfall refuses the whole confirmation with 422 and the field
+  `lines.<n>.quantity` (position − 1, as on create) for every line of a short variant; nothing is written,
+  and there is no backorder (A4).
+- **Ledger:** one immutable `reserve` row per order line (quantity, variant, order line, acting member),
+  plus `reserved += quantity` on the variant and a version bump, all in the same transaction as the status
+  change. The existing unique index (`workspace, order line, kind`) means a line can never be reserved
+  twice, even if the service guard were bypassed.
+- **Replay:** confirming a `confirmed` order writes nothing and returns the order with 200, after checking
+  the ledger holds exactly one reserve row per line with that line's variant and quantity (it never reserves
+  again, and it does not re-check the catalog). If a row is missing or differs, the request fails (500)
+  instead of replaying, because that is a data fault. There is no `Idempotency-Key`: the state and the unique ledger index make a retry safe.
+- **Errors:** no new API error codes. State and stock refusals use 422 `validation_failed` with `fields`,
+  like create; dedicated 409 codes (for example for a stale state or insufficient stock) are a later
+  decision.
+- **Catalog at confirmation:** once the variant rows are locked, every line's variant and its product must
+  still be `active`. If one was archived after the order was placed, the whole confirmation is refused with
+  422 `validation_failed` and the field `lines.<n>.variantId`, and nothing is reserved. The product rows
+  are held `FOR SHARE` until the transaction ends, so a product archive that is in flight is waited for
+  and then refused, and one that starts afterwards waits until the confirmation commits (confirm is
+  linearised before the archive; the reservation stays and archiving does not cancel it). Create still
+  locks only the variant rows; that is unchanged here.
+- **Write gate (pre-live blocker unchanged):** confirmation reserves stock and changes an order, so it sits
+  behind the same default-OFF `ORDERS_CREATE_ENABLED` gate as create. While it is off the route answers 503
+  `service_unavailable` after authentication, membership and `orders.create` are checked, before the
+  service is called: no order, stock or ledger row changes, and a replay is refused too. Enable it only in a
+  disposable development or test configuration. The retention and erasure pre-live blocker (section above)
+  still applies; this slice does not lift it.
+- **Not in scope:** pack, ship and deduct, cancel and release, return and restock, payment entries,
+  UI and provider messages.
+
+## 13. Next slice
+
+Order state services and endpoints: pack, ship and deduct, cancel and release, return and inspected
+restock, and payment entries on the ledger. A payment-history read (entries with method, time and actor)
+and customer-name search belong to those slices.

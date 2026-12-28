@@ -40,3 +40,20 @@ export type GetOrderRequest = {
 
 /** Reads one order of the workspace, or null when it does not exist there. */
 export type OrderReader = (request: GetOrderRequest) => Promise<OrderDetail | null>;
+
+export type ConfirmOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id, recorded on each stock reservation. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ConfirmOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already confirmed, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Confirms one new order of the workspace and reserves its stock, or replays an earlier confirmation. */
+export type OrderConfirmer = (request: ConfirmOrderRequest) => Promise<ConfirmOrderResult>;

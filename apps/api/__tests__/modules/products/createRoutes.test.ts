@@ -55,6 +55,7 @@ function buildApp(options: Options = {}) {
       member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
   };
   const orderCreate = jest.fn();
+  const orderConfirm = jest.fn();
   const app = createApp({
     corsOrigins: [],
     authHandler: new Hono() as never,
@@ -63,6 +64,7 @@ function buildApp(options: Options = {}) {
     orderRoutes: createOrderRoutes({
       ...dependencies,
       createOrder: orderCreate,
+      confirmOrder: orderConfirm,
       createEnabled: false,
       listOrders: async () => ({ items: [], nextCursor: null }),
       readOrder: async () => null,
@@ -74,7 +76,7 @@ function buildApp(options: Options = {}) {
       createEnabled,
     }),
   });
-  return { app, requests, orderCreate };
+  return { app, requests, orderCreate, orderConfirm };
 }
 
 /** Sends a create-product request with the given body (a string is sent verbatim). */
@@ -253,7 +255,7 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
 
   describe('composed app', () => {
     it('answers the order POST with 503 while the catalog GET answers 200, and GET stays read-only', async () => {
-      const { app, requests, orderCreate } = buildApp({
+      const { app, requests, orderCreate, orderConfirm } = buildApp({
         role: WorkspaceRole.AGENT,
         createEnabled: true,
         results: [[]],
@@ -264,6 +266,12 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
         body: JSON.stringify({}),
       });
       expect(orderResponse.status).toBe(503);
+      const confirmation = await app.request(
+        '/api/workspaces/' + WORKSPACE_ID + '/orders/' + randomUUID() + '/confirm',
+        { method: 'POST' }
+      );
+      expect(confirmation.status).toBe(503);
+      expect(orderConfirm).not.toHaveBeenCalled();
       const catalogResponse = await app.request(PATH);
       expect(catalogResponse.status).toBe(200);
       expect(await catalogResponse.json()).toEqual({ items: [], cursor: null });
