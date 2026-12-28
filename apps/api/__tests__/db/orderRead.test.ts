@@ -72,6 +72,9 @@ describe('order read API (real Postgres)', () => {
         createEnabled: false,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
+        confirmOrder: async () => {
+          throw new Error('Not used by the read tests.');
+        },
       })
     );
   }
@@ -414,6 +417,9 @@ describe('order read API (real Postgres)', () => {
           createEnabled: false,
           listOrders: (request) => listOrders(db, request),
           readOrder: (request) => getOrder(db, request),
+          confirmOrder: async () => {
+            throw new Error('Not used.');
+          },
         })
       );
       expect((await signedOut.request(base())).status).toBe(401);

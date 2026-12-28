@@ -7,6 +7,7 @@ import {
   listOrdersQuerySchema,
 } from '@repo/contracts';
 import { Hono } from 'hono';
+import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/requireAuth';
@@ -20,23 +21,24 @@ import type {
 } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
-import { ORDER_MESSAGES, ORDERS_ROUTE_SEGMENT } from './constants';
+import { ORDER_CONFIRM_PERMISSION, ORDER_MESSAGES, ORDERS_ROUTE_SEGMENT } from './constants';
 import { OrderRequestError } from './errors';
-import type { OrderCreator, OrderLister, OrderReader } from './types';
+import type { OrderConfirmer, OrderCreator, OrderLister, OrderReader } from './types';
 
 type Dependencies = {
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
   createOrder: OrderCreator;
-  /** Off by default: while retention and erasure for order data are not built, no order is written. */
+  /** Off by default: while retention and erasure for order data are not built, no order is created or confirmed. */
   createEnabled: boolean;
   listOrders: OrderLister;
   readOrder: OrderReader;
+  confirmOrder: OrderConfirmer;
 };
 
 const orderIdSchema = z.uuid();
 
-/** Mounts the authenticated order endpoints (create, list, detail) under the workspace path; create answers 503 until the create gate is on, reads need only orders.read. */
+/** Mounts the authenticated order endpoints (create, list, detail, confirm) under the workspace path; create and confirm answer 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
   findMembership,
@@ -44,7 +46,16 @@ export function createOrderRoutes({
   createEnabled,
   listOrders,
   readOrder,
+  confirmOrder,
 }: Dependencies) {
+  /** Refuses with 503 before reading a body or touching the database while the global order-write gate is off. */
+  const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
+    if (!createEnabled) {
+      return jsonError(c, 503, API_ERROR_CODES.SERVICE_UNAVAILABLE, ORDER_MESSAGES.WRITES_DISABLED);
+    }
+    await next();
+    return undefined;
+  });
   return new Hono<WorkspaceContext>()
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/${ORDERS_ROUTE_SEGMENT}`)
     .onError((error, c) => {
@@ -59,6 +70,8 @@ export function createOrderRoutes({
             API_ERROR_CODES.FORBIDDEN,
             'You cannot do that in this workspace.'
           );
+        case 'not_found':
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         case 'idempotency_conflict':
           return jsonError(
             c,
@@ -112,19 +125,7 @@ export function createOrderRoutes({
     .post(
       '/',
       requirePermission('orders.create'),
-      async (c, next) => {
-        // Refuse before reading the body or touching the database when order writes are gated off.
-        if (!createEnabled) {
-          return jsonError(
-            c,
-            503,
-            API_ERROR_CODES.SERVICE_UNAVAILABLE,
-            ORDER_MESSAGES.CREATE_DISABLED
-          );
-        }
-        await next();
-        return undefined;
-      },
+      requireWritesEnabled,
       requireJsonBody,
       zValidator('json', createManualOrderInputSchema, (result, c) => {
         if (!result.success) {
@@ -158,6 +159,26 @@ export function createOrderRoutes({
           input: c.req.valid('json'),
         });
         return c.json({ order: result.order }, result.replayed ? 200 : 201);
+      }
+    )
+    .post(
+      '/:orderId/confirm',
+      requirePermission(ORDER_CONFIRM_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        // A malformed id is the same 404 as a missing or cross-workspace one, so ids reveal nothing.
+        const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
+        if (!orderId.success) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        const { workspaceId, memberId, permissions } = c.get('workspace');
+        const result = await confirmOrder({
+          workspaceId,
+          memberId,
+          permissions,
+          orderId: orderId.data.toLowerCase(),
+        });
+        return c.json({ order: result.order }, 200);
       }
     );
 }

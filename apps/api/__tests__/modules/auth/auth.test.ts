@@ -39,6 +39,7 @@ function setupApp(memberId?: string) {
         : null,
   });
   const createOrder = jest.fn();
+  const confirmOrder = jest.fn();
   const listOrders = jest.fn(async () => ({ items: [], nextCursor: null }));
   const readOrder = jest.fn(async ({ orderId }: { orderId: string }) =>
     orderId === productWorkspaceOrderId ? ({ id: orderId } as never) : null
@@ -53,6 +54,7 @@ function setupApp(memberId?: string) {
     createEnabled: false,
     listOrders,
     readOrder,
+    confirmOrder,
   });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
@@ -93,6 +95,7 @@ function setupApp(memberId?: string) {
     createOrder,
     listOrders,
     readOrder,
+    confirmOrder,
   };
 }
 
@@ -141,10 +144,10 @@ describe('auth routing', () => {
     });
     expect(authHandler).not.toHaveBeenCalled();
   });
-  it('serves order reads and both catalog reads while gated order create stays closed', async () => {
+  it('serves order reads and both catalog reads while gated order create and confirm stay closed', async () => {
     const path = '/api/workspaces/' + productWorkspaceId + '/products';
     expect((await setupApp().app.request(path)).status).toBe(401);
-    const { app, authHandler, productCalls, createOrder, listOrders, readOrder } =
+    const { app, authHandler, productCalls, createOrder, confirmOrder, listOrders, readOrder } =
       setupApp(randomUUID());
     expect((await app.request(path.replace(productWorkspaceId, randomUUID()))).status).toBe(404);
     expect(productCalls).toHaveLength(0);
@@ -169,6 +172,14 @@ describe('auth routing', () => {
     const gated = await app.request(ordersPath, { method: 'POST' });
     expect(gated.status).toBe(503);
     expect(createOrder).not.toHaveBeenCalled();
+    const gatedConfirm = await app.request(
+      ordersPath + '/' + productWorkspaceOrderId + '/confirm',
+      {
+        method: 'POST',
+      }
+    );
+    expect(gatedConfirm.status).toBe(503);
+    expect(confirmOrder).not.toHaveBeenCalled();
     expect(authHandler).not.toHaveBeenCalled();
   });
 

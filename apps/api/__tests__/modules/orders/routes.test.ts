@@ -4,9 +4,11 @@ import { Hono } from 'hono';
 import { OrderRequestError } from '../../../src/modules/orders/errors';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import type {
+  ConfirmOrderRequest,
   CreateOrderRequest,
   GetOrderRequest,
   ListOrdersRequest,
+  OrderConfirmer,
   OrderCreator,
   OrderLister,
   OrderReader,
@@ -19,12 +21,12 @@ const VALID_BODY = {
   customerId: CUSTOMER_ID,
   lines: [{ variantId: VARIANT_ID, quantity: 2 }],
   shippingAddress: {
-    recipientName: 'Asha Rao',
-    phone: '+919812345678',
-    line1: '12 MG Road',
-    city: 'Bengaluru',
-    state: 'Karnataka',
-    postalCode: '560001',
+    recipientName: 'TEST-ONLY Recipient',
+    phone: '+12025550100',
+    line1: 'TEST-ONLY Address Line',
+    city: 'TEST-ONLY City',
+    state: 'TEST-ONLY State',
+    postalCode: '999999',
     country: 'IN',
   },
 };
@@ -41,6 +43,7 @@ function buildApp(
     createEnabled?: boolean;
     listOrders?: OrderLister;
     readOrder?: OrderReader;
+    confirmOrder?: OrderConfirmer;
   } = {}
 ) {
   const {
@@ -59,6 +62,7 @@ function buildApp(
       createEnabled,
       listOrders: options.listOrders ?? jest.fn(),
       readOrder: options.readOrder ?? jest.fn(),
+      confirmOrder: options.confirmOrder ?? jest.fn(),
     })
   );
 }
@@ -388,5 +392,117 @@ describe('GET /api/workspaces/:workspaceId/orders/:orderId', () => {
         .status
     ).toBe(404);
     expect(readOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/workspaces/:workspaceId/orders/:orderId/confirm', () => {
+  const CONFIRM_PATH = `${LIST_PATH}/${ORDER_ID}/confirm`;
+  const confirmed = { order: FAKE_ORDER, replayed: false };
+
+  /** Posts a confirmation with no body, as the client does. */
+  function confirmRequest(app: ReturnType<typeof buildApp>, path = CONFIRM_PATH) {
+    return app.request(path, { method: 'POST' });
+  }
+
+  it('confirms with the workspace, member and permissions from the session, never the request', async () => {
+    const confirmOrder = jest.fn<ReturnType<OrderConfirmer>, [ConfirmOrderRequest]>(
+      async () => confirmed
+    );
+    const response = await confirmRequest(
+      buildApp(jest.fn(), { confirmOrder }),
+      `${LIST_PATH}/${ORDER_ID.toUpperCase()}/confirm`
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: FAKE_ORDER });
+    const request = confirmOrder.mock.calls[0]![0];
+    expect(request).toMatchObject({
+      workspaceId: WORKSPACE_ID,
+      memberId: MEMBER_ID,
+      orderId: ORDER_ID,
+    });
+    expect(request.permissions).toContain('orders.create');
+  });
+
+  it('answers 200 with the same body when the order was already confirmed', async () => {
+    const response = await confirmRequest(
+      buildApp(jest.fn(), { confirmOrder: async () => ({ order: FAKE_ORDER, replayed: true }) })
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: FAKE_ORDER });
+  });
+
+  it('answers a malformed id with the same 404 as a missing order, without calling the service', async () => {
+    const confirmOrder = jest.fn<ReturnType<OrderConfirmer>, [ConfirmOrderRequest]>(async () => {
+      throw new OrderRequestError('not_found');
+    });
+    const app = buildApp(jest.fn(), { confirmOrder });
+    const missing = await confirmRequest(app);
+    const malformed = await confirmRequest(app, `${LIST_PATH}/not-a-uuid/confirm`);
+    expect(missing.status).toBe(404);
+    expect(malformed.status).toBe(404);
+    expect(await missing.json()).toEqual(await malformed.json());
+    expect(confirmOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a refused confirmation to the validation envelope with its fields', async () => {
+    const response = await confirmRequest(
+      buildApp(jest.fn(), {
+        confirmOrder: async () => {
+          throw new OrderRequestError('validation_failed', { 'lines.0.quantity': 'No stock.' });
+        },
+      })
+    );
+    expect(response.status).toBe(422);
+    const { error } = await response.json();
+    expect(error.code).toBe('validation_failed');
+    expect(error.fields).toEqual({ 'lines.0.quantity': 'No stock.' });
+  });
+
+  it('answers 503 and never calls the service while the global order-write gate is off', async () => {
+    const confirmOrder = jest.fn();
+    const response = await confirmRequest(
+      buildApp(jest.fn(), { createEnabled: false, confirmOrder })
+    );
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe('service_unavailable');
+    expect(confirmOrder).not.toHaveBeenCalled();
+  });
+
+  it('still answers 401, 404 and 403 before the disabled gate reveals anything', async () => {
+    const confirmOrder = jest.fn();
+    const closed = { createEnabled: false, confirmOrder };
+    expect((await confirmRequest(buildApp(jest.fn(), { ...closed, signedIn: false }))).status).toBe(
+      401
+    );
+    expect((await confirmRequest(buildApp(jest.fn(), { ...closed, member: false }))).status).toBe(
+      404
+    );
+    expect(confirmOrder).not.toHaveBeenCalled();
+  });
+
+  it('requires a signed-in member of the workspace', async () => {
+    const confirmOrder = jest.fn();
+    expect(
+      (await confirmRequest(buildApp(jest.fn(), { signedIn: false, confirmOrder }))).status
+    ).toBe(401);
+    expect(
+      (await confirmRequest(buildApp(jest.fn(), { member: false, confirmOrder }))).status
+    ).toBe(404);
+    expect(confirmOrder).not.toHaveBeenCalled();
+  });
+
+  it('requires the orders.create permission', async () => {
+    const original = ROLE_PERMISSIONS[WorkspaceRole.AGENT];
+    const matrix = ROLE_PERMISSIONS as Record<WorkspaceRole, readonly Permission[]>;
+    matrix[WorkspaceRole.AGENT] = original.filter((permission) => permission !== 'orders.create');
+    try {
+      const confirmOrder = jest.fn();
+      const response = await confirmRequest(buildApp(jest.fn(), { confirmOrder }));
+      expect(response.status).toBe(403);
+      expect((await response.json()).error.code).toBe('forbidden');
+      expect(confirmOrder).not.toHaveBeenCalled();
+    } finally {
+      matrix[WorkspaceRole.AGENT] = original;
+    }
   });
 });

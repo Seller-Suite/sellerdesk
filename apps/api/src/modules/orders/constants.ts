@@ -1,7 +1,9 @@
+import type { Permission } from '@repo/contracts';
+
 export const ORDERS_ROUTE_SEGMENT = 'orders';
 
 export const ORDER_MESSAGES = {
-  CREATE_DISABLED: 'Creating orders is not available yet.',
+  WRITES_DISABLED: 'Creating and confirming orders is not available yet.',
   VALIDATION_FAILED: 'Check the order details.',
   IDEMPOTENCY_CONFLICT: 'This request does not match the original.',
   IDEMPOTENCY_KEY_REQUIRED: 'Send an Idempotency-Key header of printable characters, up to 128.',
@@ -11,6 +13,9 @@ export const ORDER_MESSAGES = {
   ORDER_NOT_FOUND: 'Order not found.',
   INVALID_CURSOR: 'This page token is not valid. Start again from the first page.',
   INVALID_QUERY: 'Check the filters.',
+  ORDER_NOT_CONFIRMABLE: 'This order can no longer be confirmed.',
+  INSUFFICIENT_STOCK: 'Not enough stock is available.',
+  VARIANT_UNAVAILABLE: 'This product variant is no longer available.',
 } as const;
 
 /** Version tag inside the opaque order cursor, so the format can change without breaking old tokens silently. */
@@ -21,3 +26,9 @@ export const ORDER_READ_TRANSACTION = {
   isolationLevel: 'repeatable read',
   accessMode: 'read only',
 } as const;
+
+/** The field name a refused confirmation reports an order-state problem under. */
+export const ORDER_STATUS_FIELD = 'status';
+
+/** Confirming reserves stock for an order, so it needs the same permission as placing one (no separate confirm permission exists). */
+export const ORDER_CONFIRM_PERMISSION: Permission = 'orders.create';
