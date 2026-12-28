@@ -1,26 +1,35 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  IDEMPOTENCY_KEY_HEADER,
+  IDEMPOTENCY_KEY_PATTERN,
   isWorkspaceRole,
   OrderDomainError,
   resolveOrderCurrency,
   WorkspaceStatus,
 } from '@repo/contracts';
 import {
+  productCreateRequests,
   productVariants,
   products,
   workspaceMembers,
   workspaces,
   type Database,
 } from '@repo/database';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { toFieldMessages } from '../../middleware/utils';
-import { PRODUCT_MESSAGES } from './constants';
+import { PRODUCT_CREATE_LOCK_NAMESPACE, PRODUCT_MESSAGES } from './constants';
 import { ProductRequestError } from './errors';
 import { createProductInputSchema, type CreateProductInput } from './schema';
 import type { CatalogWritePolicy, CreateProductRequest, CreateProductResult } from './types';
-import { isSkuConflict, isUuid, toPublicProduct } from './utils';
+import {
+  hashProductRequest,
+  isSkuConflict,
+  isUuid,
+  orderVariantsLikeRequest,
+  toPublicProduct,
+} from './utils';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Reader = Database | Tx;
@@ -94,13 +103,77 @@ async function authorizeActor(
   return member.currency;
 }
 
-/** Writes the product and every variant inside the open transaction; any throw rolls all of it back. */
+/** Refuses a key that is not 1 to 128 printable ASCII characters, whichever caller reached the service. */
+function assertIdempotencyKey(idempotencyKey: string): void {
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    throw new ProductRequestError('validation_failed', {
+      [IDEMPOTENCY_KEY_HEADER]: PRODUCT_MESSAGES.IDEMPOTENCY_KEY_REQUIRED,
+    });
+  }
+}
+
+/**
+ * Returns the product this key already created, or null. The same key with another request, member or
+ * body is an idempotency conflict. Nothing is written, so a replay adds no product, variant or stock row.
+ */
+async function findReplay(
+  tx: Tx,
+  workspaceId: string,
+  idempotencyKey: string,
+  requestHash: string,
+  input: CreateProductInput,
+  currency: string
+): Promise<CreateProductResult | null> {
+  const [record] = await tx
+    .select({
+      requestHash: productCreateRequests.requestHash,
+      productId: productCreateRequests.productId,
+    })
+    .from(productCreateRequests)
+    .where(
+      and(
+        eq(productCreateRequests.workspaceId, workspaceId),
+        eq(productCreateRequests.idempotencyKey, idempotencyKey)
+      )
+    );
+  if (!record) {
+    return null;
+  }
+  if (record.requestHash !== requestHash) {
+    throw new ProductRequestError('idempotency_conflict');
+  }
+  const [product] = await tx
+    .select()
+    .from(products)
+    .where(and(eq(products.workspaceId, workspaceId), eq(products.id, record.productId)));
+  const variants = await tx
+    .select()
+    .from(productVariants)
+    .where(
+      and(
+        eq(productVariants.workspaceId, workspaceId),
+        eq(productVariants.productId, record.productId)
+      )
+    );
+  return {
+    product: toPublicProduct(product!, orderVariantsLikeRequest(variants, input), currency),
+    replayed: true,
+  };
+}
+
+/**
+ * Writes the product, its variants and the durable key record inside the open transaction; any throw rolls
+ * all of it back. Order: member lock, key lock, replay lookup, SKU check, writes.
+ */
 async function createInTransaction(
   tx: Tx,
   request: CreateProductRequest,
   canWriteCatalog: CatalogWritePolicy
 ): Promise<CreateProductResult> {
   const workspaceCurrency = await authorizeActor(tx, request, canWriteCatalog);
+  const { workspaceId, memberId } = request.actor;
+  const { idempotencyKey } = request;
+  assertIdempotencyKey(idempotencyKey);
   const input = parseInput(request.input);
   let currency: string;
   try {
@@ -112,7 +185,16 @@ async function createInTransaction(
     throw error;
   }
 
-  const { workspaceId } = request.actor;
+  // Postgres matches a uuid in any case, so the lock lowercases the workspace id; the key stays exact.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`${PRODUCT_CREATE_LOCK_NAMESPACE}:${workspaceId.toLowerCase()}:${idempotencyKey}`}, 0))`
+  );
+  const requestHash = hashProductRequest(workspaceId, memberId, input);
+  const replay = await findReplay(tx, workspaceId, idempotencyKey, requestHash, input, currency);
+  if (replay) {
+    return replay;
+  }
+
   const takenFields = await findTakenSkuFields(tx, workspaceId, input);
   if (Object.keys(takenFields).length > 0) {
     throw new ProductRequestError('sku_conflict', takenFields);
@@ -145,14 +227,20 @@ async function createInTransaction(
   const inserted = await tx.insert(productVariants).values(variantRows).returning();
   const byId = new Map(inserted.map((row) => [row.id, row]));
   const ordered = variantRows.map((row) => byId.get(row.id)!);
-  return { product: toPublicProduct(product!, ordered, currency) };
+  await tx
+    .insert(productCreateRequests)
+    .values({ workspaceId, idempotencyKey, requestHash, productId: product!.id });
+  return { product: toPublicProduct(product!, ordered, currency), replayed: false };
 }
 
 /**
  * Creates one product and all of its variants in a single transaction, for an actor whose active
  * membership and stored role the database confirms and the injected policy allows. The workspace and
- * currency come from that membership, never from the body; stock starts at zero. A SKU already used in
- * the workspace, including one claimed by a concurrent request, is a `sku_conflict` and nothing is saved.
+ * currency come from that membership, never from the body; stock starts at zero. The idempotency key is
+ * recorded with the product in the same transaction: a retry of the same request returns that product with
+ * `replayed` set, and the same key with another request or member is an `idempotency_conflict`. A SKU
+ * already used in the workspace, including one claimed by a concurrent request, is a `sku_conflict` and
+ * nothing is saved.
  */
 export async function createProduct(
   db: Database,

@@ -1,6 +1,8 @@
 import { zValidator } from '@hono/zod-validator';
 import {
   API_ERROR_CODES,
+  IDEMPOTENCY_KEY_HEADER,
+  IDEMPOTENCY_KEY_PATTERN,
   catalogListQuerySchema,
   catalogVariantsQuerySchema,
 } from '@repo/contracts';
@@ -65,6 +67,13 @@ function respondToProductRequestError(error: Error, c: Context) {
         PRODUCT_MESSAGES.SKU_CONFLICT,
         error.fields
       );
+    case 'idempotency_conflict':
+      return jsonError(
+        c,
+        409,
+        API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+        PRODUCT_MESSAGES.IDEMPOTENCY_CONFLICT
+      );
     case 'validation_failed':
       return jsonError(
         c,
@@ -111,6 +120,21 @@ export function createProductRoutes({
         await next();
         return undefined;
       },
+      async (c, next) => {
+        // Only after the gate: a missing or malformed key is refused before the body is read or the database touched.
+        const idempotencyKey = c.req.header(IDEMPOTENCY_KEY_HEADER);
+        if (idempotencyKey === undefined || !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            PRODUCT_MESSAGES.VALIDATION_FAILED,
+            { [IDEMPOTENCY_KEY_HEADER]: PRODUCT_MESSAGES.IDEMPOTENCY_KEY_REQUIRED }
+          );
+        }
+        await next();
+        return undefined;
+      },
       requireJsonBody,
       zValidator('json', createProductInputSchema, (result, c) => {
         if (!result.success) {
@@ -127,11 +151,13 @@ export function createProductRoutes({
       async (c) => {
         // The workspace and member come from the verified membership, never from the body or path alone.
         const { workspaceId, memberId } = c.get('workspace');
-        const { product } = await createProduct({
+        const { product, replayed } = await createProduct({
           actor: { workspaceId, memberId, userId: c.get('user').id },
+          // The header was validated above, so it is present here.
+          idempotencyKey: c.req.header(IDEMPOTENCY_KEY_HEADER)!,
           input: c.req.valid('json'),
         });
-        return c.json({ product }, 201);
+        return c.json({ product }, replayed ? 200 : 201);
       }
     );
 }

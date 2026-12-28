@@ -7,6 +7,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -109,6 +110,36 @@ export const productVariants = pgTable(
     ),
     check('product_variants_rule_5', sql`on_hand >= 0 and reserved >= 0 and reserved <= on_hand`),
     check('product_variants_rule_6', sql.raw(`on_hand <= ${MAX}`)),
+  ]
+).enableRLS();
+
+/**
+ * The durable record of one product create: which product an idempotency key made and a hash of the
+ * request (workspace, acting member and canonical body) that made it. It keeps no body, member or
+ * customer data, so a retry rebuilds its response from the product rows.
+ */
+export const productCreateRequests = pgTable(
+  'product_create_requests',
+  {
+    workspaceId: tenantColumn(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    productId: uuid('product_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'product_create_requests_pk', columns: [t.workspaceId, t.idempotencyKey] }),
+    foreignKey({
+      name: 'product_create_requests_product_id_fk',
+      columns: [t.workspaceId, t.productId],
+      foreignColumns: [products.workspaceId, products.id],
+    }),
+    unique('product_create_requests_key_0').on(t.workspaceId, t.productId),
+    check(
+      'product_create_requests_rule_0',
+      matches('idempotency_key', domain.IDEMPOTENCY_KEY_PATTERN)
+    ),
+    check('product_create_requests_rule_1', sql`request_hash ~ '^[0-9a-f]{64}$'`),
   ]
 ).enableRLS();
 
