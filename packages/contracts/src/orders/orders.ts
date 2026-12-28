@@ -126,7 +126,7 @@ export type PublicOrder = z.infer<typeof publicOrderSchema>;
 /** The stored order, including tenant, actor, idempotency and cost fields that never leave the server. */
 export const orderRecordSchema = publicOrderSchema.extend({
   workspaceId: z.uuid(),
-  createdByUserId: z.uuid(),
+  createdByMemberId: z.uuid(),
   idempotencyKey: z.string(),
   requestHash: z.string(),
   internalNote: z.string().nullable(),

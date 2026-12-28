@@ -12,3 +12,4 @@ export {
   workspaces,
 } from './schema';
 export * from './schema/inbox';
+export * from './schema/orders';

@@ -130,8 +130,105 @@ the API slice maps them to responses.
 State-integrity decisions (previously gaps): `returned` requires a received or closed return, and
 `cancelled` requires fulfilment `unfulfilled`.
 
-## 9. Next slice
+## 9. Database foundation (migration 0016)
 
-Database migration 0015 and the create-order API: products, variants, stock levels and movements,
-orders, items, payment ledger, idempotency and a per-workspace order counter, then
-`POST /workspaces/:id/orders` with `orders.read` and `orders.write` permissions.
+Schema in `packages/database/src/schema/orders.ts`; no services or API yet. Constants come from
+`@repo/contracts`. Every table has a `workspace_id`, composite `(workspace_id, id)` foreign keys,
+RLS enabled with no policies (server access only), and integer `0…2,147,483,647` money checks.
+
+| Table                   | Role                                                                                                                                          |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `products`              | Catalog product (active or archived).                                                                                                         |
+| `product_variants`      | Sellable variant: price, tax rate, SKU (unique per workspace), stock `on_hand` and `reserved` with `0 ≤ reserved ≤ on_hand`.                  |
+| `order_counters`        | One row per workspace; `allocate_order_sequence(workspace)` increments it atomically and rolls back with the caller, so numbers are gap-free. |
+| `orders`                | Order, with the four states, money totals, shipping-address snapshot, idempotency key and request hash.                                       |
+| `order_items`           | Immutable line snapshots.                                                                                                                     |
+| `stock_movements`       | Append-only stock history: reserve, release, deduct, restock, adjustment.                                                                     |
+| `order_payment_entries` | Append-only payment and refund ledger.                                                                                                        |
+
+Decisions in this slice:
+
+- **Order number:** `ORD-` plus the sequence, zero-padded to six digits and widening beyond (generated
+  column). Unique per workspace by sequence, number and idempotency key.
+- **State checks:** `orders_state_combination` mirrors the contract guards (for example cancelled needs
+  fulfilment `unfulfilled`; returned needs a received or closed return). Transitions themselves stay
+  in `@repo/contracts`; a trigger only stops a cancelled or returned order changing status again.
+- **Snapshots:** a trigger freezes customer, conversation, currency, totals, address, number,
+  idempotency data and creator on `orders`. `order_items` is append-only, so lines cannot be edited.
+  Editing a placed order needs its own design (revisions) in a later slice. Orders are never deleted.
+- **Totals and sealed assembly:** line checks enforce `gross = unit × quantity`, `net = gross − discount`
+  and half-up tax. `orders.line_count` (1 to 100, frozen with the snapshot) is the number of lines the
+  order is created with; a deferred trigger requires exactly that many lines whose sums equal the
+  order's subtotal, discount, tax and total at commit. A line inserted into a committed order makes
+  the count one too high, so even a zero-value line is refused (constraint `orders_item_totals`).
+  Initial creation stays atomic: insert the order and all its lines in one transaction.
+- **Stock:** no overselling at the database level (`reserved ≤ on_hand`); each order line has at most
+  one movement per kind, a restock must be `inspected`, and an adjustment is a signed non-zero
+  quantity with a non-blank reason (1 to 200 characters, not only whitespace) and no line; every other
+  movement has no reason (`stock_movements_rule_2`, `_rule_3`). A line movement's foreign key is
+  `(workspace_id, order_item_id, variant_id)` against `order_items_key_2`, so it must name the line's
+  own variant, not merely a variant of the same workspace. Reserve, release, deduct and restock
+  effects on the variant row are applied by the transaction service in the next slice.
+- **Ledger and payment status:** `orders.payment_status` has no default, because the right initial
+  value depends on the total: the inserter supplies it, a zero-total order as `paid` (matching
+  `derivePaymentStatus`) and any other as `unpaid`. Three guards work together:
+  1. A BEFORE INSERT trigger on `order_payment_entries` locks the order row and only validates: an
+     overpayment or a refund above the net paid is refused (`order_payment_entries_overpayment`,
+     `order_payment_entries_refund_exceeds_paid`, both `check_violation`). An entry whose id or
+     workspace idempotency key already exists is returned untouched, so a retry is a duplicate (unique
+     violation, or skipped by `ON CONFLICT DO NOTHING`), never a false overpayment, and a skipped
+     insert cannot change an order.
+  2. An AFTER INSERT trigger runs only for a row that was actually stored and recomputes
+     `orders.payment_status` from the ledger.
+  3. A deferred constraint trigger (on order insert, on `UPDATE OF payment_status`, and on ledger
+     insert) independently re-reads the ledger at commit and requires `payment_status` to equal the
+     derived status (`orders_payment_status_ledger`) and the net paid to stay between 0 and the total
+     (`order_payment_entries_ledger_range`). A direct insert or update that disagrees with the ledger
+     cannot commit; the update made by guard 2 agrees and is accepted.
+     Refunds are allowed on cancelled orders. A zero-total order stays `paid` and accepts no entries.
+- **Actors:** an order's creator and a ledger entry's recorder are workspace members, not users:
+  `orders.created_by_member_id` and `order_payment_entries.recorded_by_member_id` are composite
+  foreign keys `(workspace_id, member_id)` to `workspace_members (workspace_id, id)`, as
+  `stock_movements.created_by_member_id` already is. Membership rows are soft-removed, never deleted: the schema lets a removed
+  member (`removed_at` set) have `user_id` null while `display_name` stays, and
+  `workspace_members.user_id` restricts deletion of a still-linked user. So the member row is a stable attribution target that
+  does not block account removal. No order table references `users`. The member remove, leave and
+  account-deletion flows are not built yet (invitation and member work, FND-17): the account-deletion
+  flow must detach removed memberships (`user_id` to null) before deleting a user, and must decide
+  what to do with an account that still has an active membership. The foreign key proves workspace
+  membership, not that it is active; services must still check active membership when recording.
+
+### Retention and erasure (pre-live blocker)
+
+Order history is append-only by design: lines, stock movements and ledger entries cannot be updated
+or deleted and an order cannot be deleted. Every order table also has a `no action` foreign key to
+`workspaces`, and an order holds a customer shipping-address snapshot. Consequences, none yet
+implemented:
+
+- **Workspace teardown** (`workspaces.status = deleting`) cannot remove a workspace that has orders.
+- **Customer erasure** keeps the customer row, but the order's address snapshot, notes and internal
+  note are personal data that nothing can yet redact.
+- **Former members:** order tables no longer block account removal (see Actors), but the flow that
+  detaches a removed member from its user is not built yet.
+
+The fix is a governed, audited retention and erasure pathway, designed with the inbox retention work
+(`docs/unified-inbox/05-implementation-tasks.md` DB-06 and REL-05): purpose-built privileged
+functions (definer-only, not callable by the API role) that anonymise or purge a specific scope,
+write an audit event with the actor, scope and counts, and are exercised by tests, in place of any
+general trigger bypass. This slice adds no bypass, no trigger disabling and no deletions.
+**Before any live seller data is stored in these tables, the pathway must exist, and its
+legal retention period for financial records must be confirmed.** Until then, teardown and erasure
+requests for workspaces with orders must be refused rather than worked around.
+
+- **Open (P0 edits):** append-only lines and frozen totals mean a placed order cannot be edited in
+  place. Order edits need a design (for example revisions that supersede lines before confirmation)
+  before the edit feature ships.
+- **Currency:** the database stores the order currency (INR allowlist); the workspace currency match
+  is a service rule (§2).
+
+## 10. Next slice
+
+Transaction services and the create-order API: allocate the sequence, snapshot catalog and customer
+data, compute totals with `@repo/contracts`, reserve stock on confirmation, apply state changes with
+the contract guards, record ledger entries, and `POST /workspaces/:id/orders` with `orders.read` and
+`orders.write` permissions.

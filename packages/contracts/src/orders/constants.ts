@@ -54,8 +54,20 @@ export const INDIA_PIN_CODE_PATTERN = /^[1-9]\d{5}$/;
 /** Each reserve, release, deduct or restock is applied once per order line. */
 export const STOCK_MOVEMENT_KINDS = ['reserve', 'release', 'deduct', 'restock'] as const;
 
+/** The stock ledger also records manual count corrections, which carry a signed quantity. */
+export const STOCK_LEDGER_KINDS = [...STOCK_MOVEMENT_KINDS, 'adjustment'] as const;
+
+/** Catalog lifecycle: archived products and variants stay on past orders but cannot be sold. */
+export const CATALOG_STATUSES = ['active', 'archived'] as const;
+
 export const PAYMENT_LEDGER_KINDS = ['payment', 'refund'] as const;
 /** Manual methods only; no gateway exists yet. `cod` is recorded when the seller records the collection. */
+export const SKU_MAX_LENGTH = 64;
+export const PRODUCT_NAME_MAX_LENGTH = 200;
+export const PRODUCT_DESCRIPTION_MAX_LENGTH = 2000;
+export const PRODUCT_CATEGORY_MAX_LENGTH = 100;
+export const STOCK_REASON_MAX_LENGTH = 200;
+
 export const PAYMENT_METHODS = ['upi', 'cash', 'cod', 'bank_transfer', 'other'] as const;
 
 /** Domain error codes, kept apart from the shared API error list until the API slice maps them. */

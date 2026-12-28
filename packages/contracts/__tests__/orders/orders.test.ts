@@ -68,7 +68,7 @@ const record: OrderRecord = {
   createdAt: '2026-12-28T10:00:00.000Z',
   updatedAt: '2026-12-28T10:00:00.000Z',
   workspaceId: ID('5'),
-  createdByUserId: ID('6'),
+  createdByMemberId: ID('6'),
   idempotencyKey: 'key-1',
   requestHash: 'abc123',
   internalNote: 'VIP, handle with care',
@@ -172,7 +172,7 @@ describe('public order privacy', () => {
     const serialized = JSON.stringify(publicOrder);
     for (const secret of [
       'workspaceId',
-      'createdByUserId',
+      'createdByMemberId',
       'idempotencyKey',
       'requestHash',
       'internalNote',
