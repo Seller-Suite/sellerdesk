@@ -1,4 +1,6 @@
 import { createInboxRoutes } from '../../../src/modules/inbox/routes';
+import { LEDGER_MESSAGES } from '../../../src/modules/orderPayments/constants';
+import { createOrderPaymentRoutes } from '../../../src/modules/orderPayments/routes';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
@@ -17,8 +19,15 @@ const origin = 'http://localhost:8081';
 const productWorkspaceId = randomUUID();
 const productWorkspaceOrderId = randomUUID();
 
+/** Rollout gates and member role for a composed app; every gate defaults to off. */
+type SetupOptions = { catalogEnabled?: boolean; ordersEnabled?: boolean; role?: WorkspaceRole };
+
 /** Mounts the real auth router with stubbed Better Auth and database access. */
-function setupApp(memberId?: string) {
+function setupApp(memberId?: string, options: SetupOptions = {}) {
+  const { catalogEnabled = false, ordersEnabled = false } = options;
+  const role = options.role ?? WorkspaceRole.AGENT;
+  // Refunds need the owner or admin permission, so the payment router defaults to an owner.
+  const ledgerRole = options.role ?? WorkspaceRole.OWNER;
   const { db } = createFakeDatabase([
     [{ joinedAt: new Date(0) }],
     [{ all: 0, unread: 0, resolved: 0, needsAction: 0 }],
@@ -30,19 +39,20 @@ function setupApp(memberId?: string) {
     findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
   });
   const productDb = createFakeDatabase([[], []]);
+  const createProduct = jest.fn();
   const productRoutes = createProductRoutes({
     db: productDb.db,
     getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
     findMembership: async (workspaceId) =>
-      memberId && workspaceId === productWorkspaceId
-        ? { memberId, role: WorkspaceRole.AGENT }
-        : null,
-    createProduct: jest.fn(),
-    createEnabled: false,
+      memberId && workspaceId === productWorkspaceId ? { memberId, role } : null,
+    createProduct,
+    createEnabled: catalogEnabled,
   });
   const createOrder = jest.fn();
-  const confirmOrder = jest.fn();
-  const cancelOrder = jest.fn();
+  const confirmOrder = jest.fn(async () => ({ order: { id: productWorkspaceOrderId } }) as never);
+  const cancelOrder = jest.fn(
+    async () => ({ order: { id: productWorkspaceOrderId }, replayed: false }) as never
+  );
   const listOrders = jest.fn(async () => ({ items: [], nextCursor: null }));
   const readOrder = jest.fn(async ({ orderId }: { orderId: string }) =>
     orderId === productWorkspaceOrderId ? ({ id: orderId } as never) : null
@@ -50,15 +60,21 @@ function setupApp(memberId?: string) {
   const orderRoutes = createOrderRoutes({
     getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
     findMembership: async (workspaceId) =>
-      memberId && workspaceId === productWorkspaceId
-        ? { memberId, role: WorkspaceRole.AGENT }
-        : null,
+      memberId && workspaceId === productWorkspaceId ? { memberId, role } : null,
     createOrder,
-    createEnabled: false,
+    createEnabled: ordersEnabled,
     listOrders,
     readOrder,
     confirmOrder,
     cancelOrder,
+  });
+  const recordLedgerEntry = jest.fn();
+  const orderPaymentRoutes = createOrderPaymentRoutes({
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async (workspaceId) =>
+      memberId && workspaceId === productWorkspaceId ? { memberId, role: ledgerRole } : null,
+    recordLedgerEntry,
+    writesEnabled: ordersEnabled,
   });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
@@ -68,6 +84,7 @@ function setupApp(memberId?: string) {
       inboxRoutes,
       productRoutes,
       orderRoutes,
+      orderPaymentRoutes,
       corsOrigins: [origin],
       webhookRoutes: metaWebhook({
         db,
@@ -97,9 +114,11 @@ function setupApp(memberId?: string) {
     authHandler,
     productCalls: productDb.calls,
     createOrder,
+    createProduct,
     listOrders,
     readOrder,
     confirmOrder,
+    recordLedgerEntry,
     cancelOrder,
   };
 }
@@ -149,7 +168,7 @@ describe('auth routing', () => {
     });
     expect(authHandler).not.toHaveBeenCalled();
   });
-  it('serves order reads and both catalog reads while gated order create, confirm and cancel stay closed', async () => {
+  it('serves order reads and both catalog reads while gated order create, confirm, cancel, payment and refund stay closed', async () => {
     const path = '/api/workspaces/' + productWorkspaceId + '/products';
     expect((await setupApp().app.request(path)).status).toBe(401);
     const {
@@ -161,6 +180,7 @@ describe('auth routing', () => {
       cancelOrder,
       listOrders,
       readOrder,
+      recordLedgerEntry,
     } = setupApp(randomUUID());
     expect((await app.request(path.replace(productWorkspaceId, randomUUID()))).status).toBe(404);
     expect(productCalls).toHaveLength(0);
@@ -198,7 +218,51 @@ describe('auth routing', () => {
     });
     expect(gatedCancel.status).toBe(503);
     expect(cancelOrder).not.toHaveBeenCalled();
+    for (const segment of ['payments', 'refunds']) {
+      const gatedLedger = await app.request(
+        ordersPath + '/' + productWorkspaceOrderId + '/' + segment,
+        { method: 'POST' }
+      );
+      expect(gatedLedger.status).toBe(503);
+      expect(await gatedLedger.json()).toMatchObject({
+        error: { code: 'service_unavailable', message: LEDGER_MESSAGES.RECORDING_DISABLED },
+      });
+      // The ledger endpoints accept POST only, so a read of the same path is never served.
+      expect(
+        (await app.request(ordersPath + '/' + productWorkspaceOrderId + '/' + segment)).status
+      ).toBeGreaterThanOrEqual(400);
+    }
+    expect(recordLedgerEntry).not.toHaveBeenCalled();
     expect(authHandler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { catalogEnabled: true, ordersEnabled: false },
+    { catalogEnabled: false, ordersEnabled: true },
+  ])('keeps the catalog and order write gates independent (%j)', async (gates) => {
+    const { app, createProduct, createOrder, confirmOrder, cancelOrder, recordLedgerEntry } =
+      setupApp(randomUUID(), { ...gates, role: WorkspaceRole.OWNER });
+    const base = '/api/workspaces/' + productWorkspaceId;
+    const orderBase = base + '/orders/' + productWorkspaceOrderId;
+    const targets = [
+      { path: base + '/products', open: gates.catalogEnabled },
+      { path: base + '/orders', open: gates.ordersEnabled },
+      { path: orderBase + '/confirm', open: gates.ordersEnabled },
+      { path: orderBase + '/cancel', open: gates.ordersEnabled },
+      { path: orderBase + '/payments', open: gates.ordersEnabled },
+      { path: orderBase + '/refunds', open: gates.ordersEnabled },
+    ];
+    for (const { path, open } of targets) {
+      const result = await app.request(path, { method: 'POST' });
+      // A closed gate answers 503; an open one passes it (here to validation or, for confirm, the stub service).
+      expect(result.status === 503).toBe(!open);
+    }
+    // Only the confirm and cancel routes have no body to refuse, so an open order gate reaches each service once.
+    expect(confirmOrder).toHaveBeenCalledTimes(gates.ordersEnabled ? 1 : 0);
+    expect(cancelOrder).toHaveBeenCalledTimes(gates.ordersEnabled ? 1 : 0);
+    for (const service of [createProduct, createOrder, recordLedgerEntry]) {
+      expect(service).not.toHaveBeenCalled();
+    }
   });
 
   it.each(['GET', 'POST'])('closes the starter public /auth endpoint for %s', async (method) => {

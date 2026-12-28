@@ -8,6 +8,8 @@ import { createOrderRoutes } from './modules/orders/routes';
 import { createProduct } from './modules/productManagement/createProduct';
 import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
+import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
+import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
@@ -122,6 +124,13 @@ const productRoutes = createProductRoutes({
   createProduct: (request) => createProduct(db, request, catalogWritePolicy),
   createEnabled: isCatalogWritesEnabled(env),
 });
+// Payments and refunds share the order-write gate (ORDERS_CREATE_ENABLED), which is off by default.
+const orderPaymentRoutes = createOrderPaymentRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  recordLedgerEntry: (request) => recordLedgerEntry(db, request),
+  writesEnabled: isOrderCreateEnabled(env),
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -134,6 +143,7 @@ const app = createApp({
   productRoutes,
   workspaceRoutes,
   orderRoutes,
+  orderPaymentRoutes,
 });
 
 const server = Bun.serve({

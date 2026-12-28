@@ -25,6 +25,9 @@ const EXPECTED: Record<Permission, WorkspaceRole[]> = {
   'orders.read': [OWNER, ADMIN, MODERATOR, AGENT],
   'orders.create': [OWNER, ADMIN, MODERATOR, AGENT],
   'orders.priceOverride': [OWNER, ADMIN],
+  // Recording money received follows the order-creating roles; refunds move money out, so owner and admin only.
+  'orders.recordPayment': [OWNER, ADMIN, MODERATOR, AGENT],
+  'orders.recordRefund': [OWNER, ADMIN],
   'quickReplies.manage': [OWNER, ADMIN, MODERATOR],
   'members.view': [OWNER, ADMIN, MODERATOR, AGENT],
   'members.invite': [OWNER, ADMIN],
