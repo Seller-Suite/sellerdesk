@@ -6,10 +6,8 @@ import type { CatalogWritePolicy } from './types';
 export const denyCatalogWrites: CatalogWritePolicy = () => false;
 
 /**
- * Interim policy until `products.write` exists in `@repo/contracts`: a role may write the catalog when
- * the role matrix already lets it override prices (today owner and admin), since a catalog write sets
- * sale prices. The matrix stays the only place a role maps to permissions; no role name is read here.
- * Before going live, replace the permission with `products.write` (see PROPOSED_PRODUCTS_WRITE_PERMISSION).
+ * Lets a role write the catalog only when the role matrix in `@repo/contracts` grants it `products.write`
+ * (owner and admin). The matrix stays the only place a role maps to permissions; no role name is read here.
  */
-export const interimCatalogWritePolicy: CatalogWritePolicy = (role) =>
-  roleHasPermission(role, 'orders.priceOverride');
+export const catalogWritePolicy: CatalogWritePolicy = (role) =>
+  roleHasPermission(role, 'products.write');

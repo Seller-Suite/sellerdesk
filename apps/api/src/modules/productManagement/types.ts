@@ -46,3 +46,6 @@ export type PublicProduct = {
 };
 
 export type CreateProductResult = { product: PublicProduct };
+
+/** Creates one product for a verified actor; the route injects it so it never touches the database itself. */
+export type ProductCreator = (request: CreateProductRequest) => Promise<CreateProductResult>;

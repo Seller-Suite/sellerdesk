@@ -52,6 +52,10 @@ describe('active tenant catalog HTTP reads', () => {
             : null,
         findMembership: async (id) =>
           id === own.workspaceId ? { memberId: own.memberId, role: WorkspaceRole.AGENT } : null,
+        createProduct: async () => {
+          throw new Error('reads never create products');
+        },
+        createEnabled: false,
       })
     );
     const base = '/api/workspaces/' + own.workspaceId + '/products';
