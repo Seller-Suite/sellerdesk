@@ -23,6 +23,7 @@ import { confirmOrder } from '../../src/modules/orders/confirmOrder';
 import { createManualOrder } from '../../src/modules/orders/createOrder';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
+import { adjustStock } from '../../src/modules/productManagement/adjustStock';
 import { createProduct } from '../../src/modules/productManagement/createProduct';
 import { catalogWritePolicy } from '../../src/modules/productManagement/policy';
 import { createProductRoutes } from '../../src/modules/products/routes';
@@ -122,6 +123,7 @@ describe('composed app: catalog, create, confirm and cancel over HTTP (real Post
         getSessionUser,
         findMembership,
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
+        adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled: gates.catalog ?? false,
       }),
       workspaceRoutes: createWorkspaceRoutes({

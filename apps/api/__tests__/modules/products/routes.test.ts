@@ -23,6 +23,9 @@ function setup(results: unknown[]) {
       createProduct: async () => {
         throw new Error('reads never create products');
       },
+      adjustStock: async () => {
+        throw new Error('reads never adjust stock');
+      },
       createEnabled: false,
     })
   );

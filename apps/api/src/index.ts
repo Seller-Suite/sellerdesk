@@ -13,6 +13,7 @@ import {
 } from './modules/orders/fulfilOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
 import { createOrderRoutes } from './modules/orders/routes';
+import { adjustStock } from './modules/productManagement/adjustStock';
 import { createProduct } from './modules/productManagement/createProduct';
 import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
@@ -136,6 +137,7 @@ const productRoutes = createProductRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
   createProduct: (request) => createProduct(db, request, catalogWritePolicy),
+  adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
   createEnabled: isCatalogWritesEnabled(env),
 });
 // Payments and refunds share the order-write gate (ORDERS_CREATE_ENABLED), which is off by default.

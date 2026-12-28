@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { createApp } from '../../src/app';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
+import { adjustStock } from '../../src/modules/productManagement/adjustStock';
 import { createProduct } from '../../src/modules/productManagement/createProduct';
 import { catalogWritePolicy } from '../../src/modules/productManagement/policy';
 import { createProductRoutes } from '../../src/modules/products/routes';
@@ -97,6 +98,7 @@ describe('product creation over HTTP (real Postgres)', () => {
         db,
         ...dependencies,
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
+        adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled,
       }),
     });

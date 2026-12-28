@@ -127,6 +127,13 @@
       "when": 1798458934296,
       "tag": "0017_product_create_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798475083355,
+      "tag": "0018_stock_adjustment_requests",
+      "breakpoints": true
     }
   ]
 }

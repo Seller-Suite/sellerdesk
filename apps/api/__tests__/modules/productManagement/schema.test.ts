@@ -1,7 +1,10 @@
 import { MAX_MINOR_UNITS } from '@repo/contracts';
 
 import { PRODUCT_VARIANTS_MAX } from '../../../src/modules/productManagement/constants';
-import { createProductInputSchema } from '../../../src/modules/productManagement/schema';
+import {
+  adjustStockInputSchema,
+  createProductInputSchema,
+} from '../../../src/modules/productManagement/schema';
 
 const VARIANT = { label: 'M', sku: 'SKU-1', salePriceMinor: 1000 };
 
@@ -125,6 +128,60 @@ describe('createProductInputSchema', () => {
   it('rejects non-object bodies', () => {
     for (const input of [null, undefined, 'x', 1, [], [body()]]) {
       expect(createProductInputSchema.safeParse(input).success).toBe(false);
+    }
+  });
+});
+
+describe('adjustStockInputSchema', () => {
+  const VALID = { quantity: 5, reason: 'Recount after stocktake' };
+
+  /** Returns the dotted paths of every issue the schema reports for a body. */
+  function adjustIssuePaths(input: unknown) {
+    const result = adjustStockInputSchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
+  }
+
+  it('accepts signed whole quantities within the stored bounds and trims the reason', () => {
+    expect(adjustStockInputSchema.parse({ quantity: -3, reason: '  Damaged  ' })).toEqual({
+      quantity: -3,
+      reason: 'Damaged',
+    });
+    expect(adjustStockInputSchema.safeParse({ ...VALID, quantity: MAX_MINOR_UNITS }).success).toBe(
+      true
+    );
+    expect(adjustStockInputSchema.safeParse({ ...VALID, quantity: -MAX_MINOR_UNITS }).success).toBe(
+      true
+    );
+    expect(adjustStockInputSchema.safeParse({ ...VALID, reason: 'r'.repeat(200) }).success).toBe(
+      true
+    );
+    expect(
+      adjustStockInputSchema.safeParse({ ...VALID, reason: 'Box 12 of 40, bay 3' }).success
+    ).toBe(true);
+  });
+
+  it.each([
+    ['zero', { ...VALID, quantity: 0 }, 'quantity'],
+    ['a fraction', { ...VALID, quantity: 1.5 }, 'quantity'],
+    ['a string', { ...VALID, quantity: '5' }, 'quantity'],
+    ['over the maximum', { ...VALID, quantity: MAX_MINOR_UNITS + 1 }, 'quantity'],
+    ['under the minimum', { ...VALID, quantity: -MAX_MINOR_UNITS - 1 }, 'quantity'],
+    ['a blank reason', { ...VALID, reason: '   ' }, 'reason'],
+    ['a missing reason', { quantity: 1 }, 'reason'],
+    ['an over-long reason', { ...VALID, reason: 'r'.repeat(201) }, 'reason'],
+    ['a control character', { ...VALID, reason: 'a\nb' }, 'reason'],
+    ['an email address', { ...VALID, reason: 'sent to buyer@example.test' }, 'reason'],
+    ['a phone number', { ...VALID, reason: 'rang +1 202 555 0100' }, 'reason'],
+    ['a ten-digit run', { ...VALID, reason: '2025550100' }, 'reason'],
+    ['a customer id', { ...VALID, customerId: 'x' }, ''],
+    ['a workspace id', { ...VALID, workspaceId: 'x' }, ''],
+  ])('rejects %s', (_name, input, path) => {
+    expect(adjustIssuePaths(input)).toContain(path);
+  });
+
+  it('rejects non-object bodies', () => {
+    for (const input of [null, undefined, 'x', 1, [], [VALID]]) {
+      expect(adjustStockInputSchema.safeParse(input).success).toBe(false);
     }
   });
 });

@@ -33,6 +33,7 @@ describe('order tables tenant isolation', () => {
       'product_create_requests',
       'product_variants',
       'products',
+      'stock_adjustment_requests',
       'stock_movements',
     ]);
   });

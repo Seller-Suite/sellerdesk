@@ -1,37 +1,23 @@
 import { randomUUID } from 'node:crypto';
 
-import {
-  IDEMPOTENCY_KEY_HEADER,
-  IDEMPOTENCY_KEY_PATTERN,
-  isWorkspaceRole,
-  OrderDomainError,
-  resolveOrderCurrency,
-  WorkspaceStatus,
-} from '@repo/contracts';
-import {
-  productCreateRequests,
-  productVariants,
-  products,
-  workspaceMembers,
-  workspaces,
-  type Database,
-} from '@repo/database';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { OrderDomainError, resolveOrderCurrency } from '@repo/contracts';
+import { productCreateRequests, productVariants, products, type Database } from '@repo/database';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import { toFieldMessages } from '../../middleware/utils';
 import { PRODUCT_CREATE_LOCK_NAMESPACE, PRODUCT_MESSAGES } from './constants';
 import { ProductRequestError } from './errors';
 import { createProductInputSchema, type CreateProductInput } from './schema';
-import type { CatalogWritePolicy, CreateProductRequest, CreateProductResult } from './types';
+import type { CatalogWritePolicy, CreateProductRequest, CreateProductResult, Tx } from './types';
 import {
+  assertIdempotencyKey,
+  authorizeActor,
   hashProductRequest,
   isSkuConflict,
-  isUuid,
   orderVariantsLikeRequest,
   toPublicProduct,
 } from './utils';
 
-type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Reader = Database | Tx;
 
 /** Maps each requested SKU already used in the workspace to the variant field that asked for it. */
@@ -67,49 +53,6 @@ function parseInput(input: unknown): CreateProductInput {
     throw new ProductRequestError('validation_failed', toFieldMessages(result.error.issues));
   }
   return result.data;
-}
-
-/**
- * Confirms, inside the open transaction, that the actor is an active member of an active workspace and
- * that the policy lets their stored role write the catalog. Returns the workspace currency.
- * The member row stays share-locked, so a concurrent removal waits for this write to finish.
- */
-async function authorizeActor(
-  tx: Tx,
-  request: CreateProductRequest,
-  canWriteCatalog: CatalogWritePolicy
-): Promise<string> {
-  const { workspaceId, memberId, userId } = request.actor;
-  if (!isUuid(workspaceId) || !isUuid(memberId) || !isUuid(userId)) {
-    throw new ProductRequestError('forbidden');
-  }
-  const [member] = await tx
-    .select({ role: workspaceMembers.role, currency: workspaces.currency })
-    .from(workspaceMembers)
-    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.id, memberId),
-        eq(workspaceMembers.userId, userId),
-        isNull(workspaceMembers.removedAt),
-        eq(workspaces.status, WorkspaceStatus.ACTIVE)
-      )
-    )
-    .for('share', { of: workspaceMembers });
-  if (!member || !isWorkspaceRole(member.role) || !canWriteCatalog(member.role)) {
-    throw new ProductRequestError('forbidden');
-  }
-  return member.currency;
-}
-
-/** Refuses a key that is not 1 to 128 printable ASCII characters, whichever caller reached the service. */
-function assertIdempotencyKey(idempotencyKey: string): void {
-  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
-    throw new ProductRequestError('validation_failed', {
-      [IDEMPOTENCY_KEY_HEADER]: PRODUCT_MESSAGES.IDEMPOTENCY_KEY_REQUIRED,
-    });
-  }
 }
 
 /**

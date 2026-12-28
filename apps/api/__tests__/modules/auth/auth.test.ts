@@ -47,6 +47,7 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
     findMembership: async (workspaceId) =>
       memberId && workspaceId === productWorkspaceId ? { memberId, role } : null,
     createProduct,
+    adjustStock: jest.fn(),
     createEnabled: catalogEnabled,
   });
   const createOrder = jest.fn();
