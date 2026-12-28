@@ -9,8 +9,11 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const OVERRIDING_QUERY_PARAMETERS = ['host', 'hostaddr', 'port', 'database', 'dbname'];
 const MIGRATIONS_FOLDER = path.resolve(__dirname, '../../../../packages/database/drizzle');
 
+export const FULL_MIGRATIONS_FOLDER = MIGRATIONS_FOLDER;
+
 export type TestDatabase = {
   db: Database;
+  /** The Drizzle client's raw connection string for this database, so a test can migrate it further. */
   url: string;
   name: string;
   /** Empties every table in the public schema and restarts identities. */
@@ -52,8 +55,10 @@ function withDatabaseName(url: string, name: string) {
   return next.toString();
 }
 
-/** Creates a fresh database, applies every migration to it, and returns a handle that drops it on dispose. */
-export async function createTestDatabase(): Promise<TestDatabase> {
+/** Creates a fresh database, applies every migration (or those in `migrationsFolder`) to it, and returns a handle that drops it on dispose. */
+export async function createTestDatabase(
+  migrationsFolder: string = MIGRATIONS_FOLDER
+): Promise<TestDatabase> {
   const adminUrl = getTestDatabaseUrl();
   const name = `sd_test_${randomBytes(6).toString('hex')}`;
   const admin = createDatabase(adminUrl);
@@ -67,7 +72,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   const url = withDatabaseName(adminUrl, name);
   const database = createDatabase(url);
   try {
-    await migrate(database.db, { migrationsFolder: MIGRATIONS_FOLDER });
+    await migrate(database.db, { migrationsFolder });
   } catch (error) {
     await database.close();
     await admin.db.execute(sql.raw(`drop database "${name}" with (force)`));
