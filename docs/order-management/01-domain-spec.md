@@ -267,8 +267,55 @@ DTO: 201 when created, 200 on replay.
 - **Not in scope yet:** confirm, cancel and other state changes, payments, stock reservation, plan
   limits (`orders.max`), draft orders, order editing.
 
-## 11. Next slice
+## 11. Order read endpoints (O1-D)
+
+`GET /api/workspaces/:workspaceId/orders` (list) and `GET /api/workspaces/:workspaceId/orders/:orderId`
+(detail), in `apps/api/src/modules/orders/` (`readOrders.ts`, `routes.ts`). Read only: no state change,
+payment action, stock movement or provider call.
+
+- **Access:** a signed-in active member with `orders.read`, a new permission granted to every role
+  (owner, admin, moderator, agent), like `orders.create`. There is no per-member scoping: every member
+  with the permission sees every order of the workspace (**decision to confirm**: it matches the roles
+  matrix in `docs/unified-inbox/08` §1.1). `conversationId` is returned only to a member who also has
+  `inbox.read`, otherwise `null`. No migration: permissions live in code.
+- **Tenancy, fail closed:** the workspace comes from the validated membership, never from the query. A
+  non-member gets 404 (workspace); a missing, malformed or other-workspace order id gets one identical
+  404 `not_found`, so ids reveal nothing. Every query filters on `workspace_id`, including the line and
+  ledger reads.
+- **List:** `{ items, nextCursor }`, newest first. Query (strict, unknown keys are 422): `status`,
+  `paymentStatus`, `fulfilmentStatus`, `returnStatus` (exact, from the contract enums), `customerId`,
+  `orderNumber` (exact, case-insensitive, for example `ORD-000123`), `createdFrom` (inclusive) and
+  `createdTo` (exclusive) as ISO datetimes with `createdFrom < createdTo`, `cursor`, `limit` (default
+  25, 1 to 100). There is no free-text or customer-name search yet: it has no index and would read
+  customer data, so it waits for a customer-search slice.
+- **Pagination:** keyset on `order_sequence desc`. The sequence is unique per workspace, immutable and
+  allocated in commit order (the counter row is locked until commit), so there is no tie to break and no
+  duplicate or skipped row, even when many orders share a `created_at`. It rides the existing unique
+  index `orders_key_1`, so no new index. The cursor is opaque base64url (`{v:1,s:sequence}`), validated
+  on decode; a token the API did not issue is 422 on `cursor`. A cursor only positions the scan inside
+  the caller's workspace and is not bound to the filters.
+- **List item:** the four states, `orderNumber`, `customerId`, `currency`, `totalMinor`, `lineCount`,
+  `unitCount`, a `payment` summary and the timestamps. No lines, address or notes.
+- **Detail:** `{ order }` is the public order from the create endpoint (immutable line snapshots, totals,
+  address snapshot, customer-visible notes) plus the `payment` summary. It is built through
+  `toPublicOrder`, so tenant, actor, idempotency, cost price and the internal note never leave the
+  server. Payment ledger rows, their references and actors are not returned.
+- **Payment summary:** `paidMinor`, `refundedMinor`, `netPaidMinor` and `remainingMinor` (per order,
+  never negative) from the ledger sums, using the contract ledger helpers. A cancelled or returned order is
+  terminal and has nothing left to collect, so the public `remainingMinor` is 0 while `paidMinor`,
+  `refundedMinor`, `netPaidMinor` and the trigger-maintained `paymentStatus` still show what the ledger
+  holds (money received on such an order is refunded through the ledger, §3). Every non-terminal order,
+  including a partly or fully refunded one, keeps the ledger-derived remaining. Only this read changes:
+  the ledger guards keep the plain `remainingMinor` helper. A list page and each detail read run in one repeatable-read, read-only
+  transaction, so the status and the sums agree.
+- **Fulfilment summary:** the independent `fulfilmentStatus` and `returnStatus`. No carrier, tracking or
+  delivery-date fields exist yet and none are invented.
+- **Limitation:** the shipping address snapshot of an order keeps its personal data after the customer is
+  erased; erasure handling for order snapshots needs its own decision.
+
+## 12. Next slice
 
 Order state services and endpoints: confirm (reserve stock and apply the contract guards), pack, ship
-and deduct, cancel and release, return and inspected restock, and payment entries on the ledger, plus
-`orders.read` listing and detail.
+and deduct, cancel and release, return and inspected restock, and payment entries on the ledger. A
+payment-history read (entries with method, time and actor) and customer-name search belong to those
+slices.

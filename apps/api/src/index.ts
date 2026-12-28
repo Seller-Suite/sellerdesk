@@ -1,6 +1,7 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { createManualOrder } from './modules/orders/createOrder';
+import { getOrder, listOrders } from './modules/orders/readOrders';
 import { createOrderRoutes } from './modules/orders/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
@@ -99,6 +100,8 @@ const orderRoutes = createOrderRoutes({
   findMembership: workspaceDependencies.findMembership,
   createOrder: (request) => createManualOrder(db, request),
   createEnabled: isOrderCreateEnabled(env),
+  listOrders: (request) => listOrders(db, request),
+  readOrder: (request) => getOrder(db, request),
 });
 const app = createApp({
   webhookRoutes: metaWebhook({

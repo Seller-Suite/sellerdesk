@@ -9,6 +9,12 @@ export const ORDER_STATUSES = [
   'returned',
 ] as const;
 
+/** Order statuses that can never change again; a public payment summary shows nothing left to collect on them. */
+export const ORDER_TERMINAL_STATUSES = [
+  'cancelled',
+  'returned',
+] as const satisfies readonly (typeof ORDER_STATUSES)[number][];
+
 /** Derived from the payment ledger only. Sharing an invoice or a link never changes it. */
 export const ORDER_PAYMENT_STATUSES = ['unpaid', 'partially_paid', 'paid', 'refunded'] as const;
 
@@ -87,3 +93,11 @@ export const ORDER_ERROR_CODES = {
   OVERPAYMENT: 'OVERPAYMENT',
   REFUND_EXCEEDS_PAID: 'REFUND_EXCEEDS_PAID',
 } as const;
+
+/** Order list paging: the default page, the largest page a caller may ask for, and the longest opaque cursor accepted. */
+export const ORDER_LIST_DEFAULT_LIMIT = 25;
+export const ORDER_LIST_MAX_LIMIT = 100;
+export const ORDER_CURSOR_MAX_LENGTH = 256;
+
+/** The canonical order number: `ORD-` plus the sequence, zero-padded to six digits and widening beyond. */
+export const ORDER_NUMBER_PATTERN = /^ORD-\d{6,10}$/;

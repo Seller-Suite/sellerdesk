@@ -2,13 +2,22 @@ import { createHash } from 'node:crypto';
 
 import {
   canonicalizeCreateOrderInput,
+  MAX_MINOR_UNITS,
   OrderDomainError,
   type CreateManualOrderInput,
   type OrderRecord,
 } from '@repo/contracts';
 import type { orderItems, orders } from '@repo/database';
+import { z } from 'zod';
 
+import { ORDER_CURSOR_VERSION } from './constants';
 import { OrderRequestError } from './errors';
+
+/** The only cursor payload accepted: a version tag and a positive order sequence. */
+const orderCursorSchema = z.strictObject({
+  v: z.literal(ORDER_CURSOR_VERSION),
+  s: z.int().min(1).max(MAX_MINOR_UNITS),
+});
 
 /** Lowercases every id so a UUID sent in another case is the same request. */
 export function normalizeOrderInput(input: CreateManualOrderInput): CreateManualOrderInput {
@@ -105,4 +114,25 @@ export function toOrderRecord(
     idempotencyKey: order.idempotencyKey,
     requestHash: order.requestHash,
   };
+}
+
+/** Encodes the last order sequence of a page as an opaque base64url token. */
+export function encodeOrderCursor(orderSequence: number): string {
+  return Buffer.from(JSON.stringify({ v: ORDER_CURSOR_VERSION, s: orderSequence })).toString(
+    'base64url'
+  );
+}
+
+/** Decodes a page token back to its order sequence; anything not produced by `encodeOrderCursor` gives null. */
+export function decodeOrderCursor(token: string): number | null {
+  try {
+    const bytes = Buffer.from(token, 'base64url');
+    if (bytes.toString('base64url') !== token) {
+      return null;
+    }
+    const parsed = orderCursorSchema.safeParse(JSON.parse(bytes.toString('utf8')));
+    return parsed.success ? parsed.data.s : null;
+  } catch {
+    return null;
+  }
 }

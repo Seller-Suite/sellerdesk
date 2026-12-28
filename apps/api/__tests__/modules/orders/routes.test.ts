@@ -1,9 +1,16 @@
-import { WorkspaceRole } from '@repo/contracts';
+import { ROLE_PERMISSIONS, WorkspaceRole, type Permission } from '@repo/contracts';
 import { Hono } from 'hono';
 
 import { OrderRequestError } from '../../../src/modules/orders/errors';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
-import type { CreateOrderRequest, OrderCreator } from '../../../src/modules/orders/types';
+import type {
+  CreateOrderRequest,
+  GetOrderRequest,
+  ListOrdersRequest,
+  OrderCreator,
+  OrderLister,
+  OrderReader,
+} from '../../../src/modules/orders/types';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 
 const VARIANT_ID = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -32,6 +39,8 @@ function buildApp(
     member?: boolean;
     role?: WorkspaceRole;
     createEnabled?: boolean;
+    listOrders?: OrderLister;
+    readOrder?: OrderReader;
   } = {}
 ) {
   const {
@@ -48,6 +57,8 @@ function buildApp(
         member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
       createOrder,
       createEnabled,
+      listOrders: options.listOrders ?? jest.fn(),
+      readOrder: options.readOrder ?? jest.fn(),
     })
   );
 }
@@ -235,5 +246,147 @@ describe('POST /api/workspaces/:workspaceId/orders', () => {
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('secret');
     quiet.mockRestore();
+  });
+});
+
+const LIST_PATH = PATH;
+const ORDER_ID = '5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+const EMPTY_PAGE = { items: [], nextCursor: null };
+
+/** Sends a GET with the default signed-in member. */
+function get(app: ReturnType<typeof buildApp>, path: string) {
+  return app.request(path, { method: 'GET' });
+}
+
+describe('GET /api/workspaces/:workspaceId/orders', () => {
+  it('lists with the workspace and permissions from the session and the validated query', async () => {
+    const listOrders = jest.fn<ReturnType<OrderLister>, [ListOrdersRequest]>(
+      async () => EMPTY_PAGE
+    );
+    const response = await get(
+      buildApp(jest.fn(), { listOrders }),
+      `${LIST_PATH}?status=confirmed&limit=10&orderNumber=ord-000007`
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(EMPTY_PAGE);
+    const request = listOrders.mock.calls[0]![0];
+    expect(request.workspaceId).toBe(WORKSPACE_ID);
+    expect(request.permissions).toContain('orders.read');
+    expect(request.query).toEqual({ status: 'confirmed', limit: 10, orderNumber: 'ORD-000007' });
+  });
+
+  it('defaults the page size', async () => {
+    const listOrders = jest.fn<ReturnType<OrderLister>, [ListOrdersRequest]>(
+      async () => EMPTY_PAGE
+    );
+    await get(buildApp(jest.fn(), { listOrders }), LIST_PATH);
+    expect(listOrders.mock.calls[0]![0].query).toEqual({ limit: 25 });
+  });
+
+  it.each([
+    ['an unknown status', '?status=held'],
+    ['an oversized page', '?limit=101'],
+    ['a zero page', '?limit=0'],
+    ['a workspace in the query', `?workspaceId=${ORDER_ID}`],
+    ['a repeated filter', '?status=new&status=confirmed'],
+    ['a reversed date window', '?createdFrom=2026-12-02T00:00:00Z&createdTo=2026-12-01T00:00:00Z'],
+    ['a partial order number', '?orderNumber=7'],
+  ])('rejects %s with field errors and never reads', async (_label, query) => {
+    const listOrders = jest.fn();
+    const response = await get(buildApp(jest.fn(), { listOrders }), `${LIST_PATH}${query}`);
+    const json = await response.json();
+    expect(response.status).toBe(422);
+    expect(json.error.code).toBe('validation_failed');
+    expect(Object.keys(json.error.fields).length).toBeGreaterThan(0);
+    expect(listOrders).not.toHaveBeenCalled();
+  });
+
+  it('turns a refused cursor into a field error on cursor', async () => {
+    const response = await get(
+      buildApp(jest.fn(), {
+        listOrders: async () => {
+          throw new OrderRequestError('validation_failed', { cursor: 'Bad cursor.' });
+        },
+      }),
+      `${LIST_PATH}?cursor=abc`
+    );
+    expect(response.status).toBe(422);
+    expect((await response.json()).error.fields).toEqual({ cursor: 'Bad cursor.' });
+  });
+
+  it('requires a signed-in member and hides other workspaces', async () => {
+    const listOrders = jest.fn();
+    expect(
+      (await get(buildApp(jest.fn(), { signedIn: false, listOrders }), LIST_PATH)).status
+    ).toBe(401);
+    expect((await get(buildApp(jest.fn(), { member: false, listOrders }), LIST_PATH)).status).toBe(
+      404
+    );
+    expect(
+      (await get(buildApp(jest.fn(), { listOrders }), `/api/workspaces/${ORDER_ID}/orders`)).status
+    ).toBe(404);
+    expect(listOrders).not.toHaveBeenCalled();
+  });
+
+  it('requires the orders.read permission', async () => {
+    const original = ROLE_PERMISSIONS[WorkspaceRole.AGENT];
+    const matrix = ROLE_PERMISSIONS as Record<WorkspaceRole, readonly Permission[]>;
+    matrix[WorkspaceRole.AGENT] = original.filter((permission) => permission !== 'orders.read');
+    try {
+      const reader = jest.fn();
+      const listed = await get(buildApp(jest.fn(), { listOrders: reader }), LIST_PATH);
+      const opened = await get(
+        buildApp(jest.fn(), { readOrder: reader }),
+        `${LIST_PATH}/${ORDER_ID}`
+      );
+      expect(listed.status).toBe(403);
+      expect(opened.status).toBe(403);
+      expect((await listed.json()).error.code).toBe('forbidden');
+      expect(reader).not.toHaveBeenCalled();
+    } finally {
+      matrix[WorkspaceRole.AGENT] = original;
+    }
+  });
+});
+
+describe('GET /api/workspaces/:workspaceId/orders/:orderId', () => {
+  it('returns the order the reader found, scoped by the session workspace', async () => {
+    const readOrder = jest.fn<ReturnType<OrderReader>, [GetOrderRequest]>(
+      async () => ({ id: ORDER_ID }) as never
+    );
+    const response = await get(
+      buildApp(jest.fn(), { readOrder }),
+      `${LIST_PATH}/${ORDER_ID.toUpperCase()}`
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: { id: ORDER_ID } });
+    expect(readOrder.mock.calls[0]![0]).toMatchObject({
+      workspaceId: WORKSPACE_ID,
+      orderId: ORDER_ID,
+    });
+  });
+
+  it('answers the same 404 for a missing order and a malformed id, without reading the latter', async () => {
+    const readOrder = jest.fn<ReturnType<OrderReader>, [GetOrderRequest]>(async () => null);
+    const app = buildApp(jest.fn(), { readOrder });
+    const missing = await get(app, `${LIST_PATH}/${ORDER_ID}`);
+    const malformed = await get(app, `${LIST_PATH}/not-a-uuid`);
+    expect(missing.status).toBe(404);
+    expect(malformed.status).toBe(404);
+    expect(await missing.json()).toEqual(await malformed.json());
+    expect(readOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a signed-in member of the workspace', async () => {
+    const readOrder = jest.fn();
+    expect(
+      (await get(buildApp(jest.fn(), { signedIn: false, readOrder }), `${LIST_PATH}/${ORDER_ID}`))
+        .status
+    ).toBe(401);
+    expect(
+      (await get(buildApp(jest.fn(), { member: false, readOrder }), `${LIST_PATH}/${ORDER_ID}`))
+        .status
+    ).toBe(404);
+    expect(readOrder).not.toHaveBeenCalled();
   });
 });

@@ -22,6 +22,7 @@ Roles are fixed names stored on `workspace_members.role`. **Code never checks a 
 | `inbox.reply`         |   ✓   |   ✓   |     ✓     |   ✓   | send, private notes, retry, resolve, reopen, read/unread, needs-action             |
 | `customers.write`     |   ✓   |   ✓   |     ✓     |   ✓   | create/link/edit customer, tags, notes                                             |
 | `customers.erase`     |   ✓   |   ✓   |           |       | erase a customer                                                                   |
+| `orders.read`         |   ✓   |   ✓   |     ✓     |   ✓   | list and open orders of the workspace (no per-member scoping)                      |
 | `quickReplies.manage` |   ✓   |   ✓   |     ✓     |       | create/edit/delete quick replies                                                   |
 | `members.view`        |   ✓   |   ✓   |     ✓     |   ✓   | member list                                                                        |
 | `members.invite`      |   ✓   |   ✓   |           |       | create/revoke invitations (roles up to moderator for admin)                        |
