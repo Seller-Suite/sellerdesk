@@ -16,6 +16,7 @@ export const API_ERROR_CODES = {
   PAYLOAD_TOO_LARGE: 'payload_too_large',
   IDEMPOTENCY_CONFLICT: 'idempotency_conflict',
   SKU_CONFLICT: 'sku_conflict',
+  ORDER_VERSION_CONFLICT: 'order_version_conflict',
   RETRY_NOT_ALLOWED: 'retry_not_allowed',
   CONNECT_ATTEMPT_INVALID: 'connect_attempt_invalid',
   WINDOW_EXPIRED: 'window_expired',

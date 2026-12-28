@@ -22,6 +22,7 @@ const actor = [{ role: WorkspaceRole.AGENT }];
 const stamp = new Date('2026-12-01T00:00:00.000Z');
 const order = {
   id: orderId,
+  version: 2,
   orderNumber: 'TEST-000001',
   customerId: id(7),
   conversationId,

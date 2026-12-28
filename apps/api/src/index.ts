@@ -3,7 +3,14 @@ import { createInboxRoutes } from './modules/inbox/routes';
 import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
-import { deliverOrder, packOrder, processOrder, shipOrder } from './modules/orders/fulfilOrder';
+import {
+  deliverOrder,
+  packOrder,
+  processOrder,
+  returnOrderToOrigin,
+  shipOrder,
+  unpackOrder,
+} from './modules/orders/fulfilOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
 import { createOrderRoutes } from './modules/orders/routes';
 import { createProduct } from './modules/productManagement/createProduct';
@@ -121,6 +128,8 @@ const orderRoutes = createOrderRoutes({
   packOrder: (request) => packOrder(db, request),
   shipOrder: (request) => shipOrder(db, request),
   deliverOrder: (request) => deliverOrder(db, request),
+  unpackOrder: (request) => unpackOrder(db, request),
+  returnOrderToOrigin: (request) => returnOrderToOrigin(db, request),
 });
 const productRoutes = createProductRoutes({
   db,

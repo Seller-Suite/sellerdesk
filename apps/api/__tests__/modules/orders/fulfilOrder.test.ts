@@ -13,7 +13,9 @@ import {
   deliverOrder,
   packOrder,
   processOrder,
+  returnOrderToOrigin,
   shipOrder,
+  unpackOrder,
 } from '../../../src/modules/orders/fulfilOrder';
 import type { DeliverOrderRequest, ShipOrderRequest } from '../../../src/modules/orders/types';
 
@@ -22,6 +24,8 @@ const ORDER_ID = '1c2d3e4f-5061-4b72-8c83-9d94e5f60718';
 const MEMBER_ID = '2d3e4f50-6172-4c83-8d94-ae05f6071829';
 const VARIANT_A = '3e4f5061-7283-4d94-8ea5-bf1607182930';
 const VARIANT_B = '4f506172-8394-4ea5-8fb6-c02718293041';
+/** The stored version every fixture order carries. */
+const ORDER_VERSION = 5;
 
 /** A stable line id for the given position. */
 function lineId(position: number): string {
@@ -51,6 +55,7 @@ type Recorded = {
 function orderRow(overrides: Row = {}): Row {
   return {
     id: ORDER_ID,
+    version: ORDER_VERSION,
     workspaceId: WORKSPACE_ID,
     orderNumber: 'ORD-000001',
     customerId: '5061728a-94a5-4fb6-80c7-d13829304152',
@@ -197,6 +202,14 @@ function shipRequest(overrides: Partial<ShipOrderRequest> = {}): ShipOrderReques
     orderId: ORDER_ID,
     ...overrides,
   };
+}
+
+/** A pack or unpack request that carries the order version the caller last saw. */
+function versionedRequest(
+  overrides: Partial<ShipOrderRequest> = {},
+  expectedVersion = ORDER_VERSION
+): ShipOrderRequest & { expectedVersion: number } {
+  return { ...shipRequest(overrides), expectedVersion };
 }
 
 /** A deliver request from the same member. */
@@ -698,7 +711,7 @@ describe('packOrder', () => {
       movements: reserved,
       variants: [stock(10, 2)],
     });
-    const result = await packOrder(db, shipRequest());
+    const result = await packOrder(db, versionedRequest());
     expect(result.replayed).toBe(false);
     expect(result.order).toMatchObject({ status: 'processing', fulfilmentStatus: 'packed' });
     expect(recorded.inserted).toEqual([]);
@@ -719,7 +732,7 @@ describe('packOrder', () => {
       ],
       variants: [stock(10, 4), stock(10, 2, VARIANT_B)],
     });
-    expect((await packOrder(db, shipRequest())).order.fulfilmentStatus).toBe('packed');
+    expect((await packOrder(db, versionedRequest())).order.fulfilmentStatus).toBe('packed');
   });
 
   it('still packs a variant archived after confirmation and hides the conversation without inbox.read', async () => {
@@ -729,7 +742,7 @@ describe('packOrder', () => {
       movements: reserved,
       variants: [{ ...stock(10, 2), variantStatus: 'archived' }],
     });
-    const result = await packOrder(db, shipRequest({ permissions: ['orders.create'] }));
+    const result = await packOrder(db, versionedRequest({ permissions: ['orders.create'] }));
     expect(result.order.fulfilmentStatus).toBe('packed');
     expect(result.order.conversationId).toBeNull();
   });
@@ -741,7 +754,7 @@ describe('packOrder', () => {
       movements: reserved,
       variants: [],
     });
-    const result = await packOrder(db, shipRequest());
+    const result = await packOrder(db, versionedRequest({}, ORDER_VERSION - 1));
     expect(result.replayed).toBe(true);
     expect(recorded.orderUpdates).toEqual([]);
     expect(recorded.inserted).toEqual([]);
@@ -759,7 +772,9 @@ describe('packOrder', () => {
         movements,
         variants: [],
       });
-      await expect(packOrder(db, shipRequest())).rejects.toThrow('order_ledger_inconsistent');
+      await expect(packOrder(db, versionedRequest({}, ORDER_VERSION - 1))).rejects.toThrow(
+        'order_ledger_inconsistent'
+      );
     }
   });
 
@@ -780,7 +795,7 @@ describe('packOrder', () => {
       movements: reserved,
       variants: [stock(10, 2)],
     });
-    await expect(packOrder(db, shipRequest())).rejects.toMatchObject({
+    await expect(packOrder(db, versionedRequest())).rejects.toMatchObject({
       kind: 'validation_failed',
       fields: { status: 'This order is not ready to be packed.' },
     });
@@ -807,7 +822,7 @@ describe('packOrder', () => {
       movements: movements as Row[],
       variants: [stock(10, 2)],
     });
-    await expect(packOrder(db, shipRequest())).rejects.toThrow('order_ledger_inconsistent');
+    await expect(packOrder(db, versionedRequest())).rejects.toThrow('order_ledger_inconsistent');
     expect(recorded.orderUpdates).toEqual([]);
     expect(recorded.inserted).toEqual([]);
   });
@@ -819,7 +834,7 @@ describe('packOrder', () => {
       movements: [movementRow('reserve', 1, VARIANT_A, 1)],
       variants: [stock(10, 1)],
     });
-    await expect(packOrder(db, shipRequest())).rejects.toThrow('order_ledger_inconsistent');
+    await expect(packOrder(db, versionedRequest())).rejects.toThrow('order_ledger_inconsistent');
   });
 
   it('fails closed when a variant’s reserved count cannot cover the reservations of the lines', async () => {
@@ -829,7 +844,7 @@ describe('packOrder', () => {
       movements: [movementRow('reserve', 1, VARIANT_A, 2), movementRow('reserve', 2, VARIANT_A, 3)],
       variants: [stock(10, 4)],
     });
-    await expect(packOrder(db, shipRequest())).rejects.toThrow('order_stock_corrupt');
+    await expect(packOrder(db, versionedRequest())).rejects.toThrow('order_stock_corrupt');
     expect(recorded.orderUpdates).toEqual([]);
   });
 
@@ -840,14 +855,18 @@ describe('packOrder', () => {
       movements: reserved,
       variants: [],
     });
-    await expect(packOrder(missing.db, shipRequest())).rejects.toThrow('order_variant_missing');
+    await expect(packOrder(missing.db, versionedRequest())).rejects.toThrow(
+      'order_variant_missing'
+    );
     const sealed = fakeDatabase({
       order: orderRow({ ...processing, lineCount: 2 }),
       items: [itemRow(1, VARIANT_A, 2)],
       movements: reserved,
       variants: [stock(10, 2)],
     });
-    await expect(packOrder(sealed.db, shipRequest())).rejects.toThrow('order_lines_inconsistent');
+    await expect(packOrder(sealed.db, versionedRequest())).rejects.toThrow(
+      'order_lines_inconsistent'
+    );
   });
 
   it('refuses a member without orders.create, an inactive actor and a foreign order', async () => {
@@ -858,14 +877,14 @@ describe('packOrder', () => {
     };
     const denied = fakeDatabase({ ...base, order: orderRow(processing) });
     await expect(
-      packOrder(denied.db, shipRequest({ permissions: ['orders.read'] }))
+      packOrder(denied.db, versionedRequest({ permissions: ['orders.read'] }))
     ).rejects.toMatchObject({ kind: 'forbidden' });
     const inactive = fakeDatabase({ ...base, order: orderRow(processing), members: [] });
-    await expect(packOrder(inactive.db, shipRequest())).rejects.toMatchObject({
+    await expect(packOrder(inactive.db, versionedRequest())).rejects.toMatchObject({
       kind: 'forbidden',
     });
     const foreign = fakeDatabase({ ...base, order: null });
-    await expect(packOrder(foreign.db, shipRequest())).rejects.toMatchObject({
+    await expect(packOrder(foreign.db, versionedRequest())).rejects.toMatchObject({
       kind: 'not_found',
     });
     expect(inactive.recorded.orderUpdates).toEqual([]);
@@ -879,6 +898,333 @@ describe('packOrder', () => {
       variants: [stock(10, 2)],
       updatedOrder: [],
     });
-    await expect(packOrder(db, shipRequest())).rejects.toThrow('order_state_changed');
+    await expect(packOrder(db, versionedRequest())).rejects.toThrow('order_state_changed');
+  });
+});
+
+describe('unpackOrder', () => {
+  const packed = { status: 'processing', fulfilmentStatus: 'packed' };
+  const unpacked = { status: 'processing', fulfilmentStatus: 'unfulfilled' };
+  const reserved = [movementRow('reserve', 1, VARIANT_A, 2)];
+  const base = { items: [itemRow(1, VARIANT_A, 2)], variants: [stock(10, 2)] };
+
+  it('moves fulfilment back to unfulfilled, keeps the order processing and writes no stock', async () => {
+    const { db, recorded } = fakeDatabase({
+      ...base,
+      order: orderRow(packed),
+      movements: reserved,
+    });
+    const result = await unpackOrder(db, versionedRequest());
+    expect(result.replayed).toBe(false);
+    expect(result.order).toMatchObject({ status: 'processing', fulfilmentStatus: 'unfulfilled' });
+    expect(recorded.orderUpdates).toEqual([
+      expect.objectContaining({ status: 'processing', fulfilmentStatus: 'unfulfilled' }),
+    ]);
+    expect(recorded.inserted).toEqual([]);
+    expect(recorded.variantUpdates).toEqual([]);
+  });
+
+  it('replays an unpacked processing order after re-verifying the ledger and writes nothing', async () => {
+    const { db, recorded } = fakeDatabase({
+      ...base,
+      order: orderRow(unpacked),
+      movements: reserved,
+    });
+    const result = await unpackOrder(db, versionedRequest({}, ORDER_VERSION - 1));
+    expect(result.replayed).toBe(true);
+    expect(recorded.orderUpdates).toEqual([]);
+    expect(recorded.inserted).toEqual([]);
+  });
+
+  it.each([
+    ['confirmed and packed', { status: 'confirmed', fulfilmentStatus: 'packed' }],
+    ['confirmed', { status: 'confirmed', fulfilmentStatus: 'unfulfilled' }],
+    ['new', { status: 'new', fulfilmentStatus: 'unfulfilled' }],
+    ['shipped', { status: 'shipped', fulfilmentStatus: 'shipped' }],
+    ['returned to origin', { status: 'shipped', fulfilmentStatus: 'rto' }],
+    ['delivered', { status: 'delivered', fulfilmentStatus: 'delivered' }],
+    ['cancelled', { status: 'cancelled', fulfilmentStatus: 'unfulfilled' }],
+    ['returned', { status: 'returned', fulfilmentStatus: 'delivered', returnStatus: 'received' }],
+  ])('refuses a %s order on the status field and writes nothing', async (_label, state) => {
+    const { db, recorded } = fakeDatabase({ ...base, order: orderRow(state), movements: reserved });
+    await expect(unpackOrder(db, versionedRequest())).rejects.toMatchObject({
+      kind: 'validation_failed',
+      fields: { status: 'This order is not packed, so it cannot be unpacked.' },
+    });
+    expect(recorded.orderUpdates).toEqual([]);
+  });
+
+  it.each([
+    ['no reservation', []],
+    ['an already deducted line', [...reserved, movementRow('deduct', 1, VARIANT_A, 2)]],
+    ['a released line', [...reserved, movementRow('release', 1, VARIANT_A, 2)]],
+    ['a reservation of another quantity', [movementRow('reserve', 1, VARIANT_A, 1)]],
+    ['a reservation on another variant', [movementRow('reserve', 1, VARIANT_B, 2)]],
+  ])('fails closed on a packed order with %s, and on a replay of it', async (_label, movements) => {
+    for (const state of [packed, unpacked]) {
+      const { db, recorded } = fakeDatabase({ ...base, order: orderRow(state), movements });
+      const replay = state === unpacked;
+      await expect(
+        unpackOrder(db, versionedRequest({}, replay ? ORDER_VERSION - 1 : ORDER_VERSION))
+      ).rejects.toThrow('order_ledger_inconsistent');
+      expect(recorded.orderUpdates).toEqual([]);
+    }
+  });
+
+  it('fails closed when the sealed line count is wrong or the guarded update finds the state changed', async () => {
+    const sealed = fakeDatabase({
+      ...base,
+      order: orderRow({ ...packed, lineCount: 2 }),
+      movements: reserved,
+    });
+    await expect(unpackOrder(sealed.db, versionedRequest())).rejects.toThrow(
+      'order_lines_inconsistent'
+    );
+    const changed = fakeDatabase({
+      ...base,
+      order: orderRow(packed),
+      movements: reserved,
+      updatedOrder: [],
+    });
+    await expect(unpackOrder(changed.db, versionedRequest())).rejects.toThrow(
+      'order_state_changed'
+    );
+  });
+
+  it('refuses a member without orders.create, an inactive actor and a foreign order, even on a replay', async () => {
+    const denied = fakeDatabase({ ...base, order: orderRow(packed), movements: reserved });
+    await expect(
+      unpackOrder(denied.db, versionedRequest({ permissions: ['orders.read'] }))
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    for (const state of [packed, unpacked]) {
+      const inactive = fakeDatabase({
+        ...base,
+        order: orderRow(state),
+        movements: reserved,
+        members: [],
+      });
+      await expect(unpackOrder(inactive.db, versionedRequest())).rejects.toMatchObject({
+        kind: 'forbidden',
+      });
+      expect(inactive.recorded.orderUpdates).toEqual([]);
+    }
+    const foreign = fakeDatabase({ ...base, order: null, movements: reserved });
+    await expect(unpackOrder(foreign.db, versionedRequest())).rejects.toMatchObject({
+      kind: 'not_found',
+    });
+  });
+});
+
+describe('returnOrderToOrigin', () => {
+  const shipped = { status: 'shipped', fulfilmentStatus: 'shipped' };
+  const returned = { status: 'shipped', fulfilmentStatus: 'rto' };
+  const deducted = [
+    movementRow('reserve', 1, VARIANT_A, 2),
+    movementRow('deduct', 1, VARIANT_A, 2),
+  ];
+  const base = { items: [itemRow(1, VARIANT_A, 2)], variants: [stock(8, 0)] };
+
+  it('marks the parcel rto, keeps the order shipped and writes no stock, payment or return state', async () => {
+    const { db, recorded } = fakeDatabase({
+      ...base,
+      order: orderRow(shipped),
+      movements: deducted,
+    });
+    const result = await returnOrderToOrigin(db, shipRequest());
+    expect(result.replayed).toBe(false);
+    expect(result.order).toMatchObject({
+      status: 'shipped',
+      fulfilmentStatus: 'rto',
+      returnStatus: 'none',
+      paymentStatus: 'unpaid',
+    });
+    expect(recorded.orderUpdates).toEqual([
+      expect.objectContaining({ status: 'shipped', fulfilmentStatus: 'rto' }),
+    ]);
+    expect(recorded.orderUpdates[0]).not.toHaveProperty('returnStatus');
+    expect(recorded.orderUpdates[0]).not.toHaveProperty('paymentStatus');
+    expect(recorded.inserted).toEqual([]);
+    expect(recorded.variantUpdates).toEqual([]);
+  });
+
+  it('replays an rto order after re-verifying the deducted ledger and writes nothing', async () => {
+    const { db, recorded } = fakeDatabase({
+      ...base,
+      order: orderRow(returned),
+      movements: deducted,
+    });
+    const result = await returnOrderToOrigin(db, shipRequest());
+    expect(result.replayed).toBe(true);
+    expect(recorded.orderUpdates).toEqual([]);
+    expect(recorded.inserted).toEqual([]);
+  });
+
+  it.each([
+    ['new', { status: 'new', fulfilmentStatus: 'unfulfilled' }],
+    ['confirmed', { status: 'confirmed', fulfilmentStatus: 'unfulfilled' }],
+    ['processing and packed', { status: 'processing', fulfilmentStatus: 'packed' }],
+    ['processing but already shipped', { status: 'processing', fulfilmentStatus: 'shipped' }],
+    ['delivered', { status: 'delivered', fulfilmentStatus: 'delivered' }],
+    ['cancelled', { status: 'cancelled', fulfilmentStatus: 'unfulfilled' }],
+    ['returned', { status: 'returned', fulfilmentStatus: 'rto', returnStatus: 'received' }],
+  ])('refuses a %s order on the status field and writes nothing', async (_label, state) => {
+    const { db, recorded } = fakeDatabase({ ...base, order: orderRow(state), movements: deducted });
+    await expect(returnOrderToOrigin(db, shipRequest())).rejects.toMatchObject({
+      kind: 'validation_failed',
+      fields: { status: 'This order is not shipped, so it cannot be returned to origin.' },
+    });
+    expect(recorded.orderUpdates).toEqual([]);
+  });
+
+  it.each([
+    ['only a reservation', [movementRow('reserve', 1, VARIANT_A, 2)]],
+    ['no movements', []],
+    [
+      'a deduction of another quantity',
+      [movementRow('reserve', 1, VARIANT_A, 2), movementRow('deduct', 1, VARIANT_A, 1)],
+    ],
+    ['a restock row', [...deducted, movementRow('restock', 1, VARIANT_A, 2)]],
+    ['a release row', [...deducted, movementRow('release', 1, VARIANT_A, 2)]],
+  ])(
+    'fails closed on a shipped order with %s, and on a replay of it',
+    async (_label, movements) => {
+      for (const state of [shipped, returned]) {
+        const { db, recorded } = fakeDatabase({ ...base, order: orderRow(state), movements });
+        await expect(returnOrderToOrigin(db, shipRequest())).rejects.toThrow(
+          'order_ledger_inconsistent'
+        );
+        expect(recorded.orderUpdates).toEqual([]);
+      }
+    }
+  );
+
+  it('fails closed on a half-deducted order and when the guarded update finds the state changed', async () => {
+    const half = fakeDatabase({
+      items: [itemRow(1, VARIANT_A, 2), itemRow(2, VARIANT_A, 1)],
+      variants: [stock(8, 0)],
+      order: orderRow({ ...shipped, lineCount: 2 }),
+      movements: [...deducted, movementRow('reserve', 2, VARIANT_A, 1)],
+    });
+    await expect(returnOrderToOrigin(half.db, shipRequest())).rejects.toThrow(
+      'order_ledger_inconsistent'
+    );
+    const changed = fakeDatabase({
+      ...base,
+      order: orderRow(shipped),
+      movements: deducted,
+      updatedOrder: [],
+    });
+    await expect(returnOrderToOrigin(changed.db, shipRequest())).rejects.toThrow(
+      'order_state_changed'
+    );
+  });
+
+  it('refuses a member without orders.create, an inactive actor and a foreign order, even on a replay', async () => {
+    const denied = fakeDatabase({ ...base, order: orderRow(shipped), movements: deducted });
+    await expect(
+      returnOrderToOrigin(denied.db, shipRequest({ permissions: ['orders.read'] }))
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    for (const state of [shipped, returned]) {
+      const inactive = fakeDatabase({
+        ...base,
+        order: orderRow(state),
+        movements: deducted,
+        members: [],
+      });
+      await expect(returnOrderToOrigin(inactive.db, shipRequest())).rejects.toMatchObject({
+        kind: 'forbidden',
+      });
+    }
+    const foreign = fakeDatabase({ ...base, order: null, movements: deducted });
+    await expect(returnOrderToOrigin(foreign.db, shipRequest())).rejects.toMatchObject({
+      kind: 'not_found',
+    });
+  });
+});
+
+describe.each([
+  [
+    'packOrder',
+    packOrder,
+    { status: 'processing', fulfilmentStatus: 'unfulfilled' },
+    { status: 'processing', fulfilmentStatus: 'packed' },
+  ],
+  [
+    'unpackOrder',
+    unpackOrder,
+    { status: 'processing', fulfilmentStatus: 'packed' },
+    { status: 'processing', fulfilmentStatus: 'unfulfilled' },
+  ],
+] as const)('%s version precondition', (_name, step, source, target) => {
+  const reserved = [movementRow('reserve', 1, VARIANT_A, 2)];
+  const base = { items: [itemRow(1, VARIANT_A, 2)], movements: reserved, variants: [stock(10, 2)] };
+
+  it('applies the first move only at exactly the expected version', async () => {
+    const { db, recorded } = fakeDatabase({ ...base, order: orderRow(source) });
+    const result = await step(db, versionedRequest({}, ORDER_VERSION));
+    expect(result.replayed).toBe(false);
+    expect(recorded.orderUpdates).toHaveLength(1);
+  });
+
+  it.each([
+    ['older', ORDER_VERSION - 1],
+    ['much older', 1],
+    ['newer', ORDER_VERSION + 1],
+  ])(
+    'refuses a first move at a %s expected version with a stale conflict and writes nothing',
+    async (_label, expected) => {
+      const { db, recorded } = fakeDatabase({ ...base, order: orderRow(source) });
+      await expect(step(db, versionedRequest({}, expected))).rejects.toMatchObject({
+        kind: 'version_conflict',
+      });
+      expect(recorded.orderUpdates).toEqual([]);
+      expect(recorded.inserted).toEqual([]);
+    }
+  );
+
+  it('replays the target state only at the expected version plus one', async () => {
+    const { db, recorded } = fakeDatabase({ ...base, order: orderRow(target) });
+    expect((await step(db, versionedRequest({}, ORDER_VERSION - 1))).replayed).toBe(true);
+    expect(recorded.orderUpdates).toEqual([]);
+  });
+
+  it.each([
+    ['the current version', ORDER_VERSION],
+    ['an older version, as a delayed retry of an earlier move would send', ORDER_VERSION - 2],
+    ['a newer version', ORDER_VERSION + 1],
+  ])(
+    'answers a target state with %s as a stale conflict, never a silent replay',
+    async (_label, expected) => {
+      const { db, recorded } = fakeDatabase({ ...base, order: orderRow(target) });
+      await expect(step(db, versionedRequest({}, expected))).rejects.toMatchObject({
+        kind: 'version_conflict',
+      });
+      expect(recorded.orderUpdates).toEqual([]);
+    }
+  );
+
+  it('checks the version before the state and the ledger, so a stale request is always a conflict', async () => {
+    for (const state of [
+      { status: 'shipped', fulfilmentStatus: 'shipped' },
+      { status: 'cancelled', fulfilmentStatus: 'unfulfilled' },
+      source,
+    ]) {
+      const { db } = fakeDatabase({ ...base, movements: [], order: orderRow(state) });
+      await expect(step(db, versionedRequest({}, ORDER_VERSION - 3))).rejects.toMatchObject({
+        kind: 'version_conflict',
+      });
+    }
+  });
+
+  it('keeps refusing a wrong state at the right version with 422, and a ledger fault with 500', async () => {
+    const shipped = fakeDatabase({
+      ...base,
+      order: orderRow({ status: 'shipped', fulfilmentStatus: 'shipped' }),
+    });
+    await expect(step(shipped.db, versionedRequest())).rejects.toMatchObject({
+      kind: 'validation_failed',
+    });
+    const faulty = fakeDatabase({ ...base, movements: [], order: orderRow(source) });
+    await expect(step(faulty.db, versionedRequest())).rejects.toThrow('order_ledger_inconsistent');
   });
 });

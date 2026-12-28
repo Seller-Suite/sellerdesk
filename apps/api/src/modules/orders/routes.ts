@@ -5,6 +5,7 @@ import {
   IDEMPOTENCY_KEY_PATTERN,
   createManualOrderInputSchema,
   listOrdersQuerySchema,
+  orderVersionPreconditionSchema,
 } from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -28,7 +29,9 @@ import {
   ORDER_MESSAGES,
   ORDER_PACK_PERMISSION,
   ORDER_PROCESS_PERMISSION,
+  ORDER_RETURN_TO_ORIGIN_PERMISSION,
   ORDER_SHIP_PERMISSION,
+  ORDER_UNPACK_PERMISSION,
   ORDERS_ROUTE_SEGMENT,
 } from './constants';
 import { OrderRequestError } from './errors';
@@ -41,7 +44,9 @@ import type {
   OrderPacker,
   OrderProcessor,
   OrderReader,
+  OrderReturnedToOriginMarker,
   OrderShipper,
+  OrderUnpacker,
 } from './types';
 
 type Dependencies = {
@@ -58,6 +63,8 @@ type Dependencies = {
   packOrder: OrderPacker;
   shipOrder: OrderShipper;
   deliverOrder: OrderDeliverer;
+  unpackOrder: OrderUnpacker;
+  returnOrderToOrigin: OrderReturnedToOriginMarker;
 };
 
 const orderIdSchema = z.uuid();
@@ -72,7 +79,7 @@ function readFulfilmentRequest(c: Context<WorkspaceContext>) {
   return { workspaceId, memberId, permissions, orderId: orderId.data.toLowerCase() };
 }
 
-/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, ship, deliver) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
+/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, unpack, ship, deliver, return-to-origin) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
   findMembership,
@@ -86,6 +93,8 @@ export function createOrderRoutes({
   packOrder,
   shipOrder,
   deliverOrder,
+  unpackOrder,
+  returnOrderToOrigin,
 }: Dependencies) {
   /** Refuses with 503 before reading a body or touching the database while the global order-write gate is off. */
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
@@ -117,6 +126,13 @@ export function createOrderRoutes({
             409,
             API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
             ORDER_MESSAGES.IDEMPOTENCY_CONFLICT
+          );
+        case 'version_conflict':
+          return jsonError(
+            c,
+            409,
+            API_ERROR_CODES.ORDER_VERSION_CONFLICT,
+            ORDER_MESSAGES.VERSION_CONFLICT
           );
         case 'validation_failed':
           return jsonError(
@@ -236,12 +252,64 @@ export function createOrderRoutes({
       '/:orderId/pack',
       requirePermission(ORDER_PACK_PERMISSION),
       requireWritesEnabled,
+      requireJsonBody,
+      zValidator('json', orderVersionPreconditionSchema, (result, c) => {
+        if (!result.success) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            ORDER_MESSAGES.VALIDATION_FAILED,
+            toFieldMessages(result.error.issues)
+          );
+        }
+        return undefined;
+      }),
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await packOrder(request)).order }, 200);
+        const { expectedVersion } = c.req.valid('json');
+        return c.json({ order: (await packOrder({ ...request, expectedVersion })).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/unpack',
+      requirePermission(ORDER_UNPACK_PERMISSION),
+      requireWritesEnabled,
+      requireJsonBody,
+      zValidator('json', orderVersionPreconditionSchema, (result, c) => {
+        if (!result.success) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            ORDER_MESSAGES.VALIDATION_FAILED,
+            toFieldMessages(result.error.issues)
+          );
+        }
+        return undefined;
+      }),
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        const { expectedVersion } = c.req.valid('json');
+        return c.json({ order: (await unpackOrder({ ...request, expectedVersion })).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return-to-origin',
+      requirePermission(ORDER_RETURN_TO_ORIGIN_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await returnOrderToOrigin(request)).order }, 200);
       }
     )
     .post(

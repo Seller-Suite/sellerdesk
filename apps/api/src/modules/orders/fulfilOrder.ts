@@ -15,7 +15,9 @@ import {
   ORDER_MESSAGES,
   ORDER_PACK_PERMISSION,
   ORDER_PROCESS_PERMISSION,
+  ORDER_RETURN_TO_ORIGIN_PERMISSION,
   ORDER_SHIP_PERMISSION,
+  ORDER_UNPACK_PERMISSION,
   ORDER_STATUS_FIELD,
 } from './constants';
 import { OrderRequestError } from './errors';
@@ -26,9 +28,13 @@ import type {
   PackOrderResult,
   ProcessOrderRequest,
   ProcessOrderResult,
+  ReturnToOriginRequest,
+  ReturnToOriginResult,
   ShipOrderRequest,
   ShipOrderResult,
   Tx,
+  UnpackOrderRequest,
+  UnpackOrderResult,
 } from './types';
 import { authorizeOrderActor, lockVariantLevels, toMemberVisibleOrder } from './utils';
 
@@ -36,7 +42,12 @@ type OrderRow = typeof orders.$inferSelect;
 type ItemRow = typeof orderItems.$inferSelect;
 type MovementRow = typeof stockMovements.$inferSelect;
 type FulfilmentRequest =
-  ShipOrderRequest | DeliverOrderRequest | ProcessOrderRequest | PackOrderRequest;
+  | ShipOrderRequest
+  | DeliverOrderRequest
+  | ProcessOrderRequest
+  | PackOrderRequest
+  | UnpackOrderRequest
+  | ReturnToOriginRequest;
 
 /** What the stock ledger says about an order's lines: every line reserved only, or every line reserved then deducted. */
 type LedgerState = 'reserved' | 'deducted';
@@ -131,6 +142,13 @@ function classifyLedger(items: ItemRow[], movements: MovementRow[]): LedgerState
     throw new Error('order_ledger_inconsistent');
   }
   return [...states][0]!;
+}
+
+/** Enforces the version precondition of a state-reversing step: the first move needs exactly the expected version, a retry exactly that version plus one, and anything else is a stale conflict. */
+function assertExpectedVersion(order: OrderRow, expectedVersion: number, replay: boolean): void {
+  if (order.version !== (replay ? expectedVersion + 1 : expectedVersion)) {
+    throw new OrderRequestError('version_conflict');
+  }
 }
 
 /** Checks the move against the contract: the required order status, the fulfilment step (when it changes), then the order status step (when it changes) with the fulfilment it requires. */
@@ -296,6 +314,22 @@ const DELIVER_MOVE: FulfilmentMove = {
   refusal: ORDER_MESSAGES.ORDER_NOT_DELIVERABLE,
 };
 
+/** The processing, packed order goes back to unfulfilled; the order status stays processing. */
+const UNPACK_MOVE: FulfilmentMove = {
+  from: 'processing',
+  status: 'processing',
+  fulfilmentStatus: 'unfulfilled',
+  refusal: ORDER_MESSAGES.ORDER_NOT_UNPACKABLE,
+};
+
+/** The shipped parcel is marked returned to origin; the order status stays shipped and nothing else changes. */
+const RETURN_TO_ORIGIN_MOVE: FulfilmentMove = {
+  from: 'shipped',
+  status: 'shipped',
+  fulfilmentStatus: 'rto',
+  refusal: ORDER_MESSAGES.ORDER_NOT_RETURNABLE_TO_ORIGIN,
+};
+
 /** Authorises the actor, locks the order and moves a confirmed one to processing, verifying the reserved ledger and writing no stock. */
 async function processInTransaction(
   tx: Tx,
@@ -353,8 +387,9 @@ async function packInTransaction(tx: Tx, request: PackOrderRequest): Promise<Pac
   const { order, items } = await lockOrderWithItems(tx, request);
   const movements = await loadLineMovements(tx, request.workspaceId, items);
 
-  // A replay is only the exact target state, and it must still be backed by an open reservation.
+  // A replay is only the exact target state one version after the one the caller saw, still backed by an open reservation.
   if (order.status === 'processing' && order.fulfilmentStatus === 'packed') {
+    assertExpectedVersion(order, request.expectedVersion, true);
     if (classifyLedger(items, movements) !== 'reserved') {
       throw new Error('order_ledger_inconsistent');
     }
@@ -363,6 +398,7 @@ async function packInTransaction(tx: Tx, request: PackOrderRequest): Promise<Pac
       replayed: true,
     };
   }
+  assertExpectedVersion(order, request.expectedVersion, false);
   assertLegalMove(order, PACK_MOVE);
   if (classifyLedger(items, movements) !== 'reserved') {
     throw new Error('order_ledger_inconsistent');
@@ -439,6 +475,68 @@ async function deliverInTransaction(
   };
 }
 
+/** Authorises the actor, locks the order and moves a packed one back to unfulfilled, verifying the reserved ledger and writing no stock. */
+async function unpackInTransaction(
+  tx: Tx,
+  request: UnpackOrderRequest
+): Promise<UnpackOrderResult> {
+  const canReadInbox = await authorizeOrderActor(tx, request, ORDER_UNPACK_PERMISSION);
+  const { order, items } = await lockOrderWithItems(tx, request);
+  const movements = await loadLineMovements(tx, request.workspaceId, items);
+
+  // A replay is only the exact target state one version after the one the caller saw, still backed by an open reservation.
+  if (order.status === 'processing' && order.fulfilmentStatus === 'unfulfilled') {
+    assertExpectedVersion(order, request.expectedVersion, true);
+    if (classifyLedger(items, movements) !== 'reserved') {
+      throw new Error('order_ledger_inconsistent');
+    }
+    return {
+      order: toMemberVisibleOrder(order, items, request.permissions, canReadInbox),
+      replayed: true,
+    };
+  }
+  assertExpectedVersion(order, request.expectedVersion, false);
+  assertLegalMove(order, UNPACK_MOVE);
+  if (classifyLedger(items, movements) !== 'reserved') {
+    throw new Error('order_ledger_inconsistent');
+  }
+  const unpacked = await applyMove(tx, order, UNPACK_MOVE);
+  return {
+    order: toMemberVisibleOrder(unpacked, items, request.permissions, canReadInbox),
+    replayed: false,
+  };
+}
+
+/** Authorises the actor, locks the order and marks a shipped parcel returned to origin, verifying the deducted ledger and writing no stock. */
+async function returnToOriginInTransaction(
+  tx: Tx,
+  request: ReturnToOriginRequest
+): Promise<ReturnToOriginResult> {
+  const canReadInbox = await authorizeOrderActor(tx, request, ORDER_RETURN_TO_ORIGIN_PERMISSION);
+  const { order, items } = await lockOrderWithItems(tx, request);
+  const movements = await loadLineMovements(tx, request.workspaceId, items);
+
+  // A replay is only the exact target state, and the deducted stock must still be recorded as deducted.
+  if (order.status === 'shipped' && order.fulfilmentStatus === 'rto') {
+    if (classifyLedger(items, movements) !== 'deducted') {
+      throw new Error('order_ledger_inconsistent');
+    }
+    return {
+      order: toMemberVisibleOrder(order, items, request.permissions, canReadInbox),
+      replayed: true,
+    };
+  }
+  assertLegalMove(order, RETURN_TO_ORIGIN_MOVE);
+  if (classifyLedger(items, movements) !== 'deducted') {
+    throw new Error('order_ledger_inconsistent');
+  }
+  const returned = await applyMove(tx, order, RETURN_TO_ORIGIN_MOVE);
+  return {
+    order: toMemberVisibleOrder(returned, items, request.permissions, canReadInbox),
+    replayed: false,
+  };
+}
+
 /**
  * Moves a confirmed order to processing in one transaction. Before any order is read the acting member is
  * re-checked and share-locked (active member, active workspace, stored role grants the permission), on replay
@@ -461,7 +559,9 @@ export async function processOrder(
  * processing. It re-checks and share-locks the acting member first, checks the same workspace scope and
  * open-reservation ledger as the other steps, locks the order and then its products (shared) and variants in
  * sorted id order only to verify their reserved counts cover the reservations, and writes no stock movement and no variant change. Packing a packed order replays it; any
- * other state is refused. Payments are untouched and no courier or provider is called.
+ * other state is refused. The caller must send the order version it last saw: the first move needs exactly that
+ * version, a replay only the packed state at that version plus one, and anything else is a 409 version
+ * conflict that writes nothing. Payments are untouched and no courier or provider is called.
  */
 export async function packOrder(db: Database, request: PackOrderRequest): Promise<PackOrderResult> {
   if (!request.permissions.includes(ORDER_PACK_PERMISSION)) {
@@ -501,4 +601,41 @@ export async function deliverOrder(
     throw new OrderRequestError('forbidden');
   }
   return db.transaction((tx) => deliverInTransaction(tx, request));
+}
+
+/**
+ * Moves a packed, processing order back to unfulfilled in one transaction; the order stays processing. The
+ * acting member is re-checked and share-locked first, the order is found only inside the workspace and
+ * locked, and every line must still hold exactly its open reservation. No stock moves and no variant row
+ * is locked or written. Unpacking an unpacked processing order replays it; a confirmed, shipped or any
+ * other order is refused. The caller must send the order version it last saw: the first move needs exactly that
+ * version, a replay only the unpacked state at that version plus one, and anything else is a 409 version
+ * conflict that writes nothing, so a delayed retry cannot undo a later pack. Payments are untouched.
+ */
+export async function unpackOrder(
+  db: Database,
+  request: UnpackOrderRequest
+): Promise<UnpackOrderResult> {
+  if (!request.permissions.includes(ORDER_UNPACK_PERMISSION)) {
+    throw new OrderRequestError('forbidden');
+  }
+  return db.transaction((tx) => unpackInTransaction(tx, request));
+}
+
+/**
+ * Marks a shipped parcel returned to origin in one transaction: fulfilment moves to rto and the order stays
+ * shipped. The acting member is re-checked and share-locked first, the order is found only inside the
+ * workspace and locked, and every line must hold its reservation and exactly one deduction. Nothing is
+ * restocked, refunded or released and no return record is created; the deducted stock stays deducted until
+ * a later inspected restock. Marking an rto order replays it; an unshipped, delivered, cancelled or any
+ * other order is refused. Payments are untouched.
+ */
+export async function returnOrderToOrigin(
+  db: Database,
+  request: ReturnToOriginRequest
+): Promise<ReturnToOriginResult> {
+  if (!request.permissions.includes(ORDER_RETURN_TO_ORIGIN_PERMISSION)) {
+    throw new OrderRequestError('forbidden');
+  }
+  return db.transaction((tx) => returnToOriginInTransaction(tx, request));
 }

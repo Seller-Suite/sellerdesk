@@ -201,6 +201,7 @@ describe('response schemas', () => {
   it('rejects a detail that carries a cost price or tenant field', () => {
     const detail = {
       id: ID('1'),
+      version: 2,
       orderNumber: 'ORD-000001',
       customerId: ID('2'),
       conversationId: null,
@@ -212,9 +213,9 @@ describe('response schemas', () => {
       items: [],
       totals: { subtotalMinor: 0, discountMinor: 0, taxMinor: 0, shippingMinor: 0, totalMinor: 0 },
       shippingAddress: {
-        recipientName: 'Asha Rao',
-        phone: '+919812345678',
-        line1: '12 MG Road',
+        recipientName: 'Test Recipient',
+        phone: '+12025550123',
+        line1: '1 Example Road',
         city: 'Bengaluru',
         state: 'Karnataka',
         postalCode: '560001',

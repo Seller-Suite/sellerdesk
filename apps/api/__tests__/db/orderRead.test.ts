@@ -559,10 +559,12 @@ describe('order read API (real Postgres)', () => {
         'requestHash',
         'internalNote',
         'purchasePriceMinor',
-        'version',
       ]) {
         expect(keys).not.toContain(forbidden);
       }
+      // The order version is public: pack and unpack take it back as their precondition.
+      expect(result.body.order.version).toEqual(expect.any(Number));
+      expect(result.body.order.version).toBeGreaterThanOrEqual(1);
       for (const secret of [
         INTERNAL_NOTE,
         LEDGER_REFERENCE,

@@ -136,6 +136,8 @@ export type PackOrderRequest = {
   memberId: string;
   permissions: readonly Permission[];
   orderId: string;
+  /** The order version the caller last saw; the step applies only at exactly this version, and a retry only at this version plus one. */
+  expectedVersion: number;
 };
 
 export type PackOrderResult = {
@@ -146,3 +148,41 @@ export type PackOrderResult = {
 
 /** Packs one processing order of the workspace, or replays an earlier pack. Stock is not touched. */
 export type OrderPacker = (request: PackOrderRequest) => Promise<PackOrderResult>;
+
+export type UnpackOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+  /** The order version the caller last saw; the step applies only at exactly this version, and a retry only at this version plus one. */
+  expectedVersion: number;
+};
+
+export type UnpackOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already unpacked, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Moves one packed, processing order of the workspace back to unfulfilled, or replays an earlier unpack. Stock is not touched. */
+export type OrderUnpacker = (request: UnpackOrderRequest) => Promise<UnpackOrderResult>;
+
+export type ReturnToOriginRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ReturnToOriginResult = {
+  order: PublicOrder;
+  /** True when the parcel was already marked returned to origin, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Marks one shipped order of the workspace returned to origin (fulfilment only), or replays an earlier mark. Stock and payments are not touched. */
+export type OrderReturnedToOriginMarker = (
+  request: ReturnToOriginRequest
+) => Promise<ReturnToOriginResult>;

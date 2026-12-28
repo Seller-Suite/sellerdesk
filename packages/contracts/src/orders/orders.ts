@@ -4,6 +4,7 @@ import {
   ADDRESS_NAME_MAX_LENGTH,
   ADDRESS_PART_MAX_LENGTH,
   INDIA_PIN_CODE_PATTERN,
+  MAX_MINOR_UNITS,
   ORDER_FULFILMENT_STATUSES,
   ORDER_LINES_MAX,
   ORDER_NOTES_MAX_LENGTH,
@@ -105,6 +106,8 @@ export const publicOrderItemSchema = orderItemSnapshotSchema;
 
 export const publicOrderSchema = z.strictObject({
   id: z.uuid(),
+  /** Bumped on every change of the order's own state; a state-reversing step sends the version it was shown. */
+  version: z.int().min(1).max(MAX_MINOR_UNITS),
   orderNumber: trimmedText(ORDER_TEXT_MAX_LENGTH),
   customerId: z.uuid(),
   conversationId: z.uuid().nullable(),
@@ -122,6 +125,13 @@ export const publicOrderSchema = z.strictObject({
 });
 
 export type PublicOrder = z.infer<typeof publicOrderSchema>;
+
+/** The body of a state-reversing step (pack, unpack): the order version the caller last saw, so a delayed retry cannot undo a later action. */
+export const orderVersionPreconditionSchema = z.strictObject({
+  expectedVersion: z.int().min(1).max(MAX_MINOR_UNITS),
+});
+
+export type OrderVersionPrecondition = z.infer<typeof orderVersionPreconditionSchema>;
 
 /** The stored order, including tenant, actor, idempotency and cost fields that never leave the server. */
 export const orderRecordSchema = publicOrderSchema.extend({
@@ -143,6 +153,7 @@ export type OrderRecord = z.infer<typeof orderRecordSchema>;
 export function toPublicOrder(record: OrderRecord): PublicOrder {
   return publicOrderSchema.parse({
     id: record.id,
+    version: record.version,
     orderNumber: record.orderNumber,
     customerId: record.customerId,
     conversationId: record.conversationId,

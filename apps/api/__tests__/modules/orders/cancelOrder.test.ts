@@ -46,6 +46,7 @@ type Recorded = {
 function orderRow(overrides: Row = {}): Row {
   return {
     id: ORDER_ID,
+    version: 3,
     workspaceId: WORKSPACE_ID,
     orderNumber: 'ORD-000001',
     customerId: '5061728a-94a5-4fb6-80c7-d13829304152',

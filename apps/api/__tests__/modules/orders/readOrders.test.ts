@@ -16,6 +16,7 @@ function orderRow(index: number, totalMinor = 21_000) {
   const id = `${index}`.repeat(8) + '-1111-4111-8111-111111111111';
   return {
     id,
+    version: 1,
     orderSequence: index,
     orderNumber: `ORD-00000${index}`,
     customerId: '2d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
@@ -172,9 +173,9 @@ describe('getOrder', () => {
       discountMinor: 0,
       taxMinor: 1_000,
       shippingMinor: 0,
-      shipRecipientName: 'Asha Rao',
-      shipPhone: '+919812345678',
-      shipLine1: '12 MG Road',
+      shipRecipientName: 'Test Recipient',
+      shipPhone: '+12025550123',
+      shipLine1: '1 Example Road',
       shipLine2: null,
       shipCity: 'Bengaluru',
       shipState: 'Karnataka',

@@ -2,7 +2,9 @@ import type {
   OrderDeliverer,
   OrderPacker,
   OrderProcessor,
+  OrderReturnedToOriginMarker,
   OrderShipper,
+  OrderUnpacker,
 } from '../../src/modules/orders/types';
 
 /** Builds a fulfilment step that fails the test if a route reaches it, for tests that mount the order routes without exercising fulfilment. */
@@ -18,9 +20,13 @@ export const UNUSED_FULFILMENT_STEPS: {
   packOrder: OrderPacker;
   shipOrder: OrderShipper;
   deliverOrder: OrderDeliverer;
+  unpackOrder: OrderUnpacker;
+  returnOrderToOrigin: OrderReturnedToOriginMarker;
 } = {
   processOrder: unexpectedStep('processOrder'),
   packOrder: unexpectedStep('packOrder'),
   shipOrder: unexpectedStep('shipOrder'),
   deliverOrder: unexpectedStep('deliverOrder'),
+  unpackOrder: unexpectedStep('unpackOrder'),
+  returnOrderToOrigin: unexpectedStep('returnOrderToOrigin'),
 };
