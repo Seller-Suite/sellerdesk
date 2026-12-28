@@ -11,6 +11,7 @@ import {
 } from '@repo/database';
 import { and, desc, eq, inArray, sql, or, isNull } from 'drizzle-orm';
 import {
+  acceptedAttempt,
   lockChannel,
   lockThread,
   member,
@@ -383,8 +384,9 @@ export function submit(workspaceId: string, db: Database, input: Send, providerS
 }
 
 // Apply confirmed provider progress once and keep pending or failed sends from clearing Needs Action.
-// Each provider id is tied to the send attempt that produced it, so a receipt for an older attempt
-// is recorded on that attempt and settles the message only when no newer attempt is in flight.
+// Each provider id is tied to the send attempt that produced it. A receipt for an older attempt is
+// recorded on that attempt and never settles the message while a newer attempt is in flight or its
+// outcome is unknown; a definitive failure of the newest attempt falls back to the best earlier acceptance.
 export function delivery(
   workspaceId: string,
   db: Database | Transaction,
@@ -426,15 +428,36 @@ export function delivery(
     const ownsMessage = msg.providerMessageId === providerMessageId;
     const live = attempt ?? known?.attempt;
     // An id may take over a message that holds none, but a receipt for an earlier attempt only
-    // when it is an acceptance, and never while a newer attempt is claimed and in flight.
-    const idle =
-      live === undefined || !queued || live >= queued.attempts || queued.status !== 'sending';
+    // when it is an acceptance, and never while a newer attempt is claimed and in flight or was
+    // abandoned with an unknown outcome: that warning is cleared only by the newest attempt itself.
+    const newerUnresolved =
+      live !== undefined &&
+      !!queued &&
+      live < queued.attempts &&
+      (queued.status === 'sending' || queued.status === 'abandoned');
+    const idle = !newerUnresolved;
     // A failed attempt is revived only by a status that advances it, never by a repeated acceptance.
     const revivable =
       !known || (accepted && (known.status !== 'failed' || advances('failed', status)));
-    const settles = ownsMessage || (!msg.providerMessageId && revivable && idle);
-    // An acceptance with no id of its own corrects a failure that belonged to another attempt.
-    const takeover = !msg.providerMessageId && accepted;
+    // A message left failed by the definitive failure of another attempt may be settled by an acceptance.
+    const replaceable =
+      accepted && !ownsMessage && !!msg.providerMessageId && msg.deliveryStatus === 'failed';
+    const [holder] = replaceable
+      ? await tx
+          .select({ status: attempts.status })
+          .from(attempts)
+          .where(
+            and(
+              eq(attempts.workspaceId, workspaceId),
+              eq(attempts.channelId, msg.channelId),
+              eq(attempts.providerMessageId, msg.providerMessageId!)
+            )
+          )
+      : [];
+    const holdsFailure = replaceable && (!holder || holder.status === 'failed');
+    const settles = ownsMessage || ((!msg.providerMessageId || holdsFailure) && revivable && idle);
+    // An acceptance with no id of its own, or replacing a failed attempt's id, corrects that failure.
+    const takeover = (!msg.providerMessageId || holdsFailure) && accepted;
     const moves = (current: Message['deliveryStatus']) =>
       advances(current, status) || (takeover && current === 'failed');
     if (known) {
@@ -537,6 +560,21 @@ export function delivery(
               }
         )
         .where(and(eq(outbox.workspaceId, workspaceId), eq(outbox.inboxMessageId, id)));
+    // The newest attempt failed definitively: an earlier accepted attempt is the truth, whatever
+    // order the receipts arrived in. The ledger already holds it, so nothing is sent again.
+    if (applies && !accepted) {
+      const prior = await acceptedAttempt(workspaceId, tx, id);
+      if (prior && prior.providerMessageId !== providerMessageId)
+        await delivery(
+          workspaceId,
+          tx,
+          id,
+          prior.status as 'sent' | 'delivered' | 'read',
+          prior.providerMessageId,
+          undefined,
+          prior.attempt
+        );
+    }
     const confirmed =
       applies && accepted && ['pending', 'failed'].includes(msg.deliveryStatus ?? '');
     if (!confirmed && !echo) return;

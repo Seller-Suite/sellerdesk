@@ -377,7 +377,8 @@ export async function abandonStale(db: Database) {
             eq(messages.deliveryStatus, 'pending')
           )
         );
-      // The abandoned attempt may or may not have been accepted; an earlier accepted one is certain.
+      // The abandoned attempt may have been accepted too, so delivery() keeps an earlier acceptance
+      // on the ledger without clearing this warning; only the newest attempt's receipt does.
       await adoptAccepted(tx, row);
       return 1;
     });

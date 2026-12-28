@@ -316,6 +316,7 @@ describe('Provider sends', () => {
       [],
       [],
       [],
+      [],
       [thread],
       [channel],
       [{ ...owner, deliveryStatus: 'failed' }],
@@ -410,7 +411,7 @@ describe('Provider sends', () => {
         [{ status: 'delivered', updatedAt: expect.any(Date) }],
       ]);
     });
-    it('settles on the earlier accepted attempt once the newer one is abandoned', async () => {
+    it('records an earlier acceptance without clearing the warning of an abandoned newer attempt', async () => {
       const { db, calls } = createFakeDatabase([
         [thread],
         [channel],
@@ -419,16 +420,11 @@ describe('Provider sends', () => {
         [earlier],
         [],
         [],
-        [],
-        [],
-        [thread],
-        [],
       ]);
       await delivery('w', db, 's', 'delivered', 'mid');
-      expect(argsOf(calls, 'set')[1]?.[0]).toMatchObject({
-        deliveryStatus: 'delivered',
-        sendAbandoned: false,
-      });
+      expect(argsOf(calls, 'set')).toEqual([
+        [{ status: 'delivered', updatedAt: expect.any(Date) }],
+      ]);
     });
     it('lets an acceptance correct a failure that belonged to another attempt', async () => {
       const { db, calls } = createFakeDatabase([

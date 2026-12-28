@@ -826,7 +826,7 @@ describe('Attempt-scoped delivery correlation', () => {
     expect(await sendOne(deps)).toBe(false);
   });
 
-  it('settles on the first attempt when the retry is abandoned while that attempt was accepted', async () => {
+  it('keeps the warning of an abandoned retry while recording the accepted first attempt', async () => {
     const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, expireLease } =
       await lateFailed();
     await retry();
@@ -838,14 +838,16 @@ describe('Attempt-scoped delivery correlation', () => {
     await expireLease();
     expect(await abandonStale(db)).toBe(1);
     const { message, row } = await state(input.clientMessageId);
+    // The retry may also have gone out, so its unknown outcome stays visible; nothing is resent.
     expect(message).toMatchObject({
-      deliveryStatus: 'delivered',
-      providerMessageId: wamid1,
-      sendAbandoned: false,
+      deliveryStatus: 'pending',
+      providerMessageId: null,
+      sendAbandoned: true,
     });
-    expect(row.status).toBe('sent');
+    expect(row).toMatchObject({ status: 'abandoned', lastErrorCode: 'unknown_outcome' });
     expect((await sendMessage(workspaceId, db, input)).retryEligible).toBe(false);
     await expect(retry({ acknowledgeDuplicate: true })).rejects.toThrow('retry_not_allowed');
+    expect(await sendOne(deps)).toBe(false);
     expect(provider).toHaveBeenCalledTimes(2);
   });
 
@@ -1091,6 +1093,152 @@ describe('Attempt-scoped delivery correlation', () => {
       providerMessageId: wamid1,
     });
     expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the warning of a newer abandoned retry when an older attempt is accepted late', async () => {
+    const f = await fixture();
+    const { deps, provider, db, workspaceId, conversationId, memberId, text, state, expireLease } =
+      f;
+    const input = text('Both outcomes unknown');
+    await sendMessage(workspaceId, db, input);
+    provider.mockRejectedValueOnce(ambiguous);
+    await sendOne(deps);
+    await expireLease();
+    await abandonStale(db);
+    const { message: first } = await state(input.clientMessageId);
+    const retry = (extra: object = {}) =>
+      retryMessage(workspaceId, db, {
+        conversationId,
+        messageId: first.id,
+        memberId,
+        acknowledgeDuplicate: true,
+        content: { kind: 'text', content: input.content },
+        ...extra,
+      });
+    await retry();
+    provider.mockRejectedValueOnce(ambiguous);
+    await sendOne(deps);
+    await expireLease();
+    expect(await abandonStale(db)).toBe(1);
+    const before = await state(input.clientMessageId);
+    expect(before.message.sendAbandoned).toBe(true);
+    expect(before.row).toMatchObject({ status: 'abandoned', attempts: 2 });
+    const ledger = async () =>
+      (await db.select().from(inboxSendAttempts).orderBy(inboxSendAttempts.attempt)).map(
+        (attempt) => [attempt.attempt, attempt.providerMessageId, attempt.status]
+      );
+    // Another tenant cannot reach this message's attempts.
+    const other = await inboxTenant(db);
+    await delivery(other.workspaceId, db, first.id, 'sent', 'wamid.A', undefined, 1);
+    expect(await ledger()).toEqual([]);
+    await delivery(workspaceId, db, first.id, 'sent', 'wamid.A', undefined, 1);
+    await delivery(workspaceId, db, first.id, 'delivered', 'wamid.A');
+    const after = await state(input.clientMessageId);
+    expect(after.message).toMatchObject({
+      deliveryStatus: 'pending',
+      providerMessageId: null,
+      sendAbandoned: true,
+      version: before.message.version,
+    });
+    expect(after.row).toMatchObject({
+      status: 'abandoned',
+      lastErrorCode: 'unknown_outcome',
+      attempts: 2,
+    });
+    expect(await ledger()).toEqual([[1, 'wamid.A', 'delivered']]);
+    expect(await sendOne(deps)).toBe(false);
+    await expect(retry()).rejects.toThrow('retry_not_allowed');
+    expect(provider).toHaveBeenCalledTimes(2);
+    // The newest attempt's own confirmed receipt resolves its warning.
+    await delivery(workspaceId, db, first.id, 'delivered', 'wamid.B', undefined, 2);
+    const settled = await state(input.clientMessageId);
+    expect(settled.message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: 'wamid.B',
+      sendAbandoned: false,
+    });
+    expect(settled.row).toMatchObject({ status: 'sent', providerMessageId: 'wamid.B' });
+    expect(await ledger()).toEqual([
+      [1, 'wamid.A', 'delivered'],
+      [2, 'wamid.B', 'delivered'],
+    ]);
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconciles an earlier read when the newest attempt fails after it was accepted', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    provider.mockImplementationOnce(async () => {
+      await delivery(workspaceId, db, id, 'read', wamid1);
+      return { providerMessageId: 'wamid.second' };
+    });
+    await sendOne(deps);
+    expect((await state(input.clientMessageId)).message.providerMessageId).toBe('wamid.second');
+    await delivery(workspaceId, db, id, 'failed', 'wamid.second', 'rejected');
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'read',
+      providerMessageId: wamid1,
+      providerErrorCode: null,
+      sendAbandoned: false,
+    });
+    expect(row).toMatchObject({ status: 'sent', providerMessageId: wamid1, lastErrorCode: null });
+    expect(await attemptsOf()).toEqual([
+      { attempt: 1, id: wamid1, status: 'read' },
+      { attempt: 2, id: 'wamid.second', status: 'failed' },
+    ]);
+    expect(await sendOne(deps)).toBe(false);
+    await expect(retry({ acknowledgeDuplicate: true })).rejects.toThrow('retry_not_allowed');
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconciles an earlier delivery that arrives after the newest attempt failed, and keeps it', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input, attemptsOf } =
+      await lateFailed();
+    await retry();
+    await sendOne(deps);
+    const wamid2 = (await state(input.clientMessageId)).message.providerMessageId!;
+    await delivery(workspaceId, db, id, 'failed', wamid2, 'rejected');
+    expect((await state(input.clientMessageId)).message).toMatchObject({
+      deliveryStatus: 'failed',
+      providerMessageId: wamid2,
+    });
+    await delivery(workspaceId, db, id, 'delivered', wamid1);
+    const { message, row } = await state(input.clientMessageId);
+    expect(message).toMatchObject({
+      deliveryStatus: 'delivered',
+      providerMessageId: wamid1,
+      providerErrorCode: null,
+    });
+    expect(row).toMatchObject({ status: 'sent', providerMessageId: wamid1 });
+    // A late correction of the failed attempt must not take the message back.
+    await delivery(workspaceId, db, id, 'delivered', wamid2);
+    expect((await state(input.clientMessageId)).message.providerMessageId).toBe(wamid1);
+    expect((await attemptsOf()).map((attempt) => attempt.status)).toEqual([
+      'delivered',
+      'delivered',
+    ]);
+    expect(await sendOne(deps)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the retry route reconcile an earlier acceptance recorded behind a terminal failure', async () => {
+    const { deps, provider, db, workspaceId, id, wamid1, retry, state, input } = await lateFailed();
+    await retry();
+    await sendOne(deps);
+    const wamid2 = (await state(input.clientMessageId)).message.providerMessageId!;
+    await delivery(workspaceId, db, id, 'failed', wamid2, 'rejected');
+    await db
+      .update(inboxSendAttempts)
+      .set({ status: 'delivered' })
+      .where(eq(inboxSendAttempts.providerMessageId, wamid1));
+    expect((await state(input.clientMessageId)).message.deliveryStatus).toBe('failed');
+    const settled = await retry({ acknowledgeDuplicate: true });
+    expect(settled).toMatchObject({ deliveryStatus: 'delivered', providerMessageId: wamid1 });
+    expect((await state(input.clientMessageId)).row.status).toBe('sent');
+    expect(await sendOne(deps)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(2);
   });
 });
 

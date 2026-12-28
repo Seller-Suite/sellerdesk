@@ -188,13 +188,16 @@ describe('retryMessage', () => {
 
   it('refuses a retry when an earlier attempt was already accepted and the message holds another id', async () => {
     const accepted = { id: 'k', status: 'delivered', providerMessageId: 'wamid.1', attempt: 1 };
+    const holding = { ...message, providerMessageId: 'wamid.2' };
     const { db, calls } = createFakeDatabase([
-      ...locked({ ...message, providerMessageId: 'wamid.2' }, failedRow),
+      ...locked(holding, failedRow),
       [accepted],
+      [holding],
     ]);
     await expect(retryMessage('w', db, request)).rejects.toThrow('retry_not_allowed');
     expect(argsOf(calls, 'set')).toHaveLength(0);
-    expect(deliveryMock).not.toHaveBeenCalled();
+    // The reconciliation is delegated; a live id it does not replace keeps the refusal.
+    expect(deliveryMock).toHaveBeenCalledTimes(1);
   });
 
   it('settles the message with the accepted earlier attempt instead of resending', async () => {

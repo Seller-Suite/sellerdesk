@@ -181,7 +181,8 @@ export function retryMessage(
     // A provider id kept from an earlier attempt means that copy was accepted; never send another.
     const prior = await acceptedAttempt(workspaceId, tx, messageId);
     if (prior) {
-      if (message.providerMessageId) throw new Error('retry_not_allowed');
+      if (message.providerMessageId === prior.providerMessageId)
+        throw new Error('retry_not_allowed');
       await delivery(
         workspaceId,
         tx,
