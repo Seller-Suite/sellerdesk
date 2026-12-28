@@ -20,7 +20,7 @@ import {
   customers,
   type Database,
 } from '@repo/database';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 
 import { receive } from '../../src/modules/inbox/messages';
@@ -537,6 +537,33 @@ describe('manual order creation (real Postgres)', () => {
       expect(counter?.nextSequence).toBe(2);
     });
 
+    it('serialises one key across the workspace id in any case, keeping the key exact', async () => {
+      const upperId = tenant.workspaceId.toUpperCase();
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, index) =>
+          createManualOrder(
+            db,
+            request(
+              { workspaceId: index % 2 === 0 ? tenant.workspaceId : upperId },
+              'mixed-case-key'
+            )
+          )
+        )
+      );
+      expect(results.filter((result) => !result.replayed)).toHaveLength(1);
+      expect(new Set(results.map((result) => result.order.id)).size).toBe(1);
+      expect(await orderCount()).toBe(1);
+      const [counter] = await db
+        .select()
+        .from(orderCounters)
+        .where(eq(orderCounters.workspaceId, tenant.workspaceId));
+      expect(counter?.nextSequence).toBe(2);
+      // The key is compared exactly: the same letters in another case are a different key, so a new order.
+      const otherCase = await createManualOrder(db, request({}, 'MIXED-CASE-KEY'));
+      expect(otherCase.replayed).toBe(false);
+      expect(otherCase.order.orderNumber).toBe('ORD-000002');
+    });
+
     it('gives concurrent different keys distinct, gap-free numbers', async () => {
       const results = await Promise.all(
         Array.from({ length: 10 }, (_, index) =>
@@ -555,7 +582,7 @@ describe('manual order creation (real Postgres)', () => {
       expect(created.order.orderNumber).toBe('ORD-000001');
     });
 
-    it('leaves no partial order when a later step fails', async () => {
+    it('burns no number when the order header itself is refused', async () => {
       const brokenAddress = { ...ADDRESS, postalCode: '12' };
       await expect(
         createManualOrder(db, request({ input: body({ shippingAddress: brokenAddress }) }))
@@ -564,6 +591,50 @@ describe('manual order creation (real Postgres)', () => {
       expect(await db.select().from(orderItems)).toHaveLength(0);
       const created = await createManualOrder(db, request());
       expect(created.order.orderNumber).toBe('ORD-000001');
+    });
+
+    it('rolls back the order header and its number when a line insert fails after the header is written', async () => {
+      // Test-only failure injection: the trigger runs inside the create transaction on the first line insert,
+      // reports what that transaction can already see, then aborts.
+      await db.execute(
+        sql.raw(`
+          create function sd_test_fail_order_item_insert() returns trigger language plpgsql as $$
+          begin
+            raise exception 'injected line failure: header_visible=%, next_sequence=%',
+              exists (select 1 from orders where id = new.order_id),
+              (select next_sequence from order_counters where workspace_id = new.workspace_id);
+          end $$`)
+      );
+      await db.execute(
+        sql.raw(`
+          create trigger sd_test_fail_order_item_insert before insert on order_items
+          for each row execute function sd_test_fail_order_item_insert()`)
+      );
+      let failure: unknown;
+      try {
+        await createManualOrder(db, request({}, 'injected-key'));
+      } catch (error) {
+        failure = error;
+      } finally {
+        await db.execute(sql.raw('drop trigger sd_test_fail_order_item_insert on order_items'));
+        await db.execute(sql.raw('drop function sd_test_fail_order_item_insert()'));
+      }
+      // The injected failure, not a validation refusal, aborted the request after the header and number existed.
+      expect(failure).toBeDefined();
+      expect(failure).not.toBeInstanceOf(OrderRequestError);
+      const cause = (failure as { cause?: { message?: string } }).cause;
+      expect(cause?.message).toBe('injected line failure: header_visible=t, next_sequence=2');
+
+      expect(await orderCount()).toBe(0);
+      expect(await db.select().from(orderItems)).toHaveLength(0);
+      expect(await db.select().from(orderCounters)).toHaveLength(0);
+      expect(await db.select().from(stockMovements)).toHaveLength(0);
+
+      // The key and the number were not consumed: the same key now creates the first order.
+      const created = await createManualOrder(db, request({}, 'injected-key'));
+      expect(created.replayed).toBe(false);
+      expect(created.order.orderNumber).toBe('ORD-000001');
+      expect(await orderCount()).toBe(1);
     });
   });
 

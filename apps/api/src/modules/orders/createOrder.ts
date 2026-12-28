@@ -142,8 +142,9 @@ async function createInTransaction(
   requestHash: string
 ): Promise<CreateOrderResult> {
   const { workspaceId, memberId, permissions, idempotencyKey } = request;
+  // Postgres matches a uuid in any case, so the lock lowercases the workspace id; the key stays exact.
   await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:${idempotencyKey}`}, 0))`
+    sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId.toLowerCase()}:${idempotencyKey}`}, 0))`
   );
   const replay = await findReplay(tx, workspaceId, idempotencyKey, requestHash);
   if (replay) {
