@@ -281,6 +281,72 @@ DTO: 201 when created, 200 on replay.
 - **Not in scope yet:** confirm (O1-E, section 12), cancel (O1-F, section 13) and other state changes, payments, stock reservation, plan
   limits (`orders.max`), draft orders, order editing.
 
+## 10A. Payment ledger service and endpoints (O1-G, O1-G2)
+
+`recordLedgerEntry(db, request)` in `apps/api/src/modules/orderPayments/` records one manual payment or
+refund on an order. No money moves and no gateway, payment provider, invoice, fulfilment or migration is
+involved; it only writes the seller's own ledger row (`order_payment_entries`).
+
+- **Endpoints (O1-G2):** `POST /api/workspaces/:workspaceId/orders/:orderId/payments` and `.../refunds`
+  (`createOrderPaymentRoutes`, mounted additively in `createApp` as the optional `orderPaymentRoutes`).
+  The path fixes the kind. The body is `recordLedgerEntryInputSchema` without `kind` (strict: a `kind`,
+  status, workspace, actor or time field is a 422), header `Idempotency-Key` required. Response
+  `{ entry, ledger }`: 201 when recorded, 200 on replay.
+- **Rollout gate:** the endpoints use the O1-C order-write gate, `ORDERS_CREATE_ENABLED` (default `false`).
+  The order is sign-in (401), membership (404), the dedicated permission (403), then the gate: while off
+  every call answers 503 `service_unavailable` before the body is read and before any query, so nothing
+  is written. The flag now covers all order writes, ledger entries included, and the same warning applies:
+  never enable it for live seller data or production (see Retention and erasure).
+- **Permissions:** `orders.recordPayment` (owner, admin, moderator, agent: the order-creating roles; the
+  moderator inherits the agent set) and `orders.recordRefund` (owner and admin only), in `@repo/contracts`.
+  Neither is granted by `orders.create` or `orders.priceOverride`. There is no viewer role today; a caller
+  with neither permission is refused, and a non-member is a 404. The service re-checks the permission for the
+  kind against the member's **stored** role inside the transaction (see "Current actor"), so a caller that
+  bypasses the route, or holds a stale session or permission snapshot, is still refused.
+- **Current actor:** like confirm (§12), before any order is read and before a replay is looked up, the service
+  reads the acting member joined to its workspace and requires an unremoved member of an `active` workspace
+  whose stored role grants the permission for the entry kind (payment: `orders.recordPayment`, refund:
+  `orders.recordRefund`). The request's `permissions` snapshot can only narrow that, never widen it. The member
+  row is read `FOR SHARE` and held until the transaction ends, so a concurrent removal or role change waits for
+  the write and the next request fails closed; a downgraded member can no longer refund, and a replay of an
+  earlier entry is refused with the same `forbidden`. Lock order is advisory key lock, member, order. A request
+  has no user id today (the route resolves the user to the member), so the binding is workspace, member,
+  workspace status and role.
+- **Errors:** `not_found` 404 (another workspace's order and a missing one are identical),
+  `idempotency_conflict` 409, `forbidden` 403, validation 422. An overpayment or a refund above the net paid
+  (`OVERPAYMENT`, `REFUND_EXCEEDS_PAID`) and a payment on a cancelled or returned order (`order_terminal`) are 422
+  `validation_failed` with the field named (`amountMinor`, `orderId`). Other domain errors are not mapped and
+  surface as 500.
+- **Caller contract:** the route passes `workspaceId`, `memberId` and `permissions` from the validated
+  session and membership, the `orderId` path value, the `Idempotency-Key` header and the parsed body. Nothing
+  tenant-, actor-, status- or time-related is read from the body.
+- **One transaction:** advisory lock on workspace (lowercased, as the database writes it) and the key as sent, current-actor check (a removed, foreign or
+  insufficiently privileged member, or an inactive workspace, is `forbidden`), workspace-scoped `SELECT ... FOR UPDATE` on the order, replay lookup,
+  `assertLedgerEntryAllowed` against the locked ledger, insert, then a read-back of `orders.payment_status`,
+  which the database derives (AFTER INSERT trigger) and which must equal `derivePaymentStatus`. The ledger
+  triggers remain the backstop; their `check_violation`s map to the same domain errors.
+- **Idempotency:** the key is unique per workspace across payments and refunds. The hash is SHA-256 over
+  workspace, acting member, order and the canonical entry (kind, amount, method, reference or null). The same
+  key and hash returns the original entry (nothing written; the summary is the order's current position); any
+  other hash, member, order or kind is a conflict. A refused request writes nothing and does not burn the key.
+- **Rules:** overpayment and a refund above the net paid are rejected (A3). A zero-total order stays `paid` and
+  rejects every entry. Cancelled and returned are the terminal order statuses: a new payment on either is
+  refused, an assumption to confirm (the spec only says money received is refunded through the ledger),
+  while a refund of money already recorded stays allowed on both. The ledger response keeps the plain
+  `remainingMinor` helper (the ledger guards' own position) even on a terminal order; only the order read
+  (§11) reports 0 there. Whether the ledger response should report 0 too is not settled by this spec and is
+  left unchanged.
+- **Cancellation (§13) and the ledger are independent.** Cancelling releases stock and never reads or writes a
+  ledger row or the payment status; afterwards a new payment is refused (`order_terminal`), the earlier
+  entry still replays, and a refund up to the net paid is recorded. Each path re-checks the current member
+  and role itself, on replay too. Covered with the real services in `apps/api/__tests__/db/orderCancelLedger.test.ts`.
+  Neither path moves money or marks anything paid.
+- **Attribution and audit:** `recorded_by_member_id` and `recorded_at` on the append-only row are the audit
+  trail. A separate `audit_events` row is not written because `AuditAction` is constrained in the database, so
+  adding an action needs a contract change and a migration.
+- **Out of scope:** payment links or "paid by link", customer-level balances (the result has only the
+  order's own position), invoices, payment-gateway calls, order status changes.
+
 ## 11. Order read endpoints (O1-D)
 
 `GET /api/workspaces/:workspaceId/orders` (list) and `GET /api/workspaces/:workspaceId/orders/:orderId`
