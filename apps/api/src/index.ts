@@ -1,5 +1,7 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { createManualOrder } from './modules/orders/createOrder';
+import { createOrderRoutes } from './modules/orders/routes';
 import { createProductRoutes } from './modules/products/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
@@ -18,7 +20,7 @@ import Redis from 'ioredis';
 
 import { createApp } from './app';
 import { parseEnv } from './env';
-import { isOutboundSenderEnabled, parseCorsOrigins } from './env/utils';
+import { isOrderCreateEnabled, isOutboundSenderEnabled, parseCorsOrigins } from './env/utils';
 import { createAuthHandler } from './modules/auth/authHandler';
 import { createSessionUserReader, withAuthClientIp } from './modules/auth/utils';
 import { initializeMail } from './modules/mail';
@@ -93,6 +95,12 @@ const inboxRoutes = createInboxRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
+const orderRoutes = createOrderRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  createOrder: (request) => createManualOrder(db, request),
+  createEnabled: isOrderCreateEnabled(env),
+});
 const productRoutes = createProductRoutes({
   db,
   getSessionUser: workspaceDependencies.getSessionUser,
@@ -109,6 +117,7 @@ const app = createApp({
   inboxRoutes,
   productRoutes,
   workspaceRoutes,
+  orderRoutes,
 });
 
 const server = Bun.serve({

@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/errorHandler';
 import { requestIdMiddleware } from './middleware/requestId';
-import type { RequestContext } from './middleware/types';
+import type { RequestContext, WorkspaceContext } from './middleware/types';
 import { AUTH_BASE_PATH } from './modules/auth/constants';
 import { WORKSPACES_BASE_PATH } from './modules/workspaces/constants';
 import type { AppDependencies } from './types';
@@ -15,6 +15,7 @@ export function createApp({
   inboxRoutes,
   productRoutes,
   workspaceRoutes,
+  orderRoutes = new Hono<WorkspaceContext>(),
   webhookRoutes = new Hono<RequestContext>(),
 }: AppDependencies) {
   return new Hono<RequestContext>()
@@ -25,6 +26,7 @@ export function createApp({
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
     .route('/', inboxRoutes)
+    .route('/', orderRoutes)
     .route('/', productRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }

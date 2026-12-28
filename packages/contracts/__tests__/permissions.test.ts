@@ -21,6 +21,8 @@ const EXPECTED: Record<Permission, WorkspaceRole[]> = {
   'inbox.reply': [OWNER, ADMIN, MODERATOR, AGENT],
   'customers.write': [OWNER, ADMIN, MODERATOR, AGENT],
   'customers.erase': [OWNER, ADMIN],
+  'orders.create': [OWNER, ADMIN, MODERATOR, AGENT],
+  'orders.priceOverride': [OWNER, ADMIN],
   'quickReplies.manage': [OWNER, ADMIN, MODERATOR],
   'members.view': [OWNER, ADMIN, MODERATOR, AGENT],
   'members.invite': [OWNER, ADMIN],

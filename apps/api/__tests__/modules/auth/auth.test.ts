@@ -1,4 +1,5 @@
 import { createInboxRoutes } from '../../../src/modules/inbox/routes';
+import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
 import { WorkspaceRole } from '@repo/contracts';
@@ -36,6 +37,16 @@ function setupApp(memberId?: string) {
         ? { memberId, role: WorkspaceRole.AGENT }
         : null,
   });
+  const createOrder = jest.fn();
+  const orderRoutes = createOrderRoutes({
+    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    findMembership: async (workspaceId) =>
+      memberId && workspaceId === productWorkspaceId
+        ? { memberId, role: WorkspaceRole.AGENT }
+        : null,
+    createOrder,
+    createEnabled: false,
+  });
   const authHandler = jest.fn(async (request: Request) =>
     Response.json({ path: new URL(request.url).pathname, method: request.method })
   );
@@ -43,6 +54,7 @@ function setupApp(memberId?: string) {
     app: createApp({
       inboxRoutes,
       productRoutes,
+      orderRoutes,
       corsOrigins: [origin],
       webhookRoutes: metaWebhook({
         db,
@@ -71,6 +83,7 @@ function setupApp(memberId?: string) {
     }),
     authHandler,
     productCalls: productDb.calls,
+    createOrder,
   };
 }
 
@@ -122,7 +135,7 @@ describe('auth routing', () => {
   it('mounts both catalog reads before generic workspace auth and checks tenant access', async () => {
     const path = '/api/workspaces/' + productWorkspaceId + '/products';
     expect((await setupApp().app.request(path)).status).toBe(401);
-    const { app, authHandler, productCalls } = setupApp(randomUUID());
+    const { app, authHandler, productCalls, createOrder } = setupApp(randomUUID());
     expect((await app.request(path.replace(productWorkspaceId, randomUUID()))).status).toBe(404);
     expect(productCalls).toHaveLength(0);
     for (const suffix of ['', '/variants']) {
@@ -130,6 +143,9 @@ describe('auth routing', () => {
       expect(result.status).toBe(200);
       expect(await result.json()).toEqual({ items: [], cursor: null });
     }
+    const gated = await app.request(path.replace('/products', '/orders'), { method: 'POST' });
+    expect(gated.status).toBe(503);
+    expect(createOrder).not.toHaveBeenCalled();
     expect(authHandler).not.toHaveBeenCalled();
   });
 
