@@ -504,8 +504,81 @@ ledger, the `release` kind, the unique (`workspace, order line, kind`) index and
 - **Not in scope:** pack and ship (with deduct), return and inspected restock, payment and refund entries,
   customer messages on cancel, UI.
 
-## 14. Next slice
+## 14. Process, pack, ship, deduct stock and deliver (O1-H)
 
-Order state services and endpoints: pack, ship and deduct, return and inspected restock, and payment entries
-on the ledger. A payment-history read (entries with method, time and actor) and customer-name search belong
-to those slices.
+`POST /api/workspaces/:workspaceId/orders/:orderId/process`, `/pack`, `/ship` and `/deliver` (no body), in
+`apps/api/src/modules/orders/` (`fulfilOrder.ts`, `routes.ts`). Response `{ order }` (the public order), 200
+for a first move and for a replay. No migration: the O1-A schema already holds the `deduct` kind, the unique
+(`workspace, order line, kind`) index and the state-combination check. The retention and erasure pre-live
+blocker (section 9) still applies.
+
+- **Write gate (default OFF):** every step changes an order, and ship moves stock, so all four sit behind
+  the same default-OFF `ORDERS_CREATE_ENABLED` gate as create, confirm, cancel and the payment endpoints.
+  While it is off each route answers 503 `service_unavailable` after authentication, membership and
+  `orders.create` are checked and before the service is called (a malformed id is not looked at first): no
+  order, stock or ledger row changes, and a replay is refused too. Enable it only in a disposable
+  development or test configuration. The gate is independent of `CATALOG_WRITES_ENABLED`.
+- **What moves:** process is `confirmed` to `processing`, status only: fulfilment (`unfulfilled` or
+  `packed`) stays as it is, no stock moves, and every line must still hold its open reservation. Pack is
+  fulfilment `unfulfilled` to `packed` on a `processing` order; the order status stays `processing`, and a
+  `confirmed` order cannot be packed even though the fulfilment table alone would allow it. Ship is
+  `processing` plus fulfilment `packed` to `shipped` plus `shipped`; deliver is `shipped` plus `shipped` to
+  `delivered` plus `delivered`. For ship and deliver, status and fulfilment change in one `UPDATE` guarded on
+  both prior values, because the contract makes each depend on the other (order `shipped` needs fulfilment
+  `shipped`, fulfilment `shipped` needs order `processing`). The service checks the fulfilment step with
+  `assertFulfilmentStatusTransition`, then the order step with `assertOrderStatusTransition` on the
+  resulting pair; a refusal is 422 on field `status` (each step uses its own message).
+- **Chain:** the services run confirmed, processing, packed, shipped, delivered with no forced state. The
+  contract has no `unfulfilled` to `shipped` move, so ship refuses a `processing` order that is not
+  `packed`. Un-packing (`packed` to `unfulfilled`) is a contract move with no service yet; `rto`, returns
+  and restock are not touched. A real-Postgres test drives the whole chain through the HTTP routes and
+  proves one `deduct` per line at shipment, only `reserve` and `deduct` rows in the ledger, and no stock or
+  ledger change at process, pack, deliver or any replay.
+- **Access and tenancy:** a signed-in active member with `orders.create` (every role; the same decision to
+  confirm as confirm and cancel, a dedicated fulfilment permission is a one-line change), re-checked in the
+  service. The order is found by workspace and id together, so a missing, malformed or other-workspace id is
+  one identical 404.
+- **Actor revalidation:** the same shared check as confirm and cancel (section 12), first in the
+  transaction and before any order is read, so a first move and a replay are treated alike: the member id
+  must belong to the request's workspace and not be removed, the workspace must be `active`, and the stored
+  role must grant `orders.create`; the member row is read `FOR SHARE` until the transaction ends (403
+  `forbidden`, nothing read or written, otherwise). `conversationId` needs the stored role to hold
+  `inbox.read` as well as the request's own claim.
+- **Locking:** one transaction share-locks the acting member, locks the order row `FOR UPDATE`, then (pack
+  and ship only) the product rows `FOR SHARE` and the variant rows `FOR UPDATE` in `id` order, the same
+  sequence and the same shared helper as confirm and cancel, so process, pack, ship, confirm, cancel and
+  payments serialise on the order and cannot deadlock on shared variants. State and ledger are read after
+  the locks are held. Pack locks the variants only to verify that each variant's `reserved` count covers the
+  sum of this order's open reservations on it; a shortfall fails closed (500, nothing written). A variant or
+  product archived after confirmation does not block packing or shipping.
+- **Stock (A2):** ship writes one immutable `deduct` row per line, equal to that line's recorded `reserve`,
+  attributed to the acting member, through `applyStockMovement`; per variant `on_hand -= q`,
+  `reserved -= q` and the version bumps, in the same transaction as the state change. Reserve rows stay.
+  Deliver moves no stock. Nothing is released or restocked; ship after cancel and cancel after ship are both
+  refused, so stock is deducted exactly once, and a concurrent ship and cancel (or two ships) serialise on
+  the order lock and leave exactly one outcome.
+- **Ledger checks (fail closed, 500, nothing written):** every line must have exactly one `reserve` on its
+  own variant with the line's quantity, no other kind, and (for process, pack and ship, and for the replays of process and pack) no
+  `deduct` yet; for deliver and for a ship replay every line must have that reserve plus exactly one `deduct`
+  of the same quantity. A mismatch, a half-reserved or half-deducted order, a sealed line count that
+  disagrees with the lines read, a variant whose `reserved` cannot cover the reservation (rolls back every
+  variant), a variant row that cannot be updated, or a state changed under the guard all throw instead of
+  being repaired.
+- **Replay:** only the exact target state replays (`processing` with fulfilment `unfulfilled` or `packed` for
+  process, `processing` plus `packed` for pack, `shipped` plus `shipped` for ship, `delivered` plus
+  `delivered` for deliver), after re-verifying the ledger, with nothing written. A shipped order asked to
+  ship after it was delivered is refused, not replayed. There is no idempotency key: state and the unique
+  ledger index make a retry safe, as for confirm and cancel.
+- **Payments untouched:** no payment, refund, ledger or `payment_status` read or write, and no payment
+  state gates a move; an unpaid or partly paid order ships and is delivered as is, a cancelled order keeps
+  its payment and refund ledger independent of these steps, and nothing is marked paid or refunded. No
+  courier, carrier or provider is called.
+- **Errors:** no new API error codes. A state refusal is 422 `validation_failed` with `fields.status`, like
+  confirm and cancel.
+- **Not in scope:** unpack, tracking and carrier fields, courier or provider calls, customer messages, rto,
+  return and inspected restock, payment entries on these steps, UI.
+
+## 15. Next slice
+
+Unpack, return and inspected restock, and tracking and carrier fields. A payment-history read (entries with
+method, time and actor) and customer-name search belong to those slices.

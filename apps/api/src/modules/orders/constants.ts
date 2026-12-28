@@ -3,7 +3,7 @@ import type { Permission } from '@repo/contracts';
 export const ORDERS_ROUTE_SEGMENT = 'orders';
 
 export const ORDER_MESSAGES = {
-  WRITES_DISABLED: 'Creating, confirming and cancelling orders is not available yet.',
+  WRITES_DISABLED: 'Changing orders is not available yet.',
   VALIDATION_FAILED: 'Check the order details.',
   IDEMPOTENCY_CONFLICT: 'This request does not match the original.',
   IDEMPOTENCY_KEY_REQUIRED: 'Send an Idempotency-Key header of printable characters, up to 128.',
@@ -17,6 +17,10 @@ export const ORDER_MESSAGES = {
   INSUFFICIENT_STOCK: 'Not enough stock is available.',
   VARIANT_UNAVAILABLE: 'This product variant is no longer available.',
   ORDER_NOT_CANCELLABLE: 'This order can no longer be cancelled.',
+  ORDER_NOT_PROCESSABLE: 'This order is not ready to be processed.',
+  ORDER_NOT_PACKABLE: 'This order is not ready to be packed.',
+  ORDER_NOT_SHIPPABLE: 'This order is not ready to be shipped.',
+  ORDER_NOT_DELIVERABLE: 'This order is not ready to be marked delivered.',
 } as const;
 
 /** Version tag inside the opaque order cursor, so the format can change without breaking old tokens silently. */
@@ -36,3 +40,15 @@ export const ORDER_CONFIRM_PERMISSION: Permission = 'orders.create';
 
 /** Cancelling releases the stock an order holds, so it needs the same permission as placing one (no separate cancel permission exists). */
 export const ORDER_CANCEL_PERMISSION: Permission = 'orders.create';
+
+/** Shipping deducts the stock an order holds, so it needs the same permission as placing one (no separate fulfilment permission exists). */
+export const ORDER_SHIP_PERMISSION: Permission = 'orders.create';
+
+/** Marking an order delivered is a fulfilment step of the same kind, so it needs the same permission as placing one. */
+export const ORDER_DELIVER_PERMISSION: Permission = 'orders.create';
+
+/** Moving a confirmed order into processing is a fulfilment step of the same kind, so it needs the same permission as placing one. */
+export const ORDER_PROCESS_PERMISSION: Permission = 'orders.create';
+
+/** Packing is a fulfilment step of the same kind, so it needs the same permission as placing one. */
+export const ORDER_PACK_PERMISSION: Permission = 'orders.create';

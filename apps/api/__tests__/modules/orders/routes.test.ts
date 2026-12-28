@@ -16,6 +16,7 @@ import type {
   OrderReader,
 } from '../../../src/modules/orders/types';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
+import { UNUSED_FULFILMENT_STEPS } from '../../utils/fulfilmentRouteStubs';
 
 const VARIANT_ID = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 const CUSTOMER_ID = '1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -47,6 +48,7 @@ function buildApp(
     readOrder?: OrderReader;
     confirmOrder?: OrderConfirmer;
     cancelOrder?: OrderCanceller;
+    fulfilment?: Partial<typeof UNUSED_FULFILMENT_STEPS>;
   } = {}
 ) {
   const {
@@ -58,6 +60,7 @@ function buildApp(
   return new Hono().route(
     '/',
     createOrderRoutes({
+      ...UNUSED_FULFILMENT_STEPS,
       getSessionUser: async () => (signedIn ? TEST_USER : null),
       findMembership: async (workspaceId) =>
         member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
@@ -67,6 +70,7 @@ function buildApp(
       readOrder: options.readOrder ?? jest.fn(),
       confirmOrder: options.confirmOrder ?? jest.fn(),
       cancelOrder: options.cancelOrder ?? jest.fn(),
+      ...options.fulfilment,
     })
   );
 }
@@ -617,6 +621,146 @@ describe('POST /api/workspaces/:workspaceId/orders/:orderId/cancel', () => {
       expect(response.status).toBe(403);
       expect((await response.json()).error.code).toBe('forbidden');
       expect(cancelOrder).not.toHaveBeenCalled();
+    } finally {
+      matrix[WorkspaceRole.AGENT] = original;
+    }
+  });
+});
+
+describe.each([
+  ['process', 'processOrder'],
+  ['pack', 'packOrder'],
+  ['ship', 'shipOrder'],
+  ['deliver', 'deliverOrder'],
+] as const)('POST /api/workspaces/:workspaceId/orders/:orderId/%s', (step, dependency) => {
+  const STEP_PATH = `${LIST_PATH}/${ORDER_ID}/${step}`;
+  type StepRequest = Parameters<(typeof UNUSED_FULFILMENT_STEPS)[typeof dependency]>[0];
+  type StepResult = Awaited<ReturnType<(typeof UNUSED_FULFILMENT_STEPS)[typeof dependency]>>;
+  const moved = { order: FAKE_ORDER, replayed: false } as StepResult;
+
+  /** Builds the app with the step under test replaced by the given fake. */
+  function appWith(
+    stepFake: (request: StepRequest) => Promise<StepResult>,
+    options: Parameters<typeof buildApp>[1] = {}
+  ) {
+    return buildApp(jest.fn(), { ...options, fulfilment: { [dependency]: stepFake } });
+  }
+
+  /** Posts the step with no body, as the client does. */
+  function stepRequest(app: ReturnType<typeof buildApp>, path = STEP_PATH) {
+    return app.request(path, { method: 'POST' });
+  }
+
+  it('runs with the workspace, member and permissions from the session, never the request', async () => {
+    const stepFake = jest.fn<Promise<StepResult>, [StepRequest]>(async () => moved);
+    const response = await stepRequest(
+      appWith(stepFake),
+      `${LIST_PATH}/${ORDER_ID.toUpperCase()}/${step}`
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: FAKE_ORDER });
+    const request = stepFake.mock.calls[0]![0];
+    expect(request).toMatchObject({
+      workspaceId: WORKSPACE_ID,
+      memberId: MEMBER_ID,
+      orderId: ORDER_ID,
+    });
+    expect(request.permissions).toContain('orders.create');
+  });
+
+  it('answers 200 with the same body on a replay', async () => {
+    const response = await stepRequest(
+      appWith(jest.fn(async () => ({ order: FAKE_ORDER, replayed: true }) as StepResult))
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ order: FAKE_ORDER });
+  });
+
+  it('answers a malformed id with the same 404 as a missing order, without calling the service', async () => {
+    const stepFake = jest.fn<Promise<StepResult>, [StepRequest]>(async () => {
+      throw new OrderRequestError('not_found');
+    });
+    const app = appWith(stepFake);
+    const missing = await stepRequest(app);
+    const malformed = await stepRequest(app, `${LIST_PATH}/not-a-uuid/${step}`);
+    expect(missing.status).toBe(404);
+    expect(malformed.status).toBe(404);
+    expect(await missing.json()).toEqual(await malformed.json());
+    expect(stepFake).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a refused move to the validation envelope with its fields', async () => {
+    const response = await stepRequest(
+      appWith(
+        jest.fn(async () => {
+          throw new OrderRequestError('validation_failed', { status: 'Not ready.' });
+        })
+      )
+    );
+    expect(response.status).toBe(422);
+    const { error } = await response.json();
+    expect(error.code).toBe('validation_failed');
+    expect(error.fields).toEqual({ status: 'Not ready.' });
+  });
+
+  it('maps a revoked actor to 403 forbidden', async () => {
+    const response = await stepRequest(
+      appWith(
+        jest.fn(async () => {
+          throw new OrderRequestError('forbidden');
+        })
+      )
+    );
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe('forbidden');
+  });
+
+  it('answers a ledger or stock fault with a bare 500 that exposes nothing', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const app = appWith(
+      jest.fn(async () => {
+        throw new Error('order_ledger_inconsistent: secret');
+      })
+    );
+    const response = await stepRequest(app);
+    expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(text).not.toContain('secret');
+    expect(text).not.toContain('order_ledger_inconsistent');
+    quiet.mockRestore();
+  });
+
+  it('answers 503 and never calls the service while the global order-write gate is off', async () => {
+    const stepFake = jest.fn<Promise<StepResult>, [StepRequest]>();
+    const response = await stepRequest(appWith(stepFake, { createEnabled: false }));
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe('service_unavailable');
+    expect(stepFake).not.toHaveBeenCalled();
+  });
+
+  it('answers the gate before a malformed id is looked at, and 401 and 404 before the gate', async () => {
+    const stepFake = jest.fn<Promise<StepResult>, [StepRequest]>();
+    const closed = { createEnabled: false };
+    expect(
+      (await stepRequest(appWith(stepFake, closed), `${LIST_PATH}/not-a-uuid/${step}`)).status
+    ).toBe(503);
+    expect((await stepRequest(appWith(stepFake, { ...closed, signedIn: false }))).status).toBe(401);
+    expect((await stepRequest(appWith(stepFake, { ...closed, member: false }))).status).toBe(404);
+    expect(stepFake).not.toHaveBeenCalled();
+  });
+
+  it('requires the orders.create permission, checked before the gate', async () => {
+    const original = ROLE_PERMISSIONS[WorkspaceRole.AGENT];
+    const matrix = ROLE_PERMISSIONS as Record<WorkspaceRole, readonly Permission[]>;
+    matrix[WorkspaceRole.AGENT] = original.filter((permission) => permission !== 'orders.create');
+    try {
+      const stepFake = jest.fn<Promise<StepResult>, [StepRequest]>();
+      for (const createEnabled of [true, false]) {
+        const response = await stepRequest(appWith(stepFake, { createEnabled }));
+        expect(response.status).toBe(403);
+        expect((await response.json()).error.code).toBe('forbidden');
+      }
+      expect(stepFake).not.toHaveBeenCalled();
     } finally {
       matrix[WorkspaceRole.AGENT] = original;
     }

@@ -14,6 +14,7 @@ import { createOtpGuards } from '../../../src/modules/auth/otp/guards';
 import { createAuthRouter } from '../../../src/modules/auth/router';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import { createMemoryRateLimiter } from '../../utils/memoryRateLimiter';
+import { UNUSED_FULFILMENT_STEPS } from '../../utils/fulfilmentRouteStubs';
 
 const origin = 'http://localhost:8081';
 const productWorkspaceId = randomUUID();
@@ -58,6 +59,7 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
     orderId === productWorkspaceOrderId ? ({ id: orderId } as never) : null
   );
   const orderRoutes = createOrderRoutes({
+    ...UNUSED_FULFILMENT_STEPS,
     getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
     findMembership: async (workspaceId) =>
       memberId && workspaceId === productWorkspaceId ? { memberId, role } : null,

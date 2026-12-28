@@ -6,7 +6,7 @@ import {
   createManualOrderInputSchema,
   listOrdersQuerySchema,
 } from '@repo/contracts';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 
@@ -24,7 +24,11 @@ import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
 import {
   ORDER_CANCEL_PERMISSION,
   ORDER_CONFIRM_PERMISSION,
+  ORDER_DELIVER_PERMISSION,
   ORDER_MESSAGES,
+  ORDER_PACK_PERMISSION,
+  ORDER_PROCESS_PERMISSION,
+  ORDER_SHIP_PERMISSION,
   ORDERS_ROUTE_SEGMENT,
 } from './constants';
 import { OrderRequestError } from './errors';
@@ -32,8 +36,12 @@ import type {
   OrderCanceller,
   OrderConfirmer,
   OrderCreator,
+  OrderDeliverer,
   OrderLister,
+  OrderPacker,
+  OrderProcessor,
   OrderReader,
+  OrderShipper,
 } from './types';
 
 type Dependencies = {
@@ -46,11 +54,25 @@ type Dependencies = {
   readOrder: OrderReader;
   confirmOrder: OrderConfirmer;
   cancelOrder: OrderCanceller;
+  processOrder: OrderProcessor;
+  packOrder: OrderPacker;
+  shipOrder: OrderShipper;
+  deliverOrder: OrderDeliverer;
 };
 
 const orderIdSchema = z.uuid();
 
-/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel) under the workspace path; create, confirm and cancel answer 503 until the write gate is on, reads need only orders.read. */
+/** Builds the workspace-scoped request a fulfilment step takes, or null when the order id is malformed (answered as the same 404 as a missing order, so ids reveal nothing). */
+function readFulfilmentRequest(c: Context<WorkspaceContext>) {
+  const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
+  if (!orderId.success) {
+    return null;
+  }
+  const { workspaceId, memberId, permissions } = c.get('workspace');
+  return { workspaceId, memberId, permissions, orderId: orderId.data.toLowerCase() };
+}
+
+/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, ship, deliver) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
   findMembership,
@@ -60,6 +82,10 @@ export function createOrderRoutes({
   readOrder,
   confirmOrder,
   cancelOrder,
+  processOrder,
+  packOrder,
+  shipOrder,
+  deliverOrder,
 }: Dependencies) {
   /** Refuses with 503 before reading a body or touching the database while the global order-write gate is off. */
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
@@ -192,6 +218,54 @@ export function createOrderRoutes({
           orderId: orderId.data.toLowerCase(),
         });
         return c.json({ order: result.order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/process',
+      requirePermission(ORDER_PROCESS_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await processOrder(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/pack',
+      requirePermission(ORDER_PACK_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await packOrder(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/ship',
+      requirePermission(ORDER_SHIP_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await shipOrder(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/deliver',
+      requirePermission(ORDER_DELIVER_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await deliverOrder(request)).order }, 200);
       }
     )
     .post(
