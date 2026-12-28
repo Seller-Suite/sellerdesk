@@ -15,3 +15,9 @@ export {
 } from './workspaces';
 
 export { getOrder, listOrders } from './orders';
+export {
+  listCatalogProducts,
+  listCatalogVariants,
+  type CatalogProductsPage,
+  type CatalogVariantsPage,
+} from './catalog';
