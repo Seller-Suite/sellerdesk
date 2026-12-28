@@ -26,6 +26,7 @@ import { Hono } from 'hono';
 import { receive } from '../../src/modules/inbox/messages';
 import { createManualOrder } from '../../src/modules/orders/createOrder';
 import { OrderRequestError } from '../../src/modules/orders/errors';
+import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import type { CreateOrderRequest } from '../../src/modules/orders/types';
 import { orderTenant, type OrderTenant } from '../utils/orderFixtures';
@@ -649,6 +650,8 @@ describe('manual order creation (real Postgres)', () => {
             workspaceId === tenant.workspaceId ? { memberId: tenant.memberId, role } : null,
           createOrder: (created) => createManualOrder(db, created),
           createEnabled,
+          listOrders: (listed) => listOrders(db, listed),
+          readOrder: (read) => getOrder(db, read),
         })
       );
     }

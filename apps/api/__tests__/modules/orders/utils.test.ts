@@ -3,6 +3,8 @@ import { OrderDomainError, type CreateManualOrderInput } from '@repo/contracts';
 
 import { OrderRequestError } from '../../../src/modules/orders/errors';
 import {
+  decodeOrderCursor,
+  encodeOrderCursor,
   hashOrderRequest,
   normalizeOrderInput,
   toOrderRecord,
@@ -146,5 +148,31 @@ describe('toOrderRecord', () => {
     expect(() => toOrderRecord({ ...order, orderNumber: null }, [])).toThrow(
       'order_number_missing'
     );
+  });
+});
+
+describe('order cursor', () => {
+  it('round-trips an order sequence through an opaque base64url token', () => {
+    const token = encodeOrderCursor(1234);
+    expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(decodeOrderCursor(token)).toBe(1234);
+    expect(decodeOrderCursor(encodeOrderCursor(2_147_483_647))).toBe(2_147_483_647);
+  });
+
+  it.each([
+    ['garbage characters', 'not a cursor!'],
+    ['an empty token', ''],
+    ['non-JSON bytes', Buffer.from('hello').toString('base64url')],
+    ['another cursor version', Buffer.from('{"v":2,"s":5}').toString('base64url')],
+    ['a missing sequence', Buffer.from('{"v":1}').toString('base64url')],
+    ['a zero sequence', Buffer.from('{"v":1,"s":0}').toString('base64url')],
+    ['a negative sequence', Buffer.from('{"v":1,"s":-3}').toString('base64url')],
+    ['a fractional sequence', Buffer.from('{"v":1,"s":1.5}').toString('base64url')],
+    ['an oversized sequence', Buffer.from('{"v":1,"s":2147483648}').toString('base64url')],
+    ['a string sequence', Buffer.from('{"v":1,"s":"5"}').toString('base64url')],
+    ['an extra key', Buffer.from('{"v":1,"s":5,"w":"x"}').toString('base64url')],
+    ['a non-canonical encoding', encodeOrderCursor(5) + 'A'],
+  ])('rejects %s', (_label, token) => {
+    expect(decodeOrderCursor(token)).toBeNull();
   });
 });
