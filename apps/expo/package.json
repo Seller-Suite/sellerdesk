@@ -18,7 +18,7 @@
     "test:coverage": "jest --coverage --runInBand"
   },
   "dependencies": {
-    "@better-auth/expo": "1.7.29",
+    "@better-auth/expo": "1.7.32",
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo/metro-runtime": "~57.0.19",
     "@react-native/normalize-colors": "0.86.3",
