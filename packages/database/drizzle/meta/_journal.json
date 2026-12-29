@@ -134,6 +134,13 @@
       "when": 1798475083355,
       "tag": "0018_stock_adjustment_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798554259685,
+      "tag": "0019_order_search_trgm",
+      "breakpoints": true
     }
   ]
 }

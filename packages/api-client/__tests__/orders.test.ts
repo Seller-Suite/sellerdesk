@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, getOrder, listOrders } from '../src';
+import { ApiError, createApiClient, getOrder, listOrders, searchOrders } from '../src';
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const ORDER = '22222222-2222-4222-8222-222222222222';
@@ -99,4 +99,20 @@ it('requires the current public version in the read-only order detail contract',
   await expect(getOrder(valid.client, WORKSPACE, ORDER)).resolves.toEqual(order);
   const stale = setup(Response.json({ order: { ...order, version: undefined } }));
   await expect(getOrder(stale.client, WORKSPACE, ORDER)).rejects.toThrow();
+});
+
+it('sends private search in a JSON POST body, never URL, with no-store and cancellation', async () => {
+  const { client, fetchMock } = setup(Response.json({ items: [], nextCursor: null }));
+  const signal = new AbortController().signal;
+  const body = { search: '+1 (202) 555-0100', limit: 25, status: 'new' as const };
+  await expect(searchOrders(client, WORKSPACE, body, { signal })).resolves.toEqual({
+    items: [],
+    nextCursor: null,
+  });
+  const [raw, init] = fetchMock.mock.calls[0]!;
+  expect(String(raw)).toBe(`http://api.test/api/workspaces/${WORKSPACE}/orders/search`);
+  expect(init?.method).toBe('POST');
+  expect(JSON.parse(String(init?.body))).toEqual(body);
+  expect(init?.cache).toBe('no-store');
+  expect(init?.signal).toBe(signal);
 });

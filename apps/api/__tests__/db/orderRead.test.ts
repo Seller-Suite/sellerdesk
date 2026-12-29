@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { WorkspaceRole, permissionsForRole } from '@repo/contracts';
 import {
+  customers,
   orderItems,
   orderPaymentEntries,
   orders,
@@ -16,6 +17,7 @@ import { receive } from '../../src/modules/inbox/messages';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import { encodeOrderCursor } from '../../src/modules/orders/utils';
+import { orderSearchPredicate } from '../../src/modules/orders/orderSearch';
 import {
   addPaymentEntry,
   buildOrder,
@@ -65,16 +67,24 @@ describe('order read API (real Postgres)', () => {
   });
 
   /** Mounts the real routes and readers for a member of the given tenant, or for nobody. */
-  function appFor(member: OrderTenant | null = tenant, role = WorkspaceRole.AGENT) {
+  function appFor(
+    member: OrderTenant | null = tenant,
+    role = WorkspaceRole.AGENT,
+    userId = tenant.memberId,
+    signedIn = true
+  ) {
     return new Hono().route(
       '/',
       createOrderRoutes({
         ...UNUSED_FULFILMENT_STEPS,
-        getSessionUser: async () => ({
-          id: randomUUID(),
-          name: 'Seller',
-          role: 'user',
-        }),
+        getSessionUser: async () =>
+          signedIn
+            ? {
+                id: userId,
+                name: 'Seller',
+                role: 'user',
+              }
+            : null,
         findMembership: async (workspaceId) =>
           member && workspaceId === member.workspaceId ? { memberId: member.memberId, role } : null,
         createOrder: async () => {
@@ -139,6 +149,214 @@ describe('order read API (real Postgres)', () => {
 
   /** The ids of a list body, in order. */
   const ids = (body: { items: { id: string }[] }) => body.items.map((item) => item.id);
+
+  /** Posts the private search payload to the actual routes with real database readers. */
+  async function search(
+    body: unknown,
+    app = appFor(),
+    workspaceId = tenant.workspaceId,
+    query = ''
+  ) {
+    const response = await app.request(`${base(workspaceId)}/search${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, headers: response.headers, body: JSON.parse(text), text };
+  }
+
+  describe('private wildcard search', () => {
+    it('matches order number, active customer name/phone, and historical line title/SKU without duplicated orders', async () => {
+      await db
+        .update(customers)
+        .set({ displayName: 'Unique TestCustomer', phoneE164: '+12025550169' })
+        .where(eq(customers.id, tenant.customerId));
+      const [first, second] = await seedOrders(tenant, 2);
+      await seedOrders(other, 2);
+      await db
+        .update(products)
+        .set({ name: 'New catalog title' })
+        .where(eq(products.id, tenant.productId));
+      await db
+        .update(productVariants)
+        .set({ sku: 'NEW-SKU' })
+        .where(eq(productVariants.id, tenant.variantId));
+      const all = [second!.id, first!.id];
+      for (const query of [
+        'ord-000',
+        'testcustomer',
+        '+1 (202) 555-0169',
+        '555-0169',
+        'cotton',
+        'KUR-M-BL',
+      ]) {
+        const found = await search({ search: query });
+        expect(found.status).toBe(200);
+        expect(found.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(ids(found.body)).toEqual(all);
+        expect(found.text).not.toContain('Unique TestCustomer');
+        expect(found.text).not.toContain('+12025550169');
+      }
+      expect(ids((await search({ search: 'ORD-000001' })).body)).toEqual([first!.id]);
+      expect(ids((await search({ search: 'NEW-SKU' })).body)).toEqual([]);
+    });
+
+    it('filters before pagination, de-duplicates, and scopes cursors to user, workspace, permissions and query', async () => {
+      await db
+        .update(customers)
+        .set({ displayName: 'Cotton customer' })
+        .where(eq(customers.id, tenant.customerId));
+      const [first, second, third] = await seedOrders(tenant, 3);
+      await db.update(orders).set({ status: 'confirmed' }).where(eq(orders.id, third!.id));
+      const page = await search({ search: 'cotton', status: 'new', limit: 1 });
+      expect(ids(page.body)).toEqual([second!.id]);
+      const cursor = page.body.nextCursor;
+      expect(Buffer.from(cursor, 'base64url').toString()).not.toContain('cotton');
+      const next = await search({ search: 'cotton', status: 'new', limit: 1, cursor });
+      expect(ids(next.body)).toEqual([first!.id]);
+      expect(next.body.nextCursor).toBeNull();
+      for (const body of [
+        { search: 'KUR', status: 'new', limit: 1, cursor },
+        { search: 'cotton', status: 'confirmed', limit: 1, cursor },
+        { search: 'cotton', status: 'new', limit: 1, cursor: encodeOrderCursor(2) },
+      ])
+        expect((await search(body)).status).toBe(422);
+      expect(
+        (
+          await search(
+            { search: 'cotton', status: 'new', limit: 1, cursor },
+            appFor(tenant, WorkspaceRole.AGENT, randomUUID())
+          )
+        ).status
+      ).toBe(422);
+      expect(
+        (
+          await search(
+            { search: 'cotton', status: 'new', limit: 1, cursor },
+            appFor(other),
+            other.workspaceId
+          )
+        ).status
+      ).toBe(422);
+      expect(
+        (
+          await search(
+            { search: 'cotton', status: 'new', limit: 1, cursor },
+            appFor(tenant, WorkspaceRole.OWNER)
+          )
+        ).status
+      ).toBe(422);
+      expect((await list(`?cursor=${cursor}`)).status).toBe(422);
+    });
+
+    it('never matches erased or foreign customer identity, nor shipping snapshot identity', async () => {
+      await db
+        .update(customers)
+        .set({ displayName: 'Unique ErasedName', phoneE164: '+12025550177' })
+        .where(eq(customers.id, tenant.customerId));
+      const [order] = await seedOrders(tenant, 1, () => ({
+        shipRecipientName: 'Unique HiddenSnapshot',
+        shipPhone: '+12025550188',
+      }));
+      await db
+        .update(customers)
+        .set({ displayName: 'ForeignUnique', phoneE164: '+12025550199' })
+        .where(eq(customers.id, other.customerId));
+      await seedOrders(other, 1);
+      expect(ids((await search({ search: 'ErasedName' })).body)).toEqual([order!.id]);
+      const deniedCustomer = await listOrders(db, {
+        workspaceId: tenant.workspaceId,
+        permissions: ['orders.read'],
+        query: { limit: 25 },
+        search: { text: 'ErasedName', memberId: tenant.memberId, userId: tenant.memberId },
+      });
+      expect(deniedCustomer.items).toEqual([]);
+      await db
+        .update(customers)
+        .set({ erasedAt: new Date() })
+        .where(eq(customers.id, tenant.customerId));
+      for (const term of [
+        'ErasedName',
+        '555-0177',
+        'ForeignUnique',
+        '555-0199',
+        'HiddenSnapshot',
+        '555-0188',
+      ]) {
+        expect(ids((await search({ search: term })).body)).toEqual([]);
+      }
+      expect(ids((await search({ search: 'cotton' })).body)).toEqual([order!.id]);
+    });
+
+    it('treats pattern metacharacters and injection text literally, rejects malformed inputs, and enforces auth scope', async () => {
+      const built = buildOrder(tenant);
+      const id = await db.transaction(async (tx) => {
+        const seq = await tx.execute<{ allocate_order_sequence: number }>(
+          sql`select allocate_order_sequence(${tenant.workspaceId}::uuid)`
+        );
+        const [row] = await tx
+          .insert(orders)
+          .values({ ...built.order, orderSequence: seq[0]!.allocate_order_sequence })
+          .returning();
+        await tx
+          .insert(orderItems)
+          .values(
+            built.items(row!.id).map((item) => ({ ...item, productName: 'ABC%_\\! literal title' }))
+          );
+        return row!.id;
+      });
+      await seedOrders(tenant, 1);
+      expect(ids((await search({ search: 'ABC%_\\!' })).body)).toEqual([id]);
+      expect(ids((await search({ search: "Cot' OR 1=1 --" })).body)).toEqual([]);
+      expect((await search({ search: '%_!' })).status).toBe(422);
+      expect((await search({ search: 'abc', unexpected: true })).status).toBe(422);
+      expect(
+        (await search({ search: 'abc' }, appFor(), tenant.workspaceId, '?search=abc')).status
+      ).toBe(422);
+      expect(
+        (
+          await search(
+            { search: 'cotton' },
+            appFor(tenant, WorkspaceRole.AGENT, tenant.memberId, false)
+          )
+        ).status
+      ).toBe(401);
+      expect((await search({ search: 'cotton' }, appFor(null))).status).toBe(404);
+      expect((await search({ search: 'cotton' }, appFor(), other.workspaceId)).status).toBe(404);
+    });
+
+    it('exercises actual indexed candidate search on a selectively matched synthetic dataset', async () => {
+      const built = buildOrder(tenant);
+      const o = built.order;
+      // Bulk fixture, not application write path; real table constraints and immutable history still run.
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`insert into orders (workspace_id, order_sequence, customer_id, currency, payment_status, subtotal_minor, discount_minor, tax_minor, shipping_minor, total_minor, line_count, ship_recipient_name, ship_phone, ship_line1, ship_city, ship_state, ship_postal_code, ship_country, created_by_member_id, idempotency_key, request_hash)
+          select ${o.workspaceId}, n, ${o.customerId}, ${o.currency}, ${o.paymentStatus}, ${o.subtotalMinor}, ${o.discountMinor}, ${o.taxMinor}, ${o.shippingMinor}, ${o.totalMinor}, 1, ${o.shipRecipientName}, ${o.shipPhone}, ${o.shipLine1}, ${o.shipCity}, ${o.shipState}, ${o.shipPostalCode}, ${o.shipCountry}, ${o.createdByMemberId}, 'search-fixture-' || n, ${o.requestHash}
+          from generate_series(1, 4000) n`);
+        const item = built.items('unused')[0]!;
+        await tx.execute(sql`insert into order_items (workspace_id, order_id, position, variant_id, product_name, sku, quantity, unit_price_minor, discount_minor, tax_basis_points, gross_minor, net_minor, tax_minor, total_minor)
+          select workspace_id,id,1,${item.variantId},case when order_sequence=4000 then 'Unique SearchNeedleXYZ' else 'Ordinary item ' || order_sequence end, 'SKU-' || order_sequence, ${item.quantity}, ${item.unitPriceMinor}, ${item.discountMinor}, ${item.taxBasisPoints}, ${item.grossMinor}, ${item.netMinor}, ${item.taxMinor}, ${item.totalMinor} from orders where workspace_id=${tenant.workspaceId}::uuid`);
+      });
+      await db.execute(sql`vacuum (analyze) orders`);
+      await db.execute(sql`vacuum (analyze) order_items`);
+      await db.execute(sql`vacuum (analyze) customers`);
+      const indexRows = await db.execute<{ indexname: string }>(
+        sql`select indexname from pg_indexes where schemaname='public' and indexname in ('orders_number_trgm','order_items_name_trgm','order_items_sku_trgm','customers_active_name_trgm','customers_active_phone_trgm')`
+      );
+      expect(indexRows).toHaveLength(5);
+      const plan = await db.execute(
+        sql`explain (analyze, buffers, format json) select id from orders where workspace_id=${tenant.workspaceId}::uuid and ${orderSearchPredicate(tenant.workspaceId, 'SearchNeedleXYZ', true)} order by order_sequence desc limit 26`
+      );
+      const planText = JSON.stringify(plan);
+      // Natural planner (no enable_seqscan overrides): at least the selective product-title branch uses its trigram index.
+      expect(planText).toContain('order_items_name_trgm');
+      const found = await search({ search: 'SearchNeedleXYZ' });
+      expect(found.status).toBe(200);
+      expect(found.body.items).toHaveLength(1);
+      expect(found.body.items[0].orderNumber).toBe('ORD-004000');
+    });
+  });
 
   describe('list', () => {
     it('returns an empty page for a workspace with no orders', async () => {
