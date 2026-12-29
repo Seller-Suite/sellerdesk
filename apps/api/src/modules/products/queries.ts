@@ -2,11 +2,23 @@ import {
   availableStock,
   catalogProductsPageSchema,
   catalogVariantsPageSchema,
+  catalogOptionNamePageSchema,
+  catalogOptionValuePageSchema,
+  normalizeCatalogOption,
   type CatalogListQuery,
   type CatalogVariantsQuery,
 } from '@repo/contracts';
-import { products, productVariants, workspaces, type Database } from '@repo/database';
+import {
+  products,
+  productVariants,
+  workspaces,
+  catalogOptionNames,
+  catalogOptionValues,
+  type Database,
+} from '@repo/database';
 import { and, asc, eq, exists, gt, ilike, or } from 'drizzle-orm';
+
+import { readVariantDetails } from '../productManagement/variantDetails';
 
 const DEFAULT_PAGE_SIZE = 25;
 
@@ -111,10 +123,62 @@ export async function listVariants(db: Database, workspaceId: string, query: Cat
     )
     .orderBy(asc(productVariants.id))
     .limit(limit + 1);
-  return catalogVariantsPageSchema.parse(
-    page(
-      rows.map((row) => ({ ...row, available: availableStock(row) })),
-      limit
-    )
+  const result = page(rows, limit);
+  const details = await readVariantDetails(
+    db,
+    workspaceId,
+    result.items.map((row) => row.id)
   );
+  return catalogVariantsPageSchema.parse({
+    cursor: result.cursor,
+    items: result.items.map((row) => ({
+      ...row,
+      available: availableStock(row),
+      ...(details.has(row.id) ? { details: details.get(row.id)! } : {}),
+    })),
+  });
+}
+
+/** Search reusable normalized option names inside one workspace; never return another tenant's values. */
+export async function listOptionNames(db: Database, workspaceId: string, query: CatalogListQuery) {
+  const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+  const term = query.q ? pattern(normalizeCatalogOption(query.q)) : undefined;
+  const rows = await db
+    .select({ id: catalogOptionNames.id, name: catalogOptionNames.name })
+    .from(catalogOptionNames)
+    .where(
+      and(
+        eq(catalogOptionNames.workspaceId, workspaceId),
+        query.cursor ? gt(catalogOptionNames.id, query.cursor) : undefined,
+        term ? ilike(catalogOptionNames.normalizedName, term) : undefined
+      )
+    )
+    .orderBy(asc(catalogOptionNames.id))
+    .limit(limit + 1);
+  return catalogOptionNamePageSchema.parse(page(rows, limit));
+}
+
+/** Searches reusable values scoped to the selected option name and workspace. */
+export async function listOptionValues(
+  db: Database,
+  workspaceId: string,
+  optionNameId: string,
+  query: CatalogListQuery
+) {
+  const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+  const term = query.q ? pattern(normalizeCatalogOption(query.q)) : undefined;
+  const rows = await db
+    .select({ id: catalogOptionValues.id, value: catalogOptionValues.value })
+    .from(catalogOptionValues)
+    .where(
+      and(
+        eq(catalogOptionValues.workspaceId, workspaceId),
+        eq(catalogOptionValues.optionNameId, optionNameId),
+        query.cursor ? gt(catalogOptionValues.id, query.cursor) : undefined,
+        term ? ilike(catalogOptionValues.normalizedValue, term) : undefined
+      )
+    )
+    .orderBy(asc(catalogOptionValues.id))
+    .limit(limit + 1);
+  return catalogOptionValuePageSchema.parse(page(rows, limit));
 }

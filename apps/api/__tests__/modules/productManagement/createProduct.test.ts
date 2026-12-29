@@ -279,6 +279,7 @@ describe('createProduct (database-free)', () => {
         [{ requestHash: HASH, productId: PRODUCT_ROW.id }],
         [PRODUCT_ROW],
         variantRows,
+        [], // no optional catalog enrichment on a legacy replay
       ]);
       const result = await createProduct(
         db,
@@ -333,6 +334,7 @@ describe('createProduct (database-free)', () => {
         [{ requestHash: hash, productId: PRODUCT_ROW.id }],
         [PRODUCT_ROW],
         stored,
+        [], // no optional catalog enrichment on a legacy replay
       ]);
       const { product } = await createProduct(
         db,

@@ -7,7 +7,12 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { toFieldMessages } from '../../middleware/utils';
 import { PRODUCT_CREATE_LOCK_NAMESPACE, PRODUCT_MESSAGES } from './constants';
 import { ProductRequestError } from './errors';
-import { createProductInputSchema, type CreateProductInput } from './schema';
+import {
+  createProductInputSchema,
+  labelForVariant,
+  salePriceForVariant,
+  type CreateProductInput,
+} from './schema';
 import type { CatalogWritePolicy, CreateProductRequest, CreateProductResult, Tx } from './types';
 import {
   assertIdempotencyKey,
@@ -17,6 +22,8 @@ import {
   orderVariantsLikeRequest,
   toPublicProduct,
 } from './utils';
+
+import { readVariantDetails, writeVariantDetails } from './variantDetails';
 
 type Reader = Database | Tx;
 
@@ -99,7 +106,16 @@ async function findReplay(
       )
     );
   return {
-    product: toPublicProduct(product!, orderVariantsLikeRequest(variants, input), currency),
+    product: toPublicProduct(
+      product!,
+      orderVariantsLikeRequest(variants, input),
+      currency,
+      await readVariantDetails(
+        tx,
+        workspaceId,
+        variants.map((row) => row.id)
+      )
+    ),
     replayed: true,
   };
 }
@@ -158,8 +174,8 @@ async function createInTransaction(
     workspaceId,
     productId: product!.id,
     sku: variant.sku ?? null,
-    label: variant.label ?? null,
-    salePriceMinor: variant.salePriceMinor,
+    label: labelForVariant(variant) ?? null,
+    salePriceMinor: salePriceForVariant(variant),
     purchasePriceMinor: variant.purchasePriceMinor ?? null,
     taxBasisPoints: variant.taxBasisPoints,
     status: 'active' as const,
@@ -168,12 +184,19 @@ async function createInTransaction(
     reserved: 0,
   }));
   const inserted = await tx.insert(productVariants).values(variantRows).returning();
+  const details = await writeVariantDetails(
+    tx,
+    workspaceId,
+    product!.id,
+    variantRows.map((row) => row.id),
+    input
+  );
   const byId = new Map(inserted.map((row) => [row.id, row]));
   const ordered = variantRows.map((row) => byId.get(row.id)!);
   await tx
     .insert(productCreateRequests)
     .values({ workspaceId, idempotencyKey, requestHash, productId: product!.id });
-  return { product: toPublicProduct(product!, ordered, currency), replayed: false };
+  return { product: toPublicProduct(product!, ordered, currency, details), replayed: false };
 }
 
 /**
