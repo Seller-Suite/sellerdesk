@@ -10,12 +10,13 @@ import { OrderDetailScreen } from '@repo/orders';
 import { Button, Text, TextInput } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { FlatList, Pressable, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
+import { ORDER_QUEUES, type OrderQueue } from './constants';
 import { useOrderList } from './hooks';
 import { formatOrderMoney, formatOrderStatus } from './utils';
 
@@ -36,6 +37,9 @@ function OrderRow({ order, onPress }: { order: OrderListItem; onPress: () => voi
         {formatOrderStatus(order.status)} · {formatOrderStatus(order.paymentStatus)} ·{' '}
         {formatOrderStatus(order.fulfilmentStatus)}
       </Text>
+      {order.returnStatus !== 'none' ? (
+        <Text>Return: {formatOrderStatus(order.returnStatus)}</Text>
+      ) : null}
       <Text className="text-muted-foreground">
         {order.unitCount} units · Remaining{' '}
         {formatOrderMoney(order.currency, order.payment.remainingMinor)}
@@ -56,6 +60,7 @@ function WorkspaceOrders({
 }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<OrderStatus>();
+  const [queue, setQueue] = useState<OrderQueue>();
   const [draft, setDraft] = useState('');
   const [submitted, setSubmitted] = useState<string>();
   const [selected, setSelected] = useState<string>();
@@ -71,7 +76,7 @@ function WorkspaceOrders({
     userId,
     workspaceId,
     permissions,
-    { limit: 25, status, orderNumber: exactNumber },
+    { limit: 25, status, ...queue?.filters, orderNumber: exactNumber },
     !selected,
     search
   );
@@ -129,14 +134,39 @@ function WorkspaceOrders({
           Enter at least three letters or digits.
         </Text>
       ) : null}
+      <Text className="mb-2 text-muted-foreground">Quick queues and filters</Text>
+      <ScrollView
+        horizontal
+        className="mb-3 grow-0"
+        contentContainerClassName="gap-2"
+        showsHorizontalScrollIndicator={false}
+      >
+        {ORDER_QUEUES.map((option) => (
+          <Pressable
+            key={option.label}
+            accessibilityRole="button"
+            accessibilityState={{ selected: queue === option }}
+            onPress={() => {
+              setStatus(undefined);
+              setQueue(queue === option ? undefined : option);
+            }}
+            className={`min-h-10 justify-center rounded-full border border-border px-3 ${queue === option ? 'bg-accent' : 'bg-card'}`}
+          >
+            <Text>{option.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
       <View className="mb-3 flex-row flex-wrap gap-2">
         {[undefined, ...ORDER_STATUSES].map((value) => (
           <Pressable
             key={value ?? 'all'}
             accessibilityRole="button"
-            accessibilityState={{ selected: status === value }}
-            onPress={() => setStatus(value)}
-            className={`min-h-10 justify-center rounded-full border border-border px-3 ${status === value ? 'bg-accent' : 'bg-card'}`}
+            accessibilityState={{ selected: !queue && status === value }}
+            onPress={() => {
+              setQueue(undefined);
+              setStatus(value);
+            }}
+            className={`min-h-10 justify-center rounded-full border border-border px-3 ${!queue && status === value ? 'bg-accent' : 'bg-card'}`}
           >
             <Text>{value ? formatOrderStatus(value) : 'All'}</Text>
           </Pressable>
@@ -160,11 +190,11 @@ function WorkspaceOrders({
           ListEmptyComponent={
             <View className="gap-2 rounded-lg border border-border bg-card p-4">
               <Text variant="title">
-                {submitted || status ? 'No matching orders' : 'No orders yet'}
+                {submitted || status || queue ? 'No matching orders' : 'No orders yet'}
               </Text>
               <Text className="text-muted-foreground">
-                {submitted || status
-                  ? 'Try a different search or status.'
+                {submitted || status || queue
+                  ? 'Try a different search, status or queue.'
                   : 'Orders will appear here when they are recorded.'}
               </Text>
             </View>
