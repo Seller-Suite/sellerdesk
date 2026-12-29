@@ -133,6 +133,7 @@ describe('WorkspaceShell', () => {
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
     expect(screen.getByText('screen:inbox')).toBeOnTheScreen();
     expect(screen.getByText('screen:orders')).toBeOnTheScreen();
+    expect(screen.getByText('screen:products')).toBeOnTheScreen();
     expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
   });
 

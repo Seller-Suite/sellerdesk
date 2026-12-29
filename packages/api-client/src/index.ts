@@ -37,3 +37,9 @@ export {
   type RecordedLedgerEntry,
   type RestockLineInput,
 } from './orderLifecycle';
+export {
+  listCatalogProducts,
+  listCatalogVariants,
+  type CatalogProductsPage,
+  type CatalogVariantsPage,
+} from './catalog';
