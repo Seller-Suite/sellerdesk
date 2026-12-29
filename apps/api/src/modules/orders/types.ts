@@ -31,6 +31,7 @@ export type ListOrdersRequest = {
   workspaceId: string;
   permissions: readonly Permission[];
   query: ListOrdersQuery;
+  search?: { text: string; memberId: string; userId: string };
 };
 
 /** Pages one workspace's orders, newest first. */

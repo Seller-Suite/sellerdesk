@@ -60,6 +60,27 @@ export const listOrdersQuerySchema = z
 
 export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
 
+/** A bounded literal substring; three letters/digits ensure a meaningful indexable search. */
+export const orderSearchTextSchema = z
+  .string()
+  .max(128)
+  .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value), {
+    message: 'Control characters are not allowed.',
+  })
+  .trim()
+  .min(3)
+  .refine((value) => (value.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 3, {
+    message: 'Enter at least three letters or digits without control characters.',
+  });
+
+/** Body-only order search, using the same exact filters and page size as the legacy GET. */
+export const searchOrdersBodySchema = listOrdersQuerySchema.safeExtend({
+  search: orderSearchTextSchema,
+  limit: z.number().int().min(1).max(ORDER_LIST_MAX_LIMIT).default(ORDER_LIST_DEFAULT_LIMIT),
+});
+
+export type SearchOrdersBody = z.infer<typeof searchOrdersBodySchema>;
+
 /** Money in and out of one order, read from the ledger; per order, never a customer-level balance. */
 export const orderPaymentSummarySchema = z.strictObject({
   // Gross paid and refunded add up every ledger entry, so repeated pay and refund cycles may pass the single-amount cap.

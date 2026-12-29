@@ -14,4 +14,4 @@ export {
   type CreateWorkspaceOutcome,
 } from './workspaces';
 
-export { getOrder, listOrders } from './orders';
+export { getOrder, listOrders, searchOrders } from './orders';

@@ -1,4 +1,4 @@
-import type { WorkspaceRole } from '@repo/contracts';
+import type { CatalogVariantDetails, WorkspaceRole } from '@repo/contracts';
 import type { Database } from '@repo/database';
 
 /** One open database transaction, as a service receives it inside `db.transaction`. */
@@ -29,6 +29,7 @@ export type PublicProductVariant = {
   sku: string | null;
   label: string | null;
   salePriceMinor: number;
+  details?: CatalogVariantDetails;
   taxBasisPoints: number;
   status: 'active' | 'archived';
   stock: { onHand: number; reserved: number; available: number };

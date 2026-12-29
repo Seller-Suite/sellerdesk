@@ -8,6 +8,7 @@ import {
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
 import { Hono, type Context, type Next } from 'hono';
+import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
@@ -24,7 +25,7 @@ import { ProductRequestError } from '../productManagement/errors';
 import { adjustStockInputSchema, createProductInputSchema } from '../productManagement/schema';
 import type { ProductCreator, StockAdjuster } from '../productManagement/types';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
-import { listProducts, listVariants } from './queries';
+import { listProducts, listVariants, listOptionNames, listOptionValues } from './queries';
 
 type Dependencies = {
   db: Database;
@@ -148,6 +149,27 @@ export function createProductRoutes({
     )
     .get('/variants', read, zValidator('query', catalogVariantsQuerySchema, validate), async (c) =>
       c.json(await listVariants(db, c.get('workspace').workspaceId, c.req.valid('query')))
+    )
+    .get('/options', read, zValidator('query', catalogListQuerySchema, validate), async (c) =>
+      c.json(await listOptionNames(db, c.get('workspace').workspaceId, c.req.valid('query')))
+    )
+    .get(
+      '/options/:optionNameId/values',
+      read,
+      zValidator('query', catalogListQuerySchema, validate),
+      async (c) => {
+        const nameId = z.uuid().safeParse(c.req.param('optionNameId'));
+        if (!nameId.success)
+          return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
+        return c.json(
+          await listOptionValues(
+            db,
+            c.get('workspace').workspaceId,
+            nameId.data,
+            c.req.valid('query')
+          )
+        );
+      }
     )
     .post(
       '/',

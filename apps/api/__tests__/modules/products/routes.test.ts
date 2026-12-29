@@ -81,7 +81,7 @@ describe('catalog HTTP requests', () => {
       reserved: 4,
       version: 1,
     };
-    const { app, calls } = setup([[row], []]);
+    const { app, calls } = setup([[row], [], []]);
     expect(
       await (await app.request(base + '/variants?productId=' + productId + '&q=blue')).json()
     ).toEqual({ items: [{ ...row, available: 6 }], cursor: null });
@@ -91,5 +91,78 @@ describe('catalog HTTP requests', () => {
     });
     expect(argsOf(calls, 'innerJoin')).toHaveLength(4);
     expect(argsOf(calls, 'update')).toEqual([]);
+  });
+
+  it('searches literal normalized option names and values through bounded, tenant-checked read routes', async () => {
+    const first = { id: randomUUID(), name: 'Flavor' };
+    const second = { id: randomUUID(), name: 'Pack' };
+    const value = { id: randomUUID(), value: 'Mango' };
+    const { app, calls } = setup([[first, second], [second], [value], []]);
+    expect(await (await app.request(base + '/options?limit=1&q=ＦＬＡＶ')).json()).toEqual({
+      items: [first],
+      cursor: first.id,
+    });
+    expect(await (await app.request(base + '/options?limit=1&cursor=' + first.id)).json()).toEqual({
+      items: [second],
+      cursor: null,
+    });
+    expect(
+      await (await app.request(base + '/options/' + first.id + '/values?q=MANGO%25')).json()
+    ).toEqual({
+      items: [value],
+      cursor: null,
+    });
+    expect(
+      await (await app.request(base + '/options/' + first.id + '/values?cursor=' + value.id)).json()
+    ).toEqual({
+      items: [],
+      cursor: null,
+    });
+    expect((await app.request(base + '/options/not-a-uuid/values')).status).toBe(422);
+    expect((await app.request(base + '/options?limit=0')).status).toBe(422);
+    expect((await app.request(base.replace(workspaceId, randomUUID()) + '/options')).status).toBe(
+      404
+    );
+    expect(argsOf(calls, 'limit')).toEqual([[2], [2], [26], [26]]);
+    expect(argsOf(calls, 'insert')).toEqual([]);
+  });
+
+  it('includes enriched priced variants on a read without exposing internal cost or workspace', async () => {
+    const row = {
+      id: randomUUID(),
+      productId,
+      productName: 'Tea',
+      label: 'Mango',
+      sku: null,
+      currency: 'INR',
+      salePriceMinor: 900,
+      taxBasisPoints: 0,
+      onHand: 10,
+      reserved: 2,
+      version: 1,
+    };
+    const s = { nameId: randomUUID(), valueId: randomUUID(), name: 'Flavor', value: 'Mango' };
+    const { app } = setup([
+      [row],
+      [{ variantId: row.id, regularPriceMinor: 1000, discountKind: 'flat', discountValue: 100 }],
+      [{ variantId: row.id, ...s }],
+    ]);
+    const response = await app.request(base + '/variants');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      items: [
+        {
+          ...row,
+          available: 8,
+          details: {
+            regularPriceMinor: 1000,
+            discount: { kind: 'flat', amountMinor: 100 },
+            options: [s],
+          },
+        },
+      ],
+      cursor: null,
+    });
+    expect(response.headers.get('cache-control')).toContain('no-store');
   });
 });

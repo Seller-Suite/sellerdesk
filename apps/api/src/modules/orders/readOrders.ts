@@ -14,6 +14,12 @@ import { ORDER_MESSAGES, ORDER_READ_TRANSACTION } from './constants';
 import { OrderRequestError } from './errors';
 import type { GetOrderRequest, ListOrdersRequest } from './types';
 import { decodeOrderCursor, encodeOrderCursor, toOrderRecord } from './utils';
+import {
+  decodeOrderSearchCursor,
+  encodeOrderSearchCursor,
+  orderSearchFingerprint,
+  orderSearchPredicate,
+} from './orderSearch';
 
 type LedgerTotals = { paidMinor: number; refundedMinor: number };
 
@@ -33,9 +39,17 @@ function toLedgerTotals(rows: { kind: string; total: string }[]): LedgerTotals {
 /** Pages the workspace's orders newest first by order sequence, which is unique per workspace and indexed. */
 export async function listOrders(
   db: Database,
-  { workspaceId, permissions, query }: ListOrdersRequest
+  { workspaceId, permissions, query, search }: ListOrdersRequest
 ): Promise<ListOrdersResponse> {
-  const afterSequence = query.cursor === undefined ? null : decodeOrderCursor(query.cursor);
+  const fingerprint = search
+    ? orderSearchFingerprint(workspaceId, permissions, query, search)
+    : undefined;
+  const afterSequence =
+    query.cursor === undefined
+      ? null
+      : fingerprint
+        ? decodeOrderSearchCursor(query.cursor, fingerprint)
+        : decodeOrderCursor(query.cursor);
   if (query.cursor !== undefined && afterSequence === null) {
     throw new OrderRequestError('validation_failed', { cursor: ORDER_MESSAGES.INVALID_CURSOR });
   }
@@ -62,6 +76,7 @@ export async function listOrders(
       .where(
         and(
           eq(orders.workspaceId, workspaceId),
+          search ? orderSearchPredicate(workspaceId, search.text, canSeeConversation) : undefined,
           query.status ? eq(orders.status, query.status) : undefined,
           query.paymentStatus ? eq(orders.paymentStatus, query.paymentStatus) : undefined,
           query.fulfilmentStatus ? eq(orders.fulfilmentStatus, query.fulfilmentStatus) : undefined,
@@ -136,7 +151,12 @@ export async function listOrders(
     const last = page.at(-1);
     return listOrdersResponseSchema.parse({
       items,
-      nextCursor: rows.length > query.limit && last ? encodeOrderCursor(last.orderSequence) : null,
+      nextCursor:
+        rows.length > query.limit && last
+          ? fingerprint
+            ? encodeOrderSearchCursor(last.orderSequence, fingerprint)
+            : encodeOrderCursor(last.orderSequence)
+          : null,
     });
   }, ORDER_READ_TRANSACTION);
 }
