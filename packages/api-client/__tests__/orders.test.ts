@@ -116,3 +116,44 @@ it('sends private search in a JSON POST body, never URL, with no-store and cance
   expect(init?.cache).toBe('no-store');
   expect(init?.signal).toBe(signal);
 });
+
+it('preserves search pagination and exact filters when no options are supplied', async () => {
+  const { client, fetchMock } = setup(Response.json({ items: [], nextCursor: 'next-page' }));
+  const body = { search: 'TEST-ONLY item', limit: 10, cursor: 'previous-page' };
+  await expect(searchOrders(client, WORKSPACE, body)).resolves.toEqual({
+    items: [],
+    nextCursor: 'next-page',
+  });
+  const [raw, init] = fetchMock.mock.calls[0]!;
+  expect(new URL(String(raw)).search).toBe('');
+  expect(JSON.parse(String(init?.body))).toEqual(body);
+  expect(init?.cache).toBe('no-store');
+});
+
+it('preserves the API authorization error on private search without returning results', async () => {
+  const { client } = setup(
+    Response.json({ error: { code: 'forbidden', message: 'Forbidden' } }, { status: 403 })
+  );
+  const failure = await searchOrders(client, WORKSPACE, { search: 'TEST', limit: 25 }).catch(
+    (error: unknown) => error
+  );
+  expect(failure).toBeInstanceOf(ApiError);
+  expect(failure).toMatchObject({ status: 403, code: 'forbidden' });
+});
+
+it('rejects malformed successful private search responses', async () => {
+  const { client } = setup(Response.json({ items: [{ secret: 'TEST-ONLY' }], nextCursor: null }));
+  await expect(searchOrders(client, WORKSPACE, { search: 'TEST', limit: 25 })).rejects.toThrow();
+});
+
+it('preserves rejected list errors and rejects detail responses without the order envelope', async () => {
+  const list = setup(
+    Response.json({ error: { code: 'forbidden', message: 'Forbidden' } }, { status: 403 })
+  );
+  await expect(listOrders(list.client, WORKSPACE, { limit: 25 })).rejects.toMatchObject({
+    status: 403,
+    code: 'forbidden',
+  });
+  const detail = setup(Response.json({ unrelated: 'TEST-ONLY' }));
+  await expect(getOrder(detail.client, WORKSPACE, ORDER)).rejects.toThrow();
+});
