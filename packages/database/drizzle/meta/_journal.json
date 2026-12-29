@@ -120,6 +120,34 @@
       "when": 1798412309746,
       "tag": "0016_order_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798458934296,
+      "tag": "0017_product_create_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798475083355,
+      "tag": "0018_stock_adjustment_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798554259685,
+      "tag": "0019_order_search_trgm",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798568109995,
+      "tag": "0020_catalog_options_discounts",
+      "breakpoints": true
     }
   ]
 }

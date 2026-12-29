@@ -24,6 +24,8 @@ import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 
 import { receive } from '../../src/modules/inbox/messages';
+import { cancelOrder } from '../../src/modules/orders/cancelOrder';
+import { confirmOrder } from '../../src/modules/orders/confirmOrder';
 import { createManualOrder } from '../../src/modules/orders/createOrder';
 import { OrderRequestError } from '../../src/modules/orders/errors';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
@@ -31,17 +33,18 @@ import { createOrderRoutes } from '../../src/modules/orders/routes';
 import type { CreateOrderRequest } from '../../src/modules/orders/types';
 import { orderTenant, type OrderTenant } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 const ADMIN = permissionsForRole(WorkspaceRole.ADMIN);
 
 const ADDRESS = {
-  recipientName: 'Asha Rao',
-  phone: '+919812345678',
-  line1: '12 MG Road',
-  city: 'Bengaluru',
-  state: 'Karnataka',
-  postalCode: '560001',
+  recipientName: 'TEST-ONLY Recipient',
+  phone: '+12025550100',
+  line1: 'TEST-ONLY Address Line',
+  city: 'TEST-ONLY City',
+  state: 'TEST-ONLY State',
+  postalCode: '999999',
   country: 'IN',
 };
 
@@ -376,7 +379,7 @@ describe('manual order creation (real Postgres)', () => {
 
       const [stranger] = await db
         .insert(customers)
-        .values({ workspaceId: tenant.workspaceId, displayName: 'Someone Else' })
+        .values({ workspaceId: tenant.workspaceId, displayName: 'TEST-ONLY Other Customer' })
         .returning();
       const strangers = await linkedConversation(stranger!.id);
       const foreign = await linkedConversation(other.customerId, other);
@@ -386,7 +389,7 @@ describe('manual order creation (real Postgres)', () => {
         kind: 'text',
         origin: 'customer',
         content: 'Hi',
-        identityRef: '918000000001',
+        identityRef: '12025550101',
         providerCreatedAt: new Date(Date.now() - 1000),
       });
       if (unlinkedReceipt.status !== 'inserted') throw new Error('Fixture failed');
@@ -645,6 +648,7 @@ describe('manual order creation (real Postgres)', () => {
       return new Hono().route(
         '/',
         createOrderRoutes({
+          ...UNUSED_FULFILMENT_STEPS,
           getSessionUser: async () => ({ id: randomUUID(), name: 'Seller', role: 'user' }),
           findMembership: async (workspaceId) =>
             workspaceId === tenant.workspaceId ? { memberId: tenant.memberId, role } : null,
@@ -652,6 +656,8 @@ describe('manual order creation (real Postgres)', () => {
           createEnabled,
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
+          confirmOrder: (confirmed) => confirmOrder(db, confirmed),
+          cancelOrder: (cancelled) => cancelOrder(db, cancelled),
         })
       );
     }

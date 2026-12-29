@@ -29,8 +29,18 @@ describe('isScopedToOtherWorkspace', () => {
 });
 
 describe('clearQueriesForOtherWorkspaces', () => {
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    queryClient = new QueryClient();
+  });
+
+  afterEach(() => {
+    // Release GC timers for the retained test queries after each assertion.
+    queryClient.clear();
+  });
+
   it('removes queries of other workspaces and keeps the rest', () => {
-    const queryClient = new QueryClient();
     queryClient.setQueryData(['inbox', 'counts', 'ws-1'], 1);
     queryClient.setQueryData(['inbox', 'counts', 'ws-2'], 2);
     queryClient.setQueryData(['workspaces', 'user-1'], []);
@@ -43,7 +53,6 @@ describe('clearQueriesForOtherWorkspaces', () => {
   });
 
   it('keeps admin user pages when a business is selected', () => {
-    const queryClient = new QueryClient();
     queryClient.setQueryData(['admin', 'users', 'admin-1', 1], ['page-1']);
 
     clearQueriesForOtherWorkspaces(queryClient, 'ws-2');

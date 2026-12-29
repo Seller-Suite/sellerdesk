@@ -132,6 +132,8 @@ describe('WorkspaceShell', () => {
     expect(screen.getAllByRole('button', { name: 'Switch business: Acme' })).toHaveLength(1);
     expect(screen.getByText('screen:home')).toBeOnTheScreen();
     expect(screen.getByText('screen:inbox')).toBeOnTheScreen();
+    expect(screen.getByText('screen:orders')).toBeOnTheScreen();
+    expect(screen.getByText('screen:products')).toBeOnTheScreen();
     expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
   });
 
@@ -257,9 +259,9 @@ describe('WorkspaceShell', () => {
 
     await render(<WorkspaceShell />, { wrapper });
 
-    await fireEvent.press(await screen.findByRole('tab', { name: 'Orders' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Customers' }));
 
-    expect(await screen.findByText('Orders is coming soon.')).toBeOnTheScreen();
+    expect(await screen.findByText('Customers is coming soon.')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
   });
 

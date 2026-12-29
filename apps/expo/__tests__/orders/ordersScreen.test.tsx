@@ -1,0 +1,113 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { ThemeModeProvider } from '@repo/ui';
+import { useState, type PropsWithChildren } from 'react';
+
+import OrdersRoute from '@/app/(workspace)/orders';
+
+const mockList = jest.fn();
+const mockDetail = jest.fn();
+let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
+jest.mock('@/shell/workspaceContext', () => ({
+  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+}));
+jest.mock('@/lib/authClient', () => ({
+  authClient: { useSession: () => ({ data: { user: { id: 'test-user' } } }) },
+}));
+jest.mock('@repo/api-client', () => ({
+  useApiClient: () => ({}),
+  listOrders: (...args: unknown[]) => mockList(...args),
+  getOrder: (...args: unknown[]) => mockDetail(...args),
+}));
+
+const row = {
+  id: 'test-order',
+  orderNumber: 'ORD-000001',
+  currency: 'INR',
+  status: 'new',
+  paymentStatus: 'unpaid',
+  fulfilmentStatus: 'unfulfilled',
+  unitCount: 1,
+  totalMinor: 10000,
+  payment: { remainingMinor: 10000 },
+};
+const detail = {
+  ...row,
+  version: 1,
+  items: [],
+  totals: { totalMinor: 10000 },
+  payment: { paidMinor: 0, refundedMinor: 0, remainingMinor: 10000 },
+  shippingAddress: {
+    recipientName: 'TEST-ONLY Recipient',
+    phone: '+12025550101',
+    line1: 'TEST-ONLY Address',
+    city: 'TEST City',
+    state: 'TEST',
+    postalCode: '00000',
+    country: 'US',
+  },
+  notes: null,
+};
+
+/** Uses the real route and React Query with a fake authenticated transport. */
+function Wrapper({ children }: PropsWithChildren) {
+  const [client] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  );
+  return (
+    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    </ThemeModeProvider>
+  );
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
+  mockList.mockResolvedValue({ items: [row], nextCursor: null });
+  mockDetail.mockResolvedValue(detail);
+});
+
+it('opens a read-only detail and resets it when the workspace changes', async () => {
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000001' }));
+  expect(await screen.findByText('TEST-ONLY Recipient')).toBeOnTheScreen();
+  expect(mockDetail.mock.calls[0]?.slice(1, 3)).toEqual(['workspace-test-1', 'test-order']);
+  mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] };
+  mockList.mockResolvedValue({ items: [], nextCursor: null });
+  await view.rerender(<OrdersRoute />);
+  expect(await screen.findByText('No orders yet')).toBeOnTheScreen();
+  expect(screen.queryByText('TEST-ONLY Recipient')).toBeNull();
+});
+
+it('requests exact filters and a cursor, without creating orders', async () => {
+  mockList
+    .mockResolvedValueOnce({ items: [row], nextCursor: 'test-next' })
+    .mockResolvedValue({ items: [], nextCursor: null });
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Load more orders' }));
+  await waitFor(() => expect(mockList.mock.calls[1]?.[2]).toMatchObject({ cursor: 'test-next' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Confirmed' }));
+  await waitFor(() =>
+    expect(mockList.mock.calls.at(-1)?.[2]).toMatchObject({ status: 'confirmed' })
+  );
+});
+
+it('shows a permission error without querying a workspace not authorized for order reads', async () => {
+  mockWorkspace = { id: 'workspace-test-1', permissions: [] };
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'You do not have access to orders in this workspace.'
+  );
+  expect(mockList).not.toHaveBeenCalled();
+});
+
+it('shows a retryable list failure rather than rendering an empty state', async () => {
+  mockList
+    .mockRejectedValueOnce(new Error('TEST-ONLY network error'))
+    .mockResolvedValue({ items: [], nextCursor: null });
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load orders.');
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('No orders yet')).toBeOnTheScreen();
+});

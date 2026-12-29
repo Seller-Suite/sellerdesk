@@ -1,11 +1,14 @@
 import { zValidator } from '@hono/zod-validator';
 import {
   API_ERROR_CODES,
+  IDEMPOTENCY_KEY_HEADER,
+  IDEMPOTENCY_KEY_PATTERN,
   catalogListQuerySchema,
   catalogVariantsQuerySchema,
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type Next } from 'hono';
+import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
@@ -17,19 +20,20 @@ import type {
   WorkspaceMembershipFinder,
 } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
-import { PRODUCT_MESSAGES } from '../productManagement/constants';
+import { PRODUCT_MESSAGES, STOCK_ADJUSTMENTS_SEGMENT } from '../productManagement/constants';
 import { ProductRequestError } from '../productManagement/errors';
-import { createProductInputSchema } from '../productManagement/schema';
-import type { ProductCreator } from '../productManagement/types';
+import { adjustStockInputSchema, createProductInputSchema } from '../productManagement/schema';
+import type { ProductCreator, StockAdjuster } from '../productManagement/types';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
-import { listProducts, listVariants } from './queries';
+import { listProducts, listVariants, listOptionNames, listOptionValues } from './queries';
 
 type Dependencies = {
   db: Database;
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
   createProduct: ProductCreator;
-  /** Off by default: until catalog write governance is approved, no product is written. */
+  adjustStock: StockAdjuster;
+  /** Off by default: until catalog write governance is approved, no product or stock is written. */
   createEnabled: boolean;
 };
 
@@ -65,6 +69,29 @@ function respondToProductRequestError(error: Error, c: Context) {
         PRODUCT_MESSAGES.SKU_CONFLICT,
         error.fields
       );
+    case 'idempotency_conflict':
+      return jsonError(
+        c,
+        409,
+        API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+        PRODUCT_MESSAGES.IDEMPOTENCY_CONFLICT
+      );
+    case 'not_found':
+      return jsonError(
+        c,
+        404,
+        API_ERROR_CODES.NOT_FOUND,
+        PRODUCT_MESSAGES.VARIANT_NOT_FOUND,
+        error.fields
+      );
+    case 'stock_conflict':
+      return jsonError(
+        c,
+        409,
+        API_ERROR_CODES.STOCK_CONFLICT,
+        PRODUCT_MESSAGES.STOCK_CONFLICT,
+        error.fields
+      );
     case 'validation_failed':
       return jsonError(
         c,
@@ -76,12 +103,40 @@ function respondToProductRequestError(error: Error, c: Context) {
   }
 }
 
+/** Refuses before reading the body or touching the database when catalog writes are gated off. */
+function refuseWhenDisabled(enabled: boolean, message: string) {
+  return async (c: Context, next: Next) => {
+    if (!enabled) {
+      return jsonError(c, 503, API_ERROR_CODES.SERVICE_UNAVAILABLE, message);
+    }
+    await next();
+    return undefined;
+  };
+}
+
+/** Only after the gate: a missing or malformed key is refused before the body is read or the database touched. */
+async function requireIdempotencyKey(c: Context, next: Next) {
+  const idempotencyKey = c.req.header(IDEMPOTENCY_KEY_HEADER);
+  if (idempotencyKey === undefined || !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    return jsonError(
+      c,
+      422,
+      API_ERROR_CODES.VALIDATION_FAILED,
+      PRODUCT_MESSAGES.VALIDATION_FAILED,
+      { [IDEMPOTENCY_KEY_HEADER]: PRODUCT_MESSAGES.IDEMPOTENCY_KEY_REQUIRED }
+    );
+  }
+  await next();
+  return undefined;
+}
+
 /** Mount at / before the general workspace router; reads need products.read and the create needs products.write, both on verified active membership. */
 export function createProductRoutes({
   db,
   getSessionUser,
   findMembership,
   createProduct,
+  adjustStock,
   createEnabled,
 }: Dependencies) {
   const read = requirePermission('products.read');
@@ -95,22 +150,32 @@ export function createProductRoutes({
     .get('/variants', read, zValidator('query', catalogVariantsQuerySchema, validate), async (c) =>
       c.json(await listVariants(db, c.get('workspace').workspaceId, c.req.valid('query')))
     )
+    .get('/options', read, zValidator('query', catalogListQuerySchema, validate), async (c) =>
+      c.json(await listOptionNames(db, c.get('workspace').workspaceId, c.req.valid('query')))
+    )
+    .get(
+      '/options/:optionNameId/values',
+      read,
+      zValidator('query', catalogListQuerySchema, validate),
+      async (c) => {
+        const nameId = z.uuid().safeParse(c.req.param('optionNameId'));
+        if (!nameId.success)
+          return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
+        return c.json(
+          await listOptionValues(
+            db,
+            c.get('workspace').workspaceId,
+            nameId.data,
+            c.req.valid('query')
+          )
+        );
+      }
+    )
     .post(
       '/',
       requirePermission('products.write'),
-      async (c, next) => {
-        // Refuse before reading the body or touching the database when catalog writes are gated off.
-        if (!createEnabled) {
-          return jsonError(
-            c,
-            503,
-            API_ERROR_CODES.SERVICE_UNAVAILABLE,
-            PRODUCT_MESSAGES.WRITES_DISABLED
-          );
-        }
-        await next();
-        return undefined;
-      },
+      refuseWhenDisabled(createEnabled, PRODUCT_MESSAGES.WRITES_DISABLED),
+      requireIdempotencyKey,
       requireJsonBody,
       zValidator('json', createProductInputSchema, (result, c) => {
         if (!result.success) {
@@ -127,11 +192,44 @@ export function createProductRoutes({
       async (c) => {
         // The workspace and member come from the verified membership, never from the body or path alone.
         const { workspaceId, memberId } = c.get('workspace');
-        const { product } = await createProduct({
+        const { product, replayed } = await createProduct({
           actor: { workspaceId, memberId, userId: c.get('user').id },
+          // The header was validated above, so it is present here.
+          idempotencyKey: c.req.header(IDEMPOTENCY_KEY_HEADER)!,
           input: c.req.valid('json'),
         });
-        return c.json({ product }, 201);
+        return c.json({ product }, replayed ? 200 : 201);
+      }
+    )
+    .post(
+      `/variants/:variantId/${STOCK_ADJUSTMENTS_SEGMENT}`,
+      requirePermission('products.write'),
+      refuseWhenDisabled(createEnabled, PRODUCT_MESSAGES.STOCK_WRITES_DISABLED),
+      requireIdempotencyKey,
+      requireJsonBody,
+      zValidator('json', adjustStockInputSchema, (result, c) => {
+        if (!result.success) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            PRODUCT_MESSAGES.VALIDATION_FAILED,
+            toFieldMessages(result.error.issues)
+          );
+        }
+        return undefined;
+      }),
+      async (c) => {
+        // The workspace and member come from the verified membership; the variant is looked up only inside that workspace.
+        const { workspaceId, memberId } = c.get('workspace');
+        const { adjustment, variant, replayed } = await adjustStock({
+          actor: { workspaceId, memberId, userId: c.get('user').id },
+          variantId: c.req.param('variantId'),
+          // The header was validated above, so it is present here.
+          idempotencyKey: c.req.header(IDEMPOTENCY_KEY_HEADER)!,
+          input: c.req.valid('json'),
+        });
+        return c.json({ adjustment, variant }, replayed ? 200 : 201);
       }
     );
 }

@@ -13,3 +13,5 @@ export {
 } from './schema';
 export * from './schema/inbox';
 export * from './schema/orders';
+
+export * from './schema/catalog';

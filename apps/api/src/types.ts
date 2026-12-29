@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import type { RequestContext } from './middleware/types';
 import type { createOrderRoutes } from './modules/orders/routes';
+import type { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
 import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
@@ -15,6 +16,7 @@ export type AppDependencies = {
   productRoutes: ReturnType<typeof createProductRoutes>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
   orderRoutes?: ReturnType<typeof createOrderRoutes>;
+  orderPaymentRoutes?: ReturnType<typeof createOrderPaymentRoutes>;
 };
 
 export type AppType = ReturnType<typeof createApp>;

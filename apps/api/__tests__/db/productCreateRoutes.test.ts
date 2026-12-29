@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { createApp } from '../../src/app';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
+import { adjustStock } from '../../src/modules/productManagement/adjustStock';
 import { createProduct } from '../../src/modules/productManagement/createProduct';
 import { catalogWritePolicy } from '../../src/modules/productManagement/policy';
 import { createProductRoutes } from '../../src/modules/products/routes';
@@ -16,10 +17,12 @@ import {
   addCatalogMember,
   catalogCounts,
   catalogTenant,
+  createRequestCount,
   productBody,
   type CatalogActor,
 } from '../utils/productFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
+import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
 
 const ZERO_COUNTS = { products: 0, variants: 0, stockMovements: 0, orders: 0, auditEvents: 0 };
 const USER_HEADER = 'x-test-user';
@@ -76,9 +79,16 @@ describe('product creation over HTTP (real Postgres)', () => {
       inboxRoutes: new Hono() as never,
       workspaceRoutes: new Hono() as never,
       orderRoutes: createOrderRoutes({
+        ...UNUSED_FULFILMENT_STEPS,
         ...dependencies,
         createOrder: async () => {
           throw new Error('orders are never created here');
+        },
+        confirmOrder: async () => {
+          throw new Error('orders are never confirmed here');
+        },
+        cancelOrder: async () => {
+          throw new Error('orders are never cancelled here');
         },
         createEnabled: false,
         listOrders: (request) => listOrders(db, request),
@@ -88,6 +98,7 @@ describe('product creation over HTTP (real Postgres)', () => {
         db,
         ...dependencies,
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
+        adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled,
       }),
     });
@@ -96,10 +107,20 @@ describe('product creation over HTTP (real Postgres)', () => {
   type App = ReturnType<typeof buildApp>;
 
   /** Posts a product body to a workspace as the given user. */
-  function post(app: App, actor: CatalogActor, body: unknown, workspaceId = actor.workspaceId) {
+  function post(
+    app: App,
+    actor: CatalogActor,
+    body: unknown,
+    workspaceId = actor.workspaceId,
+    key: string | null = randomUUID()
+  ) {
     return app.request('/api/workspaces/' + workspaceId + '/products', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', [USER_HEADER]: actor.userId },
+      headers: {
+        'content-type': 'application/json',
+        [USER_HEADER]: actor.userId,
+        ...(key === null ? {} : { 'Idempotency-Key': key }),
+      },
       body: JSON.stringify(body),
     });
   }
@@ -184,7 +205,7 @@ describe('product creation over HTTP (real Postgres)', () => {
       expect((await app.request(base + '/products/variants', { headers })).status).toBe(200);
       const catalogCreate = await app.request(base + '/products', {
         method: 'POST',
-        headers,
+        headers: { ...headers, 'Idempotency-Key': 'whole-app-2' },
         body: JSON.stringify(productBody()),
       });
       expect(catalogCreate.status).toBe(503);
@@ -333,12 +354,13 @@ describe('product creation over HTTP (real Postgres)', () => {
   });
 
   describe('replay, conflict and atomicity', () => {
-    it('answers a replay of the same SKU body with 409 and keeps exactly one product', async () => {
+    it('answers a new key with the same SKU body with 409 sku_conflict and keeps exactly one product', async () => {
       const app = buildApp(true);
       const body = productBody();
       expect((await post(app, tenant, body)).status).toBe(201);
       const replay = await post(app, tenant, body);
       expect(replay.status).toBe(409);
+      expect((await replay.clone().json()).error.code).toBe('sku_conflict');
       const error = (await replay.json()).error;
       expect(error.fields).toEqual({
         'variants.0.sku': expect.any(String),
@@ -405,6 +427,176 @@ describe('product creation over HTTP (real Postgres)', () => {
         await db.execute(sql.raw('drop function pg_temp_fail_variant()'));
       }
       expect(await catalogCounts(db)).toEqual(ZERO_COUNTS);
+    });
+  });
+
+  describe('idempotency', () => {
+    const SKU_LESS = { name: 'Gift wrap', variants: [{ salePriceMinor: 2000 }] };
+
+    it('answers 201 then 200 with the identical product for an exact SKU-less retry', async () => {
+      const app = buildApp(true);
+      const first = await post(app, tenant, SKU_LESS, tenant.workspaceId, 'gift-1');
+      const second = await post(app, tenant, SKU_LESS, tenant.workspaceId, 'gift-1');
+      expect(first.status).toBe(201);
+      expect(second.status).toBe(200);
+      expect(await second.json()).toEqual(await first.json());
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('answers 200, not sku_conflict, to a retry of a SKU body under the same key', async () => {
+      const app = buildApp(true);
+      const body = productBody();
+      expect((await post(app, tenant, body, tenant.workspaceId, 'sku-1')).status).toBe(201);
+      expect((await post(app, tenant, body, tenant.workspaceId, 'sku-1')).status).toBe(200);
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 2 });
+    });
+
+    it('answers 409 idempotency_conflict for the same key with another body or another member', async () => {
+      const app = buildApp(true);
+      await post(app, tenant, SKU_LESS, tenant.workspaceId, 'gift-1');
+      const changed = await post(
+        app,
+        tenant,
+        { ...SKU_LESS, name: 'Gift bag' },
+        tenant.workspaceId,
+        'gift-1'
+      );
+      expect(changed.status).toBe(409);
+      expect((await changed.json()).error.code).toBe('idempotency_conflict');
+      const owner = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.OWNER);
+      const member = await post(app, owner, SKU_LESS, tenant.workspaceId, 'gift-1');
+      expect(member.status).toBe(409);
+      expect((await member.json()).error.code).toBe('idempotency_conflict');
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+    });
+
+    it('keeps the same key in two workspaces apart', async () => {
+      const app = buildApp(true);
+      const first = await post(app, tenant, SKU_LESS, tenant.workspaceId, 'gift-1');
+      const second = await post(app, other, SKU_LESS, other.workspaceId, 'gift-1');
+      expect([first.status, second.status]).toEqual([201, 201]);
+      expect((await post(app, other, SKU_LESS, tenant.workspaceId, 'gift-1')).status).toBe(404);
+      expect(await createRequestCount(db)).toBe(2);
+    });
+
+    it.each([
+      ['missing', null],
+      ['empty', ''],
+      ['containing a space', 'two words'],
+      ['over 128 characters', 'k'.repeat(129)],
+    ])('answers 422 for a %s key and writes nothing', async (_label, key) => {
+      const app = buildApp(true);
+      const response = await post(app, tenant, SKU_LESS, tenant.workspaceId, key);
+      expect(response.status).toBe(422);
+      const error = (await response.json()).error;
+      expect(error.code).toBe('validation_failed');
+      expect(Object.keys(error.fields)).toEqual(['Idempotency-Key']);
+      expect(await catalogCounts(db)).toEqual(ZERO_COUNTS);
+      expect(await createRequestCount(db)).toBe(0);
+    });
+
+    it('checks the key only after authentication, membership, permission and the gate', async () => {
+      const anonymous = await buildApp(true).request(
+        '/api/workspaces/' + tenant.workspaceId + '/products',
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }
+      );
+      expect(anonymous.status).toBe(401);
+      expect((await post(buildApp(true), other, SKU_LESS, tenant.workspaceId, null)).status).toBe(
+        404
+      );
+      const agent = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.AGENT);
+      for (const createEnabled of [true, false]) {
+        expect(
+          (await post(buildApp(createEnabled), agent, SKU_LESS, tenant.workspaceId, null)).status
+        ).toBe(403);
+      }
+      expect((await post(buildApp(false), tenant, SKU_LESS, tenant.workspaceId, null)).status).toBe(
+        503
+      );
+      expect((await post(buildApp(true), tenant, SKU_LESS, tenant.workspaceId, null)).status).toBe(
+        422
+      );
+      expect(await catalogCounts(db)).toEqual(ZERO_COUNTS);
+      expect(await createRequestCount(db)).toBe(0);
+    });
+
+    it('writes nothing while the gate is off, even for a valid key and a replayable request', async () => {
+      await post(buildApp(true), tenant, SKU_LESS, tenant.workspaceId, 'gift-1');
+      const before = await catalogCounts(db);
+      const response = await post(buildApp(false), tenant, SKU_LESS, tenant.workspaceId, 'gift-1');
+      expect(response.status).toBe(503);
+      expect(await catalogCounts(db)).toEqual(before);
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('refuses a replay with 403 once the member was removed or demoted, returning nothing', async () => {
+      const admin = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.ADMIN);
+      const stale = buildApp(true, async (_workspaceId, userId) =>
+        userId === admin.userId ? { memberId: admin.memberId, role: WorkspaceRole.ADMIN } : null
+      );
+      expect((await post(stale, admin, SKU_LESS, admin.workspaceId, 'gift-1')).status).toBe(201);
+
+      await db
+        .update(workspaceMembers)
+        .set({ role: WorkspaceRole.AGENT })
+        .where(eq(workspaceMembers.id, admin.memberId));
+      const demoted = await post(stale, admin, SKU_LESS, admin.workspaceId, 'gift-1');
+      expect(demoted.status).toBe(403);
+      expect(JSON.stringify(await demoted.json())).not.toContain('Gift wrap');
+
+      await db
+        .update(workspaceMembers)
+        .set({ role: WorkspaceRole.ADMIN, removedAt: new Date() })
+        .where(eq(workspaceMembers.id, admin.memberId));
+      expect((await post(stale, admin, SKU_LESS, admin.workspaceId, 'gift-1')).status).toBe(403);
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+    });
+
+    it('answers many concurrent retries of one key with one 201 and the rest 200', async () => {
+      const app = buildApp(true);
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () => post(app, tenant, SKU_LESS, tenant.workspaceId, 'race-1'))
+      );
+      expect(responses.map((response) => response.status).sort()).toEqual([
+        200, 200, 200, 200, 200, 200, 200, 201,
+      ]);
+      const ids = await Promise.all(
+        responses.map(async (response) => (await response.json()).product.id)
+      );
+      expect(new Set(ids).size).toBe(1);
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+    });
+
+    it('leaves the catalog reads, the order reads and the independent order gate unchanged', async () => {
+      const app = buildApp(true);
+      const headers = {
+        'content-type': 'application/json',
+        [USER_HEADER]: tenant.userId,
+        'Idempotency-Key': 'shared-key',
+      };
+      const base = '/api/workspaces/' + tenant.workspaceId;
+      const created = await app.request(base + '/products', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(SKU_LESS),
+      });
+      expect(created.status).toBe(201);
+      const orderPost = await app.request(base + '/orders', {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      expect(orderPost.status).toBe(503);
+      const listed = await (await get(app, tenant, '')).json();
+      expect(listed.items.map((item: { name: string }) => item.name)).toEqual(['Gift wrap']);
+      expect(JSON.stringify(listed)).not.toContain('requestHash');
+      expect(JSON.stringify(listed)).not.toContain('shared-key');
+      expect((await get(app, tenant, '/variants')).status).toBe(200);
+      const orders = await app.request(base + '/orders', { headers });
+      expect(orders.status).toBe(200);
+      expect((await orders.json()).items).toEqual([]);
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
     });
   });
 

@@ -136,19 +136,23 @@ describe('ShellSidebar', () => {
   it('gives each planned module a button rather than a link, because it has no screen yet', async () => {
     await renderSidebar(undefined);
 
-    expect(screen.getByRole('button', { name: 'Orders' })).toBeOnTheScreen();
+    expect(screen.getByRole('link', { name: 'Orders' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Reports & Analytics' })).toBeOnTheScreen();
-    expect(screen.queryByRole('link', { name: 'Orders' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Reports & Analytics' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Orders' })).toHaveProp('href', '/orders');
+    expect(screen.getByRole('link', { name: 'Products & Inventory' })).toHaveProp(
+      'href',
+      '/products'
+    );
   });
 
   it('says a planned module is coming soon when its row is pressed', async () => {
     await renderSidebar(undefined);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Orders' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reports & Analytics' }));
 
-    expect(await screen.findByText('Orders is coming soon.')).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Orders' })).toBeOnTheScreen();
+    expect(await screen.findByText('Reports & Analytics is coming soon.')).toBeOnTheScreen();
+    expect(screen.getByRole('link', { name: 'Orders' })).toBeOnTheScreen();
   });
 
   it('collapses to an icon rail that keeps every row named, and expands again', async () => {
@@ -161,7 +165,7 @@ describe('ShellSidebar', () => {
     expect(screen.queryByText('Unified Inbox')).toBeNull();
     expect(screen.queryByText('Business Workspace')).toBeNull();
     expect(screen.getByRole('link', { name: 'Overview' })).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Orders' })).toBeOnTheScreen();
+    expect(screen.getByRole('link', { name: 'Orders' })).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Expand sidebar' }));
 

@@ -251,6 +251,16 @@ DTO: 201 when created, 200 on replay.
   (allowed, `sale_price_minor` is 0 or more) sells at that price with no override, because that is not
   a change from the catalog; who may set a catalog price is the catalog's own permission, not this
   slice's. Everything else is refused with 403.
+- **Actor revalidation:** the first thing the transaction does, before any order is read (so confirm and
+  replay are treated alike), is re-check the acting member in the database: the member id must belong to
+  the request's workspace, not be removed, the workspace must be `active`, and the stored role must grant
+  `orders.create`. The member row is read `FOR SHARE` and kept until the transaction ends (the lock
+  convention of the catalog write service), so a removal waits for an in-flight confirmation and a removal
+  already in flight is waited for and then refused. A failed check is 403 `forbidden`, with no read or write
+  of the order, stock or ledger. `conversationId` also needs the stored role to hold `inbox.read`. The
+  request carries the member id only (resolved from the session by the middleware), so no user id is
+  compared. Lock order is member, order, products, variants. Every current role holds `orders.create`, so
+  the stored-role check cannot refuse today; it is a guard for a future role or permission change.
 - **Tenancy, fail closed:** the workspace comes from the validated membership. The customer (not
   erased), each variant (active, on an active product) and the conversation must belong to the
   workspace, and the conversation's contact must be linked to that same customer; otherwise 422 with
@@ -268,8 +278,74 @@ DTO: 201 when created, 200 on replay.
   A transaction-scoped advisory lock on the workspace id (lowercased, as Postgres matches a uuid in any case) and the exact key serialises concurrent retries; the first
   creates, the rest replay the stored order. The same key with another request or member is 409. A
   refused request rolls back and burns no number.
-- **Not in scope yet:** confirm, cancel and other state changes, payments, stock reservation, plan
+- **Not in scope yet:** confirm (O1-E, section 12), cancel (O1-F, section 13) and other state changes, payments, stock reservation, plan
   limits (`orders.max`), draft orders, order editing.
+
+## 10A. Payment ledger service and endpoints (O1-G, O1-G2)
+
+`recordLedgerEntry(db, request)` in `apps/api/src/modules/orderPayments/` records one manual payment or
+refund on an order. No money moves and no gateway, payment provider, invoice, fulfilment or migration is
+involved; it only writes the seller's own ledger row (`order_payment_entries`).
+
+- **Endpoints (O1-G2):** `POST /api/workspaces/:workspaceId/orders/:orderId/payments` and `.../refunds`
+  (`createOrderPaymentRoutes`, mounted additively in `createApp` as the optional `orderPaymentRoutes`).
+  The path fixes the kind. The body is `recordLedgerEntryInputSchema` without `kind` (strict: a `kind`,
+  status, workspace, actor or time field is a 422), header `Idempotency-Key` required. Response
+  `{ entry, ledger }`: 201 when recorded, 200 on replay.
+- **Rollout gate:** the endpoints use the O1-C order-write gate, `ORDERS_CREATE_ENABLED` (default `false`).
+  The order is sign-in (401), membership (404), the dedicated permission (403), then the gate: while off
+  every call answers 503 `service_unavailable` before the body is read and before any query, so nothing
+  is written. The flag now covers all order writes, ledger entries included, and the same warning applies:
+  never enable it for live seller data or production (see Retention and erasure).
+- **Permissions:** `orders.recordPayment` (owner, admin, moderator, agent: the order-creating roles; the
+  moderator inherits the agent set) and `orders.recordRefund` (owner and admin only), in `@repo/contracts`.
+  Neither is granted by `orders.create` or `orders.priceOverride`. There is no viewer role today; a caller
+  with neither permission is refused, and a non-member is a 404. The service re-checks the permission for the
+  kind against the member's **stored** role inside the transaction (see "Current actor"), so a caller that
+  bypasses the route, or holds a stale session or permission snapshot, is still refused.
+- **Current actor:** like confirm (§12), before any order is read and before a replay is looked up, the service
+  reads the acting member joined to its workspace and requires an unremoved member of an `active` workspace
+  whose stored role grants the permission for the entry kind (payment: `orders.recordPayment`, refund:
+  `orders.recordRefund`). The request's `permissions` snapshot can only narrow that, never widen it. The member
+  row is read `FOR SHARE` and held until the transaction ends, so a concurrent removal or role change waits for
+  the write and the next request fails closed; a downgraded member can no longer refund, and a replay of an
+  earlier entry is refused with the same `forbidden`. Lock order is advisory key lock, member, order. A request
+  has no user id today (the route resolves the user to the member), so the binding is workspace, member,
+  workspace status and role.
+- **Errors:** `not_found` 404 (another workspace's order and a missing one are identical),
+  `idempotency_conflict` 409, `forbidden` 403, validation 422. An overpayment or a refund above the net paid
+  (`OVERPAYMENT`, `REFUND_EXCEEDS_PAID`) and a payment on a cancelled or returned order (`order_terminal`) are 422
+  `validation_failed` with the field named (`amountMinor`, `orderId`). Other domain errors are not mapped and
+  surface as 500.
+- **Caller contract:** the route passes `workspaceId`, `memberId` and `permissions` from the validated
+  session and membership, the `orderId` path value, the `Idempotency-Key` header and the parsed body. Nothing
+  tenant-, actor-, status- or time-related is read from the body.
+- **One transaction:** advisory lock on workspace (lowercased, as the database writes it) and the key as sent, current-actor check (a removed, foreign or
+  insufficiently privileged member, or an inactive workspace, is `forbidden`), workspace-scoped `SELECT ... FOR UPDATE` on the order, replay lookup,
+  `assertLedgerEntryAllowed` against the locked ledger, insert, then a read-back of `orders.payment_status`,
+  which the database derives (AFTER INSERT trigger) and which must equal `derivePaymentStatus`. The ledger
+  triggers remain the backstop; their `check_violation`s map to the same domain errors.
+- **Idempotency:** the key is unique per workspace across payments and refunds. The hash is SHA-256 over
+  workspace, acting member, order and the canonical entry (kind, amount, method, reference or null). The same
+  key and hash returns the original entry (nothing written; the summary is the order's current position); any
+  other hash, member, order or kind is a conflict. A refused request writes nothing and does not burn the key.
+- **Rules:** overpayment and a refund above the net paid are rejected (A3). A zero-total order stays `paid` and
+  rejects every entry. Cancelled and returned are the terminal order statuses: a new payment on either is
+  refused, an assumption to confirm (the spec only says money received is refunded through the ledger),
+  while a refund of money already recorded stays allowed on both. The ledger response keeps the plain
+  `remainingMinor` helper (the ledger guards' own position) even on a terminal order; only the order read
+  (§11) reports 0 there. Whether the ledger response should report 0 too is not settled by this spec and is
+  left unchanged.
+- **Cancellation (§13) and the ledger are independent.** Cancelling releases stock and never reads or writes a
+  ledger row or the payment status; afterwards a new payment is refused (`order_terminal`), the earlier
+  entry still replays, and a refund up to the net paid is recorded. Each path re-checks the current member
+  and role itself, on replay too. Covered with the real services in `apps/api/__tests__/db/orderCancelLedger.test.ts`.
+  Neither path moves money or marks anything paid.
+- **Attribution and audit:** `recorded_by_member_id` and `recorded_at` on the append-only row are the audit
+  trail. A separate `audit_events` row is not written because `AuditAction` is constrained in the database, so
+  adding an action needs a contract change and a migration.
+- **Out of scope:** payment links or "paid by link", customer-level balances (the result has only the
+  order's own position), invoices, payment-gateway calls, order status changes.
 
 ## 11. Order read endpoints (O1-D)
 
@@ -317,9 +393,192 @@ payment action, stock movement or provider call.
 - **Limitation:** the shipping address snapshot of an order keeps its personal data after the customer is
   erased; erasure handling for order snapshots needs its own decision.
 
-## 12. Next slice
+## 12. Confirm order and reserve stock (O1-E)
 
-Order state services and endpoints: confirm (reserve stock and apply the contract guards), pack, ship
-and deduct, cancel and release, return and inspected restock, and payment entries on the ledger. A
-payment-history read (entries with method, time and actor) and customer-name search belong to those
-slices.
+`POST /api/workspaces/:workspaceId/orders/:orderId/confirm` (no body), in
+`apps/api/src/modules/orders/` (`confirmOrder.ts`, `routes.ts`). Response `{ order }` (the public order,
+status `confirmed`), 200 for a first confirmation and for a replay. No migration: the O1-A schema already
+holds the ledger, the `reserved` column and every guard this needs.
+
+- **Access:** a signed-in active member with `orders.create` (every role). No separate confirm permission
+  exists, so confirming needs the permission that places an order (**decision to confirm**; a dedicated
+  `orders.confirm` is a one-line change). The service re-checks it. `conversationId` is returned only to a
+  member who also has `inbox.read`, otherwise `null`.
+- **Tenancy, fail closed:** the order is looked up by workspace and id together. A missing, malformed or
+  other-workspace order id is one identical 404 `not_found`; a non-member gets 404 (workspace).
+- **State:** only `new` can be confirmed, through `assertOrderStatusTransition`. `confirmed` replays; every
+  other status (processing, shipped, delivered, cancelled, returned) is refused with 422 on field `status`.
+  Payment, fulfilment and return states are not changed, and nothing is deducted: stock is deducted when
+  the order ships (A2).
+- **Locking:** one transaction locks the order row `FOR UPDATE` first, then the products of the order's
+  variants `FOR SHARE` in product `id` order, then the variant rows `FOR UPDATE` in `id` order (parent
+  before child). Concurrent confirmations of one order serialise on the order lock, and confirmations of
+  different orders take shared products (compatible share locks) and variants in one sequence, so they
+  cannot deadlock. State, catalog status and stock are read after the locks are held. Any future writer
+  that archives a product must take the product row before its variant rows, or it can deadlock with this.
+- **Stock:** available is `on_hand − reserved` of the locked row. Lines of one variant are checked against
+  their combined quantity. Any shortfall refuses the whole confirmation with 422 and the field
+  `lines.<n>.quantity` (position − 1, as on create) for every line of a short variant; nothing is written,
+  and there is no backorder (A4).
+- **Ledger:** one immutable `reserve` row per order line (quantity, variant, order line, acting member),
+  plus `reserved += quantity` on the variant and a version bump, all in the same transaction as the status
+  change. The existing unique index (`workspace, order line, kind`) means a line can never be reserved
+  twice, even if the service guard were bypassed.
+- **Replay:** confirming a `confirmed` order writes nothing and returns the order with 200, after checking
+  the ledger holds exactly one reserve row per line with that line's variant and quantity (it never reserves
+  again, and it does not re-check the catalog). If a row is missing or differs, the request fails (500)
+  instead of replaying, because that is a data fault. There is no `Idempotency-Key`: the state and the unique ledger index make a retry safe.
+- **Errors:** no new API error codes. State and stock refusals use 422 `validation_failed` with `fields`,
+  like create; dedicated 409 codes (for example for a stale state or insufficient stock) are a later
+  decision.
+- **Catalog at confirmation:** once the variant rows are locked, every line's variant and its product must
+  still be `active`. If one was archived after the order was placed, the whole confirmation is refused with
+  422 `validation_failed` and the field `lines.<n>.variantId`, and nothing is reserved. The product rows
+  are held `FOR SHARE` until the transaction ends, so a product archive that is in flight is waited for
+  and then refused, and one that starts afterwards waits until the confirmation commits (confirm is
+  linearised before the archive; the reservation stays and archiving does not cancel it). Create still
+  locks only the variant rows; that is unchanged here.
+- **Write gate (pre-live blocker unchanged):** confirmation reserves stock and changes an order, so it sits
+  behind the same default-OFF `ORDERS_CREATE_ENABLED` gate as create. While it is off the route answers 503
+  `service_unavailable` after authentication, membership and `orders.create` are checked, before the
+  service is called: no order, stock or ledger row changes, and a replay is refused too. Enable it only in a
+  disposable development or test configuration. The retention and erasure pre-live blocker (section above)
+  still applies; this slice does not lift it.
+- **Not in scope:** pack, ship and deduct, cancel and release, return and restock, payment entries,
+  UI and provider messages.
+
+## 13. Cancel order and release stock (O1-F)
+
+`POST /api/workspaces/:workspaceId/orders/:orderId/cancel` (no body), in `apps/api/src/modules/orders/`
+(`cancelOrder.ts`, `routes.ts`). Response `{ order }` (the public order, status
+`cancelled`), 200 for a first cancellation and for a replay. No migration: the O1-A schema already holds the
+ledger, the `release` kind, the unique (`workspace, order line, kind`) index and the append-only trigger.
+
+- **Write gate (default OFF):** cancellation releases stock and changes an order, so it sits behind the same
+  default-OFF `ORDERS_CREATE_ENABLED` gate as create and confirm. While it is off the route answers 503
+  `service_unavailable` after authentication, membership and `orders.create` are checked and before the
+  service is called: no order, stock or ledger row changes, and a replay is refused too. Enable it only in a
+  disposable development or test configuration; the retention and erasure pre-live blocker is unchanged.
+- **Access and tenancy:** a signed-in active member with `orders.create` (every role), the same decision as
+  confirm (a dedicated permission is a one-line change); the service re-checks it. The order is looked up by
+  workspace and id together, so a missing, malformed or other-workspace id is one identical 404.
+- **Actor revalidation:** the same shared check as confirm (section 12), first in the transaction and before
+  any order is read, so a first cancellation and a replay are treated alike: the member id must belong to the
+  request's workspace and not be removed, the workspace must be `active`, and the stored role must grant
+  `orders.create`. The member row is read `FOR SHARE` until the transaction ends, so a removal waits for an
+  in-flight cancellation and a removal already in flight is waited for and then refused (403 `forbidden`,
+  nothing read or written). `conversationId` needs the stored role to hold `inbox.read` as well as the
+  request's own claim.
+- **State:** the contract decides (`assertOrderStatusTransition(…, 'cancelled')`). `new`, `confirmed` and
+  `processing` orders with fulfilment `unfulfilled` can be cancelled. Packed, shipped, delivered, returned
+  and any other state are refused with 422 on field `status`; cancelling never moves fulfilment (a packed
+  order must be unpacked by its own step first, so there is no pack or ship transition here). A cancelled
+  order replays (200, nothing written).
+- **Locking:** one transaction share-locks the acting member, locks the order row `FOR UPDATE`, then, only
+  when stock is held, the product rows `FOR SHARE` and the variant rows `FOR UPDATE` in `id` order, the same
+  sequence and the same shared helper as confirm. Confirm and cancel of one order serialise
+  on the order lock: if cancel wins, confirm finds a cancelled order and is refused; if confirm wins, cancel
+  releases what it reserved.
+- **Release:** a `new` order holds no stock, so no release is written. A `confirmed` or `processing` order
+  gets one immutable `release` row per line, whose quantity is the quantity of that line's recorded
+  `reserve` row, which must equal the line quantity (a mismatch is a ledger fault, below), attributed to the
+  acting member of the workspace (the database refuses a member of another workspace or a variant other than
+  the line's). `reserved -= quantity` per variant with a version bump, and the status change, all happen in
+  one transaction. Variants are locked in sorted id order. A variant or product archived after confirmation
+  does not block the release (unlike confirm). The unique ledger index means a line can never
+  be released twice even if the service guard were bypassed. Reserve rows stay; the reservation history is
+  never rewritten. Nothing is deducted or restocked.
+- **Fail closed (500, nothing written):** a ledger that does not match the order state: a `new` order with a
+  reservation, a `confirmed` or `processing` order missing any line's reservation (all lines must agree), a
+  reserve or release on another variant than the line, a reserve whose quantity differs from the line, more
+  than one reserve or release for a line, a release without a matching reserve, a release of another quantity, a pre-existing release or deduct before cancelling, a cancelled order that still holds
+  its reservation, or any deduct/restock row on an order being cancelled. A variant whose `reserved` cannot
+  cover the recorded reservation is refused through the contract stock rules, and the whole transaction,
+  including the other variants, rolls back.
+- **Payments:** untouched. Per the contract, payment never gates an order move and a cancelled order with
+  money received is refunded through the ledger, not by a state change. Cancel does not read, write or derive
+  payment state: `paymentStatus` and every ledger entry stay as they were, and a refund can still be recorded
+  against the cancelled order afterwards. No refund, payment-link or provider call is made.
+- **Errors:** no new API error codes. A state refusal is 422 `validation_failed` with `fields.status`, like
+  confirm.
+- **Not in scope:** pack and ship (with deduct), return and inspected restock, payment and refund entries,
+  customer messages on cancel, UI.
+
+## 14. Process, pack, ship, deduct stock and deliver (O1-H)
+
+`POST /api/workspaces/:workspaceId/orders/:orderId/process`, `/pack`, `/ship` and `/deliver` (no body), in
+`apps/api/src/modules/orders/` (`fulfilOrder.ts`, `routes.ts`). Response `{ order }` (the public order), 200
+for a first move and for a replay. No migration: the O1-A schema already holds the `deduct` kind, the unique
+(`workspace, order line, kind`) index and the state-combination check. The retention and erasure pre-live
+blocker (section 9) still applies.
+
+- **Write gate (default OFF):** every step changes an order, and ship moves stock, so all four sit behind
+  the same default-OFF `ORDERS_CREATE_ENABLED` gate as create, confirm, cancel and the payment endpoints.
+  While it is off each route answers 503 `service_unavailable` after authentication, membership and
+  `orders.create` are checked and before the service is called (a malformed id is not looked at first): no
+  order, stock or ledger row changes, and a replay is refused too. Enable it only in a disposable
+  development or test configuration. The gate is independent of `CATALOG_WRITES_ENABLED`.
+- **What moves:** process is `confirmed` to `processing`, status only: fulfilment (`unfulfilled` or
+  `packed`) stays as it is, no stock moves, and every line must still hold its open reservation. Pack is
+  fulfilment `unfulfilled` to `packed` on a `processing` order; the order status stays `processing`, and a
+  `confirmed` order cannot be packed even though the fulfilment table alone would allow it. Ship is
+  `processing` plus fulfilment `packed` to `shipped` plus `shipped`; deliver is `shipped` plus `shipped` to
+  `delivered` plus `delivered`. For ship and deliver, status and fulfilment change in one `UPDATE` guarded on
+  both prior values, because the contract makes each depend on the other (order `shipped` needs fulfilment
+  `shipped`, fulfilment `shipped` needs order `processing`). The service checks the fulfilment step with
+  `assertFulfilmentStatusTransition`, then the order step with `assertOrderStatusTransition` on the
+  resulting pair; a refusal is 422 on field `status` (each step uses its own message).
+- **Chain:** the services run confirmed, processing, packed, shipped, delivered with no forced state. The
+  contract has no `unfulfilled` to `shipped` move, so ship refuses a `processing` order that is not
+  `packed`. Un-packing (`packed` to `unfulfilled`) is a contract move with no service yet; `rto`, returns
+  and restock are not touched. A real-Postgres test drives the whole chain through the HTTP routes and
+  proves one `deduct` per line at shipment, only `reserve` and `deduct` rows in the ledger, and no stock or
+  ledger change at process, pack, deliver or any replay.
+- **Access and tenancy:** a signed-in active member with `orders.create` (every role; the same decision to
+  confirm as confirm and cancel, a dedicated fulfilment permission is a one-line change), re-checked in the
+  service. The order is found by workspace and id together, so a missing, malformed or other-workspace id is
+  one identical 404.
+- **Actor revalidation:** the same shared check as confirm and cancel (section 12), first in the
+  transaction and before any order is read, so a first move and a replay are treated alike: the member id
+  must belong to the request's workspace and not be removed, the workspace must be `active`, and the stored
+  role must grant `orders.create`; the member row is read `FOR SHARE` until the transaction ends (403
+  `forbidden`, nothing read or written, otherwise). `conversationId` needs the stored role to hold
+  `inbox.read` as well as the request's own claim.
+- **Locking:** one transaction share-locks the acting member, locks the order row `FOR UPDATE`, then (pack
+  and ship only) the product rows `FOR SHARE` and the variant rows `FOR UPDATE` in `id` order, the same
+  sequence and the same shared helper as confirm and cancel, so process, pack, ship, confirm, cancel and
+  payments serialise on the order and cannot deadlock on shared variants. State and ledger are read after
+  the locks are held. Pack locks the variants only to verify that each variant's `reserved` count covers the
+  sum of this order's open reservations on it; a shortfall fails closed (500, nothing written). A variant or
+  product archived after confirmation does not block packing or shipping.
+- **Stock (A2):** ship writes one immutable `deduct` row per line, equal to that line's recorded `reserve`,
+  attributed to the acting member, through `applyStockMovement`; per variant `on_hand -= q`,
+  `reserved -= q` and the version bumps, in the same transaction as the state change. Reserve rows stay.
+  Deliver moves no stock. Nothing is released or restocked; ship after cancel and cancel after ship are both
+  refused, so stock is deducted exactly once, and a concurrent ship and cancel (or two ships) serialise on
+  the order lock and leave exactly one outcome.
+- **Ledger checks (fail closed, 500, nothing written):** every line must have exactly one `reserve` on its
+  own variant with the line's quantity, no other kind, and (for process, pack and ship, and for the replays of process and pack) no
+  `deduct` yet; for deliver and for a ship replay every line must have that reserve plus exactly one `deduct`
+  of the same quantity. A mismatch, a half-reserved or half-deducted order, a sealed line count that
+  disagrees with the lines read, a variant whose `reserved` cannot cover the reservation (rolls back every
+  variant), a variant row that cannot be updated, or a state changed under the guard all throw instead of
+  being repaired.
+- **Replay:** only the exact target state replays (`processing` with fulfilment `unfulfilled` or `packed` for
+  process, `processing` plus `packed` for pack, `shipped` plus `shipped` for ship, `delivered` plus
+  `delivered` for deliver), after re-verifying the ledger, with nothing written. A shipped order asked to
+  ship after it was delivered is refused, not replayed. There is no idempotency key: state and the unique
+  ledger index make a retry safe, as for confirm and cancel.
+- **Payments untouched:** no payment, refund, ledger or `payment_status` read or write, and no payment
+  state gates a move; an unpaid or partly paid order ships and is delivered as is, a cancelled order keeps
+  its payment and refund ledger independent of these steps, and nothing is marked paid or refunded. No
+  courier, carrier or provider is called.
+- **Errors:** no new API error codes. A state refusal is 422 `validation_failed` with `fields.status`, like
+  confirm and cancel.
+- **Not in scope:** unpack, tracking and carrier fields, courier or provider calls, customer messages, rto,
+  return and inspected restock, payment entries on these steps, UI.
+
+## 15. Next slice
+
+Unpack, return and inspected restock, and tracking and carrier fields. A payment-history read (entries with
+method, time and actor) and customer-name search belong to those slices.

@@ -13,3 +13,11 @@ export {
   type CreateWorkspaceOptions,
   type CreateWorkspaceOutcome,
 } from './workspaces';
+
+export { getOrder, listOrders, searchOrders } from './orders';
+export {
+  listCatalogProducts,
+  listCatalogVariants,
+  type CatalogProductsPage,
+  type CatalogVariantsPage,
+} from './catalog';

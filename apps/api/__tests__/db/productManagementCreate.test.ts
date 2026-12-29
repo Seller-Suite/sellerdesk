@@ -1,5 +1,6 @@
 import { WorkspaceRole } from '@repo/contracts';
 import {
+  productCreateRequests,
   productVariants,
   products,
   workspaceMembers,
@@ -16,6 +17,7 @@ import {
   addCatalogMember,
   catalogCounts,
   catalogTenant,
+  createRequestCount,
   productBody,
   type CatalogActor,
 } from '../utils/productFixtures';
@@ -56,8 +58,12 @@ describe('product creation (real Postgres)', () => {
   });
 
   /** Creates a product for an actor under the proposed owner/admin policy. */
-  function create(input: unknown, actor: CatalogWriteActor = tenant) {
-    return createProduct(db, { actor, input }, catalogWritePolicy);
+  function create(
+    input: unknown,
+    actor: CatalogWriteActor = tenant,
+    idempotencyKey: string = crypto.randomUUID()
+  ) {
+    return createProduct(db, { actor, idempotencyKey, input }, catalogWritePolicy);
   }
 
   describe('success', () => {
@@ -127,7 +133,11 @@ describe('product creation (real Postgres)', () => {
     it('allows the same SKU in different workspaces', async () => {
       const variants = [{ sku: 'SHARED-1', salePriceMinor: 100 }];
       await create({ name: 'A', variants });
-      await createProduct(db, { actor: other, input: { name: 'B', variants } }, catalogWritePolicy);
+      await createProduct(
+        db,
+        { actor: other, idempotencyKey: crypto.randomUUID(), input: { name: 'B', variants } },
+        catalogWritePolicy
+      );
       expect((await catalogCounts(db)).variants).toBe(2);
     });
   });
@@ -208,7 +218,11 @@ describe('product creation (real Postgres)', () => {
 
     it('refuses everyone under the deny-all policy', async () => {
       const error = await refusal(
-        createProduct(db, { actor: tenant, input: productBody() }, denyCatalogWrites)
+        createProduct(
+          db,
+          { actor: tenant, idempotencyKey: crypto.randomUUID(), input: productBody() },
+          denyCatalogWrites
+        )
       );
       expect(error.kind).toBe('forbidden');
       expect(await catalogCounts(db)).toEqual(ZERO_COUNTS);
@@ -413,6 +427,296 @@ describe('product creation (real Postgres)', () => {
       );
       expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
       expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 5, variants: 5 });
+    });
+  });
+
+  describe('idempotency', () => {
+    const SKU_LESS = { name: 'Gift wrap', variants: [{ salePriceMinor: 2000 }] };
+
+    it('replays an exact SKU-less request with the same product and writes nothing more', async () => {
+      const first = await create(SKU_LESS, tenant, 'gift-1');
+      const second = await create(SKU_LESS, tenant, 'gift-1');
+      expect(first.replayed).toBe(false);
+      expect(second.replayed).toBe(true);
+      expect(second.product).toEqual(first.product);
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+      expect(await createRequestCount(db)).toBe(1);
+      const [variant] = await db.select().from(productVariants);
+      expect(variant).toMatchObject({ onHand: 0, reserved: 0 });
+    });
+
+    it('replays a multi-variant product in request order, equal to the original response', async () => {
+      const input = {
+        name: 'Kurta',
+        variants: [
+          { label: 'XL', salePriceMinor: 3 },
+          { label: 'S', salePriceMinor: 1 },
+          { label: 'M', salePriceMinor: 2 },
+          { label: 'L', salePriceMinor: 4 },
+        ],
+      };
+      const first = await create(input, tenant, 'order-1');
+      const replay = await create(input, tenant, 'order-1');
+      expect(first.product.variants.map((variant) => variant.label)).toEqual(['XL', 'S', 'M', 'L']);
+      expect(replay.product).toEqual(first.product);
+    });
+
+    it('treats equivalent bodies as one request however the JSON was keyed or spaced', async () => {
+      const first = await create(
+        { name: '  Gift wrap ', variants: [{ salePriceMinor: 2000, taxBasisPoints: 0 }] },
+        tenant,
+        'canon-1'
+      );
+      const second = await create(
+        { variants: [{ taxBasisPoints: 0, salePriceMinor: 2000 }], name: 'Gift wrap' },
+        tenant,
+        'canon-1'
+      );
+      expect(second.replayed).toBe(true);
+      expect(second.product.id).toBe(first.product.id);
+    });
+
+    it('replays a request whose variants carry SKUs instead of reporting a SKU conflict', async () => {
+      const input = productBody();
+      const first = await create(input, tenant, 'sku-1');
+      const replay = await create(input, tenant, 'sku-1');
+      expect(replay.replayed).toBe(true);
+      expect(replay.product).toEqual(first.product);
+      const error = await refusal(create(input, tenant, 'sku-2'));
+      expect(error.kind).toBe('sku_conflict');
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 2 });
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('refuses the same key with a different body as idempotency_conflict, saving nothing', async () => {
+      await create(SKU_LESS, tenant, 'gift-1');
+      const changes = [
+        { ...SKU_LESS, name: 'Gift bag' },
+        { ...SKU_LESS, description: 'Paper' },
+        { ...SKU_LESS, category: 'Packaging' },
+        { name: 'Gift wrap', variants: [{ salePriceMinor: 2001 }] },
+        { name: 'Gift wrap', variants: [{ salePriceMinor: 2000, purchasePriceMinor: 5 }] },
+        { name: 'Gift wrap', variants: [{ salePriceMinor: 2000, taxBasisPoints: 500 }] },
+        { name: 'Gift wrap', variants: [{ salePriceMinor: 2000, label: 'Plain' }] },
+        { name: 'Gift wrap', variants: [{ salePriceMinor: 2000, sku: 'GW-1' }] },
+      ];
+      for (const changed of changes) {
+        expect((await refusal(create(changed, tenant, 'gift-1'))).kind).toBe(
+          'idempotency_conflict'
+        );
+      }
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('treats the key as case-sensitive and the same key in another workspace as a different request', async () => {
+      const first = await create(SKU_LESS, tenant, 'Gift-1');
+      const lower = await create(SKU_LESS, tenant, 'gift-1');
+      const elsewhere = await create(SKU_LESS, other, 'Gift-1');
+      expect(new Set([first, lower, elsewhere].map((result) => result.product.id)).size).toBe(3);
+      expect([first, lower, elsewhere].every((result) => !result.replayed)).toBe(true);
+      expect(await createRequestCount(db)).toBe(3);
+    });
+
+    it('refuses another member of the same workspace replaying the key, even with the same body', async () => {
+      await create(SKU_LESS, tenant, 'gift-1');
+      const owner = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.OWNER);
+      expect((await refusal(create(SKU_LESS, owner, 'gift-1'))).kind).toBe('idempotency_conflict');
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+    });
+
+    it('never lets another workspace replay or read this workspace key', async () => {
+      const first = await create(SKU_LESS, tenant, 'gift-1');
+      const foreign = await create(SKU_LESS, other, 'gift-1');
+      expect(foreign.replayed).toBe(false);
+      expect(foreign.product.id).not.toBe(first.product.id);
+      const crossed = { ...other, workspaceId: tenant.workspaceId };
+      expect((await refusal(create(SKU_LESS, crossed, 'gift-1'))).kind).toBe('forbidden');
+    });
+
+    it('authorizes the stored member and role before any replay, so a removed or demoted actor gets nothing back', async () => {
+      const admin = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.ADMIN);
+      await create(SKU_LESS, admin, 'gift-1');
+      const before = await catalogCounts(db);
+
+      await db
+        .update(workspaceMembers)
+        .set({ role: WorkspaceRole.AGENT })
+        .where(eq(workspaceMembers.id, admin.memberId));
+      expect((await refusal(create(SKU_LESS, admin, 'gift-1'))).kind).toBe('forbidden');
+      expect((await refusal(create({ name: 'Other' }, admin, 'gift-1'))).kind).toBe('forbidden');
+
+      await db
+        .update(workspaceMembers)
+        .set({ role: WorkspaceRole.ADMIN, removedAt: new Date() })
+        .where(eq(workspaceMembers.id, admin.memberId));
+      expect((await refusal(create(SKU_LESS, admin, 'gift-1'))).kind).toBe('forbidden');
+
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: null })
+        .where(eq(workspaceMembers.id, admin.memberId));
+      await db
+        .update(workspaces)
+        .set({ status: 'deleting' })
+        .where(eq(workspaces.id, tenant.workspaceId));
+      expect((await refusal(create(SKU_LESS, admin, 'gift-1'))).kind).toBe('forbidden');
+      expect(await catalogCounts(db)).toEqual(before);
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('is forbidden, not a key error, for an unauthorized caller with a malformed key', async () => {
+      const agent = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.AGENT);
+      expect((await refusal(create(SKU_LESS, agent, ''))).kind).toBe('forbidden');
+    });
+
+    it.each(['', ' ', 'two words', 'k'.repeat(129), 'clé'])(
+      'refuses the malformed key %j and writes nothing',
+      async (key) => {
+        const error = await refusal(create(SKU_LESS, tenant, key));
+        expect(error.kind).toBe('validation_failed');
+        expect(error.fields).toHaveProperty(['Idempotency-Key']);
+        expect(await catalogCounts(db)).toEqual(ZERO_COUNTS);
+        expect(await createRequestCount(db)).toBe(0);
+      }
+    );
+
+    it('accepts a key of exactly 128 printable characters', async () => {
+      const result = await create(SKU_LESS, tenant, 'z'.repeat(128));
+      expect(result.replayed).toBe(false);
+    });
+
+    it('creates exactly one product when many identical SKU-less requests race on one key', async () => {
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () => create(SKU_LESS, tenant, 'race-1'))
+      );
+      expect(results.filter((result) => !result.replayed)).toHaveLength(1);
+      expect(new Set(results.map((result) => result.product.id)).size).toBe(1);
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('lets one racing body win a key and refuses the others as idempotency_conflict', async () => {
+      const results = await Promise.allSettled(
+        Array.from({ length: 6 }, (_, index) =>
+          create(
+            { name: `Racer ${index % 3}`, variants: [{ salePriceMinor: 5 }] },
+            tenant,
+            'race-2'
+          )
+        )
+      );
+      expect(results.some((result) => result.status === 'fulfilled')).toBe(true);
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          expect((result.reason as ProductRequestError).kind).toBe('idempotency_conflict');
+        }
+      }
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('keeps independent keys independent under concurrency', async () => {
+      const results = await Promise.all(
+        Array.from({ length: 6 }, (_, index) => create(SKU_LESS, tenant, `many-${index}`))
+      );
+      expect(new Set(results.map((result) => result.product.id)).size).toBe(6);
+      expect(await createRequestCount(db)).toBe(6);
+    });
+
+    it('does not record or burn a key when the write rolls back, so a retry can still create', async () => {
+      await db.execute(sql`
+        create function public.reject_boom() returns trigger language plpgsql as $$
+        begin
+          if new.sku = 'BOOM' then raise exception 'synthetic failure'; end if;
+          return new;
+        end $$`);
+      await db.execute(sql`
+        create trigger reject_boom before insert on product_variants
+        for each row execute function public.reject_boom()`);
+      const input = {
+        name: 'Doomed',
+        variants: [
+          { label: 'a', sku: 'OK-1', salePriceMinor: 1 },
+          { label: 'b', sku: 'BOOM', salePriceMinor: 1 },
+        ],
+      };
+      try {
+        await expect(create(input, tenant, 'boom-1')).rejects.toThrow();
+        expect(await catalogCounts(db)).toEqual(ZERO_COUNTS);
+        expect(await createRequestCount(db)).toBe(0);
+      } finally {
+        await db.execute(sql`drop trigger reject_boom on product_variants`);
+        await db.execute(sql`drop function public.reject_boom()`);
+      }
+      const retried = await create(input, tenant, 'boom-1');
+      expect(retried.replayed).toBe(false);
+      expect(await createRequestCount(db)).toBe(1);
+    });
+
+    it('does not record a key for a request refused with a SKU conflict', async () => {
+      await create({ name: 'First', variants: [{ sku: 'TAKEN', salePriceMinor: 1 }] });
+      const body = { name: 'Second', variants: [{ sku: 'TAKEN', salePriceMinor: 1 }] };
+      expect((await refusal(create(body, tenant, 'sku-key'))).kind).toBe('sku_conflict');
+      expect(await createRequestCount(db)).toBe(1);
+      expect((await refusal(create(body, tenant, 'sku-key'))).kind).toBe('sku_conflict');
+    });
+
+    it('persists only the key, a hash, the product id and a timestamp, with no body or member data', async () => {
+      const result = await create(
+        {
+          name: 'Sensitive Name 9f3',
+          description: 'Private words',
+          variants: [{ salePriceMinor: 7 }],
+        },
+        tenant,
+        'min-1'
+      );
+      const rows = await db.select().from(productCreateRequests);
+      expect(rows).toEqual([
+        {
+          workspaceId: tenant.workspaceId,
+          idempotencyKey: 'min-1',
+          requestHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          productId: result.product.id,
+          createdAt: expect.any(Date),
+        },
+      ]);
+      const serialized = JSON.stringify(rows);
+      expect(serialized).not.toContain('Sensitive');
+      expect(serialized).not.toContain('Private');
+      expect(serialized).not.toContain(tenant.memberId);
+      expect(serialized).not.toContain(tenant.userId);
+    });
+
+    it('writes no stock movement, order or audit row on create or on replay', async () => {
+      await create(SKU_LESS, tenant, 'gift-1');
+      await create(SKU_LESS, tenant, 'gift-1');
+      expect(await catalogCounts(db)).toEqual({ ...ZERO_COUNTS, products: 1, variants: 1 });
+    });
+
+    it('enforces the record constraints in the database itself', async () => {
+      const first = await create(SKU_LESS, tenant, 'gift-1');
+      const second = await create(SKU_LESS, other, 'gift-9');
+      const base = {
+        workspaceId: tenant.workspaceId,
+        idempotencyKey: 'direct-1',
+        requestHash: 'a'.repeat(64),
+        productId: first.product.id,
+      };
+      const attempts = [
+        { ...base },
+        { ...base, productId: second.product.id },
+        { ...base, idempotencyKey: 'gift-1', productId: second.product.id },
+        { ...base, idempotencyKey: 'bad key' },
+        { ...base, idempotencyKey: 'x'.repeat(129) },
+        { ...base, idempotencyKey: 'other-1', requestHash: 'not-a-hash' },
+        { ...base, idempotencyKey: 'other-2', requestHash: 'A'.repeat(64) },
+      ];
+      for (const values of attempts) {
+        await expect(db.insert(productCreateRequests).values(values)).rejects.toThrow();
+      }
+      expect(await createRequestCount(db)).toBe(2);
     });
   });
 });

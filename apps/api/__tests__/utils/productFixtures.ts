@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { WorkspaceRole } from '@repo/contracts';
 import {
   auditEvents,
+  productCreateRequests,
   productVariants,
   products,
   stockMovements,
@@ -78,6 +79,12 @@ export async function catalogCounts(db: Database) {
     orders: orderRows!.total,
     auditEvents: auditRows!.total,
   };
+}
+
+/** Counts the durable idempotency records, which the catalog counts leave out so existing expectations stay exact. */
+export async function createRequestCount(db: Database): Promise<number> {
+  const [rows] = await db.select({ total: count() }).from(productCreateRequests);
+  return rows!.total;
 }
 
 /** A valid request body: one product with two priced variants, with overrides. */

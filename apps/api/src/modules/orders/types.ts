@@ -6,6 +6,10 @@ import type {
   Permission,
   PublicOrder,
 } from '@repo/contracts';
+import type { Database } from '@repo/database';
+
+/** The transaction handle a service receives inside `db.transaction`. */
+export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 export type CreateOrderRequest = {
   workspaceId: string;
@@ -27,6 +31,7 @@ export type ListOrdersRequest = {
   workspaceId: string;
   permissions: readonly Permission[];
   query: ListOrdersQuery;
+  search?: { text: string; memberId: string; userId: string };
 };
 
 /** Pages one workspace's orders, newest first. */
@@ -40,3 +45,168 @@ export type GetOrderRequest = {
 
 /** Reads one order of the workspace, or null when it does not exist there. */
 export type OrderReader = (request: GetOrderRequest) => Promise<OrderDetail | null>;
+
+export type ConfirmOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id, recorded on each stock reservation. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ConfirmOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already confirmed, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Confirms one new order of the workspace and reserves its stock, or replays an earlier confirmation. */
+export type OrderConfirmer = (request: ConfirmOrderRequest) => Promise<ConfirmOrderResult>;
+
+export type CancelOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id, recorded on each stock release. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type CancelOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already cancelled, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Cancels one pre-dispatch order of the workspace and releases its reserved stock, or replays an earlier cancellation. */
+export type OrderCanceller = (request: CancelOrderRequest) => Promise<CancelOrderResult>;
+
+export type ShipOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id, recorded on each stock deduction. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ShipOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already shipped, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Ships one processing, packed order of the workspace and deducts its reserved stock, or replays an earlier shipment. */
+export type OrderShipper = (request: ShipOrderRequest) => Promise<ShipOrderResult>;
+
+export type DeliverOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type DeliverOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already delivered, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Marks one shipped order of the workspace delivered, or replays an earlier delivery. Stock is not touched. */
+export type OrderDeliverer = (request: DeliverOrderRequest) => Promise<DeliverOrderResult>;
+
+export type ProcessOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ProcessOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already processing, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Moves one confirmed order of the workspace to processing, or replays an earlier move. Stock and fulfilment are not touched. */
+export type OrderProcessor = (request: ProcessOrderRequest) => Promise<ProcessOrderResult>;
+
+export type PackOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+  /** The order version the caller last saw; the step applies only at exactly this version, and a retry only at this version plus one. */
+  expectedVersion: number;
+};
+
+export type PackOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already packed, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Packs one processing order of the workspace, or replays an earlier pack. Stock is not touched. */
+export type OrderPacker = (request: PackOrderRequest) => Promise<PackOrderResult>;
+
+export type UnpackOrderRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+  /** The order version the caller last saw; the step applies only at exactly this version, and a retry only at this version plus one. */
+  expectedVersion: number;
+};
+
+export type UnpackOrderResult = {
+  order: PublicOrder;
+  /** True when the order was already unpacked, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Moves one packed, processing order of the workspace back to unfulfilled, or replays an earlier unpack. Stock is not touched. */
+export type OrderUnpacker = (request: UnpackOrderRequest) => Promise<UnpackOrderResult>;
+
+export type ReturnToOriginRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ReturnToOriginResult = {
+  order: PublicOrder;
+  /** True when the parcel was already marked returned to origin, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Marks one shipped order of the workspace returned to origin (fulfilment only), or replays an earlier mark. Stock and payments are not touched. */
+export type OrderReturnedToOriginMarker = (
+  request: ReturnToOriginRequest
+) => Promise<ReturnToOriginResult>;
+
+export type ReturnStepRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ReturnStepResult = {
+  order: PublicOrder;
+  /** True when the return was already in the target status, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Records a customer return request on one delivered or returned-to-origin order, or replays it. Stock and payments are not touched. */
+export type OrderReturnRequester = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+/** Approves a requested return of one order, or replays the approval. Nothing is received, restocked or refunded. */
+export type OrderReturnApprover = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+/** Rejects a requested return of one order, or replays the rejection. Rejected is terminal. */
+export type OrderReturnRejecter = (request: ReturnStepRequest) => Promise<ReturnStepResult>;

@@ -2,16 +2,34 @@ import { createHash } from 'node:crypto';
 
 import {
   canonicalizeCreateOrderInput,
+  isWorkspaceRole,
   MAX_MINOR_UNITS,
   OrderDomainError,
+  roleHasPermission,
+  toPublicOrder,
+  WorkspaceStatus,
   type CreateManualOrderInput,
   type OrderRecord,
+  type Permission,
+  type PublicOrder,
+  type StockLevel,
 } from '@repo/contracts';
-import type { orderItems, orders } from '@repo/database';
+import {
+  productVariants,
+  products,
+  workspaceMembers,
+  workspaces,
+  type orderItems,
+  type orders,
+} from '@repo/database';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { ORDER_CURSOR_VERSION } from './constants';
 import { OrderRequestError } from './errors';
+import type { Tx } from './types';
+
+const actorIdSchema = z.uuid();
 
 /** The only cursor payload accepted: a version tag and a positive order sequence. */
 const orderCursorSchema = z.strictObject({
@@ -64,6 +82,7 @@ export function toOrderRecord(
   }
   return {
     id: order.id,
+    version: order.version,
     orderNumber: order.orderNumber,
     customerId: order.customerId,
     conversationId: order.conversationId,
@@ -116,6 +135,21 @@ export function toOrderRecord(
   };
 }
 
+/** Builds the public order for a member, hiding the linked conversation unless both the stored role and the request's own claim allow reading the inbox. */
+export function toMemberVisibleOrder(
+  order: typeof orders.$inferSelect,
+  items: (typeof orderItems.$inferSelect)[],
+  permissions: readonly Permission[],
+  canReadInbox: boolean
+): PublicOrder {
+  const publicOrder = toPublicOrder(toOrderRecord(order, items));
+  return {
+    ...publicOrder,
+    conversationId:
+      canReadInbox && permissions.includes('inbox.read') ? publicOrder.conversationId : null,
+  };
+}
+
 /** Encodes the last order sequence of a page as an opaque base64url token. */
 export function encodeOrderCursor(orderSequence: number): string {
   return Buffer.from(JSON.stringify({ v: ORDER_CURSOR_VERSION, s: orderSequence })).toString(
@@ -135,4 +169,123 @@ export function decodeOrderCursor(token: string): number | null {
   } catch {
     return null;
   }
+}
+
+/** The locked stock levels of the requested variants, plus the ones archived (or whose product is archived) at lock time. */
+export type LockedVariants = {
+  levels: Map<string, StockLevel>;
+  unavailable: Set<string>;
+};
+
+/**
+ * Locks the products of the variants `FOR SHARE` in id order and returns their status as of the lock.
+ * A share lock lets confirmations run in parallel but blocks a concurrent product update until this
+ * transaction ends, so a product archived before the lock is seen and one archived after it waits.
+ */
+async function lockProductStatuses(
+  tx: Tx,
+  workspaceId: string,
+  variantIds: string[]
+): Promise<Map<string, string>> {
+  const owners = await tx
+    .selectDistinct({ productId: productVariants.productId })
+    .from(productVariants)
+    .where(
+      and(eq(productVariants.workspaceId, workspaceId), inArray(productVariants.id, variantIds))
+    );
+  if (owners.length === 0) {
+    return new Map();
+  }
+  const rows = await tx
+    .select({ id: products.id, status: products.status })
+    .from(products)
+    .where(
+      and(
+        eq(products.workspaceId, workspaceId),
+        inArray(
+          products.id,
+          owners.map((owner) => owner.productId)
+        )
+      )
+    )
+    .orderBy(asc(products.id))
+    .for('share');
+  return new Map(rows.map((row) => [row.id, row.status]));
+}
+
+/**
+ * Locks the products first (parent before child, in id order) and then the variants in id order, so
+ * concurrent confirmations take shared rows in one sequence and cannot deadlock, and a product cannot
+ * be archived between the status check and the reservation.
+ */
+export async function lockVariantLevels(
+  tx: Tx,
+  workspaceId: string,
+  variantIds: string[]
+): Promise<LockedVariants> {
+  const productStatuses = await lockProductStatuses(tx, workspaceId, variantIds);
+  const rows = await tx
+    .select({
+      id: productVariants.id,
+      productId: productVariants.productId,
+      onHand: productVariants.onHand,
+      reserved: productVariants.reserved,
+      variantStatus: productVariants.status,
+    })
+    .from(productVariants)
+    .where(
+      and(eq(productVariants.workspaceId, workspaceId), inArray(productVariants.id, variantIds))
+    )
+    .orderBy(asc(productVariants.id))
+    .for('update');
+  if (rows.length !== variantIds.length) {
+    throw new Error('order_variant_missing');
+  }
+  if (rows.some((row) => !productStatuses.has(row.productId))) {
+    throw new Error('order_product_changed');
+  }
+  return {
+    levels: new Map(rows.map((row) => [row.id, { onHand: row.onHand, reserved: row.reserved }])),
+    unavailable: new Set(
+      rows
+        .filter(
+          (row) => row.variantStatus !== 'active' || productStatuses.get(row.productId) !== 'active'
+        )
+        .map((row) => row.id)
+    ),
+  };
+}
+
+/**
+ * Confirms, inside the open transaction and before any order is read, that the acting member is still an
+ * active member of this active workspace and that their stored role grants the permission. The member row
+ * is share-locked until the transaction ends, so a concurrent removal waits for this write. Returns whether
+ * the stored role may read the inbox, which the request's own claim can only narrow.
+ */
+export async function authorizeOrderActor(
+  tx: Tx,
+  actor: { workspaceId: string; memberId: string },
+  permission: Permission
+): Promise<boolean> {
+  const { workspaceId, memberId } = actor;
+  if (!actorIdSchema.safeParse(workspaceId).success || !actorIdSchema.safeParse(memberId).success) {
+    throw new OrderRequestError('forbidden');
+  }
+  const [member] = await tx
+    .select({ role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.id, memberId),
+        isNull(workspaceMembers.removedAt),
+        eq(workspaces.status, WorkspaceStatus.ACTIVE)
+      )
+    )
+    .for('share', { of: workspaceMembers });
+  if (!member || !isWorkspaceRole(member.role) || !roleHasPermission(member.role, permission)) {
+    throw new OrderRequestError('forbidden');
+  }
+  return roleHasPermission(member.role, 'inbox.read');
 }

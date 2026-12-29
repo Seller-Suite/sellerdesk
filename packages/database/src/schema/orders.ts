@@ -7,6 +7,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -88,6 +89,12 @@ export const productVariants = pgTable(
       foreignColumns: [products.workspaceId, products.id],
     }),
     unique('product_variants_key_0').on(t.workspaceId, t.id),
+    unique('product_variants_catalog_price_key').on(
+      t.workspaceId,
+      t.productId,
+      t.id,
+      t.salePriceMinor
+    ),
     uniqueIndex('product_variants_idx_0')
       .on(t.workspaceId, t.sku)
       .where(sql`sku is not null`),
@@ -109,6 +116,36 @@ export const productVariants = pgTable(
     ),
     check('product_variants_rule_5', sql`on_hand >= 0 and reserved >= 0 and reserved <= on_hand`),
     check('product_variants_rule_6', sql.raw(`on_hand <= ${MAX}`)),
+  ]
+).enableRLS();
+
+/**
+ * The durable record of one product create: which product an idempotency key made and a hash of the
+ * request (workspace, acting member and canonical body) that made it. It keeps no body, member or
+ * customer data, so a retry rebuilds its response from the product rows.
+ */
+export const productCreateRequests = pgTable(
+  'product_create_requests',
+  {
+    workspaceId: tenantColumn(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    productId: uuid('product_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'product_create_requests_pk', columns: [t.workspaceId, t.idempotencyKey] }),
+    foreignKey({
+      name: 'product_create_requests_product_id_fk',
+      columns: [t.workspaceId, t.productId],
+      foreignColumns: [products.workspaceId, products.id],
+    }),
+    unique('product_create_requests_key_0').on(t.workspaceId, t.productId),
+    check(
+      'product_create_requests_rule_0',
+      matches('idempotency_key', domain.IDEMPOTENCY_KEY_PATTERN)
+    ),
+    check('product_create_requests_rule_1', sql`request_hash ~ '^[0-9a-f]{64}$'`),
   ]
 ).enableRLS();
 
@@ -364,6 +401,8 @@ export const stockMovements = pgTable(
       columns: [t.workspaceId, t.createdByMemberId],
       foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.id],
     }),
+    // Lets a request record point at a movement through a composite, tenant-safe foreign key.
+    unique('stock_movements_key_0').on(t.workspaceId, t.id),
     uniqueIndex('stock_movements_idx_0')
       .on(t.workspaceId, t.orderItemId, t.kind)
       .where(sql`order_item_id is not null`),
@@ -385,6 +424,39 @@ export const stockMovements = pgTable(
         `reason is null or (char_length(reason) between 1 and ${domain.STOCK_REASON_MAX_LENGTH} and reason ~ '[^[:space:]]')`
       )
     ),
+  ]
+).enableRLS();
+
+/**
+ * The durable record of one manual stock adjustment: which movement an idempotency key made and a hash
+ * of the request (workspace, acting member, variant, quantity and reason) that made it. It keeps no
+ * reason, member or customer data, so a retry rebuilds its response from the movement and variant rows.
+ */
+export const stockAdjustmentRequests = pgTable(
+  'stock_adjustment_requests',
+  {
+    workspaceId: tenantColumn(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    movementId: uuid('movement_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'stock_adjustment_requests_pk',
+      columns: [t.workspaceId, t.idempotencyKey],
+    }),
+    foreignKey({
+      name: 'stock_adjustment_requests_movement_id_fk',
+      columns: [t.workspaceId, t.movementId],
+      foreignColumns: [stockMovements.workspaceId, stockMovements.id],
+    }),
+    unique('stock_adjustment_requests_key_0').on(t.workspaceId, t.movementId),
+    check(
+      'stock_adjustment_requests_rule_0',
+      matches('idempotency_key', domain.IDEMPOTENCY_KEY_PATTERN)
+    ),
+    check('stock_adjustment_requests_rule_1', sql`request_hash ~ '^[0-9a-f]{64}$'`),
   ]
 ).enableRLS();
 

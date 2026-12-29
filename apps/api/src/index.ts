@@ -1,11 +1,25 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { cancelOrder } from './modules/orders/cancelOrder';
+import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
+import {
+  deliverOrder,
+  packOrder,
+  processOrder,
+  returnOrderToOrigin,
+  shipOrder,
+  unpackOrder,
+} from './modules/orders/fulfilOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
+import { approveReturn, rejectReturn, requestReturn } from './modules/orders/returnOrder';
 import { createOrderRoutes } from './modules/orders/routes';
+import { adjustStock } from './modules/productManagement/adjustStock';
 import { createProduct } from './modules/productManagement/createProduct';
 import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
+import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
+import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
@@ -110,13 +124,32 @@ const orderRoutes = createOrderRoutes({
   createEnabled: isOrderCreateEnabled(env),
   listOrders: (request) => listOrders(db, request),
   readOrder: (request) => getOrder(db, request),
+  confirmOrder: (request) => confirmOrder(db, request),
+  cancelOrder: (request) => cancelOrder(db, request),
+  processOrder: (request) => processOrder(db, request),
+  packOrder: (request) => packOrder(db, request),
+  shipOrder: (request) => shipOrder(db, request),
+  deliverOrder: (request) => deliverOrder(db, request),
+  unpackOrder: (request) => unpackOrder(db, request),
+  returnOrderToOrigin: (request) => returnOrderToOrigin(db, request),
+  requestReturn: (request) => requestReturn(db, request),
+  approveReturn: (request) => approveReturn(db, request),
+  rejectReturn: (request) => rejectReturn(db, request),
 });
 const productRoutes = createProductRoutes({
   db,
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
   createProduct: (request) => createProduct(db, request, catalogWritePolicy),
+  adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
   createEnabled: isCatalogWritesEnabled(env),
+});
+// Payments and refunds share the order-write gate (ORDERS_CREATE_ENABLED), which is off by default.
+const orderPaymentRoutes = createOrderPaymentRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  recordLedgerEntry: (request) => recordLedgerEntry(db, request),
+  writesEnabled: isOrderCreateEnabled(env),
 });
 const app = createApp({
   webhookRoutes: metaWebhook({
@@ -130,6 +163,7 @@ const app = createApp({
   productRoutes,
   workspaceRoutes,
   orderRoutes,
+  orderPaymentRoutes,
 });
 
 const server = Bun.serve({
