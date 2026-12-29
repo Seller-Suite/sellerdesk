@@ -10,6 +10,8 @@ import {
   SKU_MAX_LENGTH,
 } from './constants';
 
+import { calculateCatalogSalePrice, catalogVariantDetailsSchema } from './catalogOptions';
+
 const count = z.int().min(0).max(MAX_MINOR_UNITS);
 const limit = z
   .string()
@@ -50,6 +52,7 @@ export const catalogVariantSchema = z
     label: z.string().max(ORDER_TEXT_MAX_LENGTH).nullable(),
     currency: z.string().regex(/^[A-Z]{3}$/),
     salePriceMinor: count,
+    details: catalogVariantDetailsSchema.optional(),
     taxBasisPoints: z.int().min(0).max(BASIS_POINTS_MAX),
     onHand: count,
     reserved: count,
@@ -58,7 +61,20 @@ export const catalogVariantSchema = z
   })
   .refine(
     (value) => value.reserved <= value.onHand && value.available === value.onHand - value.reserved
-  );
+  )
+  .refine((value) => {
+    if (!value.details) return true;
+    try {
+      return (
+        calculateCatalogSalePrice(
+          value.details.regularPriceMinor,
+          value.details.discount ?? undefined
+        ) === value.salePriceMinor
+      );
+    } catch {
+      return false;
+    }
+  }, 'Variant detail pricing must match the effective sale price.');
 
 export const catalogProductsPageSchema = z.strictObject({
   items: z.array(catalogProductSchema).max(100),
