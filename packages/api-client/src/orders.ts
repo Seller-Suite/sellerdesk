@@ -2,6 +2,7 @@ import {
   listOrdersResponseSchema,
   orderDetailSchema,
   type ListOrdersQuery,
+  type SearchOrdersBody,
   type ListOrdersResponse,
   type OrderDetail,
 } from '@repo/contracts';
@@ -39,4 +40,19 @@ export async function getOrder(
   const body: unknown = await response.json();
   const order = body && typeof body === 'object' && 'order' in body ? body.order : undefined;
   return orderDetailSchema.parse(order);
+}
+
+/** Searches via a non-caching JSON body: customer names and phone fragments never enter a URL. */
+export async function searchOrders(
+  client: ApiClient,
+  workspaceId: string,
+  body: SearchOrdersBody,
+  { signal }: { signal?: AbortSignal } = {}
+): Promise<ListOrdersResponse> {
+  const response = await client.api.workspaces[':workspaceId'].orders.search.$post(
+    { param: { workspaceId }, json: body },
+    { init: { signal, cache: 'no-store' } }
+  );
+  if (!response.ok) throw await toApiError(response);
+  return listOrdersResponseSchema.parse(await response.json());
 }
