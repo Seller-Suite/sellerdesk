@@ -1,6 +1,7 @@
 import {
   ORDER_NUMBER_PATTERN,
   ORDER_STATUSES,
+  orderSearchTextSchema,
   type OrderListItem,
   type Permission,
   type OrderStatus,
@@ -56,16 +57,23 @@ function WorkspaceOrders({
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<OrderStatus>();
   const [draft, setDraft] = useState('');
-  const [number, setNumber] = useState<string>();
+  const [submitted, setSubmitted] = useState<string>();
   const [selected, setSelected] = useState<string>();
-  const normalized = draft.trim().toUpperCase();
-  const invalid = normalized.length > 0 && !ORDER_NUMBER_PATTERN.test(normalized);
+  const canSearchCustomer = permissions.includes('inbox.read');
+  const parsed = orderSearchTextSchema.safeParse(draft);
+  const invalid = draft.trim().length > 0 && !parsed.success;
+  const exactNumber =
+    submitted && ORDER_NUMBER_PATTERN.test(submitted.toUpperCase())
+      ? submitted.toUpperCase()
+      : undefined;
+  const search = exactNumber ? undefined : submitted;
   const query = useOrderList(
     userId,
     workspaceId,
     permissions,
-    { limit: 25, status, orderNumber: number },
-    !selected
+    { limit: 25, status, orderNumber: exactNumber },
+    !selected,
+    search
   );
   const orders = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (selected)
@@ -88,9 +96,15 @@ function WorkspaceOrders({
       <Text className="mb-4 text-muted-foreground">Track your orders and payments.</Text>
       <View className="mb-3 gap-2 lg:flex-row lg:items-center">
         <TextInput
-          accessibilityLabel="Full order number"
-          placeholder="ORD-000123"
-          autoCapitalize="characters"
+          accessibilityLabel="Search orders"
+          placeholder={
+            canSearchCustomer ? 'Order, product, SKU, name or phone' : 'Order, product or SKU'
+          }
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={128}
           value={draft}
           onChangeText={setDraft}
           invalid={invalid}
@@ -99,20 +113,20 @@ function WorkspaceOrders({
         <Button
           label="Find order"
           disabled={invalid}
-          onPress={() => setNumber(normalized || undefined)}
+          onPress={() => setSubmitted(parsed.success ? parsed.data : undefined)}
         />
         <Button
           label="Clear search"
           variant="secondary"
           onPress={() => {
             setDraft('');
-            setNumber(undefined);
+            setSubmitted(undefined);
           }}
         />
       </View>
       {invalid ? (
         <Text accessibilityRole="alert" className="mb-2 text-destructive">
-          Enter a full order number, for example ORD-000123.
+          Enter at least three letters or digits.
         </Text>
       ) : null}
       <View className="mb-3 flex-row flex-wrap gap-2">
@@ -146,11 +160,11 @@ function WorkspaceOrders({
           ListEmptyComponent={
             <View className="gap-2 rounded-lg border border-border bg-card p-4">
               <Text variant="title">
-                {number || status ? 'No matching orders' : 'No orders yet'}
+                {submitted || status ? 'No matching orders' : 'No orders yet'}
               </Text>
               <Text className="text-muted-foreground">
-                {number || status
-                  ? 'Try another order number or status.'
+                {submitted || status
+                  ? 'Try a different search or status.'
                   : 'Orders will appear here when they are recorded.'}
               </Text>
             </View>

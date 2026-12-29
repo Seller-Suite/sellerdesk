@@ -6,6 +6,7 @@ import { useState, type PropsWithChildren } from 'react';
 import OrdersRoute from '@/app/(workspace)/orders';
 
 const mockList = jest.fn();
+const mockSearch = jest.fn();
 const mockDetail = jest.fn();
 const mockConfirm = jest.fn();
 let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
@@ -19,6 +20,7 @@ jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => ({}),
   listOrders: (...args: unknown[]) => mockList(...args),
+  searchOrders: (...args: unknown[]) => mockSearch(...args),
   getOrderDetail: (...args: unknown[]) => mockDetail(...args),
   confirmOrder: (...args: unknown[]) => mockConfirm(...args),
 }));
@@ -82,6 +84,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
   mockList.mockResolvedValue({ items: [row], nextCursor: null });
+  mockSearch.mockResolvedValue({ items: [], nextCursor: null });
   mockDetail.mockResolvedValue(detail);
 });
 
@@ -149,4 +152,83 @@ it('shows a retryable list failure rather than rendering an empty state', async 
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load orders.');
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('No orders yet')).toBeOnTheScreen();
+});
+
+it('submits wildcard search only explicitly and pages using the search endpoint, then clears back to the list', async () => {
+  mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'inbox.read'] };
+  mockSearch
+    .mockResolvedValueOnce({ items: [row], nextCursor: 'test-search-next' })
+    .mockResolvedValue({ items: [], nextCursor: null });
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  const input = await screen.findByLabelText('Search orders');
+  await fireEvent.changeText(input, 'TEST-ONLY %_ Product');
+  expect(mockSearch).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Find order' }));
+  await waitFor(() =>
+    expect(mockSearch.mock.calls[0]?.[2]).toMatchObject({
+      search: 'TEST-ONLY %_ Product',
+      limit: 25,
+    })
+  );
+  expect(mockList).toHaveBeenCalledTimes(1);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Load more orders' }));
+  await waitFor(() =>
+    expect(mockSearch.mock.calls[1]?.[2]).toMatchObject({
+      search: 'TEST-ONLY %_ Product',
+      cursor: 'test-search-next',
+    })
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Confirmed' }));
+  await waitFor(() =>
+    expect(mockSearch.mock.calls.at(-1)?.[2]).toMatchObject({
+      search: 'TEST-ONLY %_ Product',
+      status: 'confirmed',
+      cursor: undefined,
+    })
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
+  await waitFor(() =>
+    expect(mockList.mock.calls.at(-1)?.[2]).toMatchObject({
+      status: 'confirmed',
+      orderNumber: undefined,
+      cursor: undefined,
+    })
+  );
+  expect(await screen.findByRole('button', { name: 'Open order ORD-000001' })).toBeOnTheScreen();
+  expect(screen.getByLabelText('Search orders')).toHaveDisplayValue('');
+});
+
+it('keeps a full order number exact and rejects a short wildcard before transport', async () => {
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  const input = await screen.findByLabelText('Search orders');
+  await fireEvent.changeText(input, 'ab');
+  expect(screen.getByRole('button', { name: 'Find order' })).toBeDisabled();
+  expect(mockSearch).not.toHaveBeenCalled();
+  await fireEvent.changeText(input, 'ord-000001');
+  await fireEvent.press(screen.getByRole('button', { name: 'Find order' }));
+  await waitFor(() =>
+    expect(mockList.mock.calls.at(-1)?.[2]).toMatchObject({ orderNumber: 'ORD-000001' })
+  );
+  expect(await screen.findByRole('button', { name: 'Open order ORD-000001' })).toBeOnTheScreen();
+  expect(mockSearch).not.toHaveBeenCalled();
+});
+
+it('drops private search state on a changed permission set, without reissuing the old query', async () => {
+  mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'inbox.read'] };
+  mockSearch.mockResolvedValue({
+    items: [{ ...row, orderNumber: 'ORD-000002' }],
+    nextCursor: null,
+  });
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.changeText(await screen.findByLabelText('Search orders'), 'TEST-ONLY Recipient');
+  await fireEvent.press(screen.getByRole('button', { name: 'Find order' }));
+  expect(await screen.findByRole('button', { name: 'Open order ORD-000002' })).toBeOnTheScreen();
+  expect(mockSearch).toHaveBeenCalledTimes(1);
+  mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
+  mockList.mockResolvedValue({ items: [], nextCursor: null });
+  await view.rerender(<OrdersRoute />);
+  expect(await screen.findByText('No orders yet')).toBeOnTheScreen();
+  expect(screen.getByLabelText('Search orders')).toHaveDisplayValue('');
+  expect(screen.queryByRole('button', { name: 'Open order ORD-000002' })).toBeNull();
+  expect(mockSearch).toHaveBeenCalledTimes(1);
 });
