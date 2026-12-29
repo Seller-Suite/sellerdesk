@@ -133,6 +133,20 @@ export const orderVersionPreconditionSchema = z.strictObject({
 
 export type OrderVersionPrecondition = z.infer<typeof orderVersionPreconditionSchema>;
 
+/** The body of an inspected return restock: the order lines whose returned goods passed inspection and how many units go back on the shelf. Each line may appear once. */
+export const restockReturnInputSchema = z.strictObject({
+  lines: z
+    .array(z.strictObject({ orderItemId: z.uuid(), quantity: orderQuantitySchema }))
+    .min(1)
+    .max(ORDER_LINES_MAX)
+    .refine(
+      (lines) => new Set(lines.map((line) => line.orderItemId.toLowerCase())).size === lines.length,
+      'Each order line may appear only once.'
+    ),
+});
+
+export type RestockReturnInput = z.infer<typeof restockReturnInputSchema>;
+
 /** The stored order, including tenant, actor, idempotency and cost fields that never leave the server. */
 export const orderRecordSchema = publicOrderSchema.extend({
   workspaceId: z.uuid(),

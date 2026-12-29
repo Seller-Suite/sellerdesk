@@ -75,6 +75,7 @@ describe('Modal', () => {
     return installFakeDocument();
   }
 
+  // This first render lazily loads/transforms native Modal dependencies on a cold Jest worker.
   it('renders the content and a titled header only while open', async () => {
     const { rerender } = await renderModal(false);
 
@@ -89,7 +90,7 @@ describe('Modal', () => {
     expect(screen.getByLabelText('Customer details')).toBeOnTheScreen();
     expect(screen.getByText('Body text')).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'Customer details' })).toBeOnTheScreen();
-  });
+  }, 15_000);
 
   it('closes from the labelled close button, which is a 44 pt target', async () => {
     const onClose = jest.fn();

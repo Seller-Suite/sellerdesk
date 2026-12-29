@@ -106,16 +106,26 @@ export async function loadLineMovements(
     );
 }
 
-/** Classifies one line: exactly one reserve of the line's variant and quantity, plus at most one deduct of the same; anything else is a data fault. */
-function classifyLine(item: ItemRow, movements: MovementRow[]): LedgerState {
+/** Classifies one line: exactly one reserve of the line's variant and quantity, plus at most one deduct of the same; anything else is a data fault. When a return may have been restocked, one inspected restock of no more than the deduction is also valid, but only after a deduct. */
+function classifyLine(item: ItemRow, movements: MovementRow[], allowRestock: boolean): LedgerState {
   const reserves = movements.filter((movement) => movement.kind === 'reserve');
   const deducts = movements.filter((movement) => movement.kind === 'deduct');
+  const restocks = movements.filter((movement) => movement.kind === 'restock');
   const others = movements.filter(
-    (movement) => movement.kind !== 'reserve' && movement.kind !== 'deduct'
+    (movement) =>
+      movement.kind !== 'reserve' &&
+      movement.kind !== 'deduct' &&
+      !(allowRestock && movement.kind === 'restock')
   );
   const [reserve] = reserves;
   const [deduct] = deducts;
+  const [restock] = restocks;
   if (
+    (restock &&
+      (!deduct ||
+        restocks.length > 1 ||
+        !restock.inspected ||
+        restock.quantity > deduct.quantity)) ||
     others.length > 0 ||
     reserves.length !== 1 ||
     deducts.length > 1 ||
@@ -128,13 +138,18 @@ function classifyLine(item: ItemRow, movements: MovementRow[]): LedgerState {
   return deduct ? 'deducted' : 'reserved';
 }
 
-/** Classifies the whole order; every line must agree, so a half-shipped ledger fails closed. */
-export function classifyLedger(items: ItemRow[], movements: MovementRow[]): LedgerState {
+/** Classifies the whole order; every line must agree, so a half-shipped ledger fails closed. Restock rows are accepted only when the caller says a return may have put goods back. */
+export function classifyLedger(
+  items: ItemRow[],
+  movements: MovementRow[],
+  allowRestock = false
+): LedgerState {
   const states = new Set(
     items.map((item) =>
       classifyLine(
         item,
-        movements.filter((movement) => movement.orderItemId === item.id)
+        movements.filter((movement) => movement.orderItemId === item.id),
+        allowRestock
       )
     )
   );
@@ -456,7 +471,7 @@ async function deliverInTransaction(
   const movements = await loadLineMovements(tx, request.workspaceId, items);
 
   if (order.status === 'delivered' && order.fulfilmentStatus === 'delivered') {
-    if (classifyLedger(items, movements) !== 'deducted') {
+    if (classifyLedger(items, movements, true) !== 'deducted') {
       throw new Error('order_ledger_inconsistent');
     }
     return {
@@ -518,7 +533,7 @@ async function returnToOriginInTransaction(
 
   // A replay is only the exact target state, and the deducted stock must still be recorded as deducted.
   if (order.status === 'shipped' && order.fulfilmentStatus === 'rto') {
-    if (classifyLedger(items, movements) !== 'deducted') {
+    if (classifyLedger(items, movements, true) !== 'deducted') {
       throw new Error('order_ledger_inconsistent');
     }
     return {

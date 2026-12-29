@@ -18,7 +18,14 @@ import {
   unpackOrder,
 } from '../../src/modules/orders/fulfilOrder';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
-import { approveReturn, rejectReturn, requestReturn } from '../../src/modules/orders/returnOrder';
+import {
+  approveReturn,
+  closeReturn,
+  receiveReturn,
+  rejectReturn,
+  requestReturn,
+} from '../../src/modules/orders/returnOrder';
+import { restockReturn } from '../../src/modules/orders/restockReturn';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import { adjustStock } from '../../src/modules/productManagement/adjustStock';
 import { createProduct } from '../../src/modules/productManagement/createProduct';
@@ -122,6 +129,9 @@ describe('composed app: manual stock adjustment against order reserve, deduct an
         requestReturn: (request) => requestReturn(db, request),
         approveReturn: (request) => approveReturn(db, request),
         rejectReturn: (request) => rejectReturn(db, request),
+        receiveReturn: (request) => receiveReturn(db, request),
+        closeReturn: (request) => closeReturn(db, request),
+        restockReturn: (request) => restockReturn(db, request),
       }),
       productRoutes: createProductRoutes({
         db,

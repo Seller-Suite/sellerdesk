@@ -27,6 +27,10 @@ export const ORDER_MESSAGES = {
   RETURN_NOT_REQUESTABLE:
     'A return can be requested only for a delivered or returned-to-origin order with no earlier return.',
   RETURN_NOT_DECIDABLE: 'This return has not been requested, or has already been decided.',
+  RETURN_NOT_RECEIVABLE: 'This return is not approved, so it cannot be marked received.',
+  RETURN_NOT_CLOSABLE: 'This return has not been received, so it cannot be closed.',
+  RETURN_NOT_RESTOCKABLE: 'Only a received return can have goods restocked.',
+  RESTOCK_LINES_INVALID: 'Name only lines of this order, with no more than was deducted.',
 } as const;
 
 /** Version tag inside the opaque order cursor, so the format can change without breaking old tokens silently. */
@@ -76,3 +80,15 @@ export const ORDER_RETURN_APPROVE_PERMISSION: Permission = 'orders.create';
 
 /** Rejecting a return request changes no stock or payment, so it needs the same permission as placing an order. */
 export const ORDER_RETURN_REJECT_PERMISSION: Permission = 'orders.create';
+
+/** Marking an approved return received moves no stock or money, so it needs the same permission as placing an order. */
+export const ORDER_RETURN_RECEIVE_PERMISSION: Permission = 'orders.create';
+
+/** Closing a received return moves no stock or money, so it needs the same permission as placing an order. */
+export const ORDER_RETURN_CLOSE_PERMISSION: Permission = 'orders.create';
+
+/** Restocking inspected goods moves stock for an order, so it needs the same permission as shipping one (no separate stock permission exists for orders). */
+export const ORDER_RETURN_RESTOCK_PERMISSION: Permission = 'orders.create';
+
+/** The field name a refused restock reports a line problem under. */
+export const ORDER_RESTOCK_LINES_FIELD = 'lines';

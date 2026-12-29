@@ -9,6 +9,8 @@ import {
 
 import {
   approveReturn,
+  closeReturn,
+  receiveReturn,
   rejectReturn,
   requestReturn,
 } from '../../../src/modules/orders/returnOrder';
@@ -168,6 +170,8 @@ const STEPS = [
   { name: 'requestReturn', run: requestReturn, from: 'none', to: 'requested' },
   { name: 'approveReturn', run: approveReturn, from: 'requested', to: 'approved' },
   { name: 'rejectReturn', run: rejectReturn, from: 'requested', to: 'rejected' },
+  { name: 'receiveReturn', run: receiveReturn, from: 'approved', to: 'received' },
+  { name: 'closeReturn', run: closeReturn, from: 'received', to: 'closed' },
 ] as const;
 const ALL_RETURN_STATUSES = ['none', 'requested', 'approved', 'rejected', 'received', 'closed'];
 const RTO_STATES = { status: 'shipped', fulfilmentStatus: 'rto' };

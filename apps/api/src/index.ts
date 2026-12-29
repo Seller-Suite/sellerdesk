@@ -12,7 +12,14 @@ import {
   unpackOrder,
 } from './modules/orders/fulfilOrder';
 import { getOrder, listOrders } from './modules/orders/readOrders';
-import { approveReturn, rejectReturn, requestReturn } from './modules/orders/returnOrder';
+import { restockReturn } from './modules/orders/restockReturn';
+import {
+  approveReturn,
+  closeReturn,
+  receiveReturn,
+  rejectReturn,
+  requestReturn,
+} from './modules/orders/returnOrder';
 import { createOrderRoutes } from './modules/orders/routes';
 import { adjustStock } from './modules/productManagement/adjustStock';
 import { createProduct } from './modules/productManagement/createProduct';
@@ -135,6 +142,9 @@ const orderRoutes = createOrderRoutes({
   requestReturn: (request) => requestReturn(db, request),
   approveReturn: (request) => approveReturn(db, request),
   rejectReturn: (request) => rejectReturn(db, request),
+  receiveReturn: (request) => receiveReturn(db, request),
+  closeReturn: (request) => closeReturn(db, request),
+  restockReturn: (request) => restockReturn(db, request),
 });
 const productRoutes = createProductRoutes({
   db,

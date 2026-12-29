@@ -9,6 +9,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import {
   ORDER_MESSAGES,
   ORDER_RETURN_APPROVE_PERMISSION,
+  ORDER_RETURN_CLOSE_PERMISSION,
+  ORDER_RETURN_RECEIVE_PERMISSION,
   ORDER_RETURN_REJECT_PERMISSION,
   ORDER_RETURN_REQUEST_PERMISSION,
   ORDER_RETURN_STATUS_FIELD,
@@ -42,6 +44,22 @@ const APPROVE_STEP: ReturnStep = {
   to: 'approved',
   permission: ORDER_RETURN_APPROVE_PERMISSION,
   refusal: ORDER_MESSAGES.RETURN_NOT_DECIDABLE,
+};
+
+/** An approved return is marked received; the order status stays as it is and nothing is restocked. */
+const RECEIVE_STEP: ReturnStep = {
+  from: 'approved',
+  to: 'received',
+  permission: ORDER_RETURN_RECEIVE_PERMISSION,
+  refusal: ORDER_MESSAGES.RETURN_NOT_RECEIVABLE,
+};
+
+/** A received return is closed; closed is terminal, and closing does not restock or refund. */
+const CLOSE_STEP: ReturnStep = {
+  from: 'received',
+  to: 'closed',
+  permission: ORDER_RETURN_CLOSE_PERMISSION,
+  refusal: ORDER_MESSAGES.RETURN_NOT_CLOSABLE,
 };
 
 /** A requested return is rejected; rejected is terminal. */
@@ -85,7 +103,7 @@ async function returnStepInTransaction(
 
   // A replay is only the exact target return status, and the deducted stock must still be recorded as deducted.
   if (order.returnStatus === step.to) {
-    if (classifyLedger(items, movements) !== 'deducted') {
+    if (classifyLedger(items, movements, true) !== 'deducted') {
       throw new Error('order_ledger_inconsistent');
     }
     return {
@@ -110,7 +128,7 @@ async function returnStepInTransaction(
     }
     throw error;
   }
-  if (classifyLedger(items, movements) !== 'deducted') {
+  if (classifyLedger(items, movements, true) !== 'deducted') {
     throw new Error('order_ledger_inconsistent');
   }
   const moved = await applyReturnStep(tx, order, step.to);
@@ -169,4 +187,30 @@ export async function rejectReturn(
   request: ReturnStepRequest
 ): Promise<ReturnStepResult> {
   return runReturnStep(db, request, REJECT_STEP);
+}
+
+/**
+ * Marks an approved return received in one transaction (approved to received), with the same actor, workspace,
+ * lock and deducted-ledger checks as the earlier return steps. Only the return status and the order version
+ * change: the order status stays delivered or shipped, no stock is restocked (inspection and restock are a
+ * separate, later step) and no payment is refunded. Only the exact received state replays; a return that was
+ * never approved, was rejected, or is already closed is refused.
+ */
+export async function receiveReturn(
+  db: Database,
+  request: ReturnStepRequest
+): Promise<ReturnStepResult> {
+  return runReturnStep(db, request, RECEIVE_STEP);
+}
+
+/**
+ * Closes a received return in one transaction (received to closed, terminal), with the same checks. Closing
+ * writes no stock and no payment, so it is also how goods are written off without restock. Only the exact
+ * closed state replays; a return that is not yet received is refused.
+ */
+export async function closeReturn(
+  db: Database,
+  request: ReturnStepRequest
+): Promise<ReturnStepResult> {
+  return runReturnStep(db, request, CLOSE_STEP);
 }

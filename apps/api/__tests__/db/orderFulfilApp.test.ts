@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { WorkspaceRole } from '@repo/contracts';
 import {
   customers,
+  orderItems,
   orderPaymentEntries,
   orders,
   productVariants,
@@ -26,7 +27,14 @@ import {
   unpackOrder,
 } from '../../src/modules/orders/fulfilOrder';
 import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
-import { approveReturn, rejectReturn, requestReturn } from '../../src/modules/orders/returnOrder';
+import {
+  approveReturn,
+  closeReturn,
+  receiveReturn,
+  rejectReturn,
+  requestReturn,
+} from '../../src/modules/orders/returnOrder';
+import { restockReturn } from '../../src/modules/orders/restockReturn';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import { createOrderPaymentRoutes } from '../../src/modules/orderPayments';
 import { recordLedgerEntry } from '../../src/modules/orderPayments/recordLedgerEntry';
@@ -135,6 +143,9 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
         requestReturn: (request) => requestReturn(db, request),
         approveReturn: (request) => approveReturn(db, request),
         rejectReturn: (request) => rejectReturn(db, request),
+        receiveReturn: (request) => receiveReturn(db, request),
+        closeReturn: (request) => closeReturn(db, request),
+        restockReturn: (request) => restockReturn(db, request),
       }),
       orderPaymentRoutes: createOrderPaymentRoutes({
         getSessionUser,
@@ -1148,6 +1159,572 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
       expect((await states(orderId)).paymentStatus).toBe('paid');
       expect(await level()).toEqual({ onHand: 7, reserved: 0 });
       expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+    });
+  });
+
+  describe('return receipt and close', () => {
+    type ReturnStep = 'request' | 'approve' | 'reject' | 'receive' | 'close';
+    const DELIVERED = ['process', 'pack', 'ship', 'deliver'] as const;
+    const RTO = ['process', 'pack', 'ship', 'return-to-origin'] as const;
+
+    /** Posts one return step as the given user (the agent by default). */
+    function ret(app: App, orderId: string, name: ReturnStep, user?: CatalogActor) {
+      return send(app, `/orders/${orderId}/return/${name}`, { method: 'POST', user });
+    }
+
+    /** Runs the given return steps in order, each expected to succeed. */
+    async function walk(app: App, orderId: string, names: readonly ReturnStep[]) {
+      for (const name of names) {
+        expect((await ret(app, orderId, name)).status).toBe(200);
+      }
+    }
+
+    /** The stored order and return states and version. */
+    async function states(orderId: string) {
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      return {
+        status: row!.status,
+        fulfilmentStatus: row!.fulfilmentStatus,
+        returnStatus: row!.returnStatus,
+        paymentStatus: row!.paymentStatus,
+        version: row!.version,
+      };
+    }
+
+    it.each([
+      ['delivered', DELIVERED, { status: 'delivered', fulfilmentStatus: 'delivered' }],
+      ['returned to origin', RTO, { status: 'shipped', fulfilmentStatus: 'rto' }],
+    ] as const)(
+      'receives and closes the return on a %s order without restock, refund or a changed order status',
+      async (_label, path, parcel) => {
+        const app = composeApp({ orders: true });
+        const { orderId } = await orderAt(app, [...path]);
+        await walk(app, orderId, ['request', 'approve']);
+        const before = await snapshot();
+        const stockBefore = await level();
+        const v0 = await versionOf(orderId);
+
+        const received = await ret(app, orderId, 'receive');
+        expect(received.status).toBe(200);
+        expect((await received.json()).order).toMatchObject({
+          ...parcel,
+          returnStatus: 'received',
+          version: v0 + 1,
+        });
+        const closed = await ret(app, orderId, 'close');
+        expect(closed.status).toBe(200);
+        expect((await closed.json()).order).toMatchObject({
+          ...parcel,
+          returnStatus: 'closed',
+          version: v0 + 2,
+        });
+
+        expect(await states(orderId)).toMatchObject({ ...parcel, returnStatus: 'closed' });
+        const after = await snapshot();
+        expect(after.variants).toEqual(before.variants);
+        expect(after.movements).toEqual(before.movements);
+        expect(after.payments).toEqual(before.payments);
+        expect(await level()).toEqual(stockBefore);
+        expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+      }
+    );
+
+    it('leaves the order open to payments and refunds and never marks it returned or refunded', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, totalMinor } = await orderAt(app, [...DELIVERED]);
+      const half = Math.floor(totalMinor / 2);
+      const pay = (key: string, amountMinor: number, path = 'payments') =>
+        send(app, `/orders/${orderId}/${path}`, {
+          method: 'POST',
+          key,
+          body: { amountMinor, method: 'cash', reference: key.toUpperCase() },
+        });
+      expect((await pay('pay-rc-1', half)).status).toBe(201);
+      await walk(app, orderId, ['request', 'approve', 'receive']);
+      // The order is not terminal after receipt, so a payment is still accepted and does not block the close.
+      expect((await pay('pay-rc-2', totalMinor - half)).status).toBe(201);
+      const ledger = await db.select().from(orderPaymentEntries);
+      expect((await ret(app, orderId, 'close')).status).toBe(200);
+      expect(await db.select().from(orderPaymentEntries)).toEqual(ledger);
+      expect(ledger.every((entry) => entry.kind === 'payment')).toBe(true);
+      expect(await states(orderId)).toMatchObject({
+        status: 'delivered',
+        paymentStatus: 'paid',
+        returnStatus: 'closed',
+      });
+    });
+
+    it('refuses a receipt or close in any other return status and on any unreturnable order, writing nothing', async () => {
+      const app = composeApp({ orders: true });
+      const none = await orderAt(app, [...DELIVERED], 1);
+      const requested = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, requested.orderId, ['request']);
+      const approved = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, approved.orderId, ['request', 'approve']);
+      const rejected = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, rejected.orderId, ['request', 'reject']);
+      const closed = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, closed.orderId, ['request', 'approve', 'receive', 'close']);
+      const shipped = await orderAt(app, ['process', 'pack', 'ship'], 1);
+      const cancelled = await orderAt(app, [], 1);
+      await step(app, cancelled.orderId, 'cancel');
+      const before = await snapshot();
+      const cases: [ReturnStep, string[]][] = [
+        [
+          'receive',
+          [none, requested, rejected, closed, shipped, cancelled].map(({ orderId }) => orderId),
+        ],
+        [
+          'close',
+          [none, requested, approved, rejected, shipped, cancelled].map(({ orderId }) => orderId),
+        ],
+      ];
+      for (const [name, ids] of cases) {
+        for (const orderId of ids) {
+          const response = await ret(app, orderId, name);
+          expect(response.status).toBe(422);
+          expect((await response.json()).error.fields).toHaveProperty('returnStatus');
+        }
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('replays the latest step with 200 writing nothing, and refuses a late retry of any earlier step', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED]);
+      await walk(app, orderId, ['request', 'approve', 'receive']);
+      let before = await snapshot();
+      expect((await ret(app, orderId, 'receive')).status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+      // A late retry of the approval or request after the receipt is a different state, so it is refused, never re-applied.
+      for (const name of ['approve', 'request', 'reject'] as const) {
+        expect((await ret(app, orderId, name)).status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+
+      expect((await ret(app, orderId, 'close')).status).toBe(200);
+      before = await snapshot();
+      expect((await ret(app, orderId, 'close')).status).toBe(200);
+      for (const name of ['receive', 'approve', 'request', 'reject'] as const) {
+        expect((await ret(app, orderId, name)).status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+      expect((await states(orderId)).returnStatus).toBe('closed');
+    });
+
+    it('answers 503 for receive and close while the gate is off, even for a malformed id, and writes nothing', async () => {
+      const closed = composeApp({ orders: false });
+      const open = composeApp({ orders: true });
+      const { orderId } = await orderAt(open, [...DELIVERED], 1);
+      await walk(open, orderId, ['request', 'approve']);
+      const before = await snapshot();
+      for (const name of ['receive', 'close'] as const) {
+        expect((await ret(closed, orderId, name)).status).toBe(503);
+        expect(
+          (await send(closed, `/orders/not-a-uuid/return/${name}`, { method: 'POST' })).status
+        ).toBe(503);
+        const signedOut = await closed.request(
+          `/api/workspaces/${admin.workspaceId}/orders/${orderId}/return/${name}`,
+          { method: 'POST' }
+        );
+        expect(signedOut.status).toBe(401);
+        expect((await ret(closed, randomUUID(), name, outsider)).status).toBe(404);
+        const missing = await ret(open, randomUUID(), name);
+        const malformed = await send(open, `/orders/not-a-uuid/return/${name}`, { method: 'POST' });
+        expect(missing.status).toBe(404);
+        expect(await malformed.json()).toEqual(await missing.json());
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses a cross-tenant caller with 404 and a removed member with 403, writing nothing', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, orderId, ['request', 'approve', 'receive']);
+      const before = await snapshot();
+      for (const name of ['receive', 'close'] as const) {
+        expect((await ret(app, orderId, name, outsider)).status).toBe(404);
+      }
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.id, agent.memberId));
+      for (const name of ['receive', 'close'] as const) {
+        expect((await ret(app, orderId, name)).status).toBe(403);
+      }
+      expect(await snapshot()).toEqual(before);
+      // An admin who is still an active member can carry on, so the refusal was about the actor, not the order.
+      expect((await ret(app, orderId, 'close', admin)).status).toBe(200);
+    });
+
+    it('moves the order once when many identical receipts or closes arrive together', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId } = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, orderId, ['request', 'approve']);
+      const v0 = await versionOf(orderId);
+      const receipts = await Promise.all(
+        Array.from({ length: 6 }, () => ret(app, orderId, 'receive'))
+      );
+      expect(receipts.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect(await versionOf(orderId)).toBe(v0 + 1);
+      const closes = await Promise.all(Array.from({ length: 6 }, () => ret(app, orderId, 'close')));
+      expect(closes.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect(await versionOf(orderId)).toBe(v0 + 2);
+    });
+
+    it('settles a racing receive and close on an approved return consistently, and a racing reject loses to the approval', async () => {
+      const app = composeApp({ orders: true });
+      for (let round = 0; round < 6; round += 1) {
+        const { orderId } = await orderAt(app, [...DELIVERED], 1);
+        await walk(app, orderId, ['request', 'approve']);
+        const v0 = await versionOf(orderId);
+        const [received, closed, rejected] = await Promise.all([
+          ret(app, orderId, 'receive'),
+          ret(app, orderId, 'close'),
+          ret(app, orderId, 'reject'),
+        ]);
+        // Reject can never win once approved; close succeeds only when it runs after the receipt.
+        expect(rejected.status).toBe(422);
+        expect(received.status).toBe(200);
+        expect([200, 422]).toContain(closed.status);
+        const final = await states(orderId);
+        expect(final.returnStatus).toBe(closed.status === 200 ? 'closed' : 'received');
+        expect(final.version).toBe(v0 + (closed.status === 200 ? 2 : 1));
+      }
+      expect(await level()).toEqual({ onHand: 4, reserved: 0 });
+      expect(await movementKinds()).toEqual(
+        Array(6).fill('deduct').concat(Array(6).fill('reserve'))
+      );
+    });
+  });
+
+  describe('inspected return restock', () => {
+    type ReturnStep = 'request' | 'approve' | 'reject' | 'receive' | 'close';
+    const DELIVERED = ['process', 'pack', 'ship', 'deliver'] as const;
+    const RTO = ['process', 'pack', 'ship', 'return-to-origin'] as const;
+
+    /** Posts one return step as the given user (the agent by default). */
+    function ret(app: App, orderId: string, name: ReturnStep, user?: CatalogActor) {
+      return send(app, `/orders/${orderId}/return/${name}`, { method: 'POST', user });
+    }
+
+    /** Runs the given return steps in order, each expected to succeed. */
+    async function walk(app: App, orderId: string, names: readonly ReturnStep[]) {
+      for (const name of names) {
+        expect((await ret(app, orderId, name)).status).toBe(200);
+      }
+    }
+
+    /** The order's single line id. */
+    async function lineOf(orderId: string): Promise<string> {
+      const [row] = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+      return row!.id;
+    }
+
+    /** Posts a restock of the given lines, with a raw body when one is given instead. */
+    function restock(
+      app: App,
+      orderId: string,
+      lines: { orderItemId: string; quantity: number }[],
+      user?: CatalogActor
+    ) {
+      return send(app, `/orders/${orderId}/return/restock`, {
+        method: 'POST',
+        user,
+        body: { lines },
+      });
+    }
+
+    /** A delivered (or rto) order of the given quantity whose return has been received. */
+    async function receivedReturn(
+      app: App,
+      quantity: number,
+      path: readonly (typeof ALL_STEPS)[number][] = DELIVERED
+    ) {
+      const { orderId } = await orderAt(app, [...path], quantity);
+      await walk(app, orderId, ['request', 'approve', 'receive']);
+      return { orderId, lineId: await lineOf(orderId) };
+    }
+
+    /** The stored order states and version. */
+    async function states(orderId: string) {
+      const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
+      return {
+        status: row!.status,
+        fulfilmentStatus: row!.fulfilmentStatus,
+        returnStatus: row!.returnStatus,
+        paymentStatus: row!.paymentStatus,
+        version: row!.version,
+      };
+    }
+
+    it.each([
+      ['delivered', DELIVERED, { status: 'delivered', fulfilmentStatus: 'delivered' }],
+      ['returned to origin', RTO, { status: 'shipped', fulfilmentStatus: 'rto' }],
+    ] as const)(
+      'puts inspected goods of a %s order back on the shelf, whole then nothing more',
+      async (_label, path, parcel) => {
+        const app = composeApp({ orders: true });
+        const { orderId, lineId } = await receivedReturn(app, 3, path);
+        expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+        const before = await states(orderId);
+        const payments = await db.select().from(orderPaymentEntries);
+
+        const response = await restock(app, orderId, [{ orderItemId: lineId, quantity: 3 }]);
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body.restocked).toEqual([{ orderItemId: lineId, quantity: 3 }]);
+        expect(body.order).toMatchObject({ ...parcel, returnStatus: 'received' });
+
+        expect(await level()).toEqual({ onHand: 10, reserved: 0 });
+        expect(await movementKinds()).toEqual(['deduct', 'reserve', 'restock']);
+        const [row] = await db
+          .select()
+          .from(stockMovements)
+          .where(eq(stockMovements.kind, 'restock'));
+        expect(row).toMatchObject({ orderItemId: lineId, quantity: 3, inspected: true });
+        expect(row!.createdByMemberId).toBe(agent.memberId);
+        expect(await states(orderId)).toEqual(before);
+        expect(await db.select().from(orderPaymentEntries)).toEqual(payments);
+      }
+    );
+
+    it('restocks a partial quantity once, replays it exactly, and refuses a different quantity or more', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, lineId } = await receivedReturn(app, 4);
+      expect((await restock(app, orderId, [{ orderItemId: lineId, quantity: 5 }])).status).toBe(
+        422
+      );
+      expect(
+        (await restock(app, orderId, [{ orderItemId: randomUUID(), quantity: 1 }])).status
+      ).toBe(422);
+      expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+
+      expect((await restock(app, orderId, [{ orderItemId: lineId, quantity: 1 }])).status).toBe(
+        200
+      );
+      const before = await snapshot();
+      const replay = await restock(app, orderId, [{ orderItemId: lineId, quantity: 1 }]);
+      expect(replay.status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+      for (const quantity of [2, 4]) {
+        const mismatch = await restock(app, orderId, [{ orderItemId: lineId, quantity }]);
+        expect(mismatch.status).toBe(409);
+        expect((await mismatch.json()).error.code).toBe('idempotency_conflict');
+      }
+      expect(await snapshot()).toEqual(before);
+      expect(await level()).toEqual({ onHand: 7, reserved: 0 });
+    });
+
+    it('keeps replays of every earlier and later step safe after a restock, and still lets the return close', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, lineId } = await receivedReturn(app, 2);
+      expect((await restock(app, orderId, [{ orderItemId: lineId, quantity: 2 }])).status).toBe(
+        200
+      );
+      let before = await snapshot();
+      expect((await ret(app, orderId, 'receive')).status).toBe(200);
+      expect((await step(app, orderId, 'deliver')).status).toBe(200);
+      expect(await snapshot()).toEqual(before);
+
+      expect((await ret(app, orderId, 'close')).status).toBe(200);
+      before = await snapshot();
+      expect((await ret(app, orderId, 'close')).status).toBe(200);
+      const late = await restock(app, orderId, [{ orderItemId: lineId, quantity: 2 }]);
+      expect(late.status).toBe(200);
+      expect((await late.json()).order.returnStatus).toBe('closed');
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('closes without restock when the goods are written off, and refuses a new restock afterwards', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, lineId } = await receivedReturn(app, 2);
+      expect((await ret(app, orderId, 'close')).status).toBe(200);
+      expect(await level()).toEqual({ onHand: 8, reserved: 0 });
+      expect(await movementKinds()).toEqual(['deduct', 'reserve']);
+      const before = await snapshot();
+      const refused = await restock(app, orderId, [{ orderItemId: lineId, quantity: 1 }]);
+      expect(refused.status).toBe(422);
+      expect((await refused.json()).error.fields).toHaveProperty('returnStatus');
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses a restock before the return is received, and on an order with no return, writing nothing', async () => {
+      const app = composeApp({ orders: true });
+      const none = await orderAt(app, [...DELIVERED], 1);
+      const requested = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, requested.orderId, ['request']);
+      const approved = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, approved.orderId, ['request', 'approve']);
+      const rejected = await orderAt(app, [...DELIVERED], 1);
+      await walk(app, rejected.orderId, ['request', 'reject']);
+      const shipped = await orderAt(app, ['process', 'pack', 'ship'], 1);
+      const before = await snapshot();
+      for (const { orderId } of [none, requested, approved, rejected, shipped]) {
+        const response = await restock(app, orderId, [
+          { orderItemId: await lineOf(orderId), quantity: 1 },
+        ]);
+        expect(response.status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses another workspace with 404 and a removed member with 403, and never accepts a foreign line', async () => {
+      const app = composeApp({ orders: true });
+      const mine = await receivedReturn(app, 2);
+      const other = await receivedReturn(app, 1);
+      const before = await snapshot();
+      expect(
+        (await restock(app, mine.orderId, [{ orderItemId: mine.lineId, quantity: 1 }], outsider))
+          .status
+      ).toBe(404);
+      // A line of another order is not a line of this one.
+      expect(
+        (await restock(app, mine.orderId, [{ orderItemId: other.lineId, quantity: 1 }])).status
+      ).toBe(422);
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.id, agent.memberId));
+      expect(
+        (await restock(app, mine.orderId, [{ orderItemId: mine.lineId, quantity: 1 }])).status
+      ).toBe(403);
+      expect(await snapshot()).toEqual(before);
+      expect(
+        (await restock(app, mine.orderId, [{ orderItemId: mine.lineId, quantity: 1 }], admin))
+          .status
+      ).toBe(200);
+    });
+
+    it('answers 503 for restock while the gate is off whatever the body, and 401 and 404 before the gate', async () => {
+      const closed = composeApp({ orders: false });
+      const open = composeApp({ orders: true });
+      const { orderId, lineId } = await receivedReturn(open, 2);
+      const before = await snapshot();
+      const path = `/orders/${orderId}/return/restock`;
+      const bodies = [
+        undefined,
+        'not-json',
+        { lines: [] },
+        { lines: [{ orderItemId: lineId, quantity: 1 }] },
+      ];
+      for (const body of bodies) {
+        const response = await closed.request(`/api/workspaces/${admin.workspaceId}${path}`, {
+          method: 'POST',
+          headers: {
+            'x-test-user': agent.userId,
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          },
+          body:
+            body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+        });
+        expect(response.status).toBe(503);
+      }
+      const signedOut = await closed.request(`/api/workspaces/${admin.workspaceId}${path}`, {
+        method: 'POST',
+      });
+      expect(signedOut.status).toBe(401);
+      expect(
+        (await restock(closed, randomUUID(), [{ orderItemId: lineId, quantity: 1 }], outsider))
+          .status
+      ).toBe(404);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('validates the body: missing, malformed, empty, repeated lines and extra fields change nothing', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, lineId } = await receivedReturn(app, 2);
+      const before = await snapshot();
+      const line = { orderItemId: lineId, quantity: 1 };
+      expect(
+        (await send(app, `/orders/${orderId}/return/restock`, { method: 'POST' })).status
+      ).toBe(400);
+      for (const body of [
+        {},
+        { lines: [] },
+        { lines: [line, line] },
+        { lines: [{ ...line, quantity: 0 }] },
+        { lines: [{ ...line, quantity: 1.5 }] },
+        { lines: [{ ...line, inspected: false }] },
+        { lines: [line], returnStatus: 'closed' },
+      ]) {
+        const response = await send(app, `/orders/${orderId}/return/restock`, {
+          method: 'POST',
+          body,
+        });
+        expect(response.status).toBe(422);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('applies one restock when many identical requests race, and one winner when quantities differ', async () => {
+      const app = composeApp({ orders: true });
+      const identical = await receivedReturn(app, 4);
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          restock(app, identical.orderId, [{ orderItemId: identical.lineId, quantity: 2 }])
+        )
+      );
+      expect(results.map((response) => response.status)).toEqual(Array(6).fill(200));
+      expect((await movementKinds()).filter((kind) => kind === 'restock')).toHaveLength(1);
+      expect(await level()).toEqual({ onHand: 8, reserved: 0 });
+
+      const contested = await receivedReturn(app, 2);
+      const [first, second] = await Promise.all([
+        restock(app, contested.orderId, [{ orderItemId: contested.lineId, quantity: 1 }]),
+        restock(app, contested.orderId, [{ orderItemId: contested.lineId, quantity: 2 }]),
+      ]);
+      expect([first.status, second.status].sort()).toEqual([200, 409]);
+      const winner = first.status === 200 ? 1 : 2;
+      const restocks = await db
+        .select()
+        .from(stockMovements)
+        .where(eq(stockMovements.kind, 'restock'));
+      expect(restocks.filter((row) => row.orderItemId === contested.lineId)).toEqual([
+        expect.objectContaining({ quantity: winner }),
+      ]);
+      expect(await level()).toEqual({ onHand: 6 + winner, reserved: 0 });
+    });
+
+    it('settles a racing restock and close consistently: restock first lands, close first refuses it', async () => {
+      const app = composeApp({ orders: true });
+      for (let round = 0; round < 6; round += 1) {
+        const { orderId, lineId } = await receivedReturn(app, 1);
+        const onHandBefore = (await level()).onHand;
+        const [restocked, closed] = await Promise.all([
+          restock(app, orderId, [{ orderItemId: lineId, quantity: 1 }]),
+          ret(app, orderId, 'close'),
+        ]);
+        expect(closed.status).toBe(200);
+        expect([200, 422]).toContain(restocked.status);
+        expect((await level()).onHand).toBe(onHandBefore + (restocked.status === 200 ? 1 : 0));
+        expect((await states(orderId)).returnStatus).toBe('closed');
+      }
+    });
+
+    it('fails closed on a ledger with a stray row beside a restock instead of replaying over it', async () => {
+      const app = composeApp({ orders: true });
+      const { orderId, lineId } = await receivedReturn(app, 2);
+      expect((await restock(app, orderId, [{ orderItemId: lineId, quantity: 2 }])).status).toBe(
+        200
+      );
+      // The ledger is append-only, so corruption can only be an extra row; a release beside a deduct is one.
+      await db.insert(stockMovements).values({
+        workspaceId: admin.workspaceId,
+        variantId,
+        orderItemId: lineId,
+        kind: 'release',
+        quantity: 2,
+      });
+      const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const before = await snapshot();
+      expect((await ret(app, orderId, 'receive')).status).toBe(500);
+      expect((await restock(app, orderId, [{ orderItemId: lineId, quantity: 2 }])).status).toBe(
+        500
+      );
+      expect((await ret(app, orderId, 'close')).status).toBe(500);
+      quiet.mockRestore();
+      expect(await snapshot()).toEqual(before);
     });
   });
 });

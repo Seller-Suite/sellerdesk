@@ -7,6 +7,7 @@ import {
   listOrdersQuerySchema,
   searchOrdersBodySchema,
   orderVersionPreconditionSchema,
+  restockReturnInputSchema,
 } from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -32,6 +33,9 @@ import {
   ORDER_PACK_PERMISSION,
   ORDER_PROCESS_PERMISSION,
   ORDER_RETURN_APPROVE_PERMISSION,
+  ORDER_RETURN_CLOSE_PERMISSION,
+  ORDER_RETURN_RECEIVE_PERMISSION,
+  ORDER_RETURN_RESTOCK_PERMISSION,
   ORDER_RETURN_REJECT_PERMISSION,
   ORDER_RETURN_REQUEST_PERMISSION,
   ORDER_RETURN_TO_ORIGIN_PERMISSION,
@@ -50,6 +54,9 @@ import type {
   OrderProcessor,
   OrderReader,
   OrderReturnApprover,
+  OrderReturnCloser,
+  OrderReturnReceiver,
+  OrderReturnRestocker,
   OrderReturnedToOriginMarker,
   OrderReturnRejecter,
   OrderReturnRequester,
@@ -76,6 +83,9 @@ type Dependencies = {
   requestReturn: OrderReturnRequester;
   approveReturn: OrderReturnApprover;
   rejectReturn: OrderReturnRejecter;
+  receiveReturn: OrderReturnReceiver;
+  closeReturn: OrderReturnCloser;
+  restockReturn: OrderReturnRestocker;
 };
 
 const orderIdSchema = z.uuid();
@@ -90,7 +100,7 @@ function readFulfilmentRequest(c: Context<WorkspaceContext>) {
   return { workspaceId, memberId, permissions, orderId: orderId.data.toLowerCase() };
 }
 
-/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, unpack, ship, deliver, return-to-origin, return request, approve, reject) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
+/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, unpack, ship, deliver, return-to-origin, return request, approve, reject, receive, close, restock) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
   findMembership,
@@ -109,6 +119,9 @@ export function createOrderRoutes({
   requestReturn,
   approveReturn,
   rejectReturn,
+  receiveReturn,
+  closeReturn,
+  restockReturn,
 }: Dependencies) {
   /** Refuses with 503 before reading a body or touching the database while the global order-write gate is off. */
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
@@ -398,6 +411,57 @@ export function createOrderRoutes({
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
         return c.json({ order: (await rejectReturn(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return/receive',
+      requirePermission(ORDER_RETURN_RECEIVE_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await receiveReturn(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return/close',
+      requirePermission(ORDER_RETURN_CLOSE_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await closeReturn(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return/restock',
+      requirePermission(ORDER_RETURN_RESTOCK_PERMISSION),
+      requireWritesEnabled,
+      requireJsonBody,
+      zValidator('json', restockReturnInputSchema, (result, c) => {
+        if (!result.success) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            ORDER_MESSAGES.VALIDATION_FAILED,
+            toFieldMessages(result.error.issues)
+          );
+        }
+        return undefined;
+      }),
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        const { lines } = c.req.valid('json');
+        const { order, restocked } = await restockReturn({ ...request, lines });
+        return c.json({ order, restocked }, 200);
       }
     )
     .post(

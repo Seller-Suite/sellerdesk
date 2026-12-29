@@ -3,6 +3,9 @@ import type {
   OrderPacker,
   OrderProcessor,
   OrderReturnApprover,
+  OrderReturnCloser,
+  OrderReturnReceiver,
+  OrderReturnRestocker,
   OrderReturnedToOriginMarker,
   OrderReturnRejecter,
   OrderReturnRequester,
@@ -28,6 +31,9 @@ export const UNUSED_FULFILMENT_STEPS: {
   requestReturn: OrderReturnRequester;
   approveReturn: OrderReturnApprover;
   rejectReturn: OrderReturnRejecter;
+  receiveReturn: OrderReturnReceiver;
+  closeReturn: OrderReturnCloser;
+  restockReturn: OrderReturnRestocker;
 } = {
   processOrder: unexpectedStep('processOrder'),
   packOrder: unexpectedStep('packOrder'),
@@ -38,4 +44,7 @@ export const UNUSED_FULFILMENT_STEPS: {
   requestReturn: unexpectedStep('requestReturn'),
   approveReturn: unexpectedStep('approveReturn'),
   rejectReturn: unexpectedStep('rejectReturn'),
+  receiveReturn: unexpectedStep('receiveReturn'),
+  closeReturn: unexpectedStep('closeReturn'),
+  restockReturn: unexpectedStep('restockReturn'),
 };
