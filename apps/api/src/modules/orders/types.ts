@@ -186,3 +186,26 @@ export type ReturnToOriginResult = {
 export type OrderReturnedToOriginMarker = (
   request: ReturnToOriginRequest
 ) => Promise<ReturnToOriginResult>;
+
+export type ReturnStepRequest = {
+  workspaceId: string;
+  /** The acting member's id; it must be an active member of the workspace. */
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+};
+
+export type ReturnStepResult = {
+  order: PublicOrder;
+  /** True when the return was already in the target status, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Records a customer return request on one delivered or returned-to-origin order, or replays it. Stock and payments are not touched. */
+export type OrderReturnRequester = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+/** Approves a requested return of one order, or replays the approval. Nothing is received, restocked or refunded. */
+export type OrderReturnApprover = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+/** Rejects a requested return of one order, or replays the rejection. Rejected is terminal. */
+export type OrderReturnRejecter = (request: ReturnStepRequest) => Promise<ReturnStepResult>;

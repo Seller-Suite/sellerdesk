@@ -634,6 +634,9 @@ describe.each([
   ['ship', 'shipOrder'],
   ['deliver', 'deliverOrder'],
   ['return-to-origin', 'returnOrderToOrigin'],
+  ['return/request', 'requestReturn'],
+  ['return/approve', 'approveReturn'],
+  ['return/reject', 'rejectReturn'],
 ] as const)('POST /api/workspaces/:workspaceId/orders/:orderId/%s', (step, dependency) => {
   const STEP_PATH = `${LIST_PATH}/${ORDER_ID}/${step}`;
   const needsVersion = step === 'pack' || step === 'unpack';
