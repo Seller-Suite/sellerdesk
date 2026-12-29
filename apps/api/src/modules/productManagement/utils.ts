@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import {
   IDEMPOTENCY_KEY_HEADER,
+  type CatalogVariantDetails,
   IDEMPOTENCY_KEY_PATTERN,
   isWorkspaceRole,
   WorkspaceStatus,
@@ -24,7 +25,13 @@ import {
   STOCK_ADJUST_HASH_OPERATION,
 } from './constants';
 import { ProductRequestError } from './errors';
-import type { AdjustStockInput, CreateProductInput } from './schema';
+import {
+  labelForVariant,
+  salePriceForVariant,
+  sortedOptionInputs,
+  type AdjustStockInput,
+  type CreateProductInput,
+} from './schema';
 import type {
   CatalogWritePolicy,
   CreateProductRequest,
@@ -123,7 +130,8 @@ function toPublicVariant(variant: typeof productVariants.$inferSelect): PublicPr
 export function toPublicProduct(
   product: typeof products.$inferSelect,
   variants: (typeof productVariants.$inferSelect)[],
-  currency: string
+  currency: string,
+  details: ReadonlyMap<string, CatalogVariantDetails> = new Map()
 ): PublicProduct {
   return {
     id: product.id,
@@ -135,7 +143,10 @@ export function toPublicProduct(
     version: product.version,
     createdAt: product.createdAt.toISOString(),
     updatedAt: product.updatedAt.toISOString(),
-    variants: variants.map(toPublicVariant),
+    variants: variants.map((variant) => ({
+      ...toPublicVariant(variant),
+      ...(details.has(variant.id) ? { details: details.get(variant.id)! } : {}),
+    })),
   };
 }
 
@@ -159,11 +170,24 @@ export function hashProductRequest(
         input.description ?? null,
         input.category ?? null,
         input.variants.map((variant) => [
-          variant.label ?? null,
+          labelForVariant(variant) ?? null,
           variant.sku ?? null,
-          variant.salePriceMinor,
+          salePriceForVariant(variant),
           variant.purchasePriceMinor ?? null,
           variant.taxBasisPoints,
+          // No suffix for historical bodies: durable pre-upgrade request hashes must remain exact.
+          ...(variant.regularPriceMinor !== undefined || variant.options !== undefined
+            ? [
+                'catalog-v1',
+                variant.regularPriceMinor ?? null,
+                variant.discount
+                  ? variant.discount.kind === 'flat'
+                    ? ['flat', variant.discount.amountMinor]
+                    : ['percent', variant.discount.basisPoints]
+                  : null,
+                sortedOptionInputs(variant).map((option) => [option.name, option.value]),
+              ]
+            : []),
         ]),
       ])
     )
@@ -225,7 +249,7 @@ export function orderVariantsLikeRequest(
   input: CreateProductInput
 ): (typeof productVariants.$inferSelect)[] {
   const slotByLabel = new Map(
-    input.variants.map((variant, index) => [(variant.label ?? '').toLowerCase(), index])
+    input.variants.map((variant, index) => [(labelForVariant(variant) ?? '').toLowerCase(), index])
   );
   const slotOf = (row: typeof productVariants.$inferSelect) =>
     slotByLabel.get((row.label ?? '').toLowerCase()) ?? slotByLabel.size;

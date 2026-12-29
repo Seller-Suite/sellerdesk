@@ -89,6 +89,12 @@ export const productVariants = pgTable(
       foreignColumns: [products.workspaceId, products.id],
     }),
     unique('product_variants_key_0').on(t.workspaceId, t.id),
+    unique('product_variants_catalog_price_key').on(
+      t.workspaceId,
+      t.productId,
+      t.id,
+      t.salePriceMinor
+    ),
     uniqueIndex('product_variants_idx_0')
       .on(t.workspaceId, t.sku)
       .where(sql`sku is not null`),
