@@ -61,7 +61,7 @@ type FulfilmentMove = {
 };
 
 /** Locks the order inside the workspace (a missing or other-workspace id is one not-found) and reads its lines in position order. */
-async function lockOrderWithItems(
+export async function lockOrderWithItems(
   tx: Tx,
   request: FulfilmentRequest
 ): Promise<{ order: OrderRow; items: ItemRow[] }> {
@@ -87,7 +87,7 @@ async function lockOrderWithItems(
 }
 
 /** Reads every stock movement recorded against the order's lines. */
-async function loadLineMovements(
+export async function loadLineMovements(
   tx: Tx,
   workspaceId: string,
   items: ItemRow[]
@@ -129,7 +129,7 @@ function classifyLine(item: ItemRow, movements: MovementRow[]): LedgerState {
 }
 
 /** Classifies the whole order; every line must agree, so a half-shipped ledger fails closed. */
-function classifyLedger(items: ItemRow[], movements: MovementRow[]): LedgerState {
+export function classifyLedger(items: ItemRow[], movements: MovementRow[]): LedgerState {
   const states = new Set(
     items.map((item) =>
       classifyLine(

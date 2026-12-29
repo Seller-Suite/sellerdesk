@@ -29,6 +29,9 @@ import {
   ORDER_MESSAGES,
   ORDER_PACK_PERMISSION,
   ORDER_PROCESS_PERMISSION,
+  ORDER_RETURN_APPROVE_PERMISSION,
+  ORDER_RETURN_REJECT_PERMISSION,
+  ORDER_RETURN_REQUEST_PERMISSION,
   ORDER_RETURN_TO_ORIGIN_PERMISSION,
   ORDER_SHIP_PERMISSION,
   ORDER_UNPACK_PERMISSION,
@@ -44,7 +47,10 @@ import type {
   OrderPacker,
   OrderProcessor,
   OrderReader,
+  OrderReturnApprover,
   OrderReturnedToOriginMarker,
+  OrderReturnRejecter,
+  OrderReturnRequester,
   OrderShipper,
   OrderUnpacker,
 } from './types';
@@ -65,6 +71,9 @@ type Dependencies = {
   deliverOrder: OrderDeliverer;
   unpackOrder: OrderUnpacker;
   returnOrderToOrigin: OrderReturnedToOriginMarker;
+  requestReturn: OrderReturnRequester;
+  approveReturn: OrderReturnApprover;
+  rejectReturn: OrderReturnRejecter;
 };
 
 const orderIdSchema = z.uuid();
@@ -79,7 +88,7 @@ function readFulfilmentRequest(c: Context<WorkspaceContext>) {
   return { workspaceId, memberId, permissions, orderId: orderId.data.toLowerCase() };
 }
 
-/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, unpack, ship, deliver, return-to-origin) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
+/** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, unpack, ship, deliver, return-to-origin, return request, approve, reject) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
   findMembership,
@@ -95,6 +104,9 @@ export function createOrderRoutes({
   deliverOrder,
   unpackOrder,
   returnOrderToOrigin,
+  requestReturn,
+  approveReturn,
+  rejectReturn,
 }: Dependencies) {
   /** Refuses with 503 before reading a body or touching the database while the global order-write gate is off. */
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
@@ -310,6 +322,42 @@ export function createOrderRoutes({
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
         return c.json({ order: (await returnOrderToOrigin(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return/request',
+      requirePermission(ORDER_RETURN_REQUEST_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await requestReturn(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return/approve',
+      requirePermission(ORDER_RETURN_APPROVE_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await approveReturn(request)).order }, 200);
+      }
+    )
+    .post(
+      '/:orderId/return/reject',
+      requirePermission(ORDER_RETURN_REJECT_PERMISSION),
+      requireWritesEnabled,
+      async (c) => {
+        const request = readFulfilmentRequest(c);
+        if (!request) {
+          return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
+        }
+        return c.json({ order: (await rejectReturn(request)).order }, 200);
       }
     )
     .post(
