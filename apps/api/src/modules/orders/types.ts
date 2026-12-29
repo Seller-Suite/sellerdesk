@@ -209,3 +209,25 @@ export type OrderReturnApprover = (request: ReturnStepRequest) => Promise<Return
 
 /** Rejects a requested return of one order, or replays the rejection. Rejected is terminal. */
 export type OrderReturnRejecter = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+/** Marks an approved return received, or replays the receipt. Nothing is restocked or refunded and the order status is not changed. */
+export type OrderReturnReceiver = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+/** Closes a received return, or replays the close. Nothing is restocked or refunded and the order status is not changed. */
+export type OrderReturnCloser = (request: ReturnStepRequest) => Promise<ReturnStepResult>;
+
+export type RestockReturnRequest = ReturnStepRequest & {
+  /** The inspected lines and the units to put back, already validated by the request schema. */
+  lines: readonly { orderItemId: string; quantity: number }[];
+};
+
+export type RestockReturnResult = {
+  order: PublicOrder;
+  /** The restock now recorded for each requested line. */
+  restocked: { orderItemId: string; quantity: number }[];
+  /** True when every requested line was already restocked with the same quantity, so nothing was written. */
+  replayed: boolean;
+};
+
+/** Restocks inspected goods of a received return, once per line, or replays an identical earlier restock. Order status, fulfilment, return status and payments are not touched. */
+export type OrderReturnRestocker = (request: RestockReturnRequest) => Promise<RestockReturnResult>;

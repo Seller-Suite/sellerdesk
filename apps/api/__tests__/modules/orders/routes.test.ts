@@ -637,6 +637,8 @@ describe.each([
   ['return/request', 'requestReturn'],
   ['return/approve', 'approveReturn'],
   ['return/reject', 'rejectReturn'],
+  ['return/receive', 'receiveReturn'],
+  ['return/close', 'closeReturn'],
 ] as const)('POST /api/workspaces/:workspaceId/orders/:orderId/%s', (step, dependency) => {
   const STEP_PATH = `${LIST_PATH}/${ORDER_ID}/${step}`;
   const needsVersion = step === 'pack' || step === 'unpack';
@@ -856,3 +858,94 @@ describe.each([
     });
   }
 );
+
+describe('POST /api/workspaces/:workspaceId/orders/:orderId/return/restock', () => {
+  const RESTOCK_PATH = `${LIST_PATH}/${ORDER_ID}/return/restock`;
+  const LINE_ID = '8394a5b6-c7d8-4e19-8f20-a1b2c3d4e5f6';
+  const GOOD_BODY = JSON.stringify({ lines: [{ orderItemId: LINE_ID, quantity: 2 }] });
+  const restocked = [{ orderItemId: LINE_ID, quantity: 2 }];
+
+  /** Builds the app with the restock step replaced by a fake and posts the given raw body. */
+  function post(
+    body: string | undefined,
+    options: { createEnabled?: boolean; fake?: jest.Mock; path?: string } = {}
+  ) {
+    const fake =
+      options.fake ?? jest.fn(async () => ({ order: FAKE_ORDER, restocked, replayed: false }));
+    const app = buildApp(jest.fn(), {
+      createEnabled: options.createEnabled,
+      fulfilment: { restockReturn: fake },
+    });
+    return {
+      fake,
+      response: app.request(options.path ?? RESTOCK_PATH, {
+        method: 'POST',
+        headers: body === undefined ? {} : { 'content-type': 'application/json' },
+        body,
+      }),
+    };
+  }
+
+  it('requires a JSON body of distinct lines with positive whole quantities, never calling the service otherwise', async () => {
+    const line = { orderItemId: LINE_ID, quantity: 1 };
+    const invalid: [string | undefined, number][] = [
+      [undefined, 400],
+      ['not json', 400],
+      ['{}', 422],
+      [JSON.stringify({ lines: [] }), 422],
+      [JSON.stringify({ lines: [line, line] }), 422],
+      [JSON.stringify({ lines: [{ ...line, quantity: 0 }] }), 422],
+      [JSON.stringify({ lines: [{ ...line, quantity: 1.5 }] }), 422],
+      [JSON.stringify({ lines: [{ ...line, orderItemId: 'nope' }] }), 422],
+      [JSON.stringify({ lines: [{ ...line, inspected: true }] }), 422],
+      [JSON.stringify({ lines: [line], status: 'closed' }), 422],
+    ];
+    for (const [body, status] of invalid) {
+      const { fake, response } = post(body);
+      expect((await response).status).toBe(status);
+      expect(fake).not.toHaveBeenCalled();
+    }
+  });
+
+  it('passes the session identity and validated lines to the service and returns the restocked lines', async () => {
+    const { fake, response } = post(GOOD_BODY);
+    const result = await response;
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ order: FAKE_ORDER, restocked });
+    expect(fake.mock.calls[0]![0]).toMatchObject({
+      workspaceId: WORKSPACE_ID,
+      memberId: MEMBER_ID,
+      orderId: ORDER_ID,
+      lines: [{ orderItemId: LINE_ID, quantity: 2 }],
+    });
+  });
+
+  it('answers 503 before the body is read while the gate is off, and 404 for a malformed id', async () => {
+    for (const body of [undefined, 'not json', GOOD_BODY]) {
+      const { fake, response } = post(body, { createEnabled: false });
+      expect((await response).status).toBe(503);
+      expect(fake).not.toHaveBeenCalled();
+    }
+    const malformed = post(GOOD_BODY, { path: `${LIST_PATH}/not-a-uuid/return/restock` });
+    expect((await malformed.response).status).toBe(404);
+    expect(malformed.fake).not.toHaveBeenCalled();
+  });
+
+  it('maps a mismatched retry to 409, a refused state to 422 and a revoked actor to 403', async () => {
+    const cases: [OrderRequestError, number, string][] = [
+      [new OrderRequestError('idempotency_conflict'), 409, 'idempotency_conflict'],
+      [new OrderRequestError('validation_failed', { lines: 'Bad.' }), 422, 'validation_failed'],
+      [new OrderRequestError('forbidden'), 403, 'forbidden'],
+    ];
+    for (const [error, status, code] of cases) {
+      const { response } = post(GOOD_BODY, {
+        fake: jest.fn(async () => {
+          throw error;
+        }),
+      });
+      const result = await response;
+      expect(result.status).toBe(status);
+      expect((await result.json()).error.code).toBe(code);
+    }
+  });
+});

@@ -7,6 +7,7 @@ import OrdersRoute from '@/app/(workspace)/orders';
 
 const mockList = jest.fn();
 const mockDetail = jest.fn();
+const mockConfirm = jest.fn();
 let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
@@ -15,9 +16,11 @@ jest.mock('@/lib/authClient', () => ({
   authClient: { useSession: () => ({ data: { user: { id: 'test-user' } } }) },
 }));
 jest.mock('@repo/api-client', () => ({
+  ...jest.requireActual('@repo/api-client'),
   useApiClient: () => ({}),
   listOrders: (...args: unknown[]) => mockList(...args),
-  getOrder: (...args: unknown[]) => mockDetail(...args),
+  getOrderDetail: (...args: unknown[]) => mockDetail(...args),
+  confirmOrder: (...args: unknown[]) => mockConfirm(...args),
 }));
 
 const row = {
@@ -34,9 +37,20 @@ const row = {
 const detail = {
   ...row,
   version: 1,
+  customerId: 'test-customer',
+  conversationId: null,
+  returnStatus: 'none',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
   items: [],
-  totals: { totalMinor: 10000 },
-  payment: { paidMinor: 0, refundedMinor: 0, remainingMinor: 10000 },
+  totals: {
+    subtotalMinor: 10000,
+    discountMinor: 0,
+    taxMinor: 0,
+    shippingMinor: 0,
+    totalMinor: 10000,
+  },
+  payment: { paidMinor: 0, refundedMinor: 0, netPaidMinor: 0, remainingMinor: 10000 },
   shippingAddress: {
     recipientName: 'TEST-ONLY Recipient',
     phone: '+12025550101',
@@ -52,7 +66,10 @@ const detail = {
 /** Uses the real route and React Query with a fake authenticated transport. */
 function Wrapper({ children }: PropsWithChildren) {
   const [client] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } },
+      })
   );
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
@@ -68,16 +85,38 @@ beforeEach(() => {
   mockDetail.mockResolvedValue(detail);
 });
 
-it('opens a read-only detail and resets it when the workspace changes', async () => {
+it('opens the lifecycle detail for a read-only member and resets it when the workspace changes', async () => {
   const view = await render(<OrdersRoute />, { wrapper: Wrapper });
   await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000001' }));
   expect(await screen.findByText('TEST-ONLY Recipient')).toBeOnTheScreen();
-  expect(mockDetail.mock.calls[0]?.slice(1, 3)).toEqual(['workspace-test-1', 'test-order']);
+  expect(mockDetail.mock.calls[0]?.[1]).toEqual({
+    workspaceId: 'workspace-test-1',
+    orderId: 'test-order',
+  });
   mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] };
   mockList.mockResolvedValue({ items: [], nextCursor: null });
   await view.rerender(<OrdersRoute />);
   expect(await screen.findByText('No orders yet')).toBeOnTheScreen();
   expect(screen.queryByText('TEST-ONLY Recipient')).toBeNull();
+});
+
+it('runs the permitted lifecycle action from the actual Orders list and refetches the server state', async () => {
+  mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'orders.create'] };
+  mockList.mockResolvedValue({ items: [row], nextCursor: null });
+  mockConfirm.mockImplementation(async () => {
+    const confirmed = { ...detail, status: 'confirmed', version: 2 };
+    mockDetail.mockResolvedValue(confirmed);
+    return confirmed;
+  });
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000001' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Confirm order' }));
+  await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+  expect(mockConfirm.mock.calls[0]?.[1]).toMatchObject({
+    workspaceId: 'workspace-test-1',
+    orderId: 'test-order',
+  });
+  expect(await screen.findByRole('button', { name: 'Start processing' })).toBeEnabled();
 });
 
 it('requests exact filters and a cursor, without creating orders', async () => {

@@ -5,6 +5,7 @@ import {
   orderRecordSchema,
   OrderDomainError,
   orderVersionPreconditionSchema,
+  restockReturnInputSchema,
   publicOrderSchema,
   toPublicOrder,
   type OrderRecord,
@@ -278,5 +279,36 @@ describe('order version precondition', () => {
     );
     const { version: _omitted, ...withoutVersion } = toPublicOrder(record);
     expect(publicOrderSchema.safeParse(withoutVersion).success).toBe(false);
+  });
+});
+
+describe('restock return input', () => {
+  const line = { orderItemId: ID('6'), quantity: 2 };
+
+  it('accepts one to many distinct lines with whole positive quantities', () => {
+    expect(restockReturnInputSchema.safeParse({ lines: [line] }).success).toBe(true);
+    expect(
+      restockReturnInputSchema.safeParse({ lines: [line, { orderItemId: ID('7'), quantity: 1 }] })
+        .success
+    ).toBe(true);
+  });
+
+  it('refuses no lines, a repeated line, bad quantities, bad ids and extra fields', () => {
+    const invalid = [
+      { lines: [] },
+      {},
+      { lines: [line, line] },
+      { lines: [line, { ...line, orderItemId: line.orderItemId.toUpperCase() }] },
+      { lines: [{ ...line, quantity: 0 }] },
+      { lines: [{ ...line, quantity: -1 }] },
+      { lines: [{ ...line, quantity: 1.5 }] },
+      { lines: [{ ...line, quantity: '2' }] },
+      { lines: [{ ...line, orderItemId: 'not-a-uuid' }] },
+      { lines: [{ ...line, inspected: false }] },
+      { lines: [line], status: 'closed' },
+    ];
+    for (const value of invalid) {
+      expect(restockReturnInputSchema.safeParse(value).success).toBe(false);
+    }
   });
 });

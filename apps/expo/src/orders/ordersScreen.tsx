@@ -2,17 +2,20 @@ import {
   ORDER_NUMBER_PATTERN,
   ORDER_STATUSES,
   type OrderListItem,
+  type Permission,
   type OrderStatus,
 } from '@repo/contracts';
+import { OrderDetailScreen } from '@repo/orders';
 import { Button, Text, TextInput } from '@repo/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
+import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { useOrderList } from './hooks';
-import { OrderDetail } from './orderDetail';
 import { formatOrderMoney, formatOrderStatus } from './utils';
 
 /** Displays the order status and commerce totals without customer personal information. */
@@ -41,22 +44,40 @@ function OrderRow({ order, onPress }: { order: OrderListItem; onPress: () => voi
 }
 
 /** Remounts for each user/workspace, resetting search, pages and detail selection. */
-function WorkspaceOrders({ userId, workspaceId }: { userId: string; workspaceId: string }) {
+function WorkspaceOrders({
+  userId,
+  workspaceId,
+  permissions,
+}: {
+  userId: string;
+  workspaceId: string;
+  permissions: readonly Permission[];
+}) {
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState<OrderStatus>();
   const [draft, setDraft] = useState('');
   const [number, setNumber] = useState<string>();
   const [selected, setSelected] = useState<string>();
   const normalized = draft.trim().toUpperCase();
   const invalid = normalized.length > 0 && !ORDER_NUMBER_PATTERN.test(normalized);
-  const query = useOrderList(userId, workspaceId, { limit: 25, status, orderNumber: number });
+  const query = useOrderList(
+    userId,
+    workspaceId,
+    permissions,
+    { limit: 25, status, orderNumber: number },
+    !selected
+  );
   const orders = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (selected)
     return (
-      <OrderDetail
-        userId={userId}
-        workspaceId={workspaceId}
+      <OrderDetailScreen
+        workspace={{ userId, workspaceId, permissions }}
         orderId={selected}
-        onBack={() => setSelected(undefined)}
+        onAccessLost={() => void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY })}
+        onBack={() => {
+          setSelected(undefined);
+          void query.refetch();
+        }}
       />
     );
   return (
@@ -170,9 +191,10 @@ export function OrdersScreen() {
   }
   return (
     <WorkspaceOrders
-      key={`${data.user.id}:${selectedWorkspace.id}`}
+      key={`${data.user.id}:${selectedWorkspace.id}:${[...selectedWorkspace.permissions].sort().join(',')}`}
       userId={data.user.id}
       workspaceId={selectedWorkspace.id}
+      permissions={selectedWorkspace.permissions}
     />
   );
 }

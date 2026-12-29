@@ -15,3 +15,25 @@ export {
 } from './workspaces';
 
 export { getOrder, listOrders } from './orders';
+export { getOrderDetail, type OrderRequestOptions, type OrderScope } from './orderDetail';
+export {
+  approveOrderReturn,
+  cancelOrder,
+  closeOrderReturn,
+  confirmOrder,
+  deliverOrder,
+  packOrder,
+  processOrder,
+  receiveOrderReturn,
+  recordOrderPayment,
+  recordOrderRefund,
+  rejectOrderReturn,
+  requestOrderReturn,
+  restockOrderReturn,
+  returnOrderToOrigin,
+  shipOrder,
+  unpackOrder,
+  type LedgerEntryBody,
+  type RecordedLedgerEntry,
+  type RestockLineInput,
+} from './orderLifecycle';

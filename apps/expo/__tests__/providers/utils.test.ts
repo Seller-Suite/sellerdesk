@@ -23,6 +23,11 @@ describe('isScopedToOtherWorkspace', () => {
     expect(isScopedToOtherWorkspace(['auth', 'socialProviders'], 'ws-2')).toBe(false);
   });
 
+  it('flags order detail keys of another workspace, which carry the workspace id at index 2', () => {
+    expect(isScopedToOtherWorkspace(['orders', 'detail', 'ws-1', 'order-1'], 'ws-2')).toBe(true);
+    expect(isScopedToOtherWorkspace(['orders', 'detail', 'ws-2', 'order-1'], 'ws-2')).toBe(false);
+  });
+
   it('keeps admin keys, whose index 2 is an admin id and not a workspace id', () => {
     expect(isScopedToOtherWorkspace(['admin', 'users', 'admin-1', 1], 'ws-2')).toBe(false);
   });
