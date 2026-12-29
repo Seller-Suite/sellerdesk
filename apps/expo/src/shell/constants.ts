@@ -72,7 +72,8 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     shortLabel: shellStrings.navProductsShort,
     icon: 'layers',
     mobileTab: 'primary',
-    isBuilt: false,
+    isBuilt: true,
+    href: '/products',
   },
   {
     key: 'customers',

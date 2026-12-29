@@ -70,6 +70,8 @@ describe('ShellBottomNav', () => {
     expect(onNavigate).toHaveBeenCalledWith('/inbox');
     await fireEvent.press(screen.getByRole('tab', { name: 'Orders' }));
     expect(onNavigate).toHaveBeenCalledWith('/orders');
+    await fireEvent.press(screen.getByRole('tab', { name: 'Products' }));
+    expect(onNavigate).toHaveBeenCalledWith('/products');
   });
 
   it('says a planned tab is coming soon, and does not navigate', async () => {

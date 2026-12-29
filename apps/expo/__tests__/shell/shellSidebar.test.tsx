@@ -140,6 +140,10 @@ describe('ShellSidebar', () => {
     expect(screen.getByRole('button', { name: 'Reports & Analytics' })).toBeOnTheScreen();
     expect(screen.queryByRole('link', { name: 'Reports & Analytics' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Orders' })).toHaveProp('href', '/orders');
+    expect(screen.getByRole('link', { name: 'Products & Inventory' })).toHaveProp(
+      'href',
+      '/products'
+    );
   });
 
   it('says a planned module is coming soon when its row is pressed', async () => {
