@@ -47,4 +47,50 @@ describe('catalog read contracts', () => {
     expect(catalogVariantSchema.safeParse({ ...dto, available: 10 }).success).toBe(false);
     expect(catalogVariantSchema.safeParse({ ...dto, salePriceMinor: 1.5 }).success).toBe(false);
   });
+
+  it('accepts matching catalog pricing projections and rejects inconsistent or impossible details', () => {
+    const dto = {
+      id,
+      productId: id,
+      productName: 'Tea',
+      sku: null,
+      label: null,
+      currency: 'INR',
+      salePriceMinor: 71910,
+      taxBasisPoints: 0,
+      onHand: 8,
+      reserved: 2,
+      available: 6,
+      version: 1,
+    };
+    const details = {
+      regularPriceMinor: 79900,
+      discount: { kind: 'percent', basisPoints: 1000 },
+      options: [],
+    };
+    expect(catalogVariantSchema.safeParse({ ...dto, details }).success).toBe(true);
+    expect(catalogVariantSchema.safeParse({ ...dto, salePriceMinor: 79900, details }).success).toBe(
+      false
+    );
+    expect(
+      catalogVariantSchema.safeParse({
+        ...dto,
+        details: {
+          regularPriceMinor: 79900,
+          discount: { kind: 'flat', amountMinor: 80000 },
+          options: [],
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      catalogVariantSchema.safeParse({
+        ...dto,
+        details: {
+          regularPriceMinor: dto.salePriceMinor,
+          discount: null,
+          options: [],
+        },
+      }).success
+    ).toBe(true);
+  });
 });

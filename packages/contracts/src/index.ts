@@ -185,3 +185,5 @@ export * from './orders/orderRead';
 export * from './orders/lifecycle';
 export { stableStringify } from './orders/utils';
 export * from './orders/catalog';
+
+export * from './orders/catalogOptions';

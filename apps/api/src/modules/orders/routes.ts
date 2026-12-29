@@ -5,11 +5,13 @@ import {
   IDEMPOTENCY_KEY_PATTERN,
   createManualOrderInputSchema,
   listOrdersQuerySchema,
+  searchOrdersBodySchema,
   orderVersionPreconditionSchema,
   restockReturnInputSchema,
 } from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
+import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/requireAuth';
@@ -188,6 +190,44 @@ export function createOrderRoutes({
       async (c) => {
         const { workspaceId, permissions } = c.get('workspace');
         return c.json(await listOrders({ workspaceId, permissions, query: c.req.valid('query') }));
+      }
+    )
+    .post(
+      '/search',
+      requirePermission('orders.read'),
+      async (c, next) => {
+        c.header('Cache-Control', 'private, no-store');
+        if ([...new URL(c.req.url).searchParams].length) {
+          return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, ORDER_MESSAGES.INVALID_QUERY);
+        }
+        await next();
+        return undefined;
+      },
+      bodyLimit({ maxSize: 4096 }),
+      requireJsonBody,
+      zValidator('json', searchOrdersBodySchema, (result, c) => {
+        if (!result.success) {
+          return jsonError(
+            c,
+            422,
+            API_ERROR_CODES.VALIDATION_FAILED,
+            ORDER_MESSAGES.INVALID_QUERY,
+            toFieldMessages(result.error.issues)
+          );
+        }
+        return undefined;
+      }),
+      async (c) => {
+        const { workspaceId, memberId, permissions } = c.get('workspace');
+        const { search, ...query } = c.req.valid('json');
+        return c.json(
+          await listOrders({
+            workspaceId,
+            permissions,
+            query,
+            search: { text: search, memberId, userId: c.get('user').id },
+          })
+        );
       }
     )
     .get('/:orderId', requirePermission('orders.read'), async (c) => {
