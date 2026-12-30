@@ -1,25 +1,57 @@
 import { Button, Text } from '@repo/ui';
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 
+import { type PrivateReadVisit, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 
 import { CatalogResults, CatalogSearch } from './catalogResults';
 import { CatalogProductRow, CatalogVariantRow, type Product } from './catalogRows';
-import { useCatalogProducts, useCatalogVariants } from './hooks';
-
-type Scope = { userId: string; workspaceId: string };
+import { useCatalogClientId, useCatalogProducts, useCatalogVariants } from './hooks';
 
 /** Active product catalog with separate product-level search and cursor paging. */
-function Products({ userId, workspaceId, onOpen }: Scope & { onOpen: (product: Product) => void }) {
+function Products({
+  scope,
+  workspaceId,
+  onOpen,
+  visit,
+}: {
+  scope: string;
+  workspaceId: string;
+  onOpen: (product: Product) => void;
+  visit: PrivateReadVisit;
+}) {
   const [search, setSearch] = useState('');
-  const query = useCatalogProducts(userId, workspaceId, search);
+  return <ProductPage key={search} {...{ scope, workspaceId, onOpen, visit, search, setSearch }} />;
+}
+
+/** A new applied filter retires the previous query, search controls and row callbacks. */
+function ProductPage({
+  scope,
+  workspaceId,
+  search,
+  setSearch,
+  onOpen,
+  visit,
+}: React.ComponentProps<typeof Products> & { search: string; setSearch: (value: string) => void }) {
+  const { query, current, products, isActive } = useCatalogProducts(
+    scope,
+    workspaceId,
+    search,
+    visit
+  );
   return (
     <>
-      <CatalogSearch label="Search products or SKU" search={search} onSearch={setSearch} />
+      <CatalogSearch
+        label="Search products or SKU"
+        search={search}
+        onSearch={(value) => {
+          if (isActive()) setSearch(value);
+        }}
+      />
       <CatalogResults
-        items={query.data?.pages.flatMap((page) => page.items) ?? []}
+        items={Array.from(products.values())}
         pending={query.isPending}
         failed={query.isError}
         refreshing={query.isRefetching}
@@ -32,28 +64,75 @@ function Products({ userId, workspaceId, onOpen }: Scope & { onOpen: (product: P
             ? 'Try a different product name or SKU.'
             : 'Active catalog products will appear here.'
         }
-        onRetry={() => void query.refetch()}
-        onMore={() => void query.fetchNextPage()}
+        onRetry={() => {
+          if (current()) void query.refetch();
+        }}
+        onMore={() => {
+          if (current() && query.hasNextPage && !query.isError) void query.fetchNextPage();
+        }}
         renderRow={(product) => (
-          <CatalogProductRow product={product} onOpen={() => onOpen(product)} />
+          <CatalogProductRow
+            product={product}
+            onOpen={() => {
+              if (current() && products.get(product.id) === product) onOpen(product);
+            }}
+          />
         )}
       />
     </>
   );
 }
 
-/** Inventory list for all active variants, or only those in the selected product. */
-function Inventory({ userId, workspaceId, product }: Scope & { product?: Product }) {
+/** Product-specific variants remain in Products; workspace stock has its own route. */
+function ProductVariants({
+  scope,
+  workspaceId,
+  product,
+  visit,
+}: {
+  scope: string;
+  workspaceId: string;
+  product: Product;
+  visit: PrivateReadVisit;
+}) {
   const [search, setSearch] = useState('');
-  const query = useCatalogVariants(userId, workspaceId, search, product?.id);
+  return (
+    <VariantPage key={search} {...{ scope, workspaceId, product, visit, search, setSearch }} />
+  );
+}
+
+function VariantPage({
+  scope,
+  workspaceId,
+  product,
+  visit,
+  search,
+  setSearch,
+}: React.ComponentProps<typeof ProductVariants> & {
+  search: string;
+  setSearch: (value: string) => void;
+}) {
+  const { query, current, variants, isActive } = useCatalogVariants(
+    scope,
+    workspaceId,
+    search,
+    product.id,
+    visit
+  );
   return (
     <>
-      <CatalogSearch label="Search variants or SKU" search={search} onSearch={setSearch} />
+      <CatalogSearch
+        label="Search variants or SKU"
+        search={search}
+        onSearch={(value) => {
+          if (isActive()) setSearch(value);
+        }}
+      />
       <Text className="mb-2 text-muted-foreground">
         Stock reflects the latest loaded inventory snapshot.
       </Text>
       <CatalogResults
-        items={query.data?.pages.flatMap((page) => page.items) ?? []}
+        items={Array.from(variants.values())}
         pending={query.isPending}
         failed={query.isError}
         refreshing={query.isRefetching}
@@ -64,18 +143,37 @@ function Inventory({ userId, workspaceId, product }: Scope & { product?: Product
         emptyMessage={
           search ? 'Try a different name or SKU.' : 'Active product variants will appear here.'
         }
-        onRetry={() => void query.refetch()}
-        onMore={() => void query.fetchNextPage()}
+        onRetry={() => {
+          if (current()) void query.refetch();
+        }}
+        onMore={() => {
+          if (current() && query.hasNextPage && !query.isError) void query.fetchNextPage();
+        }}
         renderRow={(variant) => <CatalogVariantRow variant={variant} />}
       />
     </>
   );
 }
 
-/** Remounts when user or workspace changes; product selection and search cannot cross tenants. */
-function WorkspaceCatalog({ userId, workspaceId }: Scope) {
-  const [tab, setTab] = useState<'products' | 'inventory'>('products');
+/** Remounts on privacy scope changes, including session and transport. */
+function WorkspaceCatalog({
+  workspaceId,
+  scope,
+  ready,
+}: {
+  workspaceId: string;
+  scope: string;
+  ready: boolean;
+}) {
   const [product, setProduct] = useState<Product>();
+  const visit = usePrivateReadVisit(() => setProduct(undefined));
+  // Keep only the authorization visit while a retained session is being revalidated.
+  // Unmount all query views and forget their selected product.
+  if (!ready) {
+    if (product) setProduct(undefined);
+    return <LoadingCatalog />;
+  }
+  if (visit.refused) return <AccessDenied />;
   return (
     <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
       {product ? (
@@ -83,36 +181,35 @@ function WorkspaceCatalog({ userId, workspaceId }: Scope) {
           <Button
             label="Back to products"
             variant="secondary"
-            onPress={() => setProduct(undefined)}
+            onPress={() => {
+              if (visit.isCurrent())
+                setProduct((current) => (current === product ? undefined : current));
+            }}
           />
           <Text accessibilityRole="header" variant="title" className="my-3" numberOfLines={2}>
             {product.name}
           </Text>
-          <Inventory key={product.id} userId={userId} workspaceId={workspaceId} product={product} />
+          <ProductVariants
+            key={product.id}
+            scope={scope}
+            workspaceId={workspaceId}
+            product={product}
+            visit={visit}
+          />
         </>
       ) : (
         <>
           <Text accessibilityRole="header" variant="title">
-            Products &amp; Inventory
+            Products
           </Text>
-          <View className="my-3 flex-row gap-2">
-            {(['products', 'inventory'] as const).map((value) => (
-              <Pressable
-                key={value}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === value }}
-                className={`min-h-10 justify-center rounded-full border border-border px-4 ${tab === value ? 'bg-accent' : 'bg-card'}`}
-                onPress={() => setTab(value)}
-              >
-                <Text>{value === 'products' ? 'Products' : 'Inventory'}</Text>
-              </Pressable>
-            ))}
-          </View>
-          {tab === 'products' ? (
-            <Products userId={userId} workspaceId={workspaceId} onOpen={setProduct} />
-          ) : (
-            <Inventory userId={userId} workspaceId={workspaceId} />
-          )}
+          <Products
+            scope={scope}
+            visit={visit}
+            workspaceId={workspaceId}
+            onOpen={(next) => {
+              if (visit.isCurrent()) setProduct(next);
+            }}
+          />
         </>
       )}
     </View>
@@ -122,24 +219,37 @@ function WorkspaceCatalog({ userId, workspaceId }: Scope) {
 /** Reads only with authenticated active workspace selection and catalog read permission. */
 export function CatalogScreen() {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const { data } = authClient.useSession();
-  if (!isSelectionReady || !data?.user.id || !selectedWorkspace)
-    return (
-      <View className="p-4">
-        <Text>Loading catalog…</Text>
-      </View>
-    );
+  const { data, isPending, error } = authClient.useSession();
+  const clientId = useCatalogClientId();
+  const ready = !isPending && !error && isSelectionReady;
+  if (!data?.session?.id || !data?.user.id || !selectedWorkspace) return <LoadingCatalog />;
   if (!selectedWorkspace.permissions.includes('products.read'))
-    return (
-      <View className="p-4">
-        <Text accessibilityRole="alert">You do not have access to products in this workspace.</Text>
-      </View>
-    );
+    return ready ? <AccessDenied /> : <LoadingCatalog />;
+  const scope = JSON.stringify([
+    data.session.id,
+    data.user.id,
+    selectedWorkspace.id,
+    [...selectedWorkspace.permissions].sort(),
+    clientId,
+  ]);
   return (
-    <WorkspaceCatalog
-      key={`${data.user.id}:${selectedWorkspace.id}`}
-      userId={data.user.id}
-      workspaceId={selectedWorkspace.id}
-    />
+    <WorkspaceCatalog key={scope} scope={scope} workspaceId={selectedWorkspace.id} ready={ready} />
+  );
+}
+
+function LoadingCatalog() {
+  return (
+    <View className="p-4">
+      <Text>Loading catalog…</Text>
+    </View>
+  );
+}
+
+/** Use the same non-retryable message for local and server access loss. */
+function AccessDenied() {
+  return (
+    <View className="p-4">
+      <Text accessibilityRole="alert">You do not have access to products in this workspace.</Text>
+    </View>
   );
 }
