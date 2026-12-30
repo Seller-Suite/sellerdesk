@@ -102,6 +102,9 @@ describe('resolveOrderContractVersion', () => {
     [undefined, 1],
     [null, 1],
     ['', 1],
+    [';q=1', 1],
+    [',, ;q=1, application/json', 1],
+    [`;q=1, ${ORDER_CONTRACT_V2_MEDIA_TYPE},`, 2],
     ['*/*', 1],
     ['application/json', 1],
     ['application/vnd.sellerdesk.orders.v3+json', 1],
@@ -150,6 +153,60 @@ describe('the legacy contract is exactly what installed clients had', () => {
     ['restock response', legacyRestockReturnResponseSchema, oldRestockReturnResponseSchema],
   ])('describes the %s as the frozen schema does', (_name, current, frozen) => {
     expect(z.toJSONSchema(current)).toEqual(z.toJSONSchema(frozen));
+  });
+
+  it('keeps historical address, nested item, amount, currency and status constraints frozen', () => {
+    const legacy = oldPublicOrderSchema.parse(toLegacyPublicOrder(buildOrder()));
+    const item = legacy.items[0]!;
+    const invalid = [
+      { currency: 'USD' },
+      { status: 'draft' },
+      { paymentStatus: 'pending' },
+      { fulfilmentStatus: 'ready_for_pickup' },
+      { returnStatus: 'pending' },
+      { version: 2_147_483_648 },
+      { items: [{ ...item, quantity: 10_001 }] },
+      { items: [{ ...item, taxBasisPoints: 10_001 }] },
+      { items: [{ ...item, productName: 'x'.repeat(201) }] },
+      { items: [{ ...item, newField: true }] },
+      { totals: { ...legacy.totals, totalMinor: 2_147_483_648 } },
+      { totals: { ...legacy.totals, newField: true } },
+      { shippingAddress: { ...address, postalCode: '012345' } },
+      { shippingAddress: { ...address, phone: '12345' } },
+      { shippingAddress: { ...address, country: 'in' } },
+      { shippingAddress: { ...address, recipientName: 'x'.repeat(121) } },
+      { shippingAddress: { ...address, newField: true } },
+    ];
+    for (const override of invalid) {
+      expect(oldPublicOrderSchema.safeParse({ ...legacy, ...override }).success).toBe(false);
+    }
+    expect(
+      oldPublicOrderSchema.safeParse({
+        ...legacy,
+        version: 2_147_483_647,
+        items: [{ ...item, quantity: 10_000, taxBasisPoints: 10_000 }],
+        shippingAddress: { ...address, country: 'US', postalCode: '02108' },
+      }).success
+    ).toBe(true);
+    // Gross payment/refund totals may exceed the minor-unit cap; net paid and remaining may not.
+    expect(
+      oldOrderDetailSchema.safeParse({
+        ...legacy,
+        payment: { ...payment, paidMinor: 2_147_483_648, refundedMinor: 2_147_483_648 },
+      }).success
+    ).toBe(true);
+    expect(
+      oldOrderDetailSchema.safeParse({
+        ...legacy,
+        payment: { ...payment, netPaidMinor: 2_147_483_648 },
+      }).success
+    ).toBe(false);
+    expect(
+      oldRestockReturnResponseSchema.safeParse({
+        order: legacy,
+        restocked: [{ orderItemId: ID('5'), quantity: 10_001 }],
+      }).success
+    ).toBe(false);
   });
 
   it('keeps the current contract different from the old one, so the boundary is real', () => {

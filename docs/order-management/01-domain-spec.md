@@ -82,7 +82,9 @@ omits it means `courier`, so every client written before the field existed keeps
   to change it, with the totals and address.
 - **Idempotency:** the request hash covers the method. A courier request, with the method omitted or
   explicit, keeps the exact canonical form it had before, so a key stored by earlier code still replays.
-  Reusing a key with another method (or with an address added or removed) is a 409 `idempotency_conflict`.
+  For requests accepted by the negotiated contract and body validation, reusing a key with another
+  method (or with an address added or removed) is a 409 `idempotency_conflict`. A legacy caller naming
+  a non-courier method is refused with 426 before the idempotency lookup (see rollout contract below).
 - **Unchanged:** the fulfilment status machine, stock reservation on confirm, deduction on ship, release
   on cancel, restock, shipping charge arithmetic and the payment ledger do not depend on the method.
   An address-free order still moves packed, shipped, delivered; a hand-over in person is recorded with
@@ -100,18 +102,22 @@ per request instead.
 
 - **Signal:** the request `Accept` header. A client that understands the new shape sends
   `application/vnd.sellerdesk.orders.v2+json, application/json;q=0.9`. That media type is CORS-safelisted
-  (no new preflight) and an old server ignores it. The server always sends `Vary: Accept`.
+  (no new preflight) and an old server ignores it. The order router sends `Vary: Accept`.
 - **Default (no v2 in `Accept`) is the legacy contract.** A courier order with an address is answered
   in the original strict shape (it parses with the frozen old schema): no `fulfilmentMethod`, `shippingAddress` present. This holds
-  for detail, create (201 and idempotent replay 200), and every lifecycle and payment endpoint. Lists
-  never carried the address or method and are unchanged.
+  for detail, create, lifecycle and restock endpoints that return the order DTO. Lists and search
+  never carried the address or method and are unchanged. Payment and refund endpoints return
+  `{ entry, ledger }`, not an order DTO; their payloads and behaviour are unchanged (§10A).
 - **Legacy caller, order it cannot represent** (`local_delivery`, `pickup`, `counter`, or no address):
   `426` with the typed error `client_upgrade_required`. The server never invents an address, drops the
-  row, or returns the new fields to a caller that did not ask. Reads (GET detail) refuse; every mutating
-  `/:orderId/...` route refuses before writing, so a refused call changes nothing. Creating a non-courier
-  order as a legacy caller is refused before the write. A replay of a key under the other contract
-  returns the stored order projected for the caller (200), the same key with a different body stays 409.
-  Order of checks is unchanged: the writes-enabled gate answers first (503), unknown or foreign ids are 404.
+  row, or returns the new fields to a caller that did not ask. GET detail refuses, and the order-DTO
+  lifecycle and restock mutations refuse before writing. Payment and refund ledger mutations are not
+  subject to this contract refusal. Once the auth, permission, write gate, body and key validation
+  checks pass, a non-courier create body from a legacy caller receives 426 before the service or
+  idempotency lookup runs. For requests accepted by those checks and the negotiated contract, creation
+  returns 201, a matching replay returns the stored order projected for the caller (200), and a
+  different request for the same key returns 409. The writes-enabled gate answers
+  503 before reading a body or touching the database; unknown or foreign order ids remain 404.
 - **New client against an old server:** the client parses either the current shape or the legacy shape
   (lifted to `fulfilmentMethod: 'courier'`), so legitimate old courier responses still parse. An old server
   rejects non-courier creation (422), which is the expected, safe outcome.
@@ -278,7 +284,9 @@ requests for workspaces with orders must be refused rather than worked around.
 
 `POST /api/workspaces/:workspaceId/orders` (`apps/api/src/modules/orders/`), body
 `createManualOrderInputSchema`, header `Idempotency-Key` (required), response `{ order }` as the public
-DTO: 201 when created, 200 on replay.
+DTO negotiated as described above: for requests accepted by the contract and body validation, 201 when
+created, 200 on a matching replay. A non-courier create request from a legacy caller fails with 426
+before the service and idempotency lookup.
 
 - **Write gate (default OFF):** the retention and erasure pathway above does not exist, so live order
   writes are gated by `ORDERS_CREATE_ENABLED` (a true/false flag in `apps/api/src/env`, default `false`,
@@ -324,8 +332,8 @@ DTO: 201 when created, 200 on replay.
   slice). No payment entry is written, and nothing else marks it paid.
 - **Idempotency:** the hash is SHA-256 over workspace, acting member and the canonical input (ids lowercased).
   A transaction-scoped advisory lock on the workspace id (lowercased, as Postgres matches a uuid in any case) and the exact key serialises concurrent retries; the first
-  creates, the rest replay the stored order. The same key with another request or member is 409. A
-  refused request rolls back and burns no number.
+  creates, the rest replay the stored order. After the contract and validation checks, the same key
+  with another request or member is 409. A refused request writes no order and burns no number.
 - **Not in scope yet:** confirm (O1-E, section 12), cancel (O1-F, section 13) and other state changes, payments, stock reservation, plan
   limits (`orders.max`), draft orders, order editing.
 

@@ -143,6 +143,25 @@ describe('order contract negotiation on the routes', () => {
       expect(response.headers.get('vary')).toBe('Accept');
     });
 
+    it('checks returned details against an independent historical nested schema', async () => {
+      const response = await send(buildApp(buildOrder()).app, `/${ORDER_ID}`);
+      const { order } = oldOrderDetailResponseSchema.parse(await response.json());
+      const item = order.items[0]!;
+      for (const override of [
+        { currency: 'USD' },
+        { status: 'draft' },
+        { items: [{ ...item, quantity: 10_001 }] },
+        { items: [{ ...item, newField: true }] },
+        { shippingAddress: { ...ADDRESS, postalCode: '012345' } },
+        { totals: { ...order.totals, newField: true } },
+        { payment: { ...order.payment, netPaidMinor: 2_147_483_648 } },
+      ]) {
+        expect(
+          oldOrderDetailResponseSchema.safeParse({ order: { ...order, ...override } }).success
+        ).toBe(false);
+      }
+    });
+
     it.each([
       ['no Accept', {}],
       ['*/*', { Accept: '*/*' }],

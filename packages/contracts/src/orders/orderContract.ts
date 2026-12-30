@@ -26,9 +26,7 @@ export const ORDER_CONTRACT_PATH_PATTERN = /\/workspaces\/[^/]+\/orders(?:\/|$)/
 /** Reads the contract from an `Accept` header: v2 only when it names the v2 media type with a non-zero quality, otherwise the legacy shape, so no unknown or absent header can reach new fields. */
 export function resolveOrderContractVersion(acceptHeader: string | null | undefined) {
   const asksForV2 = (acceptHeader ?? '').split(',').some((range) => {
-    const [mediaType = '', ...parameters] = range
-      .split(';')
-      .map((part) => part.trim().toLowerCase());
+    const [mediaType, ...parameters] = range.split(';').map((part) => part.trim().toLowerCase());
     const quality = parameters.find((parameter) => parameter.startsWith('q='));
     return mediaType === ORDER_CONTRACT_V2_MEDIA_TYPE && Number(quality?.slice(2) ?? 1) > 0;
   });
