@@ -423,6 +423,19 @@ export const stockMovements = pgTable(
       .on(t.workspaceId, t.orderItemId, t.kind)
       .where(sql`order_item_id is not null`),
     index('stock_movements_idx_1').on(t.workspaceId, t.variantId, t.createdAt.desc()),
+    // Stock history keyset reads order by "created_at desc, id desc" (so NULLS FIRST). These two indexes match
+    // that order exactly, for the whole workspace and for one variant; idx_1 is NULLS LAST and cannot serve it.
+    index('stock_movements_idx_2').on(
+      t.workspaceId,
+      t.createdAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst()
+    ),
+    index('stock_movements_idx_3').on(
+      t.workspaceId,
+      t.variantId,
+      t.createdAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst()
+    ),
     check('stock_movements_kind_valid', inList('kind', domain.STOCK_LEDGER_KINDS)),
     check(
       'stock_movements_rule_0',
