@@ -1,0 +1,42 @@
+import { Box, Button, Text } from '@repo/ui';
+import type { SubmissionState } from '../createOrderSubmission/types';
+import { formatMinorAmount } from '../utils';
+
+// Replace the editor during a request so the displayed actions cannot alter a pending order.
+export function SubmissionStatus({ state, retry }: { state: SubmissionState; retry: () => void }) {
+  if (state.status === 'created') {
+    const { order, replayed } = state.outcome;
+    return (
+      <Box className="gap-2" testID="draft-receipt">
+        <Text variant="title" accessibilityRole="header">
+          {replayed ? 'Order retrieved' : 'Order created'}
+        </Text>
+        <Text variant="body">{order.orderNumber}</Text>
+        <Text variant="body">
+          Recorded order total: {formatMinorAmount(order.totals.totalMinor)} {order.currency}
+        </Text>
+      </Box>
+    );
+  }
+  if (state.status === 'uncertain')
+    return (
+      <Box className="gap-3">
+        <Text variant="body">
+          The order may already exist. Retry only this same request or verify the order
+          independently.
+        </Text>
+        <Button label="Retry same request" onPress={retry} testID="draft-retry" />
+      </Box>
+    );
+  return (
+    <Text variant="body" accessibilityLiveRegion="polite" testID="draft-status">
+      {state.status === 'submitting'
+        ? 'Sending order…'
+        : state.status === 'reconciliationRequired'
+          ? 'Verify the previous order before starting another for this customer.'
+          : state.status === 'rejected' && state.httpStatus === 503
+            ? 'Order creation is unavailable.'
+            : 'The order request was refused. Review it before starting a new draft.'}
+    </Text>
+  );
+}
