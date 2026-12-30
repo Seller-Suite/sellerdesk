@@ -7,6 +7,7 @@ import {
 } from '@repo/contracts';
 import { Hono } from 'hono';
 
+import { AUTH_MESSAGES } from '../../middleware/constants';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
 import { requirePermission } from '../../middleware/requirePermission';
@@ -15,6 +16,11 @@ import type { WorkspaceContext } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_MESSAGES } from './constants';
 import type { WorkspacesDependencies } from './types';
+import {
+  getWorkspaceWriteCapabilities,
+  WRITE_GATES_DISABLED,
+  type WorkspaceWriteGates,
+} from './writeCapabilities';
 
 /** Serves the workspace selector, workspace creation and the member list; every route needs a signed-in session, and a verified email is not required (D-65). */
 export function createWorkspaceRoutes({
@@ -23,7 +29,8 @@ export function createWorkspaceRoutes({
   listWorkspaces,
   createWorkspace,
   listMembers,
-}: WorkspacesDependencies) {
+  writeGates = WRITE_GATES_DISABLED,
+}: WorkspacesDependencies & { writeGates?: WorkspaceWriteGates }) {
   return new Hono<WorkspaceContext>()
     .use('*', requireAuth(getSessionUser))
     .get('/', async (c) => c.json({ workspaces: await listWorkspaces(c.get('user').id) }))
@@ -72,6 +79,19 @@ export function createWorkspaceRoutes({
         return c.json({ workspace: result.workspace }, result.replayed ? 200 : 201);
       }
     )
+    .get('/:workspaceId/write-capabilities', requireWorkspace(findMembership), (c) => {
+      // requireAuth already applies private, no-store, including all auth and membership refusals.
+      const capabilities = getWorkspaceWriteCapabilities(c.get('workspace'), writeGates);
+      if (!capabilities) {
+        return jsonError(
+          c,
+          404,
+          API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+          AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+        );
+      }
+      return c.json(capabilities);
+    })
     .get(
       '/:workspaceId/members',
       requireWorkspace(findMembership),

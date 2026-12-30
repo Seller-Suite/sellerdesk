@@ -1,0 +1,52 @@
+import {
+  orderCurrencySchema,
+  workspaceBusinessDetailsSchema,
+  workspaceWriteCapabilitiesSchema,
+  type WorkspaceWriteCapabilities,
+} from '@repo/contracts';
+
+import type { WorkspaceAccess } from '../../middleware/types';
+
+/** The same two immutable startup gate values passed to the existing write routers. */
+export type WorkspaceWriteGates = Readonly<{
+  orderCreateEnabled: boolean;
+  catalogWritesEnabled: boolean;
+}>;
+
+/** A caller that does not inject the runtime gates cannot advertise live writes. */
+export const WRITE_GATES_DISABLED: WorkspaceWriteGates = {
+  orderCreateEnabled: false,
+  catalogWritesEnabled: false,
+};
+
+/**
+ * Reports endpoint-level availability for an already verified workspace membership, not a guarantee
+ * that a particular draft, customer, variant or later request will be accepted. Currency support is
+ * needed for monetary create operations, not signed stock adjustment. Missing/corrupt facts fail closed.
+ */
+export function getWorkspaceWriteCapabilities(
+  workspace: WorkspaceAccess,
+  gates: WorkspaceWriteGates
+): WorkspaceWriteCapabilities | null {
+  const currency = workspaceBusinessDetailsSchema.shape.currency.safeParse(workspace.currency);
+  const validCurrency = currency.success && currency.data === workspace.currency;
+  const supportsMonetaryCreate =
+    validCurrency && orderCurrencySchema.safeParse(workspace.currency).success;
+  const canWriteCatalog =
+    gates.catalogWritesEnabled === true &&
+    validCurrency &&
+    workspace.permissions.includes('products.write');
+  const response = workspaceWriteCapabilitiesSchema.safeParse({
+    workspaceId: workspace.workspaceId,
+    memberId: workspace.memberId,
+    currency: validCurrency ? currency.data : null,
+    permissions: workspace.permissions,
+    canCreateOrder:
+      gates.orderCreateEnabled === true &&
+      supportsMonetaryCreate &&
+      workspace.permissions.includes('orders.create'),
+    canCreateProduct: canWriteCatalog && supportsMonetaryCreate,
+    canAdjustStock: canWriteCatalog,
+  });
+  return response.success ? response.data : null;
+}
