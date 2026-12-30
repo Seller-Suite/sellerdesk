@@ -198,3 +198,5 @@ export * from './orders/catalogCreate';
 export * from './workspaceWriteCapabilities';
 
 export * from './orders/stockAdjustment';
+
+export * from './customerDirectory';
