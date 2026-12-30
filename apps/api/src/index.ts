@@ -1,5 +1,6 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { createInventoryRoutes, readStockHistory } from './modules/inventory';
 import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
@@ -171,6 +172,12 @@ const orderPaymentRoutes = createOrderPaymentRoutes({
   readPaymentHistory: (request) => readPaymentHistory(db, request),
   writesEnabled: isOrderCreateEnabled(env),
 });
+// Read-only stock movement history; it has no write path, so it needs no gate.
+const inventoryRoutes = createInventoryRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readStockHistory: (request) => readStockHistory(db, request),
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -185,6 +192,7 @@ const app = createApp({
   orderRoutes,
   orderCustomerRoutes,
   orderPaymentRoutes,
+  inventoryRoutes,
 });
 
 const server = Bun.serve({

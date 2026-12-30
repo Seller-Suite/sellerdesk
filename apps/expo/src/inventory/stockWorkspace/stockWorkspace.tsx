@@ -1,0 +1,357 @@
+import { BottomSheet, Button, Pressable, Text, useScreenSize } from '@repo/ui';
+import { listCatalogVariants, useApiClient, type ApiClient } from '@repo/api-client';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, View } from 'react-native';
+
+import {
+  isPrivateReadRefusal,
+  usePrivateReadVisit,
+  type PrivateReadVisit,
+} from '@/providers/usePrivateReadVisit';
+import { authClient } from '@/lib/authClient';
+import { useWorkspaceContext } from '@/shell/workspaceContext';
+
+import { MAX_LOADED_STOCK_VARIANTS, MAX_STOCK_PAGES, STOCK_FILTERS } from './constants';
+import { StockSearchBar } from './stockSearchBar';
+import { StockSummary } from './stockSummary';
+import { StockVariantDetail } from './stockVariantDetail';
+import { StockVariantList } from './stockVariantList';
+import type { StockFilter, StockVariant, StockWorkspaceActions } from './types';
+import { filterStockVariants, resolveSelectedVariant, summarizeLoadedStock } from './utils';
+
+type Scope = { scopeKey: string; workspaceId: string; canAdjust: boolean; client: ApiClient };
+
+/** Picks the empty-state wording from what is actually applied, never implying a workspace total. */
+function describeEmptyList(
+  search: string,
+  filter: StockFilter,
+  hasMore: boolean,
+  limitReached: boolean
+) {
+  if (filter !== 'all' && hasMore)
+    return {
+      title: 'No loaded variants match this filter',
+      message: limitReached
+        ? 'Search by name or SKU to narrow the results.'
+        : 'Load more variants to check further.',
+    };
+  if (filter !== 'all')
+    return { title: 'No variants match this filter', message: 'Try a different filter.' };
+  if (search) return { title: 'No matching variants', message: 'Try a different name or SKU.' };
+  return { title: 'No active variants', message: 'Active product variants will appear here.' };
+}
+
+/** Stock-state filter over loaded rows only. */
+function StockFilterBar({
+  filter,
+  onFilter,
+}: {
+  filter: StockFilter;
+  onFilter: (value: StockFilter) => void;
+}) {
+  return (
+    <View accessibilityLabel="Filter loaded variants" className="mb-3 flex-row flex-wrap gap-2">
+      {STOCK_FILTERS.map(({ key, label }) => (
+        <Pressable
+          key={key}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: filter === key }}
+          className={`min-h-10 justify-center rounded-full border border-border px-4 ${filter === key ? 'bg-accent' : 'bg-card'}`}
+          onPress={() => onFilter(key)}
+        >
+          <Text>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/** Remounted per user and workspace, so search, filter, selection and in-flight reads never cross tenants. */
+function ScopedStockWorkspace({
+  scopeKey,
+  workspaceId,
+  canAdjust,
+  client,
+  actions,
+  authorizationVisit: visit,
+}: Scope & {
+  actions?: StockWorkspaceActions;
+  authorizationVisit: PrivateReadVisit;
+}) {
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<StockFilter>('all');
+  const [selectedId, setSelectedId] = useState<string>();
+  const isWide = useScreenSize() === 'laptop';
+  const queryClient = useQueryClient();
+  const instance = useId();
+  const queryKey = useMemo(
+    () => ['stock-workspace', scopeKey, instance, search],
+    [scopeKey, instance, search]
+  );
+  const query = useInfiniteQuery({
+    queryKey,
+    enabled: !visit.refused,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      try {
+        return await listCatalogVariants(
+          client,
+          workspaceId,
+          { limit: 25, q: search || undefined, cursor: pageParam },
+          { signal }
+        );
+      } catch (error) {
+        if (isPrivateReadRefusal(error)) visit.refuse();
+        throw error;
+      }
+    },
+    getNextPageParam: (page) => page.cursor ?? undefined,
+    gcTime: 0,
+    retry: false,
+  });
+  const accessLost = visit.refused || isPrivateReadRefusal(query.error);
+  const registration = useRef<object | undefined>(undefined);
+  const renderToken = {};
+  useLayoutEffect(() => {
+    registration.current = renderToken;
+    return () => {
+      registration.current = undefined;
+    };
+  });
+  useLayoutEffect(() => {
+    if (accessLost) {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.removeQueries({ queryKey, exact: true });
+    }
+  }, [accessLost, queryClient, queryKey]);
+  useLayoutEffect(
+    () => () => {
+      queryClient.removeQueries({ queryKey, exact: true });
+    },
+    [queryClient, queryKey]
+  );
+  /** A retained native callback must belong to the latest mounted and authorized render. */
+  const isCurrent = () => visit.isCurrent() && !accessLost && registration.current === renderToken;
+
+  const loaded = useMemo(() => {
+    const byId = new Map<string, StockVariant>();
+    for (const page of query.data?.pages ?? [])
+      for (const variant of page.items) byId.set(variant.id, variant);
+    return [...byId.values()];
+  }, [query.data]);
+  const visible = useMemo(() => filterStockVariants(loaded, filter), [loaded, filter]);
+  const summary = useMemo(() => summarizeLoadedStock(loaded), [loaded]);
+  const selected = resolveSelectedVariant(visible, selectedId);
+
+  // Drops a selection whose variant left the current results, so it cannot reappear later.
+  if (selectedId && !selected) setSelectedId(undefined);
+
+  const hasMore = query.hasNextPage;
+  const limitReached =
+    hasMore &&
+    (loaded.length >= MAX_LOADED_STOCK_VARIANTS ||
+      (query.data?.pages.length ?? 0) >= MAX_STOCK_PAGES);
+  /** Retries a current non-access error without resurrecting stale rows. */
+  const retry = () => {
+    if (isCurrent()) void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
+  };
+
+  /** A new search is a new result set: the old selection must not survive it. */
+  const applySearch = (value: string) => {
+    if (!isCurrent()) return;
+    setSelectedId(undefined);
+    setSearch(value);
+  };
+  /** A new filter changes which rows are visible, so selection is reset with it. */
+  const applyFilter = (value: StockFilter) => {
+    if (!isCurrent()) return;
+    setSelectedId(undefined);
+    setFilter(value);
+  };
+
+  const empty = describeEmptyList(search, filter, hasMore, Boolean(limitReached));
+  const canUseActions = !query.isError && !query.isFetching;
+  const detail = selected ? (
+    <StockVariantDetail
+      variant={selected}
+      actions={{
+        onAdjustStock:
+          canUseActions && canAdjust && actions?.onAdjustStock
+            ? () => {
+                if (isCurrent()) actions.onAdjustStock?.(selected);
+              }
+            : undefined,
+        onViewHistory:
+          canUseActions && actions?.onViewHistory
+            ? () => {
+                if (isCurrent()) actions.onViewHistory?.(selected);
+              }
+            : undefined,
+      }}
+    />
+  ) : null;
+
+  if (accessLost) return <StockAccessDenied />;
+
+  let results;
+  if (query.isError && !query.data)
+    results = (
+      <View className="gap-2 rounded-lg border border-border bg-card p-4">
+        <Text accessibilityRole="alert">Could not load inventory.</Text>
+        <Button label="Try again" onPress={retry} />
+      </View>
+    );
+  else if (query.isPending) results = <Text accessibilityRole="text">Loading inventory…</Text>;
+  else
+    results = (
+      <>
+        {query.isError ? (
+          <View className="mb-2 gap-2 rounded-lg border border-border bg-card p-3">
+            <Text accessibilityRole="alert">
+              {query.isFetchNextPageError
+                ? 'Could not load more variants.'
+                : 'Could not refresh inventory. Showing the last loaded stock.'}
+            </Text>
+            <Button label="Try again" onPress={retry} />
+          </View>
+        ) : null}
+        <StockVariantList
+          variants={visible}
+          selectedId={selected?.id}
+          wide={isWide}
+          refreshing={query.isRefetching}
+          canLoadMore={Boolean(hasMore) && !limitReached && !query.isFetchNextPageError}
+          loadingMore={query.isFetchingNextPage}
+          limitReached={limitReached}
+          emptyTitle={empty.title}
+          emptyMessage={empty.message}
+          onSelect={(variant) => {
+            if (isCurrent() && visible.includes(variant)) setSelectedId(variant.id);
+          }}
+          onRefresh={() => {
+            if (isCurrent()) void query.refetch();
+          }}
+          onLoadMore={() => {
+            if (isCurrent() && hasMore && !limitReached && !query.isFetching)
+              void query.fetchNextPage();
+          }}
+        />
+      </>
+    );
+
+  return (
+    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
+      <Text accessibilityRole="header" variant="title" className="mb-3">
+        Inventory
+      </Text>
+      {query.data ? <StockSummary summary={summary} hasMore={Boolean(hasMore)} /> : null}
+      <StockSearchBar search={search} onSearch={applySearch} />
+      <StockFilterBar filter={filter} onFilter={applyFilter} />
+      <View className="min-h-0 flex-1 gap-4 lg:flex-row">
+        <View className="min-h-0 flex-1 lg:flex-[3]">{results}</View>
+        {isWide ? (
+          <ScrollView
+            accessibilityLabel="Variant details"
+            className="min-h-0 flex-1 rounded-lg border border-border bg-card"
+            contentContainerClassName="p-4"
+          >
+            {detail ?? (
+              <Text className="text-muted-foreground">
+                Select a variant to see its stock details.
+              </Text>
+            )}
+          </ScrollView>
+        ) : null}
+      </View>
+      {isWide ? null : (
+        <BottomSheet
+          isOpen={Boolean(selected)}
+          onClose={() => {
+            if (isCurrent()) setSelectedId(undefined);
+          }}
+          title="Variant stock details"
+        >
+          {detail}
+        </BottomSheet>
+      )}
+    </View>
+  );
+}
+
+function StockAccessDenied() {
+  return (
+    <View className="p-4">
+      <Text accessibilityRole="alert">You do not have access to inventory in this workspace.</Text>
+    </View>
+  );
+}
+
+function LoadingInventory() {
+  return (
+    <View className="p-4">
+      <Text>Loading inventory…</Text>
+    </View>
+  );
+}
+
+/** Keep the visit while retained identity is revalidated; unmount private stock state and queries. */
+function StockVisitWorkspace({
+  ready,
+  onAccessLost,
+  authorizationVisit,
+  ...scope
+}: Scope & {
+  ready: boolean;
+  actions?: StockWorkspaceActions;
+  onAccessLost?: () => void;
+  authorizationVisit?: PrivateReadVisit;
+}) {
+  const localVisit = usePrivateReadVisit(onAccessLost);
+  const visit = authorizationVisit ?? localVisit;
+  if (!ready) return <LoadingInventory />;
+  if (visit.refused) return <StockAccessDenied />;
+  return <ScopedStockWorkspace {...scope} authorizationVisit={visit} />;
+}
+
+/** Read-only stock list and detail; requires a session, an active workspace and products.read. */
+export function StockWorkspace({
+  actions,
+  onAccessLost,
+  authorizationVisit,
+}: {
+  actions?: StockWorkspaceActions;
+  onAccessLost?: () => void;
+  authorizationVisit?: PrivateReadVisit;
+}) {
+  const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
+  const { data, isPending, error } = authClient.useSession();
+  const client = useApiClient();
+  const [binding, setBinding] = useState({ client, revision: 0 });
+  const revision = binding.client === client ? binding.revision : binding.revision + 1;
+  if (binding.client !== client) setBinding({ client, revision });
+  const ready = !isPending && !error && isSelectionReady;
+  if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingInventory />;
+  if (!selectedWorkspace.permissions.includes('products.read'))
+    return ready ? <StockAccessDenied /> : <LoadingInventory />;
+  const scopeKey = JSON.stringify([
+    data.user.id,
+    data.session.id,
+    revision,
+    selectedWorkspace.id,
+    [...selectedWorkspace.permissions].sort(),
+  ]);
+  return (
+    <StockVisitWorkspace
+      key={scopeKey}
+      ready={ready}
+      scopeKey={scopeKey}
+      client={client}
+      workspaceId={selectedWorkspace.id}
+      canAdjust={selectedWorkspace.permissions.includes('products.write')}
+      actions={actions}
+      onAccessLost={onAccessLost}
+      authorizationVisit={authorizationVisit}
+    />
+  );
+}
