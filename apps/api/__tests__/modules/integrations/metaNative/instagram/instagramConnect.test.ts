@@ -35,6 +35,32 @@ describe('Instagram connect attempt', () => {
     expect(checkInstagramConnectAttempt(old, claim, NOW)).toEqual({ ok: false, reason: 'expired' });
   });
 
+  it('fails closed on unreadable or future-dated times before any other rule', () => {
+    const invalid = new Date(Number.NaN);
+    const bad = [
+      checkInstagramConnectAttempt({ ...attempt, createdAt: invalid }, claim, NOW),
+      checkInstagramConnectAttempt(attempt, claim, invalid),
+      checkInstagramConnectAttempt(
+        { ...attempt, createdAt: new Date(NOW.getTime() + 1) },
+        claim,
+        NOW
+      ),
+      checkInstagramConnectAttempt(
+        { ...attempt, createdAt: new Date(NOW.getTime() + 86_400_000), usedAt: NOW },
+        { ...claim, memberId: 'other' },
+        NOW
+      ),
+    ];
+    for (const result of bad) expect(result).toEqual({ ok: false, reason: 'invalid_attempt' });
+    expect(plan({ attempt: { ...attempt, createdAt: invalid } })).toEqual({
+      ok: false,
+      reason: 'invalid_attempt',
+    });
+    expect(checkInstagramConnectAttempt({ ...attempt, createdAt: NOW }, claim, NOW)).toEqual({
+      ok: true,
+    });
+  });
+
   it('refuses a replayed attempt and cross-tenant or cross-member claims', () => {
     expect(checkInstagramConnectAttempt({ ...attempt, usedAt: NOW }, claim, NOW)).toEqual({
       ok: false,

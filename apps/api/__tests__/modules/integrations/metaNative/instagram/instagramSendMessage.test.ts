@@ -51,11 +51,19 @@ describe('prepareInstagramTextRequest', () => {
   });
 });
 
+type TransportCase = [string, () => Promise<{ status: number; body: unknown }>];
+
 describe('instagramSendMessage', () => {
   it('returns the provider message id for an accepted text', async () => {
     const transport = jest.fn().mockResolvedValue({ status: 200, body: { message_id: 'm_out' } });
     await expect(send(transport)).resolves.toEqual({ ok: true, providerMessageId: 'm_out' });
     expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a message id at the exact length bound', async () => {
+    const id = 'x'.repeat(512);
+    const transport = jest.fn().mockResolvedValue({ status: 200, body: { message_id: id } });
+    await expect(send(transport)).resolves.toEqual({ ok: true, providerMessageId: id });
   });
 
   it('refuses an expired or unknown window before any call', async () => {
@@ -68,6 +76,43 @@ describe('instagramSendMessage', () => {
       });
     }
     expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('fails closed before any call when the window dates are unreadable or far in the future', async () => {
+    const transport = jest.fn();
+    const invalid = new Date(Number.NaN);
+    for (const lastIncomingAt of [
+      invalid,
+      new Date(NOW.getTime() + 300_001),
+      new Date(NOW.getTime() + 86_400_000),
+      new Date(8.64e15),
+    ]) {
+      await expect(send(transport, { lastIncomingAt })).resolves.toEqual({
+        ok: false,
+        code: 'window_expired',
+        outcome: 'not_accepted',
+      });
+    }
+    await expect(send(transport, { now: invalid })).resolves.toEqual({
+      ok: false,
+      code: 'validation_failed',
+      outcome: 'not_accepted',
+    });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('allows provider time ahead of the clock only within the skew and keeps the dispatch margin', async () => {
+    const transport = jest.fn().mockResolvedValue({ status: 200, body: { message_id: 'm_out' } });
+    await expect(
+      send(transport, { lastIncomingAt: new Date(NOW.getTime() + 300_000) })
+    ).resolves.toEqual({ ok: true, providerMessageId: 'm_out' });
+    expect(transport).toHaveBeenCalledTimes(1);
+    // The dispatch margin still applies: a message exactly 24h minus the margin old is expired.
+    const expiryEdge = new Date(NOW.getTime() - (86_400_000 - 300_000));
+    await expect(send(transport, { lastIncomingAt: expiryEdge })).resolves.toMatchObject({
+      code: 'window_expired',
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it('refuses invalid input before any call', async () => {
@@ -88,6 +133,8 @@ describe('instagramSendMessage', () => {
     [400, 190, 'channel_disconnected'],
     [400, 100, 'provider_rejected'],
     [403, undefined, 'provider_rejected'],
+    [403, 4, 'rate_limited'],
+    [404, 190, 'channel_disconnected'],
   ])('treats HTTP %s / code %s as a definitive %s', async (status, code, expected) => {
     const transport = jest.fn().mockResolvedValue({ status, body: { error: { code } } });
     await expect(send(transport)).resolves.toEqual({
@@ -97,9 +144,25 @@ describe('instagramSendMessage', () => {
     });
   });
 
-  it.each([
+  const unknownCases: TransportCase[] = [
     ['a 5xx', () => Promise.resolve({ status: 503, body: {} })],
     ['a 408', () => Promise.resolve({ status: 408, body: {} })],
+    ...[4, 613, 190].flatMap((code) =>
+      [503, 408, 500, 504].map((status): TransportCase => [
+        `HTTP ${status} with provider code ${code}`,
+        () => Promise.resolve({ status, body: { error: { code } } }),
+      ])
+    ),
+    ...[Number.NaN, 0, 199, 301, 99, 600, 429.5].map((status): TransportCase => [
+      `a nondefinitive status ${status} with provider code 4`,
+      () => Promise.resolve({ status, body: { error: { code: 4 } } }),
+    ]),
+    ...[' ', 'a b', ' m_1', 'm_1\n', 'm_\u00001', 'm_\u20031', 'x'.repeat(513), 42, null].map(
+      (id): TransportCase => [
+        `an accepted reply with the malformed id ${JSON.stringify(id)?.slice(0, 24)}`,
+        () => Promise.resolve({ status: 200, body: { message_id: id } }),
+      ]
+    ),
     ['a timeout or transport error', () => Promise.reject(new Error('SYNTHETIC_secret'))],
     ['an accepted reply without an id', () => Promise.resolve({ status: 200, body: {} })],
     [
@@ -107,9 +170,14 @@ describe('instagramSendMessage', () => {
       () => Promise.resolve({ status: 200, body: { message_id: '' } }),
     ],
     ['an unreadable failure body', () => Promise.resolve({ status: 500, body: 'oops' })],
-  ])('reports %s as an unknown outcome that is never retryable', async (_name, respond) => {
-    const result = await send(jest.fn().mockImplementation(respond));
-    expect(result).toEqual({ ok: false, code: 'unknown_outcome', outcome: 'unknown' });
-    expect(JSON.stringify(result)).not.toContain('SYNTHETIC_secret');
-  });
+  ];
+
+  it.each(unknownCases)(
+    'reports %s as an unknown outcome that is never retryable',
+    async (_name, respond) => {
+      const result = await send(jest.fn().mockImplementation(respond));
+      expect(result).toEqual({ ok: false, code: 'unknown_outcome', outcome: 'unknown' });
+      expect(JSON.stringify(result)).not.toContain('SYNTHETIC_secret');
+    }
+  );
 });

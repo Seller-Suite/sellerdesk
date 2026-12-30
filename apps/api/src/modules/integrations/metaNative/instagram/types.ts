@@ -24,6 +24,7 @@ export type InstagramConnectAttempt = {
 export type InstagramConnectClaim = { workspaceId: string; memberId: string };
 export type InstagramAccount = { id: string; handle: string };
 export type InstagramConnectFailure =
+  | 'invalid_attempt'
   | 'expired'
   | 'already_used'
   | 'wrong_workspace'

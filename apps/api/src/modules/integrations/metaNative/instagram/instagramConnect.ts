@@ -19,16 +19,19 @@ function isInstagramAccountId(value: string) {
 }
 
 /**
- * Pure state check for a stored connect attempt. Expiry is checked first so an old attempt fails
- * before any other rule is evaluated, and a used attempt can never be replayed.
+ * Pure state check for a stored connect attempt. Unreadable or future-dated times fail closed first
+ * (both clocks are server-owned, so no skew tolerance applies), then expiry is checked so an old
+ * attempt fails before any other rule, and a used attempt can never be replayed.
  */
 export function checkInstagramConnectAttempt(
   attempt: InstagramConnectAttempt,
   claim: InstagramConnectClaim,
   now: Date
 ) {
-  if (now.getTime() - attempt.createdAt.getTime() >= CONNECT_STATE_TTL_MS)
-    return { ok: false, reason: 'expired' } as const;
+  const ageMs = now.getTime() - attempt.createdAt.getTime();
+  if (!Number.isFinite(ageMs) || ageMs < 0)
+    return { ok: false, reason: 'invalid_attempt' } as const;
+  if (ageMs >= CONNECT_STATE_TTL_MS) return { ok: false, reason: 'expired' } as const;
   if (attempt.usedAt) return { ok: false, reason: 'already_used' } as const;
   if (attempt.workspaceId !== claim.workspaceId)
     return { ok: false, reason: 'wrong_workspace' } as const;

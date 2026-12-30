@@ -1,6 +1,7 @@
 import { OUTBOUND_TEXT_MAX_LENGTH } from '@repo/contracts';
 import { z } from 'zod';
 
+import { PROVIDER_SKEW_MS } from '../../../inbox/constants';
 import { replyWindow } from '../../../inbox/utils';
 import {
   AUTH_PROVIDER_CODE,
@@ -9,6 +10,7 @@ import {
   MAX_ID_LENGTH,
   RATE_LIMIT_PROVIDER_CODES,
 } from './constants';
+import { REF } from './instagramWebhookParser';
 import type {
   InstagramSendInput,
   InstagramSendRequest,
@@ -16,8 +18,9 @@ import type {
   InstagramSendTransport,
 } from './types';
 
-// The accepted-response shape is unverified until SP-03; anything without a message id is ambiguous.
-const ACCEPTED = z.object({ message_id: z.string().min(1) });
+// The accepted-response shape is unverified until SP-03; a missing or malformed id is ambiguous.
+// The id must also pass the webhook reference rules so the echo can be matched back to this send.
+const ACCEPTED = z.object({ message_id: REF });
 const FAILED = z.object({
   error: z.object({ code: z.number().int().optional() }).optional(),
 });
@@ -67,14 +70,27 @@ export function prepareInstagramTextRequest(
   };
 }
 
-// Classify a non-2xx response: only definitive provider answers are safe to call not accepted.
+// Classify a non-2xx response. HTTP status decides first: only a definitive 4xx (not 408) may be
+// not accepted; 5xx, 408, odd or non-integer statuses stay unknown whatever the provider code says.
 function classifyFailure(status: number, body: unknown): InstagramSendResult {
+  if (!Number.isInteger(status) || status < 400 || status >= 500 || status === 408)
+    return unknown();
   const code = FAILED.safeParse(body).data?.error?.code;
   if (status === 429 || (code !== undefined && RATE_LIMIT_PROVIDER_CODES.includes(code)))
     return rejected('rate_limited');
   if (status === 401 || code === AUTH_PROVIDER_CODE) return rejected('channel_disconnected');
-  if (status >= 400 && status < 500 && status !== 408) return rejected('provider_rejected');
-  return unknown();
+  return rejected('provider_rejected');
+}
+
+/**
+ * Decide whether the reply window can be trusted. Unreadable dates fail closed. The stored customer
+ * time may lead the send clock by at most PROVIDER_SKEW_MS (the inbox clamp for provider time); it
+ * is then capped at now so the window is never extended past the present.
+ */
+function usableLastIncoming(lastIncomingAt: Date, now: Date) {
+  const leadMs = lastIncomingAt.getTime() - now.getTime();
+  if (!Number.isFinite(leadMs) || leadMs > PROVIDER_SKEW_MS) return null;
+  return leadMs > 0 ? now : lastIncomingAt;
 }
 
 /**
@@ -86,7 +102,10 @@ export function instagramSendMessage(transport: InstagramSendTransport) {
   return async (input: InstagramSendInput): Promise<InstagramSendResult> => {
     const request = prepareInstagramTextRequest(input);
     if (!request) return rejected('validation_failed');
-    if (replyWindow(input.lastIncomingAt, input.now).status === 'expired')
+    if (!Number.isFinite(input.now.getTime())) return rejected('validation_failed');
+    const lastIncomingAt =
+      input.lastIncomingAt && usableLastIncoming(input.lastIncomingAt, input.now);
+    if (!lastIncomingAt || replyWindow(lastIncomingAt, input.now).status === 'expired')
       return rejected('window_expired');
     let response: Awaited<ReturnType<InstagramSendTransport>>;
     try {
