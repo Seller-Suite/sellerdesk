@@ -16,6 +16,7 @@ export {
 
 export { getOrder, listOrders, searchOrders } from './orders';
 export { getOrderDetail, type OrderRequestOptions, type OrderScope } from './orderDetail';
+export { getPaymentHistory } from './paymentHistory';
 export {
   approveOrderReturn,
   cancelOrder,

@@ -1,5 +1,6 @@
 import { Box, Screen, useIsWideLayout } from '@repo/ui';
-import { useEffect, type ReactNode } from 'react';
+import type { ApiError } from '@repo/api-client';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { CustomerCard } from '../components/customerCard';
 import { OrderActionsPanel } from '../components/orderActionsPanel';
@@ -59,7 +60,8 @@ function OrderDetailContent({ orderId, workspace, onBack, onAccessLost }: OrderD
     orderId,
     permissions: workspace.permissions,
   };
-  const detail = useOrderDetail(target);
+  const [historyRefusal, setHistoryRefusal] = useState<ApiError>();
+  const detail = useOrderDetail(target, historyRefusal);
   const isAccessLost = detail.isAccessLost;
 
   // Tells the app once that access was refused, so it can refresh the permissions it holds.
@@ -96,7 +98,14 @@ function OrderDetailContent({ orderId, workspace, onBack, onAccessLost }: OrderD
     <OrderActionsPanel onReload={reload} order={order} permissions={permissions} target={target} />
   );
   const totals = <OrderTotalsCard totals={order.totals} />;
-  const payment = <PaymentCard order={order} permissions={permissions} target={target} />;
+  const payment = (
+    <PaymentCard
+      order={order}
+      permissions={permissions}
+      target={target}
+      onHistoryAccessLost={setHistoryRefusal}
+    />
+  );
   const returnCard = <ReturnCard order={order} permissions={permissions} target={target} />;
   const items = <OrderItemsCard items={order.items} />;
   const customer = <CustomerCard order={order} />;

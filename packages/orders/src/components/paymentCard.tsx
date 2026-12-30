@@ -1,5 +1,7 @@
-import { Box, Text } from '@repo/ui';
+import type { ApiError } from '@repo/api-client';
+import { Box, Button, Text } from '@repo/ui';
 import type { Permission } from '@repo/contracts';
+import { useState } from 'react';
 
 import type { OrderTarget } from '../api/orderRequests';
 import {
@@ -7,18 +9,20 @@ import {
   isTerminalOrderStatus,
   type OrderActionSubject,
 } from '../actionRules';
-import { LEDGER_FORM_STRINGS, ORDER_DETAIL_STRINGS } from '../constants';
+import { LEDGER_FORM_STRINGS, ORDER_DETAIL_STRINGS, PAYMENT_HISTORY_STRINGS } from '../constants';
 import type { OrderDetailView } from '../types';
 import { formatMinorAmount } from '../utils';
 
 import { KeyValueRow } from './keyValueRow';
 import { LedgerEntryForm } from './ledgerEntryForm';
+import { PaymentHistoryPanel } from './paymentHistoryPanel';
 import { SectionCard } from './sectionCard';
 
 export type PaymentCardProps = {
   order: OrderDetailView;
   target: OrderTarget;
   permissions: readonly Permission[];
+  onHistoryAccessLost?: (error: ApiError) => void;
 };
 
 /** Explains why a payment cannot be recorded now; the order state, not the role, decides the sentence. */
@@ -32,7 +36,8 @@ function paymentUnavailableReason(order: OrderActionSubject): string {
  * The money position of the order (paid, refunded, net paid and remaining, per order only) with the
  * payment and refund forms. The payment summary comes from the server; nothing here is recalculated.
  */
-export function PaymentCard({ order, target, permissions }: PaymentCardProps) {
+export function PaymentCard({ order, target, permissions, onHistoryAccessLost }: PaymentCardProps) {
+  const [showHistory, setShowHistory] = useState(false);
   const { payment } = order;
   const paymentAccess = getLedgerEntryAvailability(order, 'payment', permissions);
   const refundAccess = getLedgerEntryAvailability(order, 'refund', permissions);
@@ -65,6 +70,15 @@ export function PaymentCard({ order, target, permissions }: PaymentCardProps) {
       <Text className="text-muted-foreground" variant="caption">
         {ORDER_DETAIL_STRINGS.paymentNote}
       </Text>
+      <Button
+        label={showHistory ? PAYMENT_HISTORY_STRINGS.hide : PAYMENT_HISTORY_STRINGS.show}
+        variant="secondary"
+        size="sm"
+        onPress={() => setShowHistory((visible) => !visible)}
+      />
+      {showHistory ? (
+        <PaymentHistoryPanel target={target} onAccessLost={onHistoryAccessLost} />
+      ) : null}
       <LedgerEntryForm
         available={paymentAccess.available}
         kind="payment"
