@@ -28,6 +28,12 @@ let mockSession: string | undefined;
 let mockReady: boolean;
 let mockPending = false;
 let mockSessionError: Error | undefined;
+
+// The route test bypasses the Expo navigator and its safe-area provider.
+jest.mock(
+  'react-native-safe-area-context',
+  () => jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: mockReady }),
 }));
