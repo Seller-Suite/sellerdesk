@@ -834,12 +834,18 @@ describe('explicit web inventory refresh and accessible filters', () => {
         })
     );
     const refresh = screen.getByRole('button', { name: 'Refresh inventory' });
-    await fireEvent.press(refresh);
-    await waitFor(() => expect(mockVariants).toHaveBeenCalledTimes(calls + 1));
-    expect(refresh).toBeDisabled();
-    await fireEvent.press(refresh);
-    expect(mockVariants).toHaveBeenCalledTimes(calls + 1);
-    await act(async () => resolveRefresh({ items: [blue, red], cursor: null }));
+    try {
+      await fireEvent.press(refresh);
+      // TanStack Query notifies React asynchronously after starting the request.
+      await waitFor(() => {
+        expect(mockVariants).toHaveBeenCalledTimes(calls + 1);
+        expect(screen.getByRole('button', { name: 'Refresh inventory' })).toBeDisabled();
+      });
+      await fireEvent.press(screen.getByRole('button', { name: 'Refresh inventory' }));
+      expect(mockVariants).toHaveBeenCalledTimes(calls + 1);
+    } finally {
+      await act(async () => resolveRefresh?.({ items: [blue, red], cursor: null }));
+    }
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Refresh inventory' })).not.toBeDisabled()
     );
