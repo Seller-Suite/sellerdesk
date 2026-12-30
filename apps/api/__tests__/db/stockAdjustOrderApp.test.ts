@@ -140,6 +140,7 @@ describe('composed app: manual stock adjustment against order reserve, deduct an
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
         adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled: gates.catalog,
+        stockAdjustEnabled: gates.catalog,
       }),
     });
   }

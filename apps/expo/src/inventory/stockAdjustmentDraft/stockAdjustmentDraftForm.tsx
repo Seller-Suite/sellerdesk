@@ -29,6 +29,8 @@ export type StockAdjustmentDraftFormProps = {
   permissions: readonly string[];
   /** Receives scoped validation changes and a null-input scopeClosed result on reset/close. Nothing is sent anywhere. */
   onDraftChange?: (result: StockAdjustmentDraftResult) => void;
+  /** Banner wording for the host; defaults to the draft-only notice, which is false for a host that can submit. */
+  notice?: string;
 };
 
 type StockPreviewProps = {
@@ -87,7 +89,13 @@ function describeQuantityHint(before: StockSnapshot | null): string {
 type DraftBodyProps = StockAdjustmentDraftFormProps;
 
 // Holds the typed text for one scope; the parent remounts it with a new key, so a draft never crosses scopes.
-function StockAdjustmentDraftBody({ permissions, onDraftChange, scope, stock }: DraftBodyProps) {
+function StockAdjustmentDraftBody({
+  permissions,
+  onDraftChange,
+  scope,
+  stock,
+  notice,
+}: DraftBodyProps) {
   const [text, setText] = useState<StockAdjustmentDraftText>(EMPTY_STOCK_ADJUSTMENT_DRAFT);
   const [touched, setTouched] = useState<Record<StockAdjustmentFieldName, boolean>>({
     quantity: false,
@@ -150,7 +158,7 @@ function StockAdjustmentDraftBody({ permissions, onDraftChange, scope, stock }: 
       {result.before && stock?.variantLabel ? (
         <Text variant="label">{stock.variantLabel}</Text>
       ) : null}
-      <Banner tone="info">{STOCK_ADJUSTMENT_COPY.DRAFT_NOTICE}</Banner>
+      <Banner tone="info">{notice ?? STOCK_ADJUSTMENT_COPY.DRAFT_NOTICE}</Banner>
       {isStockUnavailable ? (
         <Banner tone="error">{STOCK_ADJUSTMENT_COPY.STOCK_UNAVAILABLE}</Banner>
       ) : null}

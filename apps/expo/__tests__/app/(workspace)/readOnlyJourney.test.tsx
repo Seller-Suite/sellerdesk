@@ -34,6 +34,7 @@ const mockCanGoBack = jest.fn<boolean, []>();
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
 let mockOrderIdParam = '';
+const mockUserId = 'TEST-ONLY user';
 let mockSessionId: string | undefined = 'TEST-ONLY session';
 
 // Only the Expo Router navigator calls the order detail route makes are stood in for; the screens under test are real.
@@ -55,8 +56,8 @@ jest.mock('@/lib/authClient', () => ({
       isPending: false,
       error: undefined,
       data: {
-        user: { id: 'TEST-ONLY user' },
-        session: mockSessionId ? { id: mockSessionId } : undefined,
+        user: { id: mockUserId },
+        session: mockSessionId ? { id: mockSessionId, userId: mockUserId } : undefined,
       },
     }),
   },
@@ -364,7 +365,7 @@ function SessionWrapper({ children }: PropsWithChildren) {
     <ThemeModeProvider storage={THEME_STORAGE}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={transport}>
-          <WorkspaceProvider storage={storage} userId="TEST-ONLY user" workspaces={WORKSPACES}>
+          <WorkspaceProvider storage={storage} userId={mockUserId} workspaces={WORKSPACES}>
             {children}
           </WorkspaceProvider>
         </ApiClientProvider>

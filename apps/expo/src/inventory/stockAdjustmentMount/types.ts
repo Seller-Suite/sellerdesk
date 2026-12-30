@@ -1,0 +1,18 @@
+import type { ApiClient } from '@repo/api-client';
+
+import type { createStockAdjustmentSubmission } from '../stockAdjustmentSubmission/stockAdjustmentSubmission';
+
+/** The long-lived coordinator; the Inventory screen owns one per authenticated scope. */
+export type StockAdjustmentOwner = ReturnType<typeof createStockAdjustmentSubmission>;
+
+/** What the Inventory screen supplies to enable the guarded adjustment flow. */
+export type StockAdjustmentHost = { owner: StockAdjustmentOwner };
+
+/** The authenticated identity one opening is bound to. */
+export type StockAdjustmentIdentity = {
+  client: ApiClient;
+  userId: string;
+  sessionId: string;
+  workspaceId: string;
+  permissions: readonly string[];
+};

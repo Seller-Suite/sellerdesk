@@ -88,6 +88,7 @@ describe('catalog option and discount HTTP foundation (real Postgres)', () => {
           return member ? { memberId: member.memberId, role: member.role as WorkspaceRole } : null;
         },
         createEnabled,
+        stockAdjustEnabled: createEnabled,
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
         adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
       })
