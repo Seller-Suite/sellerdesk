@@ -11,6 +11,7 @@ import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
 import type { createAuthRouter } from './modules/auth/router';
 import type { createWorkspaceRoutes } from './modules/workspaces/routes';
+import type { createWorkspaceMemberRoutes } from './modules/workspaceMembers/routes';
 
 export type AppDependencies = {
   webhookRoutes?: Hono<RequestContext>;
@@ -24,6 +25,7 @@ export type AppDependencies = {
   customerDirectoryRoutes?: ReturnType<typeof createCustomerDirectoryRoutes>;
   orderRoutes?: ReturnType<typeof createOrderRoutes>;
   orderPaymentRoutes?: ReturnType<typeof createOrderPaymentRoutes>;
+  workspaceMemberRoutes?: ReturnType<typeof createWorkspaceMemberRoutes>;
   inventoryRoutes?: ReturnType<typeof createInventoryRoutes>;
 };
 
