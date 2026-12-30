@@ -9,7 +9,7 @@ export default function NotFoundRoute() {
       <Text variant="heading">This route does not exist.</Text>
       <Link asChild href="/">
         <Pressable>
-          <Text variant="label">Back to SellerDesk</Text>
+          <Text variant="label">Back to SellerSet</Text>
         </Pressable>
       </Link>
     </Screen>

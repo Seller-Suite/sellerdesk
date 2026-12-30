@@ -18,6 +18,7 @@ export { getOrder, listOrders, searchOrders } from './orders';
 export { createOrder, type CreateOrderOptions, type CreateOrderOutcome } from './createOrder';
 export { getOrderDetail, type OrderRequestOptions, type OrderScope } from './orderDetail';
 export { getPaymentHistory } from './paymentHistory';
+export { getStockHistory, type StockHistoryFilters } from './stockHistory';
 export {
   approveOrderReturn,
   cancelOrder,
@@ -47,3 +48,17 @@ export {
 } from './catalog';
 
 export { searchOrderCustomers } from './customerPicker';
+
+export {
+  createProduct,
+  isSkuConflictError,
+  isIdempotencyConflictError,
+  type CreateProductInput,
+  type CreateProductOptions,
+  type CreateProductOutcome,
+  type CreatedProduct,
+} from './createProduct';
+
+export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
+
+export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';

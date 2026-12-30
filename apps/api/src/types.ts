@@ -4,6 +4,7 @@ import type { createOrderCustomerRoutes } from './modules/orderCustomers/routes'
 import type { createOrderRoutes } from './modules/orders/routes';
 import type { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
+import type { createInventoryRoutes } from './modules/inventory/routes';
 import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
 import type { createAuthRouter } from './modules/auth/router';
@@ -19,6 +20,7 @@ export type AppDependencies = {
   orderCustomerRoutes?: ReturnType<typeof createOrderCustomerRoutes>;
   orderRoutes?: ReturnType<typeof createOrderRoutes>;
   orderPaymentRoutes?: ReturnType<typeof createOrderPaymentRoutes>;
+  inventoryRoutes?: ReturnType<typeof createInventoryRoutes>;
 };
 
 export type AppType = ReturnType<typeof createApp>;

@@ -10,7 +10,7 @@ export const CREATE_WORKSPACE_FALLBACK_MESSAGE =
 
 /** Shown when the request never reached the API. */
 export const CREATE_WORKSPACE_NETWORK_MESSAGE =
-  'We couldn’t reach SellerDesk. Check your connection and try again.';
+  'We couldn’t reach SellerSet. Check your connection and try again.';
 
 /** Heading of the onboarding step where the seller sees the plans before the workspace is created. */
 export const CHOOSE_PLAN_HEADING = 'Choose a plan';

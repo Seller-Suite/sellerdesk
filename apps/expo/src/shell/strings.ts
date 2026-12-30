@@ -5,7 +5,8 @@ export const shellStrings = {
   navUnifiedInbox: 'Unified Inbox',
   navInbox: 'Inbox',
   navOrders: 'Orders',
-  navProducts: 'Products & Inventory',
+  navProducts: 'Products',
+  navInventory: 'Inventory',
   navProductsShort: 'Products',
   navCustomers: 'Customers',
   navInvoices: 'Invoices & Payments',
@@ -29,5 +30,5 @@ export const shellStrings = {
   loading: 'Opening your business',
   overviewScreenTitle: 'Overview',
   accountSettingsScreenTitle: 'Account settings',
-  indexScreenTitle: 'SellerDesk',
+  indexScreenTitle: 'SellerSet',
 } as const;

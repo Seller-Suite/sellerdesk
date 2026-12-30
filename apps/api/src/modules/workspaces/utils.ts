@@ -40,7 +40,11 @@ export function createWorkspacesDependencies(
     /** Finds the user's active membership in an active workspace. */
     async findMembership(workspaceId, userId) {
       const [row] = await db
-        .select({ memberId: workspaceMembers.id, role: workspaceMembers.role })
+        .select({
+          memberId: workspaceMembers.id,
+          role: workspaceMembers.role,
+          currency: workspaces.currency,
+        })
         .from(workspaceMembers)
         .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
         .where(
@@ -51,7 +55,9 @@ export function createWorkspacesDependencies(
             eq(workspaces.status, WorkspaceStatus.ACTIVE)
           )
         );
-      return row ? { memberId: row.memberId, role: toWorkspaceRole(row.role) } : null;
+      return row
+        ? { memberId: row.memberId, role: toWorkspaceRole(row.role), currency: row.currency }
+        : null;
     },
 
     /** Lists the workspaces the user actively belongs to, oldest membership first. */

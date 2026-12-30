@@ -71,8 +71,8 @@ describe('session startup', () => {
 
     const { rerender } = await render(<RootLayout />);
 
-    expect(screen.getByRole('progressbar', { name: 'Opening SellerDesk' })).toBeOnTheScreen();
-    expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
+    expect(screen.getByRole('progressbar', { name: 'Opening SellerSet' })).toBeOnTheScreen();
+    expect(screen.getByText('SellerSet')).toBeOnTheScreen();
     expect(SplashScreen.hideAsync).not.toHaveBeenCalled();
 
     useSession.mockReturnValue({

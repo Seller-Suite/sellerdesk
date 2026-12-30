@@ -15,7 +15,7 @@ describe('BrandHeader', () => {
   it('renders the lockup and the theme toggle without a tagline', async () => {
     await render(<BrandHeader />, { wrapper: Wrapper });
 
-    expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
+    expect(screen.getByText('SellerSet')).toBeOnTheScreen();
     expect(await screen.findByRole('button', { name: 'Switch to dark theme' })).toBeOnTheScreen();
     expect(screen.queryByText('Customer conversations, made simple.')).toBeNull();
   });
@@ -40,6 +40,6 @@ describe('BrandHeader', () => {
   it('renders the lockup on its own', async () => {
     await render(<Wordmark />);
 
-    expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
+    expect(screen.getByText('SellerSet')).toBeOnTheScreen();
   });
 });
