@@ -7,6 +7,8 @@ import { FlatList, View } from 'react-native';
 
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 
+import { INVENTORY_HISTORY_QUERY_ROOT } from './constants';
+
 const HISTORY_PAGE_SIZE = 25;
 const HISTORY_MAX_PAGES = 20;
 
@@ -118,7 +120,7 @@ export function StockHistory({
     accessStore.getSnapshot
   );
   const queryKey = useMemo(
-    () => ['inventory-history', scopeKey, instance, variantId ?? null],
+    () => [INVENTORY_HISTORY_QUERY_ROOT, scopeKey, instance, variantId ?? null],
     [scopeKey, instance, variantId]
   );
   const query = useInfiniteQuery({

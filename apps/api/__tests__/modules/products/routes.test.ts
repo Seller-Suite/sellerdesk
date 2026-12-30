@@ -27,6 +27,7 @@ function setup(results: unknown[]) {
         throw new Error('reads never adjust stock');
       },
       createEnabled: false,
+      stockAdjustEnabled: false,
     })
   );
   return { app, calls: fake.calls };

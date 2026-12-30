@@ -16,4 +16,5 @@
   - **No burned keys.** A request refused or rolled back (validation, `sku_conflict`, a failed write) records nothing, so its key can be used again.
   - **Retention.** A record lives as long as its product and falls under the same retention and audit decisions, which stay unapproved; this change adds no cleanup job, audit row or stock movement.
   - **Gate.** It stays off by default. `CATALOG_WRITES_ENABLED` must still not be turned on for real data until catalog write governance (audit, retention, opening stock) is approved.
+- **Stock gate.** Stock adjustment has its own default-off gate, `STOCK_ADJUST_ENABLED`, independent of `CATALOG_WRITES_ENABLED`; see [stock adjustment rollout](stockAdjustmentRollout.md).
 - **Order reads.** The order list and detail routes (`orders.read`) and the gated order create share the app with these catalog routes; `ORDERS_CREATE_ENABLED` and `CATALOG_WRITES_ENABLED` are independent and both default off.

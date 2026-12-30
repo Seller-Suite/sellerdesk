@@ -50,6 +50,7 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
     createProduct,
     adjustStock: jest.fn(),
     createEnabled: catalogEnabled,
+    stockAdjustEnabled: catalogEnabled,
   });
   const createOrder = jest.fn();
   const confirmOrder = jest.fn(async () => ({ order: { id: productWorkspaceOrderId } }) as never);
