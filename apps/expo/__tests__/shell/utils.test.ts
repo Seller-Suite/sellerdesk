@@ -259,6 +259,7 @@ describe('navigation model helpers', () => {
       'orders',
       'products',
       'inventory',
+      'customers',
       'settings',
     ]);
     expect(

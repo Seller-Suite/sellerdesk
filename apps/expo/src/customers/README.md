@@ -1,8 +1,8 @@
 # Customer directory (read-only)
 
 A seller's tenant-scoped customer list and customer profile, mounted at the Expo route `/customers`
-(`src/app/(workspace)/customers.tsx`, via `customerDirectoryRoute.tsx`). No shell or navigation file
-links to it yet (the sidebar entry is still `isBuilt: false`); see "Navigation" below.
+(`src/app/(workspace)/customers.tsx`, via `customerDirectoryRoute.tsx`). The shell links to it; see
+"Navigation" below.
 
 ## Data flow
 
@@ -76,6 +76,8 @@ upgraded stored role, and a stale wide claim cannot outlive a downgrade.
 
 ## Navigation
 
-The shell is owned by other work, so this module does not touch it. A separate patch that sets the
-`customers` entry to `isBuilt: true` with `href: '/customers'` is prepared outside the tracked tree for
-integration after the latest `main`.
+The shell's `customers` module (`src/shell/constants.ts`) is built with `href: '/customers'`, and the
+workspace stack registers the `customers` screen. The sidebar row (wide web) and the Customers tab
+(below the laptop width) navigate to the route and are selected while it is open. The row and tab stay
+visible for every member: the route itself refuses a workspace without the customer visibility
+permission and reads nothing. Covered by `__tests__/shell/customersNavigation.test.tsx`.
