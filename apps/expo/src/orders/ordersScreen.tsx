@@ -3,13 +3,13 @@ import {
   ORDER_STATUSES,
   orderSearchTextSchema,
   type OrderListItem,
-  type Permission,
   type OrderStatus,
 } from '@repo/contracts';
+import { ApiError } from '@repo/api-client';
 import { OrderDetailScreen } from '@repo/orders';
 import { Button, Text, TextInput } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
@@ -18,52 +18,134 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { ORDER_QUEUES, type OrderQueue } from './constants';
 import { useOrderList } from './hooks';
+import { OrderStatusQuickEdit } from './quickEdit/orderStatusQuickEdit';
+import type { QuickEditIntent, QuickEditScope } from './quickEdit/types';
+import { isQuickEditTargetCurrent } from './quickEdit/utils';
 import { formatOrderMoney, formatOrderStatus } from './utils';
 
-/** Displays the order status and commerce totals without customer personal information. */
-function OrderRow({ order, onPress }: { order: OrderListItem; onPress: () => void }) {
+/** Sibling detail and status controls avoid nested buttons; no row contains private customer data. */
+function OrderRow({
+  order,
+  scope,
+  onOpen,
+}: {
+  order: OrderListItem;
+  scope: QuickEditScope;
+  onOpen: (orderId: string) => void;
+}) {
+  const live = useRef<{
+    order: OrderListItem;
+    scope: QuickEditScope;
+    onOpen: typeof onOpen;
+  } | null>(null);
+  useLayoutEffect(() => {
+    live.current = { order, scope, onOpen };
+    return () => {
+      live.current = null;
+    };
+  });
+
+  /** Opens only the current mounted row's authoritative detail. */
+  function openDetail() {
+    const current = live.current;
+    if (current) current.onOpen(current.order.id);
+  }
+
+  /** No list write capability or version exists; only an actual current detail intent is handled. */
+  function handleStatusIntent(intent: QuickEditIntent) {
+    const current = live.current;
+    if (
+      current &&
+      intent.kind === 'openDetail' &&
+      isQuickEditTargetCurrent(intent.target, current.scope, current.order)
+    ) {
+      current.onOpen(current.order.id);
+    }
+  }
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open order ${order.orderNumber}`}
-      onPress={onPress}
-      className="mb-3 gap-2 rounded-lg border border-border bg-card p-4 active:opacity-80"
-    >
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <Text variant="title">{order.orderNumber}</Text>
-        <Text>{formatOrderMoney(order.currency, order.totalMinor)}</Text>
-      </View>
-      <Text>
-        {formatOrderStatus(order.status)} · {formatOrderStatus(order.paymentStatus)} ·{' '}
-        {formatOrderStatus(order.fulfilmentStatus)}
-      </Text>
-      {order.returnStatus !== 'none' ? (
-        <Text>Return: {formatOrderStatus(order.returnStatus)}</Text>
-      ) : null}
-      <Text className="text-muted-foreground">
-        {order.unitCount} units · Remaining{' '}
-        {formatOrderMoney(order.currency, order.payment.remainingMinor)}
-      </Text>
-    </Pressable>
+    <View className="mb-3 gap-2 rounded-lg border border-border bg-card p-4">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open order ${order.orderNumber}`}
+        onPress={openDetail}
+        className="gap-2 active:opacity-80"
+      >
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text variant="title">{order.orderNumber}</Text>
+          <Text>{formatOrderMoney(order.currency, order.totalMinor)}</Text>
+        </View>
+        <Text>
+          {formatOrderStatus(order.paymentStatus)} · {formatOrderStatus(order.fulfilmentStatus)}
+        </Text>
+        {order.returnStatus !== 'none' ? (
+          <Text>Return: {formatOrderStatus(order.returnStatus)}</Text>
+        ) : null}
+        <Text className="text-muted-foreground">
+          {order.unitCount} units · Remaining{' '}
+          {formatOrderMoney(order.currency, order.payment.remainingMinor)}
+        </Text>
+      </Pressable>
+      <OrderStatusQuickEdit
+        allowStepIntents={false}
+        onIntent={handleStatusIntent}
+        row={order}
+        scope={scope}
+      />
+    </View>
   );
 }
 
-/** Remounts for each user/workspace, resetting search, pages and detail selection. */
-function WorkspaceOrders({
+/** One actual read refusal closes the visit and unmounts search text, rows and their callbacks. */
+function WorkspaceOrders(scope: QuickEditScope) {
+  const queryClient = useQueryClient();
+  const [accessLost, setAccessLost] = useState(false);
+  const handledRefusal = useRef(false);
+  useEffect(() => {
+    if (accessLost && !handledRefusal.current) {
+      handledRefusal.current = true;
+      queryClient.removeQueries({
+        queryKey: [
+          'orders',
+          'list',
+          scope.workspaceId,
+          scope.userId,
+          [...scope.permissions].sort(),
+        ],
+      });
+      void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    }
+  }, [accessLost, queryClient, scope]);
+  if (accessLost) return <OrdersAccessRefusal />;
+  return <WorkspaceOrdersContent {...scope} onListAccessLost={() => setAccessLost(true)} />;
+}
+
+/** A refusal is not an empty list or a retryable failure. */
+function OrdersAccessRefusal() {
+  return (
+    <View className="p-4">
+      <Text accessibilityRole="alert">
+        Order access changed. Reopen the workspace and try again.
+      </Text>
+    </View>
+  );
+}
+
+/** One live list scope; never renders cached rows when an actual read is refused. */
+function WorkspaceOrdersContent({
   userId,
   workspaceId,
   permissions,
-}: {
-  userId: string;
-  workspaceId: string;
-  permissions: readonly Permission[];
-}) {
+  onListAccessLost,
+}: QuickEditScope & { onListAccessLost: () => void }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<OrderStatus>();
   const [queue, setQueue] = useState<OrderQueue>();
   const [draft, setDraft] = useState('');
   const [submitted, setSubmitted] = useState<string>();
   const [selected, setSelected] = useState<string>();
+  // A local counter invalidates row callbacks on explicit filtering without putting search text in React keys.
+  const [listRevision, setListRevision] = useState(0);
   const canSearchCustomer = permissions.includes('inbox.read');
   const parsed = orderSearchTextSchema.safeParse(draft);
   const invalid = draft.trim().length > 0 && !parsed.success;
@@ -80,6 +162,11 @@ function WorkspaceOrders({
     !selected,
     search
   );
+  const refused = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+  useLayoutEffect(() => {
+    if (refused) onListAccessLost();
+  }, [refused, onListAccessLost]);
+  if (refused) return <OrdersAccessRefusal />;
   const orders = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (selected)
     return (
@@ -118,12 +205,16 @@ function WorkspaceOrders({
         <Button
           label="Find order"
           disabled={invalid}
-          onPress={() => setSubmitted(parsed.success ? parsed.data : undefined)}
+          onPress={() => {
+            setListRevision((revision) => revision + 1);
+            setSubmitted(parsed.success ? parsed.data : undefined);
+          }}
         />
         <Button
           label="Clear search"
           variant="secondary"
           onPress={() => {
+            setListRevision((revision) => revision + 1);
             setDraft('');
             setSubmitted(undefined);
           }}
@@ -147,6 +238,7 @@ function WorkspaceOrders({
             accessibilityRole="button"
             accessibilityState={{ selected: queue === option }}
             onPress={() => {
+              setListRevision((revision) => revision + 1);
               setStatus(undefined);
               setQueue(queue === option ? undefined : option);
             }}
@@ -163,6 +255,7 @@ function WorkspaceOrders({
             accessibilityRole="button"
             accessibilityState={{ selected: !queue && status === value }}
             onPress={() => {
+              setListRevision((revision) => revision + 1);
               setQueue(undefined);
               setStatus(value);
             }}
@@ -181,9 +274,16 @@ function WorkspaceOrders({
         <Text>Loading orders…</Text>
       ) : (
         <FlatList
+          key={listRevision}
           data={orders}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <OrderRow order={item} onPress={() => setSelected(item.id)} />}
+          renderItem={({ item }) => (
+            <OrderRow
+              order={item}
+              scope={{ userId, workspaceId, permissions }}
+              onOpen={setSelected}
+            />
+          )}
           contentContainerClassName="pb-24"
           refreshing={query.isRefetching}
           onRefresh={() => void query.refetch()}

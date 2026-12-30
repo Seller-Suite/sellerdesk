@@ -1,14 +1,40 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import { ThemeModeProvider } from '@repo/ui';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { ApiError } from '@repo/api-client';
+import { Dimensions, Platform } from 'react-native';
+import { ThemeModeProvider, type MenuItem, type MenuProps } from '@repo/ui';
 import { useState, type PropsWithChildren } from 'react';
 
 import OrdersRoute from '@/app/(workspace)/orders';
+import { buildWindow } from '../utils/quickEditFixtures';
+
+const mockStatusMenus: MenuItem[][] = [];
+// Keep the real menu and rendering; record the plain item callback so tests can deliberately
+// invoke it after its owner unmounts, which normal fireEvent correctly refuses to do.
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual('@repo/ui');
+  return {
+    ...actual,
+    Menu: (props: MenuProps) => {
+      if (props.isOpen && props.title?.startsWith('Order ')) mockStatusMenus.push(props.items);
+      return <actual.Menu {...props} />;
+    },
+  };
+});
+
+/** Captures the same actual detail callback supplied to the shared menu. */
+function retainStatusDetail() {
+  const item = mockStatusMenus.at(-1)?.find((candidate) => candidate.key === 'openDetail');
+  if (!item) throw new Error('Expected the live order status detail item.');
+  return item.onPress;
+}
 
 const mockList = jest.fn();
 const mockSearch = jest.fn();
 const mockDetail = jest.fn();
 const mockConfirm = jest.fn();
+const mockProcess = jest.fn();
+const mockCancel = jest.fn();
 let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
@@ -23,10 +49,17 @@ jest.mock('@repo/api-client', () => ({
   searchOrders: (...args: unknown[]) => mockSearch(...args),
   getOrderDetail: (...args: unknown[]) => mockDetail(...args),
   confirmOrder: (...args: unknown[]) => mockConfirm(...args),
+  processOrder: (...args: unknown[]) => mockProcess(...args),
+  cancelOrder: (...args: unknown[]) => mockCancel(...args),
 }));
 
 const row = {
-  id: 'test-order',
+  id: '11111111-1111-4111-8111-111111111111',
+  customerId: '22222222-2222-4222-8222-222222222222',
+  conversationId: null,
+  lineCount: 1,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
   orderNumber: 'ORD-000001',
   currency: 'INR',
   status: 'new',
@@ -35,12 +68,13 @@ const row = {
   returnStatus: 'none',
   unitCount: 1,
   totalMinor: 10000,
-  payment: { remainingMinor: 10000 },
+  payment: { paidMinor: 0, refundedMinor: 0, netPaidMinor: 0, remainingMinor: 10000 },
 };
 const detail = {
   ...row,
   version: 1,
-  customerId: 'test-customer',
+  customerId: row.customerId,
+  fulfilmentMethod: 'courier',
   conversationId: null,
   returnStatus: 'none',
   createdAt: '2026-12-01T10:00:00.000Z',
@@ -83,6 +117,8 @@ function Wrapper({ children }: PropsWithChildren) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockStatusMenus.length = 0;
+  Dimensions.set(buildWindow(390));
   mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
   mockList.mockResolvedValue({ items: [row], nextCursor: null });
   mockSearch.mockResolvedValue({ items: [], nextCursor: null });
@@ -95,7 +131,7 @@ it('opens the lifecycle detail for a read-only member and resets it when the wor
   expect(await screen.findByText('TEST-ONLY Recipient')).toBeOnTheScreen();
   expect(mockDetail.mock.calls[0]?.[1]).toEqual({
     workspaceId: 'workspace-test-1',
-    orderId: 'test-order',
+    orderId: row.id,
   });
   mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] };
   mockList.mockResolvedValue({ items: [], nextCursor: null });
@@ -118,7 +154,7 @@ it('runs the permitted lifecycle action from the actual Orders list and refetche
   await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
   expect(mockConfirm.mock.calls[0]?.[1]).toMatchObject({
     workspaceId: 'workspace-test-1',
-    orderId: 'test-order',
+    orderId: row.id,
   });
   expect(await screen.findByRole('button', { name: 'Start processing' })).toBeEnabled();
 });
@@ -307,4 +343,112 @@ it('combines a return queue with the submitted private search, displays the exac
     })
   );
   expect(await screen.findByText('Return: Requested')).toBeOnTheScreen();
+});
+
+const STATUS_TRIGGER = 'Order status ORD-000001, currently New';
+
+it.each([390, 800, 1280])(
+  'opens a detail-only status menu on %ipx web even with create permission',
+  async (width) => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        activeElement: null,
+        contains: () => true,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        body: {
+          style: { overflow: '' },
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+        },
+        documentElement: { dataset: {} },
+      },
+    });
+    Dimensions.set(buildWindow(width));
+    mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'orders.create'] };
+    try {
+      await render(<OrdersRoute />, { wrapper: Wrapper });
+      expect(
+        await screen.findByRole('button', { name: 'Open order ORD-000001' })
+      ).toBeOnTheScreen();
+      await fireEvent.press(await screen.findByRole('button', { name: STATUS_TRIGGER }));
+      expect(screen.getAllByRole('menuitem').map((item) => item.props.accessibilityLabel)).toEqual([
+        'Open order details',
+      ]);
+      expect(screen.queryByRole('menuitem', { name: 'Confirm order' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Cancel order' })).toBeNull();
+      if (width === 390) expect(screen.getByTestId('bottom-sheet-surface')).toBeOnTheScreen();
+      else expect(screen.queryByTestId('bottom-sheet-surface')).toBeNull();
+      expect(mockDetail).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByRole('menuitem', { name: 'Open order details' }));
+      expect(await screen.findByText('TEST-ONLY Recipient')).toBeOnTheScreen();
+      expect(mockDetail.mock.calls[0]?.[1]).toEqual({
+        workspaceId: 'workspace-test-1',
+        orderId: row.id,
+      });
+      expect(mockConfirm).not.toHaveBeenCalled();
+      expect(mockProcess).not.toHaveBeenCalled();
+      expect(mockCancel).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => cleanup());
+      platform.restore();
+      Reflect.deleteProperty(globalThis, 'document');
+    }
+  }
+);
+
+it.each([401, 403, 404])(
+  'closes the whole list on %i during paging and refuses retained detail actions',
+  async (status) => {
+    let refusePage: (reason: ApiError) => void = () => undefined;
+    mockList
+      .mockResolvedValueOnce({ items: [row], nextCursor: 'test-page' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            refusePage = reject;
+          })
+      );
+    const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Load more orders' }));
+    await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+    await fireEvent.press(await screen.findByRole('button', { name: STATUS_TRIGGER }));
+    const retained = retainStatusDetail();
+    await act(async () => refusePage(new ApiError(status, 'refused', 'Private response text')));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Order access changed. Reopen the workspace and try again.'
+    );
+    expect(screen.queryByText('Private response text')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open order ORD-000001' })).toBeNull();
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await act(async () => retained());
+    expect(mockDetail).not.toHaveBeenCalled();
+    await view.rerender(<OrdersRoute />);
+    expect(mockList).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('ignores retained status menu callbacks from another filter or workspace visit', async () => {
+  mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'orders.create'] };
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: STATUS_TRIGGER }));
+  const oldMenu = retainStatusDetail();
+  await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'New' }));
+  await waitFor(() => expect(mockList.mock.calls.at(-1)?.[2]).toMatchObject({ status: 'new' }));
+  await screen.findByRole('button', { name: STATUS_TRIGGER });
+  await act(async () => {
+    oldMenu();
+  });
+  expect(mockDetail).not.toHaveBeenCalled();
+  await fireEvent.press(await screen.findByRole('button', { name: STATUS_TRIGGER }));
+  const oldScopeMenu = retainStatusDetail();
+  mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] };
+  await view.rerender(<OrdersRoute />);
+  await screen.findByRole('button', { name: STATUS_TRIGGER });
+  await act(async () => oldScopeMenu());
+  expect(mockDetail).not.toHaveBeenCalled();
 });
