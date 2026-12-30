@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   WorkspaceRole,
+  WorkspaceStatus,
   derivePaymentStatus,
   permissionsForRole,
   type CreateManualOrderInput,
@@ -17,6 +18,7 @@ import {
   products,
   stockMovements,
   workspaces,
+  workspaceMembers,
   customers,
   type Database,
 } from '@repo/database';
@@ -32,8 +34,10 @@ import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import type { CreateOrderRequest } from '../../src/modules/orders/types';
 import { orderTenant, type OrderTenant } from '../utils/orderFixtures';
+import { addCatalogMember } from '../utils/productFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 import { UNUSED_FULFILMENT_STEPS } from '../utils/fulfilmentRouteStubs';
+import { holdTransaction, waitForBlockedSessions } from '../utils/transactionHolders';
 
 const AGENT = permissionsForRole(WorkspaceRole.AGENT);
 const ADMIN = permissionsForRole(WorkspaceRole.ADMIN);
@@ -84,6 +88,7 @@ describe('manual order creation (real Postgres)', () => {
     key = 'key-' + randomUUID()
   ): CreateOrderRequest {
     return {
+      userId: tenant.userId,
       workspaceId: tenant.workspaceId,
       memberId: tenant.memberId,
       permissions: AGENT,
@@ -91,6 +96,11 @@ describe('manual order creation (real Postgres)', () => {
       input: body(),
       ...overrides,
     };
+  }
+
+  /** Set the synthetic actor's stored role; route claims do not confer a promotion. */
+  async function setRole(role: WorkspaceRole) {
+    await db.update(workspaceMembers).set({ role }).where(eq(workspaceMembers.id, tenant.memberId));
   }
 
   /** The field messages of a refused request, or its kind. */
@@ -237,6 +247,7 @@ describe('manual order creation (real Postgres)', () => {
       expect(unpaid.paymentStatus).toBe(derivePaymentStatus(unpaid.totals.totalMinor, []));
       expect(unpaid.paymentStatus).toBe('unpaid');
 
+      await setRole(WorkspaceRole.ADMIN);
       const free = await createManualOrder(
         db,
         request({
@@ -281,6 +292,7 @@ describe('manual order creation (real Postgres)', () => {
     });
 
     it('refuses a discount above the line amount', async () => {
+      await setRole(WorkspaceRole.ADMIN);
       const result = await refusal(
         createManualOrder(
           db,
@@ -426,6 +438,7 @@ describe('manual order creation (real Postgres)', () => {
       const key = 'shared-key';
       const first = await createManualOrder(db, request({}, key));
       const second = await createManualOrder(db, {
+        userId: other.userId,
         workspaceId: other.workspaceId,
         memberId: other.memberId,
         permissions: AGENT,
@@ -440,6 +453,154 @@ describe('manual order creation (real Postgres)', () => {
       expect(second.replayed).toBe(false);
       expect(first.order.orderNumber).toBe('ORD-000001');
       expect(second.order.orderNumber).toBe('ORD-000001');
+    });
+  });
+
+  describe('transactional create authorization', () => {
+    it('rejects mismatched, foreign and missing actor identity before a replay or fresh write', async () => {
+      await createManualOrder(db, request({}, 'actor-replay'));
+      for (const invalid of [
+        { userId: other.userId },
+        { memberId: other.memberId, userId: other.userId },
+        { userId: randomUUID() },
+        { userId: 'bad' },
+        { permissions: [] },
+      ]) {
+        for (const key of ['actor-replay', 'actor-fresh']) {
+          expect(await refusal(createManualOrder(db, request(invalid, key)))).toMatchObject({
+            kind: 'forbidden',
+          });
+        }
+      }
+      expect(await orderCount()).toBe(1);
+      expect(await db.select().from(orderCounters)).toMatchObject([{ nextSequence: 2 }]);
+    });
+
+    it('rejects removed memberships and deleting workspaces before replay or write', async () => {
+      await createManualOrder(db, request({}, 'active-created'));
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.id, tenant.memberId));
+      for (const key of ['active-created', 'fresh']) {
+        expect(await refusal(createManualOrder(db, request({}, key)))).toMatchObject({
+          kind: 'forbidden',
+        });
+      }
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: null })
+        .where(eq(workspaceMembers.id, tenant.memberId));
+      await db
+        .update(workspaces)
+        .set({ status: WorkspaceStatus.DELETING })
+        .where(eq(workspaces.id, tenant.workspaceId));
+      for (const key of ['active-created', 'fresh']) {
+        expect(await refusal(createManualOrder(db, request({}, key)))).toMatchObject({
+          kind: 'forbidden',
+        });
+      }
+      expect(await orderCount()).toBe(1);
+    });
+
+    it('re-checks the stored role against stale or excessive claims; no new privileged price on a demoted role', async () => {
+      await setRole(WorkspaceRole.ADMIN);
+      const first = await createManualOrder(db, request({}, 'before-demotion'));
+      await setRole(WorkspaceRole.AGENT);
+      for (const lines of [
+        [{ variantId: tenant.variantId, quantity: 1, unitPriceMinor: 9000, discountMinor: 0 }],
+        [{ variantId: tenant.variantId, quantity: 1, discountMinor: 1 }],
+      ]) {
+        expect(
+          await refusal(
+            createManualOrder(db, request({ permissions: ADMIN, input: body({ lines }) }))
+          )
+        ).toMatchObject({ kind: 'forbidden' });
+      }
+      // Demotion doesn't revoke orders.create; an authorized exact replay doesn't reprice or write.
+      expect(
+        await createManualOrder(db, request({ permissions: ADMIN }, 'before-demotion'))
+      ).toEqual({
+        ...first,
+        replayed: true,
+      });
+      await setRole(WorkspaceRole.ADMIN);
+      expect(
+        await refusal(
+          createManualOrder(
+            db,
+            request({
+              permissions: AGENT,
+              input: body({
+                lines: [{ variantId: tenant.variantId, quantity: 1, discountMinor: 1 }],
+              }),
+            })
+          )
+        )
+      ).toMatchObject({ kind: 'forbidden' });
+      expect(await orderCount()).toBe(1);
+    });
+
+    it('waits for an in-flight membership removal before answering an idempotent replay', async () => {
+      await createManualOrder(db, request({}, 'concurrent-replay'));
+      const removal = holdTransaction(db, async (tx) => {
+        await tx
+          .update(workspaceMembers)
+          .set({ removedAt: new Date() })
+          .where(eq(workspaceMembers.id, tenant.memberId));
+      });
+      try {
+        await removal.ready;
+        const pending = refusal(createManualOrder(db, request({}, 'concurrent-replay')));
+        await waitForBlockedSessions(db, 1);
+        removal.release();
+        await removal.finished;
+        expect(await pending).toMatchObject({ kind: 'forbidden' });
+      } finally {
+        removal.release();
+        await removal.finished.catch(() => undefined);
+      }
+      expect(await orderCount()).toBe(1);
+    });
+
+    it('waits for a concurrent customer erasure before returning a stored personal snapshot', async () => {
+      await createManualOrder(db, request({}, 'concurrent-erasure'));
+      const erasure = holdTransaction(db, async (tx) => {
+        await tx
+          .update(customers)
+          .set({ erasedAt: new Date() })
+          .where(eq(customers.id, tenant.customerId));
+      });
+      try {
+        await erasure.ready;
+        const pending = refusal(createManualOrder(db, request({}, 'concurrent-erasure')));
+        await waitForBlockedSessions(db, 1);
+        erasure.release();
+        await erasure.finished;
+        expect(await pending).toMatchObject({
+          kind: 'validation_failed',
+          fields: { customerId: expect.any(String) },
+        });
+      } finally {
+        erasure.release();
+        await erasure.finished.catch(() => undefined);
+      }
+      expect(await orderCount()).toBe(1);
+    });
+
+    it('does not replay an order snapshot after the linked customer is erased', async () => {
+      await createManualOrder(db, request({}, 'personal-snapshot'));
+      await db
+        .update(customers)
+        .set({ erasedAt: new Date() })
+        .where(eq(customers.id, tenant.customerId));
+      const result = await refusal(createManualOrder(db, request({}, 'personal-snapshot')));
+      expect(result).toMatchObject({
+        kind: 'validation_failed',
+        fields: { customerId: expect.any(String) },
+      });
+      expect(JSON.stringify(result)).not.toContain(ADDRESS.phone);
+      expect(await orderCount()).toBe(1);
     });
   });
 
@@ -459,6 +620,7 @@ describe('manual order creation (real Postgres)', () => {
         { kind: 'forbidden' }
       );
       expect(await orderCount()).toBe(0);
+      await setRole(WorkspaceRole.ADMIN);
       const free = await createManualOrder(
         db,
         request({ permissions: ADMIN, input: discounted(10_000) })
@@ -473,6 +635,7 @@ describe('manual order creation (real Postgres)', () => {
       expect(await orderCount()).toBe(0);
       const same = await createManualOrder(db, request({ input: override(10_000) }));
       expect(same.order.items[0]?.unitPriceMinor).toBe(10_000);
+      await setRole(WorkspaceRole.ADMIN);
       const overridden = await createManualOrder(
         db,
         request({ permissions: ADMIN, input: override(9_000) })
@@ -521,9 +684,23 @@ describe('manual order creation (real Postgres)', () => {
           )
         )
       ).toMatchObject({ kind: 'idempotency_conflict' });
+      const another = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.AGENT);
       expect(
-        await refusal(createManualOrder(db, request({ memberId: other.memberId }, 'conflict-key')))
+        await refusal(
+          createManualOrder(
+            db,
+            request({ memberId: another.memberId, userId: another.userId }, 'conflict-key')
+          )
+        )
       ).toMatchObject({ kind: 'idempotency_conflict' });
+      expect(
+        await refusal(
+          createManualOrder(
+            db,
+            request({ memberId: other.memberId, userId: other.userId }, 'conflict-key')
+          )
+        )
+      ).toMatchObject({ kind: 'forbidden' });
       expect(await orderCount()).toBe(1);
     });
 
@@ -649,7 +826,7 @@ describe('manual order creation (real Postgres)', () => {
         '/',
         createOrderRoutes({
           ...UNUSED_FULFILMENT_STEPS,
-          getSessionUser: async () => ({ id: randomUUID(), name: 'Seller', role: 'user' }),
+          getSessionUser: async () => ({ id: tenant.userId, name: 'Seller', role: 'user' }),
           findMembership: async (workspaceId) =>
             workspaceId === tenant.workspaceId ? { memberId: tenant.memberId, role } : null,
           createOrder: (created) => createManualOrder(db, created),
@@ -708,8 +885,11 @@ describe('manual order creation (real Postgres)', () => {
         lines: [{ variantId: tenant.variantId, quantity: 1, discountMinor: 100 }],
       });
       expect((await post(appFor(WorkspaceRole.AGENT), discounted, 'discount')).status).toBe(403);
+      await setRole(WorkspaceRole.OWNER);
       expect((await post(appFor(WorkspaceRole.OWNER), discounted, 'discount-ok')).status).toBe(201);
+      await setRole(WorkspaceRole.ADMIN);
       expect((await post(appFor(WorkspaceRole.ADMIN), priced, 'priced')).status).toBe(201);
+      await setRole(WorkspaceRole.AGENT);
 
       const app = appFor(WorkspaceRole.AGENT);
       const foreignCustomer = await post(app, body({ customerId: other.customerId }), 'foreign');

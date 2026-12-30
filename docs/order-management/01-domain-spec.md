@@ -308,16 +308,19 @@ before the service and idempotency lookup.
   (allowed, `sale_price_minor` is 0 or more) sells at that price with no override, because that is not
   a change from the catalog; who may set a catalog price is the catalog's own permission, not this
   slice's. Everything else is refused with 403.
-- **Actor revalidation:** the first thing the transaction does, before any order is read (so confirm and
-  replay are treated alike), is re-check the acting member in the database: the member id must belong to
-  the request's workspace, not be removed, the workspace must be `active`, and the stored role must grant
-  `orders.create`. The member row is read `FOR SHARE` and kept until the transaction ends (the lock
-  convention of the catalog write service), so a removal waits for an in-flight confirmation and a removal
-  already in flight is waited for and then refused. A failed check is 403 `forbidden`, with no read or write
-  of the order, stock or ledger. `conversationId` also needs the stored role to hold `inbox.read`. The
-  request carries the member id only (resolved from the session by the middleware), so no user id is
-  compared. Lock order is member, order, products, variants. Every current role holds `orders.create`, so
-  the stored-role check cannot refuse today; it is a guard for a future role or permission change.
+- **Actor revalidation:** before any create-order replay lookup or write, the service rechecks the exact
+  signed-in user ID, member ID and workspace ID from middleware. The membership must be active in
+  an active workspace and its currently stored role must grant `orders.create`; the claim from the
+  route can only narrow the stored role, including `orders.priceOverride` for new writes and
+  `inbox.read` for conversation-linked input. The workspace and membership rows are read
+  `FOR SHARE` before the workspace/key advisory lock, then the relevant current customer and any
+  contact then conversation are share-locked during their tenant and erasure/link checks (the same
+  contact-before-thread order as inbox receipt processing). Concurrent
+  updates to those rows completed first are seen; those begun later wait for the transaction.
+  A failed actor check is a generic 403 without reading order data. A matching replay still requires
+  a non-erased customer and a valid same-customer conversation link, never re-prices catalog items,
+  and performs no write. The existing canonical hash format and courier compatibility are unchanged.
+  Other lifecycle services continue using their existing actor checks.
 - **Tenancy, fail closed:** the workspace comes from the validated membership. The customer (not
   erased), each variant (active, on an active product) and the conversation must belong to the
   workspace, and the conversation's contact must be linked to that same customer; otherwise 422 with

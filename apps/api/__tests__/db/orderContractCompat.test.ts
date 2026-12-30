@@ -113,7 +113,7 @@ describe('order response contract compatibility over HTTP (real Postgres)', () =
       workspaceRoutes: new Hono() as never,
       orderPaymentRoutes: new Hono() as never,
       orderRoutes: createOrderRoutes({
-        getSessionUser: async () => ({ id: randomUUID(), name: 'Seller', role: 'user' }),
+        getSessionUser: async () => ({ id: tenant.userId, name: 'Seller', role: 'user' }),
         findMembership: async (workspaceId) =>
           workspaceId === tenant.workspaceId
             ? { memberId: tenant.memberId, role: WorkspaceRole.AGENT }
@@ -450,6 +450,7 @@ describe('order response contract compatibility over HTTP (real Postgres)', () =
       expect(malformed.status).toBe(404);
       // Another workspace's order id, asked for through this workspace, is the same 404.
       const foreign = await createManualOrder(db, {
+        userId: other.userId,
         workspaceId: other.workspaceId,
         memberId: other.memberId,
         permissions: ['orders.create', 'inbox.read'],

@@ -58,6 +58,7 @@ function buildImpactQuery(context: PreviewContext, customerId: string): SQL {
         and ${workspaces.status} = ${WorkspaceStatus.ACTIVE}
     ), impacted_orders as (
       select ${orders.id}, ${orders.workspaceId},
+        ${orders.shipRecipientName} is not null as has_shipping_snapshot,
         ${orders.notes} is not null as has_note,
         ${orders.internalNote} is not null as has_internal_note
       from ${orders}
@@ -73,7 +74,7 @@ function buildImpactQuery(context: PreviewContext, customerId: string): SQL {
     )
     select
       (select count(*) from impacted_orders) as "orders",
-      (select count(*) from impacted_orders) as "shippingSnapshots",
+      (select count(*) from impacted_orders where has_shipping_snapshot) as "shippingSnapshots",
       (select count(*) from impacted_orders where has_note) as "orderNotes",
       (select count(*) from impacted_orders where has_internal_note) as "internalNotes",
       (select count(*) from ${orderItems}

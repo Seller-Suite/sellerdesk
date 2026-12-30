@@ -69,9 +69,17 @@ describe('read-only customer order erasure impact', () => {
     expect(rendered.sql).toContain('"order_payment_entries"."order_id" = impacted_orders.id');
     expect(rendered.sql).toContain('"workspace_members"."removed_at" is null');
     expect(rendered.sql).not.toMatch(/\b(update|delete|insert|alter|truncate)\b/i);
-    expect(rendered.sql).not.toMatch(
-      /ship_phone|ship_recipient_name|ship_line1|amount_minor|display_name/i
+    expect(rendered.sql).toContain(
+      '"orders"."ship_recipient_name" is not null as has_shipping_snapshot'
     );
+    expect(rendered.sql).toContain('from impacted_orders where has_shipping_snapshot');
+    // Only presence, never the address values themselves, is used in the counts.
+    expect(
+      rendered.sql.replace(
+        '"orders"."ship_recipient_name" is not null as has_shipping_snapshot',
+        ''
+      )
+    ).not.toMatch(/ship_phone|ship_recipient_name|ship_line1|amount_minor|display_name/i);
   });
 
   it('does not approve erasure even when no orders are present', async () => {

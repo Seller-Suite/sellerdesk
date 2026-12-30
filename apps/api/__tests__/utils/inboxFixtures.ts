@@ -38,5 +38,5 @@ export async function inboxTenant(db: Database) {
       connectedAt: new Date(0),
     })
     .returning();
-  return { workspaceId, memberId: actor!.id, channelId: channel!.id };
+  return { workspaceId, memberId: actor!.id, userId: user!.id, channelId: channel!.id };
 }
