@@ -8,7 +8,7 @@ come from [product-roadmap.md](product-roadmap.md), [AGENTS.md](../AGENTS.md) an
 do not infer a supported feature from a mockup.
 
 The order-first journey is Conversation → Customer → Order → Invoice → Payment → Fulfilment.
-SellerSet is the intended brand direction; the separate brand PR owns its implementation and
+SellerSet is the intended brand direction; the open [#87 display brand PR](https://github.com/Seller-Suite/sellerdesk/pull/87) owns its implementation and
 existing product-roadmap edits. This document does not rename files, change runtime gates or
 authorize deployment.
 
@@ -21,31 +21,28 @@ landed, not that provider access, production readiness, full module coverage or 
 | --- | --- | --- |
 | Workspace and shell | [#15](https://github.com/Seller-Suite/sellerdesk/pull/15), [#29](https://github.com/Seller-Suite/sellerdesk/pull/29), [#30](https://github.com/Seller-Suite/sellerdesk/pull/30) | Settings, full membership lifecycle and release readiness |
 | Inbox/channels | [#32](https://github.com/Seller-Suite/sellerdesk/pull/32), [#35](https://github.com/Seller-Suite/sellerdesk/pull/35), [#36](https://github.com/Seller-Suite/sellerdesk/pull/36), [#39](https://github.com/Seller-Suite/sellerdesk/pull/39), [#48](https://github.com/Seller-Suite/sellerdesk/pull/48) | Verify actual mounted receipt/send/retry, channel connection and provider readiness |
-| Order foundations | [#40](https://github.com/Seller-Suite/sellerdesk/pull/40), [#46](https://github.com/Seller-Suite/sellerdesk/pull/46), [#50](https://github.com/Seller-Suite/sellerdesk/pull/50), [#51](https://github.com/Seller-Suite/sellerdesk/pull/51), [#63](https://github.com/Seller-Suite/sellerdesk/pull/63), [#68](https://github.com/Seller-Suite/sellerdesk/pull/68), [#71](https://github.com/Seller-Suite/sellerdesk/pull/71), [#72](https://github.com/Seller-Suite/sellerdesk/pull/72), [#76](https://github.com/Seller-Suite/sellerdesk/pull/76), [#77](https://github.com/Seller-Suite/sellerdesk/pull/77), [#79](https://github.com/Seller-Suite/sellerdesk/pull/79), [#80](https://github.com/Seller-Suite/sellerdesk/pull/80) | Complete manual/chat-linked customer-to-order UI and safe order editing; gated paths remain off |
+| Order foundations | [#40](https://github.com/Seller-Suite/sellerdesk/pull/40), [#46](https://github.com/Seller-Suite/sellerdesk/pull/46), [#50](https://github.com/Seller-Suite/sellerdesk/pull/50), [#51](https://github.com/Seller-Suite/sellerdesk/pull/51), [#63](https://github.com/Seller-Suite/sellerdesk/pull/63), [#68](https://github.com/Seller-Suite/sellerdesk/pull/68), [#71](https://github.com/Seller-Suite/sellerdesk/pull/71), [#72](https://github.com/Seller-Suite/sellerdesk/pull/72), [#76](https://github.com/Seller-Suite/sellerdesk/pull/76), [#77](https://github.com/Seller-Suite/sellerdesk/pull/77), [#79](https://github.com/Seller-Suite/sellerdesk/pull/79), [#80](https://github.com/Seller-Suite/sellerdesk/pull/80) | Complete manual/chat-linked customer-to-order UI and safe order editing; [#84](https://github.com/Seller-Suite/sellerdesk/pull/84) read-only status quick-edit menu is open; gated paths remain off |
 | Fulfilment and returns | [#55](https://github.com/Seller-Suite/sellerdesk/pull/55), [#57](https://github.com/Seller-Suite/sellerdesk/pull/57), [#60](https://github.com/Seller-Suite/sellerdesk/pull/60), [#61](https://github.com/Seller-Suite/sellerdesk/pull/61), [#69](https://github.com/Seller-Suite/sellerdesk/pull/69), [#79](https://github.com/Seller-Suite/sellerdesk/pull/79) | Prove all supported transitions in mounted mobile/web workflows; [#83](https://github.com/Seller-Suite/sellerdesk/pull/83) is open |
-| Catalog and inventory | [#49](https://github.com/Seller-Suite/sellerdesk/pull/49), [#53](https://github.com/Seller-Suite/sellerdesk/pull/53), [#54](https://github.com/Seller-Suite/sellerdesk/pull/54), [#59](https://github.com/Seller-Suite/sellerdesk/pull/59), [#62](https://github.com/Seller-Suite/sellerdesk/pull/62), [#64](https://github.com/Seller-Suite/sellerdesk/pull/64), [#70](https://github.com/Seller-Suite/sellerdesk/pull/70), [#81](https://github.com/Seller-Suite/sellerdesk/pull/81) | [#82](https://github.com/Seller-Suite/sellerdesk/pull/82) mounted private stock/history is open; create/adjust/edit flows need integration |
+| Catalog and inventory | [#49](https://github.com/Seller-Suite/sellerdesk/pull/49), [#53](https://github.com/Seller-Suite/sellerdesk/pull/53), [#54](https://github.com/Seller-Suite/sellerdesk/pull/54), [#59](https://github.com/Seller-Suite/sellerdesk/pull/59), [#62](https://github.com/Seller-Suite/sellerdesk/pull/62), [#64](https://github.com/Seller-Suite/sellerdesk/pull/64), [#70](https://github.com/Seller-Suite/sellerdesk/pull/70), [#81](https://github.com/Seller-Suite/sellerdesk/pull/81) | [#82](https://github.com/Seller-Suite/sellerdesk/pull/82) mounted private stock/history is open; create/adjust/edit flows need integration; [#86](https://github.com/Seller-Suite/sellerdesk/pull/86) guarded stock draft/dialog is open |
 | Payments | [#58](https://github.com/Seller-Suite/sellerdesk/pull/58), [#73](https://github.com/Seller-Suite/sellerdesk/pull/73), [#75](https://github.com/Seller-Suite/sellerdesk/pull/75) | Complete invoice and order-linked settlement journey; never infer payment from link/share |
 | Customer privacy | [#52](https://github.com/Seller-Suite/sellerdesk/pull/52), [#77](https://github.com/Seller-Suite/sellerdesk/pull/77), [#80](https://github.com/Seller-Suite/sellerdesk/pull/80) | Customer workspace/profile/tag actions and policy-reviewed erasure |
 | AI | [#47](https://github.com/Seller-Suite/sellerdesk/pull/47), [#66](https://github.com/Seller-Suite/sellerdesk/pull/66) | Draft-only provider-neutral foundation, not live autonomous agent |
 
-### Preserved or active work (not merged)
+### Open PRs and preserved or active work (not merged)
 
 These are candidate streams, not released capabilities. Inspect their exact latest commits,
 test results, file ownership and current main before reusing. Do not restart a stream while
 its worker is active; reconcile the original artifact rather than reimplementing it.
 
-- Capability read API/client/hook with actual validated currency: private tested cumulative
-  candidate; prerequisite for real write affordances and immediate pre-dispatch proof.
+- Capability read API/client/hook with actual validated currency: [#85](https://github.com/Seller-Suite/sellerdesk/pull/85) is open; prerequisite for real write affordances and immediate pre-dispatch proof.
 - Manual order creation: private customer/product picker and line-item foundations, draft and
   submission work; native screen composition has been assigned. New/guest customer semantics
   are not implied by the UUID customer contract.
 - Product creation: private typed client, form/coordinator and response reconciliation candidate;
   native screen composition has been assigned.
-- Stock adjustment: private typed client, draft, coordinator and unmounted dialog candidate;
-  actual hosted flow is downstream of capability and inventory mounting. Stock history #82
+- Stock adjustment: [#86](https://github.com/Seller-Suite/sellerdesk/pull/86) is open with the guarded typed client/draft/dialog; actual hosted flow is downstream of capability and inventory mounting. Stock history #82
   and fulfilment #83 have separate active review ownership.
-- Quick edit / stock history groundwork and branding have distinct candidate streams; confirm
-  what the current backend actually supports before integrating. No candidate is a release
+- [#84](https://github.com/Seller-Suite/sellerdesk/pull/84) is the open read-only order status quick-edit menu, not a catalog edit or write flow. [#87](https://github.com/Seller-Suite/sellerdesk/pull/87) is the open visible SellerSet branding update. Confirm what the current backend actually supports before integrating. No candidate is a release
   claim merely because its isolated tests pass.
 
 ## 2. How PRs must work
@@ -80,7 +77,7 @@ including its test fixtures and failure states.
 
 | ID / flow | Complete deliverable and acceptance | Dependency / feature ownership |
 | --- | --- | --- |
-| P0-01 Effective write capabilities | Authenticated tenant-scoped read of actual default-off endpoint availability, current member, permissions and canonical currency. Strict client/no-store, zero cross-scope reuse, denial latch, stale response and immediate fresh-proof/refetch tests. No write flag enabled. | Preserved candidate; workspace capability-only API/contracts/client/hook. Shared entrypoint owner integrates first. |
+| P0-01 Effective write capabilities | Authenticated tenant-scoped read of actual default-off endpoint availability, current member, permissions and canonical currency. Strict client/no-store, zero cross-scope reuse, denial latch, stale response and immediate fresh-proof/refetch tests. No write flag enabled. | Open #85; workspace capability-only API/contracts/client/hook. Shared entrypoint owner integrates first. |
 | P0-02 Manual order: existing customer | Approved modal/full-screen native; masked customer selection, in-modal product/variant pick, signed-in scope, quantity/price/discount/tax/shipping/notes and method-dependent fields; server totals and snapshots, review and explicit confirmation, exact idempotency and reconciliation. Real API/DB, mounted web/narrow/native interactions verified. | P0-01; existing #76/#77/#79/#80 and preserved order workflow; order-create-specific app files, route owner mounts. |
 | P0-03 Customer create and guest/walk-in | Define policy for named customer, contact consent, optional identity and guest retention/erasure, then implement server-authorized creation/selection and same order workflow. No fabricated shared customer or guest UUID. | Policy decision then P0-02; customers mutation/API and customer-create UI, composition with Orders delegated. |
 | P0-04 Chat-linked order | From an authorized conversation, select/prefill real customer and link verified conversation, reuse the exact validated order flow, seller reviews; success links to actual order, no automatic send. Conversation cross-tenant/mismatch and stale selection tests. | P0-02 plus P0-15; inbox commerce action ownership, not manual order internals. |
@@ -90,7 +87,7 @@ including its test fixtures and failure states.
 | P0-08 Catalog add product | Full product creation with supported category/name/description, price and variant option selection, valid SKU/discount/tax, exact currency, durable key/replay and 201 snapshot checks; review and actual refresh on confirmed creation. No fake initial stock; no images until private storage supports them. | P0-01, existing #54/#59/#70, preserved product create flow; product-create feature paths. |
 | P0-09 Catalog details/edit/quick edit | Real product/variant detail and supported edits, price/availability/archive validation, query and permission scope, canonical stock and pricing, version/conflict refusal. Orders retain historic snapshots. Unsupported edit action stays hidden. | Existing catalog read, confirmed backend support; catalog-edit-specific API/client/UI paths; archive policy before exposing. |
 | P0-10 Inventory stock list/history | Complete private Stock and History responsive route, literal available/reserved/on-hand, exact filters/date/cursor and reason privacy; stable keyset performance and scope/refusal wiping. No fabricated aggregate or historical balance. | Finish #82; #81 index and tested history candidate; inventory read/history owner. |
-| P0-11 Signed stock adjustment | Real Adjust Stock dialog/route, signed nonzero integer, required non-contact reason and stock constraints; authoritative stock snapshot and preview clearly not server CAS, exact immutable idempotency, explicit retry/reconcile and history refresh after confirmation. Prove same/different-scope, denial and stale callbacks; reject direct bypass. | P0-01/P0-10, #62, preserved tested adjustment client/draft/dialog; own adjustment files only. |
+| P0-11 Signed stock adjustment | Real Adjust Stock dialog/route, signed nonzero integer, required non-contact reason and stock constraints; authoritative stock snapshot and preview clearly not server CAS, exact immutable idempotency, explicit retry/reconcile and history refresh after confirmation. Prove same/different-scope, denial and stale callbacks; reject direct bypass. | P0-01/P0-10, #62, open #86 adjustment client/draft/dialog; own adjustment files only. |
 | P0-12 Order-linked payment/refund | Record partial/advance/manual/COD payment and refundable balance as append-only ledger. Method, reference, actor/time and appropriate optional proof. Refund, validation, reconciliation and no payment inferred from share. UI and DB tests for double-submit, overpayment and permission boundaries. | #58/#73/#75; decide overpayment/COD/proof policy; payment ledger and settlement-specific paths. |
 | P0-13 Invoice creation and record | From real order or permitted manual source, canonical invoice number, business/tax/customer and line snapshots, integer amounts, immutable/revision policy, dates, history and remaining balance. Authorized PDF preview/download, private storage, no fake invoice. Test cross-tenant and concurrent numbering. | P0-02, P0-12 and invoice/GST policy; invoices-specific API/contract/client/UI/private PDF adapter. |
 | P0-14 Invoice/payment sharing | Explicitly preview channel-compatible PDF or private link/text, expiry and authorization, send only on seller action; delivery/status/error/retry separate from paid. No gateway or live sending during tests. | P0-13/P0-15/P0-16; invoice-share adapter, no duplicate outbound provider implementation. |
@@ -101,7 +98,7 @@ including its test fixtures and failure states.
 | P0-19 Customer privacy controls | Authorized correction/erasure request and impact preview; verify transactional consequences, retention/redaction policy, audit and cache wipe; history preserves legally permitted nonpersonal snapshots only. Never run live erasure in tests. | Policy decision, #52/#80; customer privacy-specific service/route/UI. |
 | P0-20 Business settings | Business identity, currency/INR and basic GST config with actual persisted values, validated forms, settings role checks, conflict/error states; existing workspace creation/onboarding remains intact. Actual changed currency must not imply unsupported commerce. | Workspace settings-specific paths; currency and invoice contract owner review. |
 | P0-21 Workspace/team authorization | Actual onboarding/workspace switching, account security and membership permission lifecycle necessary for safe launch; invitation/management features only if supported. Verify active session + exact membership, demotion/removal and navigation/refusal parity. | Existing #15/#29; auth/workspace membership and account-specific owner, no feature-level cache rewrites. |
-| P0-22 Text AI seller copilot | Provider-neutral approved adapter + draft proposal path, scoped catalog/price/stock context, seller-review/edit/deny, safe handoff, auditing and refusal. No external execution, live provider key or fake state. | #47/#66, P0-02/P0-15/P0-18 data contracts; AI proposal/coplanar UI-specific paths. |
+| P0-22 Text AI seller copilot | Provider-neutral approved adapter + draft proposal path, scoped catalog/price/stock context, seller-review/edit/deny, safe handoff, auditing and refusal. No external execution, live provider key or fake state. | #47/#66, P0-02/P0-15/P0-18 data contracts; AI proposal/copilot UI-specific paths. |
 | P0-23 Opt-in automatic AI replies | Workspace opt-in off by default, approved provider and channel permissions, explicit stop, safe handoff and audit; prompt/context injection, privacy and refusal tests; actual send only if separately authorized post-readiness. | P0-16/P0-17/P0-22; policy and approved providers; AI reply orchestration separate from outbox. |
 | P0-24 Customer-confirmed AI order | Explicit customer confirmation evidence, validated order draft, current server facts, actor/session authorization, idempotent write and review/handoff rules; never mark paid or confirmed by model assertion. | P0-02/P0-04/P0-22/P0-23 and seller approval policy; AI order adapter not new order service. |
 | P0-25 Operations/readiness | Structured dead-receipt metrics, private observability/audit, security and dependency review, configuration checks, synthetic restart/retry and cross-tenant tests, verified provider readiness checklist. Real readiness is separate owner authorization; do not use credentials or change production. | Can implement independently now; observability/docs/diagnostic adapters, shared startup owner. |
@@ -168,9 +165,10 @@ security audits can proceed independently of write ownership.
    whether/when to activate any environment flag, connect providers or deploy; none of these
    is implied by merge.
 
-Every five minutes during an active development window, inspect real worker/task status
+Every two minutes during an active development window, inspect real worker/task status
 (run/test/blocked/complete), live usage/capacity, latest commits, currently edited paths,
-review/CI progress and stale base; log only verified changes. A tab open on a screen is not
+review/CI progress and stale base. Do not create repetitive check logs. Background checks are
+at most twice per hour; notify only meaningful results or blockers. A tab open on a screen is not
 evidence of active code work. Assign a free worker a nonoverlapping ready flow; if blocked,
 record the exact dependency and continue other flows. Do not create duplicate tasks or repeatedly
 restart a running test. Stop paid usage/credential prompts and never switch to paid execution
@@ -203,8 +201,9 @@ not mounted, tested or supported, label it accordingly, and do not say the full 
 - **Delivery:** start from verified current main, preserve working code, reconcile overlap
   with integration owner, review exact head, normal PR, never force-push/direct main. For every
   PR containing code changes request `@coderabbitai full review` on the new PR and track the
-  actual review result (including skipped/rate limited). Resolve review findings and all required
-  checks on the exact head; no paid review or gate bypass.
+  actual review result (including skipped/rate limited). If CodeRabbit is unavailable or rate limited, have ChatGPT independently review the exact head;
+  assign verified fixes to Wibey and re-review the corrected head. Resolve review findings and all
+  required checks on the exact head; no paid review or gate bypass.
 - **Status:** maintain [delivery-log.md](delivery-log.md) after verified merges. Distinguish
   assigned/active, isolated candidate and tests, open PR, merged, integrated acceptance, and
   released. A merge alone does not authorize a live gate or a deployment.
