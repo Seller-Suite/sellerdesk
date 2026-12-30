@@ -37,13 +37,14 @@ jest.mock('expo-router', () => {
   };
 });
 
-// Labels of the sidebar in the order Figma shows them: the business switcher on top, the nine modules, then the collapse toggle at the bottom.
+// Labels of the sidebar in the order Figma shows them: the business switcher on top, the ten modules, then the collapse toggle at the bottom.
 const SIDEBAR_LABELS_IN_ORDER = [
   'Switch business: Acme',
   'Overview',
   'Unified Inbox',
   'Orders',
-  'Products & Inventory',
+  'Products',
+  'Inventory',
   'Customers',
   'Invoices & Payments',
   'Automations',
@@ -96,7 +97,7 @@ async function renderSidebar(activeModuleKey: string | undefined) {
 describe('ShellSidebar', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('renders the business switcher, then the nine modules in Figma order, then the collapse toggle', async () => {
+  it('renders the business switcher, then the ten modules in Figma order, then the collapse toggle', async () => {
     await renderSidebar(undefined);
 
     const renderedLabels = screen
@@ -140,10 +141,8 @@ describe('ShellSidebar', () => {
     expect(screen.getByRole('button', { name: 'Reports & Analytics' })).toBeOnTheScreen();
     expect(screen.queryByRole('link', { name: 'Reports & Analytics' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Orders' })).toHaveProp('href', '/orders');
-    expect(screen.getByRole('link', { name: 'Products & Inventory' })).toHaveProp(
-      'href',
-      '/products'
-    );
+    expect(screen.getByRole('link', { name: 'Products' })).toHaveProp('href', '/products');
+    expect(screen.getByRole('link', { name: 'Inventory' })).toHaveProp('href', '/inventory');
   });
 
   it('says a planned module is coming soon when its row is pressed', async () => {
