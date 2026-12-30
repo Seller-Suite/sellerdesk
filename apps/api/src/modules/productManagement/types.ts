@@ -1,4 +1,4 @@
-import type { CatalogVariantDetails, WorkspaceRole } from '@repo/contracts';
+import type { AdjustStockResponse, CatalogVariantDetails, WorkspaceRole } from '@repo/contracts';
 import type { Database } from '@repo/database';
 
 /** One open database transaction, as a service receives it inside `db.transaction`. */
@@ -65,28 +65,11 @@ export type AdjustStockRequest = {
   input: unknown;
 };
 
-/** The recorded adjustment as returned to the client; no member, workspace or customer data. */
-export type PublicStockAdjustment = {
-  id: string;
-  variantId: string;
-  /** Signed: positive adds stock on hand, negative removes it. */
-  quantity: number;
-  reason: string;
-  createdAt: string;
-};
+/** The public stock adjustment and variant are shared with the typed client. */
+export type { PublicStockAdjustment, PublicAdjustedVariant } from '@repo/contracts';
 
-/** The variant's stock after the adjustment (or, for a replay, as it is now). */
-export type PublicAdjustedVariant = Pick<
-  PublicProductVariant,
-  'id' | 'productId' | 'sku' | 'label' | 'status' | 'stock' | 'version' | 'updatedAt'
->;
-
-/** `replayed` is true when the key had already recorded this adjustment and nothing new was written. */
-export type AdjustStockResult = {
-  adjustment: PublicStockAdjustment;
-  variant: PublicAdjustedVariant;
-  replayed: boolean;
-};
+/** A replay returns the original adjustment and the current variant, without another write. */
+export type AdjustStockResult = AdjustStockResponse & { replayed: boolean };
 
 /** Adjusts one variant's stock for a verified actor; the route injects it so it never touches the database itself. */
 export type StockAdjuster = (request: AdjustStockRequest) => Promise<AdjustStockResult>;

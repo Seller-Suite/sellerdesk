@@ -5,18 +5,16 @@ import {
   catalogDiscountSchema,
   catalogOptionInputSchema,
   normalizeCatalogOption,
-  MAX_MINOR_UNITS,
   minorUnitsSchema,
   ORDER_TEXT_MAX_LENGTH,
   PRODUCT_CATEGORY_MAX_LENGTH,
   PRODUCT_DESCRIPTION_MAX_LENGTH,
   PRODUCT_NAME_MAX_LENGTH,
   SKU_MAX_LENGTH,
-  STOCK_REASON_MAX_LENGTH,
 } from '@repo/contracts';
 import { z } from 'zod';
 
-import { CONTACT_DETAIL_PATTERN, PRODUCT_MESSAGES, PRODUCT_VARIANTS_MAX } from './constants';
+import { PRODUCT_MESSAGES, PRODUCT_VARIANTS_MAX } from './constants';
 
 /** Single-line text has no control characters; a description may also keep tabs and line breaks. */
 const SINGLE_LINE_PATTERN = /^[^\p{Cc}]*$/u;
@@ -209,20 +207,5 @@ export const createProductInputSchema = z
 
 export type CreateProductInput = z.output<typeof createProductInputSchema>;
 
-/**
- * A manual stock adjustment: a signed whole quantity (not zero, within the stored movement bounds) and a
- * trimmed, single-line reason. Variant, workspace, member and kind are server-owned and rejected.
- */
-export const adjustStockInputSchema = z.strictObject({
-  quantity: z
-    .int()
-    .min(-MAX_MINOR_UNITS)
-    .max(MAX_MINOR_UNITS)
-    .refine((quantity) => quantity !== 0, PRODUCT_MESSAGES.QUANTITY_NONZERO),
-  reason: singleLineText(STOCK_REASON_MAX_LENGTH).refine(
-    (reason) => !CONTACT_DETAIL_PATTERN.test(reason),
-    PRODUCT_MESSAGES.NO_CONTACT_DETAILS
-  ),
-});
-
-export type AdjustStockInput = z.output<typeof adjustStockInputSchema>;
+/** Stock adjustment input is shared verbatim with the typed client. */
+export { adjustStockInputSchema, type AdjustStockInput } from '@repo/contracts';
