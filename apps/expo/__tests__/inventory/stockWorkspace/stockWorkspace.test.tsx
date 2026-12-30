@@ -228,6 +228,12 @@ describe('stock counts and columns', () => {
     expect(
       screen.getByRole('button', { name: /blue\. On hand 9, reserved 4, available 5/ })
     ).toBeOnTheScreen();
+    expect(
+      screen.getByRole('button', {
+        name: 'TEST-ONLY Product, TEST-ONLY blue. On hand 9, reserved 4, available 5, SKU: SKU-blue',
+      })
+    ).toBeOnTheScreen();
+    expect(screen.getByText('SKU: SKU-blue')).toBeOnTheScreen();
   });
 
   it('labels counts as loaded-only while more pages exist and never sums units', async () => {
@@ -255,6 +261,11 @@ describe('stock counts and columns', () => {
     await render(<StockWorkspace />, { wrapper: Wrapper });
     expect(await screen.findByText('Default variant')).toBeOnTheScreen();
     expect(screen.getByText('No SKU')).toBeOnTheScreen();
+    expect(
+      screen.getByRole('button', {
+        name: 'TEST-ONLY Product, Default variant. On hand 0, reserved 0, available 0, No SKU',
+      })
+    ).toBeOnTheScreen();
   });
 
   it('removes duplicate rows returned across pages', async () => {

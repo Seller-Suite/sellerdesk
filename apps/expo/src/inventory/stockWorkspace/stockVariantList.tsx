@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 
 import { STOCK_LIST_LABEL } from './constants';
 import type { StockVariant } from './types';
-import { describeStockRow, describeStockVariant } from './utils';
+import { describeStockRow, describeStockSku, describeStockVariant } from './utils';
 
 /** A stock figure cell; the label shows inline only where there is no column header. */
 function StockCell({
@@ -69,7 +69,7 @@ function StockVariantRow({
         </Text>
         <Text numberOfLines={showLabels ? 2 : 1}>{describeStockVariant(variant)}</Text>
         <Text className="text-muted-foreground" numberOfLines={showLabels ? 2 : 1}>
-          {variant.sku ? `SKU: ${variant.sku}` : 'No SKU'}
+          {describeStockSku(variant)}
         </Text>
       </View>
       <View className="flex-row gap-3">

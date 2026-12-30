@@ -1,6 +1,7 @@
 import type { StockVariant } from '@/inventory/stockWorkspace/types';
 import {
   describeStockRow,
+  describeStockSku,
   describeStockVariant,
   filterStockVariants,
   normalizeStockSearch,
@@ -82,7 +83,21 @@ describe('row descriptions', () => {
   it('uses a truthful default label and speaks every figure', () => {
     expect(describeStockVariant(empty)).toBe('Default variant');
     expect(describeStockRow(partlyReserved)).toBe(
-      'TEST-ONLY Product, partly-reserved. On hand 10, reserved 4, available 6'
+      'TEST-ONLY Product, partly-reserved. On hand 10, reserved 4, available 6, No SKU'
     );
+  });
+
+  it('appends the real SKU after the stock counts when present', () => {
+    const withSku = { ...partlyReserved, sku: 'TEST-SKU-001' };
+    expect(describeStockSku(withSku)).toBe('SKU: TEST-SKU-001');
+    expect(describeStockRow(withSku)).toBe(
+      'TEST-ONLY Product, partly-reserved. On hand 10, reserved 4, available 6, SKU: TEST-SKU-001'
+    );
+  });
+
+  it('says No SKU when the SKU is missing or empty', () => {
+    expect(describeStockSku(partlyReserved)).toBe('No SKU');
+    expect(describeStockSku({ ...partlyReserved, sku: '' })).toBe('No SKU');
+    expect(describeStockRow({ ...partlyReserved, sku: '' })).toMatch(/available 6, No SKU$/);
   });
 });

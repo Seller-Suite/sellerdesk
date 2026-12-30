@@ -36,7 +36,12 @@ export function describeStockVariant(variant: StockVariant): string {
   return variant.label || 'Default variant';
 }
 
-/** One spoken summary of a row, since its columns are separate visual cells. */
+/** Visible SKU text for a variant, or a clear not-provided state when it has none. */
+export function describeStockSku(variant: StockVariant): string {
+  return variant.sku ? `SKU: ${variant.sku}` : 'No SKU';
+}
+
+/** One spoken summary of a row: name, variant, stock counts, then SKU or No SKU. */
 export function describeStockRow(variant: StockVariant): string {
-  return `${variant.productName}, ${describeStockVariant(variant)}. On hand ${variant.onHand}, reserved ${variant.reserved}, available ${variant.available}`;
+  return `${variant.productName}, ${describeStockVariant(variant)}. On hand ${variant.onHand}, reserved ${variant.reserved}, available ${variant.available}, ${describeStockSku(variant)}`;
 }
