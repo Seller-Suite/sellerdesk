@@ -155,6 +155,12 @@ describe('stock history keyset indexes: upgrading a 0021 database with a represe
   let orderAVariants: Entry[][];
   let fingerprintBefore: Awaited<ReturnType<typeof ledgerFingerprint>>;
   let indexesBefore: Record<string, string>;
+  let plansBefore: PlanNode[];
+  let fingerprintWithDefaultRow: Awaited<ReturnType<typeof ledgerFingerprint>>;
+  let fingerprintAfterUpgrade: Awaited<ReturnType<typeof ledgerFingerprint>>;
+  let defaultedBefore: typeof stockMovements.$inferSelect | undefined;
+  let defaultedAfter: typeof stockMovements.$inferSelect | undefined;
+  let defaultsCheckedAt: number;
 
   beforeAll(async () => {
     previousFolder = copyMigrationsUpTo(21, PREVIOUS_MIGRATION_TAG);
@@ -177,6 +183,56 @@ describe('stock history keyset indexes: upgrading a 0021 database with a represe
     );
     fingerprintBefore = await ledgerFingerprint(db);
     indexesBefore = await ledgerIndexDefinitions(db);
+
+    // Capture the actual 0021 plans before upgrading the single seeded fixture. No test is
+    // responsible for moving the database to 0022, so selecting or reordering individual tests
+    // cannot leave post-upgrade assertions running against the old schema.
+    plansBefore = [];
+    for (const [filters, order] of [
+      [{}, orderA],
+      [{ variantId: workspaceA.variantIds[0]! }, orderAVariants[0]!],
+      [{ variantId: workspaceA.variantIds[3]! }, orderAVariants[3]!],
+    ] as const) {
+      const { root } = await explainStockHistoryPage(
+        db,
+        workspaceA.workspaceId,
+        filters,
+        anchorAt(order, 1_000),
+        PAGE_SIZE
+      );
+      plansBefore.push(root);
+    }
+
+    // Defaults before the upgrade: a row given only its required columns.
+    [defaultedBefore] = await db
+      .insert(stockMovements)
+      .values({
+        workspaceId: workspaceC.workspaceId,
+        variantId: workspaceC.variantIds[0]!,
+        kind: 'adjustment',
+        quantity: 1,
+        reason: 'Default check before 0022',
+      })
+      .returning();
+    fingerprintWithDefaultRow = await ledgerFingerprint(db);
+
+    await migrate(db, { migrationsFolder: targetFolder });
+    await db.execute(sql`analyze stock_movements`);
+
+    fingerprintAfterUpgrade = await ledgerFingerprint(db);
+
+    // Defaults after the upgrade are the same as before.
+    [defaultedAfter] = await db
+      .insert(stockMovements)
+      .values({
+        workspaceId: workspaceC.workspaceId,
+        variantId: workspaceC.variantIds[0]!,
+        kind: 'adjustment',
+        quantity: 1,
+        reason: 'Default check after 0022',
+      })
+      .returning();
+    defaultsCheckedAt = Date.now();
   });
 
   afterAll(async () => {
@@ -214,20 +270,9 @@ describe('stock history keyset indexes: upgrading a 0021 database with a represe
     expect(run.count).toBeGreaterThan(2 * PAGE_SIZE);
   });
 
-  it('before the migration no index gives the reader order, so the natural plan sorts', async () => {
-    const { db } = test;
-    for (const [filters, order] of [
-      [{}, orderA],
-      [{ variantId: workspaceA.variantIds[0]! }, orderAVariants[0]!],
-      [{ variantId: workspaceA.variantIds[3]! }, orderAVariants[3]!],
-    ] as const) {
-      const { root } = await explainStockHistoryPage(
-        db,
-        workspaceA.workspaceId,
-        filters,
-        anchorAt(order, 1_000),
-        PAGE_SIZE
-      );
+  it('before the migration no index gives the reader order, so the natural plan sorts', () => {
+    expect(plansBefore).toHaveLength(3);
+    for (const root of plansBefore) {
       expect(hasSortNode(root)).toBe(true);
       const indexes = ledgerScans(root).map((node) => node['Index Name']);
       expect(indexes).not.toContain(WORKSPACE_INDEX);
@@ -237,23 +282,7 @@ describe('stock history keyset indexes: upgrading a 0021 database with a represe
 
   it('applies 0022 additively: rows, defaults, constraints and the older indexes are unchanged', async () => {
     const { db } = test;
-    // Defaults before the upgrade: a row given only its required columns.
-    const [defaultedBefore] = await db
-      .insert(stockMovements)
-      .values({
-        workspaceId: workspaceC.workspaceId,
-        variantId: workspaceC.variantIds[0]!,
-        kind: 'adjustment',
-        quantity: 1,
-        reason: 'Default check before 0022',
-      })
-      .returning();
-    const fingerprintWithDefaultRow = await ledgerFingerprint(db);
-
-    await migrate(db, { migrationsFolder: targetFolder });
-    await db.execute(sql`analyze stock_movements`);
-
-    expect(await ledgerFingerprint(db)).toEqual(fingerprintWithDefaultRow);
+    expect(fingerprintAfterUpgrade).toEqual(fingerprintWithDefaultRow);
     const applied = await db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`
     );
@@ -278,17 +307,6 @@ describe('stock history keyset indexes: upgrading a 0021 database with a represe
       { indisvalid: true, indisready: true },
     ]);
 
-    // Defaults after the upgrade are the same as before.
-    const [defaultedAfter] = await db
-      .insert(stockMovements)
-      .values({
-        workspaceId: workspaceC.workspaceId,
-        variantId: workspaceC.variantIds[0]!,
-        kind: 'adjustment',
-        quantity: 1,
-        reason: 'Default check after 0022',
-      })
-      .returning();
     for (const row of [defaultedBefore!, defaultedAfter!]) {
       expect(row.id).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -296,7 +314,7 @@ describe('stock history keyset indexes: upgrading a 0021 database with a represe
       expect(row.inspected).toBe(false);
       expect(row.orderItemId).toBeNull();
       expect(row.createdByMemberId).toBeNull();
-      expect(Math.abs(row.createdAt.getTime() - Date.now())).toBeLessThan(10 * 60_000);
+      expect(Math.abs(row.createdAt.getTime() - defaultsCheckedAt)).toBeLessThan(10 * 60_000);
     }
     // The append-only guard and the constraints still hold.
     await expect(
