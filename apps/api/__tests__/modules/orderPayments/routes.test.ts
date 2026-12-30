@@ -5,6 +5,7 @@ import { LedgerRequestError } from '../../../src/modules/orderPayments/errors';
 import { createOrderPaymentRoutes } from '../../../src/modules/orderPayments/routes';
 import type {
   LedgerRecorder,
+  PaymentHistoryReader,
   RecordLedgerEntryRequest,
 } from '../../../src/modules/orderPayments/types';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
@@ -29,6 +30,7 @@ function buildApp(
     member?: boolean;
     role?: WorkspaceRole;
     writesEnabled?: boolean;
+    readPaymentHistory?: PaymentHistoryReader;
   } = {}
 ) {
   const {
@@ -44,6 +46,7 @@ function buildApp(
       findMembership: async (workspaceId) =>
         member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
       recordLedgerEntry,
+      readPaymentHistory: options.readPaymentHistory ?? jest.fn(),
       writesEnabled,
     })
   );
@@ -270,5 +273,45 @@ describe('POST .../orders/:orderId/payments and /refunds', () => {
       }
       quiet.mockRestore();
     });
+  });
+});
+
+describe('GET .../orders/:orderId/payment-history', () => {
+  const path = PAYMENTS.replace('/payments', '/payment-history');
+
+  it('reads with the write gate off from the authenticated route and disables caching', async () => {
+    const readPaymentHistory = jest.fn(async () => ({ items: [], nextCursor: null }));
+    const recorder = okRecorder();
+    const response = await buildApp(recorder, { writesEnabled: false, readPaymentHistory }).request(
+      path + '?limit=2'
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ items: [], nextCursor: null });
+    expect(readPaymentHistory).toHaveBeenCalledWith({
+      workspaceId: WORKSPACE_ID,
+      memberId: MEMBER_ID,
+      permissions: expect.arrayContaining(['orders.read']),
+      orderId: ORDER_ID,
+      query: { limit: 2 },
+    });
+    expect(recorder).not.toHaveBeenCalled();
+  });
+
+  it('refuses absent membership, unauthenticated access, invalid query and malformed order IDs before reading', async () => {
+    const readPaymentHistory = jest.fn();
+    const options = { readPaymentHistory };
+    expect(
+      (await buildApp(okRecorder(), { ...options, signedIn: false }).request(path)).status
+    ).toBe(401);
+    expect((await buildApp(okRecorder(), { ...options, member: false }).request(path)).status).toBe(
+      404
+    );
+    const app = buildApp(okRecorder(), options);
+    for (const query of ['?limit=0', '?limit=101', '?cursor=bad', '?workspaceId=' + WORKSPACE_ID]) {
+      expect((await app.request(path + query)).status).toBe(422);
+    }
+    expect((await app.request(path.replace(ORDER_ID, 'bad'))).status).toBe(404);
+    expect(readPaymentHistory).not.toHaveBeenCalled();
   });
 });

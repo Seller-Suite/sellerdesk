@@ -77,6 +77,7 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
     findMembership: async (workspaceId) =>
       memberId && workspaceId === productWorkspaceId ? { memberId, role: ledgerRole } : null,
     recordLedgerEntry,
+    readPaymentHistory: jest.fn(),
     writesEnabled: ordersEnabled,
   });
   const authHandler = jest.fn(async (request: Request) =>

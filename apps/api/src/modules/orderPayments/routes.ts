@@ -4,6 +4,7 @@ import {
   IDEMPOTENCY_KEY_HEADER,
   IDEMPOTENCY_KEY_PATTERN,
   OrderDomainError,
+  paymentHistoryQuerySchema,
   recordLedgerEntryInputSchema,
   type RecordLedgerEntryInput,
 } from '@repo/contracts';
@@ -21,14 +22,20 @@ import type {
 } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
-import { LEDGER_ENTRY_PERMISSIONS, LEDGER_MESSAGES, LEDGER_ROUTE_SEGMENTS } from './constants';
+import {
+  LEDGER_ENTRY_PERMISSIONS,
+  LEDGER_MESSAGES,
+  LEDGER_ROUTE_SEGMENTS,
+  UUID_PATTERN,
+} from './constants';
 import { LedgerRequestError } from './errors';
-import type { LedgerRecorder } from './types';
+import type { LedgerRecorder, PaymentHistoryReader } from './types';
 
 type Dependencies = {
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
   recordLedgerEntry: LedgerRecorder;
+  readPaymentHistory: PaymentHistoryReader;
   /** The order-write rollout gate (ORDERS_CREATE_ENABLED): while off, nothing is written. */
   writesEnabled: boolean;
 };
@@ -45,13 +52,14 @@ function toDomainFieldErrors(error: OrderDomainError): Record<string, string> | 
 }
 
 /**
- * Mounts the authenticated, workspace-scoped manual payment and refund endpoints under an order. They
+ * Mounts authenticated payment history, payment and refund endpoints under an order. Only writes
  * answer 503 until the order-write gate is on, before the body is read or any query runs.
  */
 export function createOrderPaymentRoutes({
   getSessionUser,
   findMembership,
   recordLedgerEntry,
+  readPaymentHistory,
   writesEnabled,
 }: Dependencies) {
   // Refuses before reading the body or touching the database while order writes are gated off.
@@ -158,6 +166,42 @@ export function createOrderPaymentRoutes({
         }
       })
       .use('*', requireAuth(getSessionUser), requireWorkspace(findMembership))
+      .get(
+        '/payment-history',
+        requirePermission('orders.read'),
+        async (c, next) => {
+          c.header('Cache-Control', 'private, no-store');
+          await next();
+        },
+        zValidator('query', paymentHistoryQuerySchema, (result, c) => {
+          if (!result.success) {
+            return jsonError(
+              c,
+              422,
+              API_ERROR_CODES.VALIDATION_FAILED,
+              LEDGER_MESSAGES.VALIDATION_FAILED,
+              toFieldMessages(result.error.issues)
+            );
+          }
+          return undefined;
+        }),
+        async (c) => {
+          const orderId = c.req.param('orderId');
+          if (!UUID_PATTERN.test(orderId)) {
+            return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, LEDGER_MESSAGES.ORDER_NOT_FOUND);
+          }
+          const { workspaceId, memberId, permissions } = c.get('workspace');
+          return c.json(
+            await readPaymentHistory({
+              workspaceId,
+              memberId,
+              permissions,
+              orderId: orderId.toLowerCase(),
+              query: c.req.valid('query'),
+            })
+          );
+        }
+      )
       // Each path is written as a literal, so the typed client sees the route; the permission is the kind's.
       .post(
         '/payments',

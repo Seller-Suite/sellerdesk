@@ -11,6 +11,7 @@ import { Hono } from 'hono';
 
 import { createApp } from '../../src/app';
 import { createOrderPaymentRoutes } from '../../src/modules/orderPayments';
+import { readPaymentHistory } from '../../src/modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from '../../src/modules/orderPayments/recordLedgerEntry';
 import { TEST_USER } from '../utils/workspaceTestApp';
 import { createOrder, orderTenant, type OrderTenant } from '../utils/orderFixtures';
@@ -58,6 +59,7 @@ describe('payment and refund endpoints (real Postgres)', () => {
         return member ? { memberId: member.memberId, role } : null;
       },
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
+      readPaymentHistory: (request) => readPaymentHistory(db, request),
       writesEnabled,
     });
     return createApp({
@@ -135,6 +137,120 @@ describe('payment and refund endpoints (real Postgres)', () => {
     expect(refunded.status).toBe(201);
     expect((await refunded.json()).ledger.paymentStatus).toBe('refunded');
     await expect(snapshot()).resolves.toMatchObject({ order: { paymentStatus: 'refunded' } });
+  });
+
+  it('reads a private, bounded, newest-first monetary history including refunds with writes disabled', async () => {
+    const app = buildApp();
+    const path = `/api/workspaces/${tenant.workspaceId}/orders/${orderId}/payment-history`;
+    expect(await (await buildApp(false).request(path)).json()).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+
+    const paid = await send(app, 'payments', PAY, 'history-payment');
+    expect(paid.status).toBe(201);
+    const refunded = await send(
+      app,
+      'refunds',
+      { amountMinor: 1000, method: 'cash' },
+      'history-refund'
+    );
+    expect(refunded.status).toBe(201);
+    const before = await snapshot();
+    const [latest, oldest] = [...before.entries].sort(
+      (a, b) => b.recordedAt.getTime() - a.recordedAt.getTime() || b.id.localeCompare(a.id)
+    );
+    await setActingRole(WorkspaceRole.AGENT);
+    const gated = buildApp(false);
+    const first = await gated.request(path + '?limit=1');
+    expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe('private, no-store');
+    const firstBody = await first.json();
+    expect(firstBody).toEqual({
+      items: [
+        {
+          id: latest!.id,
+          kind: latest!.kind,
+          amountMinor: latest!.amountMinor,
+          method: latest!.method,
+          recordedByMemberId: tenant.memberId,
+          recordedAt: latest!.recordedAt.toISOString(),
+        },
+      ],
+      nextCursor: latest!.id,
+    });
+    const second = await gated.request(path + '?limit=1&cursor=' + firstBody.nextCursor);
+    expect(await second.json()).toEqual({
+      items: [
+        {
+          id: oldest!.id,
+          kind: oldest!.kind,
+          amountMinor: oldest!.amountMinor,
+          method: oldest!.method,
+          recordedByMemberId: tenant.memberId,
+          recordedAt: oldest!.recordedAt.toISOString(),
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(JSON.stringify(firstBody)).not.toMatch(
+      /reference|requestHash|idempotencyKey|workspaceId/
+    );
+    expect((await gated.request(path.replace(tenant.workspaceId, other.workspaceId))).status).toBe(
+      404
+    );
+
+    const otherOrder = (await createOrder(db, other)).order.id;
+    expect(
+      (
+        await gated.request(
+          path.replace(tenant.workspaceId, other.workspaceId).replace(orderId, otherOrder) +
+            '?cursor=' +
+            firstBody.nextCursor
+        )
+      ).status
+    ).toBe(422);
+    expect(
+      (await gated.request(path + '?cursor=66666666-6666-4666-8666-666666666666')).status
+    ).toBe(422);
+    expect(await snapshot()).toEqual(before);
+
+    // The fake middleware still claims membership, but the service checks the live stored membership.
+    await db
+      .update(workspaceMembers)
+      .set({ removedAt: new Date() })
+      .where(eq(workspaceMembers.id, tenant.memberId));
+    expect((await gated.request(path)).status).toBe(403);
+  });
+
+  it('breaks recorded-time ties by UUID and rejects a cursor from another order in the same workspace', async () => {
+    const tiedTime = new Date('2026-12-01T10:00:00.000Z');
+    const lowId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const highId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    for (const id of [lowId, highId]) {
+      await db.insert(orderPaymentEntries).values({
+        id,
+        workspaceId: tenant.workspaceId,
+        orderId,
+        kind: 'payment',
+        amountMinor: 100,
+        method: 'cash',
+        recordedByMemberId: tenant.memberId,
+        idempotencyKey: 'tie-' + id,
+        requestHash: 'a'.repeat(64),
+        recordedAt: tiedTime,
+      });
+    }
+    const app = buildApp(false);
+    const path = `/api/workspaces/${tenant.workspaceId}/orders/${orderId}/payment-history`;
+    const first = await app.request(path + '?limit=1');
+    expect(await first.json()).toMatchObject({ items: [{ id: highId }], nextCursor: highId });
+    const second = await app.request(path + '?limit=1&cursor=' + highId);
+    expect(await second.json()).toMatchObject({ items: [{ id: lowId }], nextCursor: null });
+    const differentOrder = (await createOrder(db, tenant)).order.id;
+    expect(
+      (await app.request(path.replace(orderId, differentOrder) + '?cursor=' + highId)).status
+    ).toBe(422);
   });
 
   it('keeps refunds to owner and admin and payments to every current role', async () => {

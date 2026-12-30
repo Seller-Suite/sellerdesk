@@ -2,6 +2,8 @@ import {
   assertLedgerEntryAllowed,
   derivePaymentStatus,
   OrderDomainError,
+  paymentHistoryQuerySchema,
+  paymentHistoryResponseSchema,
   recordLedgerEntryInputSchema,
   remainingMinor,
   summarizeLedger,
@@ -91,5 +93,52 @@ describe('assertLedgerEntryAllowed', () => {
     expect(codeOf(() => assertLedgerEntryAllowed(1000, [pay(400), refund(100)], refund(301)))).toBe(
       'REFUND_EXCEEDS_PAID'
     );
+  });
+});
+
+describe('payment history contract', () => {
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const item = {
+    id,
+    kind: 'payment',
+    amountMinor: 1,
+    method: 'upi',
+    recordedByMemberId: id,
+    recordedAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  it('defaults and bounds the page and canonicalizes a valid cursor', () => {
+    expect(paymentHistoryQuerySchema.parse({})).toEqual({ limit: 25 });
+    expect(paymentHistoryQuerySchema.parse({ cursor: id.toUpperCase(), limit: '100' })).toEqual({
+      cursor: id,
+      limit: 100,
+    });
+    for (const query of [
+      { limit: 101 },
+      { limit: 0 },
+      { limit: 1.5 },
+      { cursor: 'bad' },
+      { workspaceId: id },
+    ]) {
+      expect(paymentHistoryQuerySchema.safeParse(query).success).toBe(false);
+    }
+  });
+
+  it('accepts only the explicit history fields and a valid cursor', () => {
+    expect(paymentHistoryResponseSchema.parse({ items: [item], nextCursor: id })).toEqual({
+      items: [item],
+      nextCursor: id,
+    });
+    for (const extra of [
+      { reference: 'sensitive' },
+      { recordedByMemberId: 'bad' },
+      { requestHash: 'internal' },
+      { amountMinor: 0 },
+    ]) {
+      expect(
+        paymentHistoryResponseSchema.safeParse({ items: [{ ...item, ...extra }], nextCursor: null })
+          .success
+      ).toBe(false);
+    }
   });
 });
