@@ -1,96 +1,290 @@
-import { emailAddressSchema, OTP_LENGTH, verificationCodeSchema } from '@repo/contracts';
-import { Button, FormField, Screen, Text, TextInput } from '@repo/ui';
-import { useRef, useState } from 'react';
+import {
+  emailAddressSchema,
+  isUndeliverableEmail,
+  OTP_LENGTH,
+  verificationCodeSchema,
+} from '@repo/contracts';
+import { Button, FormField, LoadingScreen, Screen, Text, TextInput } from '@repo/ui';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { runAuthRequest } from '@/auth/authActions';
 import { authClient } from '@/lib/authClient';
+import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
+
+import { ACCOUNT_EMAIL_STRINGS, FLOW_PHASE, RECONCILING_PHASES } from './constants';
+import type { FlowPhase, ResendLock } from './types';
+import {
+  buildFlowScopeKey,
+  isDefinitiveRejection,
+  normalizeEmail,
+  resolveSessionIdentity,
+} from './utils';
+
+type EmailVerificationFlowProps = {
+  currentEmail: string;
+  isEmailVerified: boolean;
+  isSettled: boolean;
+  hasSessionError: boolean;
+  refetchSession: () => Promise<unknown>;
+};
+
+/** Binds the email flow to one coherent, settled session; anything else fails closed before the flow renders or dispatches. */
+export function AccountSettingsScreen() {
+  const session = authClient.useSession();
+  const identity = resolveSessionIdentity(session.data);
+  const isSettled = !session.isPending && !session.isRefetching && !session.error;
+
+  if (!identity) {
+    if (session.isPending && !session.data) return <LoadingScreen />;
+    const isUnavailable = Boolean(session.error || session.data);
+    return (
+      <Screen className="mx-auto w-full max-w-lg">
+        <Text variant="title">{ACCOUNT_EMAIL_STRINGS.title}</Text>
+        <Text accessibilityRole={isUnavailable ? 'alert' : undefined}>
+          {isUnavailable
+            ? ACCOUNT_EMAIL_STRINGS.sessionUnavailable
+            : ACCOUNT_EMAIL_STRINGS.signedOut}
+        </Text>
+        {isUnavailable ? <Button label="Retry" onPress={() => void session.refetch()} /> : null}
+      </Screen>
+    );
+  }
+
+  // A new user, session id or address remounts the flow, which drops its drafts and retires its pending requests.
+  return (
+    <EmailVerificationFlow
+      key={buildFlowScopeKey(identity)}
+      currentEmail={identity.email}
+      isEmailVerified={identity.isEmailVerified}
+      isSettled={isSettled}
+      hasSessionError={Boolean(session.error)}
+      refetchSession={session.refetch}
+    />
+  );
+}
 
 /** Lets a signed-in seller verify their current address or replace an unverified address. */
-export function AccountSettingsScreen() {
-  const { data } = authClient.useSession();
-  const user = data?.user;
+function EmailVerificationFlow({
+  currentEmail,
+  isEmailVerified,
+  isSettled,
+  hasSessionError,
+  refetchSession,
+}: EmailVerificationFlowProps) {
+  const sessionEmail = normalizeEmail(currentEmail);
+  const initialAddress = isUndeliverableEmail(currentEmail) ? '' : currentEmail;
   const [address, setAddress] = useState<string>();
   const [recipient, setRecipient] = useState<string>();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
-  const [isBusy, setIsBusy] = useState(false);
-  const [isVerified, setIsVerified] = useState(false);
-  const pending = useRef(false);
-  const currentEmail = user?.email;
-  const shownEmail = isVerified ? recipient : currentEmail;
+  const [phase, setPhase] = useState<FlowPhase>(FLOW_PHASE.IDLE);
+  const [resendLock, setResendLock] = useState<ResendLock>();
+  const generation = useRef(0);
+  const phaseRef = useRef<FlowPhase>(FLOW_PHASE.IDLE);
+  const registration = useRef<object | undefined>(undefined);
+  const nextLockId = useRef(0);
+  const renderToken = {};
+  const isBusy = phase === FLOW_PHASE.SENDING || phase === FLOW_PHASE.VERIFYING;
+  const isReconciling = RECONCILING_PHASES.includes(phase);
+  const targetParsed = emailAddressSchema.safeParse(recipient ?? address ?? initialAddress);
+  const isResendLocked = targetParsed.success && resendLock?.email === targetParsed.data;
 
-  /** Sends or resends a code to the validated address and keeps it fixed during code entry. */
-  async function sendCode() {
-    if (pending.current) return;
-    const parsed = emailAddressSchema.safeParse(recipient ?? address ?? currentEmail);
-    if (!parsed.success) {
-      setError('Enter a valid email address.');
-      return;
-    }
+  // Only the latest committed render is live; a callback retained from an older render or after unmount is refused.
+  useLayoutEffect(() => {
+    registration.current = renderToken;
+    return () => {
+      registration.current = undefined;
+    };
+  });
 
-    const email = parsed.data;
-    pending.current = true;
-    setIsBusy(true);
+  // Unmounting retires every request still in flight so its late result cannot touch this screen or the client.
+  useLayoutEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    []
+  );
+
+  /** Moves to a phase synchronously for handlers and through state for rendering. */
+  const enterPhase = useCallback((next: FlowPhase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
+
+  /** Abandons the running step: its result is ignored, the phase is idle and no code is kept. */
+  const retireStep = useCallback(() => {
+    generation.current += 1;
+    enterPhase(FLOW_PHASE.IDLE);
+    setCode('');
     setError(undefined);
+  }, [enterPhase]);
+
+  // A session that is refreshing or failed is not trusted to authorise a write, so a plain step is retired.
+  useLayoutEffect(() => {
+    if (!isSettled && !RECONCILING_PHASES.includes(phaseRef.current)) retireStep();
+  }, [isSettled, retireStep]);
+
+  // Releases a server-imposed resend wait on time, and never after the screen is gone.
+  useEffect(() => {
+    if (!resendLock) return;
+    const timer = setTimeout(() => setResendLock(undefined), resendLock.seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [resendLock]);
+
+  // Gives up waiting for the refreshed session so the seller can check again instead of seeing a spinner forever.
+  useEffect(() => {
+    if (phase !== FLOW_PHASE.CONFIRMING) return;
+    const timer = setTimeout(
+      () => enterPhase(FLOW_PHASE.UNCONFIRMED),
+      SESSION_CONFIRMATION_TIMEOUT_MS
+    );
+    return () => clearTimeout(timer);
+  }, [phase, enterPhase]);
+
+  /** Reports whether this callback belongs to the live render of the current flow. */
+  function isLiveRender() {
+    return registration.current === renderToken;
+  }
+
+  /** A new write needs the live render, a settled session and no step already running or awaiting the session. */
+  function canStartWrite() {
+    return isLiveRender() && isSettled && phaseRef.current === FLOW_PHASE.IDLE;
+  }
+
+  /** Starts a request and returns the generation token its result must still match. */
+  function beginRequest(nextPhase: FlowPhase) {
+    enterPhase(nextPhase);
+    setError(undefined);
+    return generation.current;
+  }
+
+  /** Asks the session to re-read so verified status comes from the server rather than this screen. */
+  async function refreshSession() {
     try {
-      const result = await runAuthRequest(() =>
-        email === currentEmail
-          ? authClient.emailOtp.sendVerificationOtp({ email })
-          : authClient.emailOtp.requestEmailChange({ email })
-      );
-      if (result.ok) {
-        setRecipient(email);
-        setCode('');
-      } else {
-        setError(result.error.message);
-      }
-    } finally {
-      pending.current = false;
-      setIsBusy(false);
+      await refetchSession();
+    } catch {
+      // The confirmation timeout reports a refresh that never lands.
     }
   }
 
-  /** Verifies the code for the address shown on screen. */
+  /** Sends or resends a code to the validated address and keeps it fixed during code entry. */
+  async function sendCode() {
+    if (!canStartWrite()) return;
+    if (!targetParsed.success) {
+      setError(ACCOUNT_EMAIL_STRINGS.invalidEmail);
+      return;
+    }
+    if (isResendLocked) return;
+
+    const email = targetParsed.data;
+    const token = beginRequest(FLOW_PHASE.SENDING);
+    const result = await runAuthRequest(() =>
+      email === sessionEmail
+        ? authClient.emailOtp.sendVerificationOtp({ email })
+        : authClient.emailOtp.requestEmailChange({ email })
+    );
+    if (generation.current !== token) return;
+
+    enterPhase(FLOW_PHASE.IDLE);
+    if (result.ok) {
+      setRecipient(email);
+      setCode('');
+      return;
+    }
+    setError(result.error.message);
+    if (result.error.retryAfterSeconds) {
+      nextLockId.current += 1;
+      setResendLock({ email, seconds: result.error.retryAfterSeconds, id: nextLockId.current });
+    }
+  }
+
+  /** Verifies the code for the address shown on screen, then waits for the session to confirm it. */
   async function verifyCode() {
-    if (!recipient || pending.current) return;
+    if (!canStartWrite() || !recipient) return;
     const parsed = verificationCodeSchema.safeParse(code);
     if (!parsed.success) {
       setError(`Enter the ${OTP_LENGTH}-digit code.`);
       return;
     }
 
+    const token = beginRequest(FLOW_PHASE.VERIFYING);
     const input = { email: recipient, code: parsed.data };
-    pending.current = true;
-    setIsBusy(true);
-    setError(undefined);
-    try {
-      const result = await runAuthRequest(() =>
-        recipient === currentEmail
-          ? authClient.emailOtp.verifyEmail(input)
-          : authClient.emailOtp.confirmEmailChange(input)
-      );
-      if (result.ok) setIsVerified(true);
-      else setError(result.error.message);
-    } finally {
-      pending.current = false;
-      setIsBusy(false);
+    let httpStatus: number | undefined;
+    const result = await runAuthRequest(async () => {
+      const outcome =
+        recipient === sessionEmail
+          ? await authClient.emailOtp.verifyEmail(input)
+          : await authClient.emailOtp.confirmEmailChange(input);
+      httpStatus = (outcome.error as { status?: number } | null | undefined)?.status;
+      return outcome;
+    });
+    if (generation.current !== token) return;
+
+    // Only a definitive refusal proves nothing was applied; a lost, 5xx or unknown outcome may have committed.
+    if (!result.ok && isDefinitiveRejection(result.error.code, httpStatus)) {
+      enterPhase(FLOW_PHASE.IDLE);
+      setError(result.error.message);
+      return;
     }
+    setCode('');
+    enterPhase(FLOW_PHASE.CONFIRMING);
+    await refreshSession();
   }
 
-  /** Returns to address entry without carrying over the previous code or error. */
+  /** Re-reads the session after an unconfirmed update. */
+  async function checkAgain() {
+    if (!isLiveRender() || phaseRef.current !== FLOW_PHASE.UNCONFIRMED) return;
+    setError(undefined);
+    enterPhase(FLOW_PHASE.CONFIRMING);
+    await refreshSession();
+  }
+
+  /** Returns to address entry, retiring a running send; refused while a verify or its session confirmation is pending. */
   function editAddress() {
+    if (!isLiveRender() || RECONCILING_PHASES.includes(phaseRef.current)) return;
+    retireStep();
     setAddress(recipient);
     setRecipient(undefined);
-    setCode('');
-    setError(undefined);
   }
 
-  const emailVerified = isVerified || user?.emailVerified;
+  /** Abandons a send that is still running and keeps the address as typed. */
+  function cancelSending() {
+    if (!isLiveRender() || phaseRef.current !== FLOW_PHASE.SENDING) return;
+    retireStep();
+  }
+
   return (
     <Screen className="mx-auto w-full max-w-lg">
-      <Text variant="title">Email address</Text>
-      {emailVerified ? (
-        <Text selectable>{shownEmail} · Verified</Text>
+      <Text variant="title">{ACCOUNT_EMAIL_STRINGS.title}</Text>
+      {isSettled && isEmailVerified ? (
+        <Text selectable>{currentEmail} · Verified</Text>
+      ) : !isSettled ? (
+        <>
+          <Text
+            accessibilityRole={
+              hasSessionError && phase !== FLOW_PHASE.CONFIRMING ? 'alert' : 'progressbar'
+            }
+            accessibilityLiveRegion="polite"
+          >
+            {phase === FLOW_PHASE.CONFIRMING
+              ? ACCOUNT_EMAIL_STRINGS.confirming
+              : hasSessionError
+                ? ACCOUNT_EMAIL_STRINGS.sessionUnavailable
+                : ACCOUNT_EMAIL_STRINGS.checkingSession}
+          </Text>
+          {hasSessionError && phase !== FLOW_PHASE.CONFIRMING ? (
+            <Button label="Retry" onPress={() => void refetchSession()} />
+          ) : null}
+        </>
+      ) : phase === FLOW_PHASE.CONFIRMING ? (
+        <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+          {ACCOUNT_EMAIL_STRINGS.confirming}
+        </Text>
+      ) : phase === FLOW_PHASE.UNCONFIRMED ? (
+        <>
+          <Text accessibilityRole="alert">{ACCOUNT_EMAIL_STRINGS.unconfirmed}</Text>
+          <Button label="Check again" onPress={() => void checkAgain()} />
+        </>
       ) : recipient ? (
         <>
           <FormField label="Verification code" hint={`Enter the code sent to ${recipient}.`}>
@@ -100,14 +294,24 @@ export function AccountSettingsScreen() {
               inputMode="numeric"
               autoComplete="one-time-code"
               maxLength={OTP_LENGTH}
-              editable={!isBusy}
+              editable={phase !== FLOW_PHASE.VERIFYING}
             />
           </FormField>
-          <Button label="Verify email" loading={isBusy} onPress={verifyCode} />
-          <Button label="Resend code" disabled={isBusy} variant="secondary" onPress={sendCode} />
+          <Button
+            label="Verify email"
+            loading={phase === FLOW_PHASE.VERIFYING}
+            disabled={phase === FLOW_PHASE.SENDING}
+            onPress={() => void verifyCode()}
+          />
+          <Button
+            label="Resend code"
+            disabled={isBusy || isResendLocked}
+            variant="secondary"
+            onPress={() => void sendCode()}
+          />
           <Button
             label="Edit email address"
-            disabled={isBusy}
+            disabled={isReconciling}
             variant="secondary"
             onPress={editAddress}
           />
@@ -116,7 +320,7 @@ export function AccountSettingsScreen() {
         <>
           <FormField label="Email address">
             <TextInput
-              value={address ?? currentEmail ?? ''}
+              value={address ?? initialAddress}
               onChangeText={setAddress}
               inputMode="email"
               autoComplete="email"
@@ -124,7 +328,15 @@ export function AccountSettingsScreen() {
               editable={!isBusy}
             />
           </FormField>
-          <Button label="Send verification code" loading={isBusy} onPress={sendCode} />
+          <Button
+            label="Send verification code"
+            loading={phase === FLOW_PHASE.SENDING}
+            disabled={isResendLocked}
+            onPress={() => void sendCode()}
+          />
+          {phase === FLOW_PHASE.SENDING ? (
+            <Button label="Cancel" variant="secondary" onPress={cancelSending} />
+          ) : null}
         </>
       )}
       {error ? <Text accessibilityRole="alert">{error}</Text> : null}
