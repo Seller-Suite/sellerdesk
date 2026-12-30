@@ -74,7 +74,7 @@
       "react-dom": "19.2.3",
       "@types/react": "19.2.18",
       "@expo/metro-config>lightningcss": "1.27.0",
-      "minimatch@>=7.0.0 <11.0.1": "11.0.8",
+      "minimatch@>=7.0.0 <11.0.25": "11.0.25",
       "brace-expansion@<1.1.22": "1.1.22",
       "brace-expansion@>=4.0.0 <5.0.13": "5.0.13",
       "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
