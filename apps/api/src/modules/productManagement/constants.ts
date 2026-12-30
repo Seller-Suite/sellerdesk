@@ -1,5 +1,6 @@
-/** The most variants one product can be created with, so a single request stays a bounded write. */
-export const PRODUCT_VARIANTS_MAX = 100;
+import { PRODUCT_INPUT_MESSAGES } from '@repo/contracts';
+
+export { PRODUCT_VARIANTS_MAX } from '@repo/contracts';
 
 /** The unique index that makes a SKU unique within one workspace (`product_variants_idx_0`). */
 export const SKU_UNIQUE_INDEX = 'product_variants_idx_0';
@@ -29,10 +30,7 @@ export const PRODUCT_MESSAGES = {
   VALIDATION_FAILED: 'Check the product details.',
   FORBIDDEN: 'You cannot do that in this workspace.',
   SKU_CONFLICT: 'A variant with this SKU already exists in this workspace.',
-  SKU_DUPLICATE_IN_REQUEST: 'Each variant needs its own SKU.',
-  LABEL_REQUIRED: 'Name each variant when a product has more than one.',
-  LABEL_DUPLICATE_IN_REQUEST: 'Each variant needs its own label.',
-  NO_CONTROL_CHARACTERS: 'Remove control characters.',
+  ...PRODUCT_INPUT_MESSAGES,
   WRITES_DISABLED: 'Product creation is not available yet.',
   STOCK_WRITES_DISABLED: 'Stock adjustment is not available yet.',
   VARIANT_NOT_FOUND: 'This product variant was not found.',

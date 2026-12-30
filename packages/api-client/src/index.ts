@@ -49,6 +49,16 @@ export {
 
 export { searchOrderCustomers } from './customerPicker';
 
+export {
+  createProduct,
+  isSkuConflictError,
+  isIdempotencyConflictError,
+  type CreateProductInput,
+  type CreateProductOptions,
+  type CreateProductOutcome,
+  type CreatedProduct,
+} from './createProduct';
+
 export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
 
 export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';
