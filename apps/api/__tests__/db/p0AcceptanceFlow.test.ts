@@ -132,6 +132,7 @@ describe('P0 acceptance flow: synthetic customer to delivered, returned and canc
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
         adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled: gates.catalog,
+        stockAdjustEnabled: gates.catalog,
       }),
       orderCustomerRoutes: createOrderCustomerRoutes({
         getSessionUser,

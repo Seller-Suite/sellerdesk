@@ -595,6 +595,7 @@ describe('stock adjustment over HTTP (real Postgres)', () => {
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
         adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled: gates.catalog,
+        stockAdjustEnabled: gates.catalog,
       }),
     });
   }

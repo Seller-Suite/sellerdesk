@@ -33,8 +33,10 @@ type Dependencies = {
   findMembership: WorkspaceMembershipFinder;
   createProduct: ProductCreator;
   adjustStock: StockAdjuster;
-  /** Off by default: until catalog write governance is approved, no product or stock is written. */
+  /** Off by default: until catalog write governance is approved, no product is created. Stock adjustment has its own gate. */
   createEnabled: boolean;
+  /** Its own default-off gate: enabling product creation never enables stock adjustment. */
+  stockAdjustEnabled: boolean;
 };
 
 /** Returns the standard error envelope for invalid filters instead of querying the database. */
@@ -138,6 +140,7 @@ export function createProductRoutes({
   createProduct,
   adjustStock,
   createEnabled,
+  stockAdjustEnabled,
 }: Dependencies) {
   const read = requirePermission('products.read');
   return new Hono<WorkspaceContext>()
@@ -204,7 +207,7 @@ export function createProductRoutes({
     .post(
       `/variants/:variantId/${STOCK_ADJUSTMENTS_SEGMENT}`,
       requirePermission('products.write'),
-      refuseWhenDisabled(createEnabled, PRODUCT_MESSAGES.STOCK_WRITES_DISABLED),
+      refuseWhenDisabled(stockAdjustEnabled, PRODUCT_MESSAGES.STOCK_WRITES_DISABLED),
       requireIdempotencyKey,
       requireJsonBody,
       zValidator('json', adjustStockInputSchema, (result, c) => {

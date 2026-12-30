@@ -18,11 +18,19 @@ import {
 } from '../stockAdjustmentDraft';
 import { readStockLevel } from '../stockAdjustmentDraft/utils';
 import type { StockAdjustmentSubmissionContext, StockAdjustmentSubmissionResult } from './types';
+import {
+  createStockAdjustmentMarkerKey,
+  stockAdjustmentUncertainty,
+  type StockAdjustmentUncertainty,
+} from './uncertainty';
 
+const MAX_TERMINAL_OPENINGS = 100;
 type Attempt = Readonly<{ key: string; input: string }>;
 type Opening = {
   token: symbol;
   identity: string;
+  markerKey: string;
+  usedKeys: Set<string>;
   snapshot: string;
   client: ApiClient;
   scope: StockAdjustmentScope;
@@ -79,32 +87,53 @@ function validatedPayload(opening: Opening, draft: StockAdjustmentDraftResult) {
 }
 
 /**
- * Unmounted, owner-scoped coordinator. The host must sync the actual authenticated context and
+ * Owner-scoped coordinator. The host must sync the actual authenticated context and
  * authoritative stock on every change/close, and supply a proven positive capability, not infer
  * one from permission or a default flag. The stock/version check is UX safety, NOT a server CAS:
  * the server accepts a signed delta only and applies it to its locked current stock.
- * No auto submit, generated key, retry, or inferred confirmation. If an unknown attempt loses
- * its scope or original stock snapshot, retire its private callbacks and block fresh writes.
- * Replace this owner only after independently reconciling the unresolved movement; a refresh
- * alone cannot show whether this particular adjustment committed. No lookup-only endpoint exists.
+ * No auto submit, generated key, retry, or inferred confirmation. An attempt is marked uncertain, by
+ * account, workspace and variant, in a runtime-lifetime registry the moment its key is committed. If it loses
+ * its scope or original stock snapshot, its private key and body are dropped but the marker remains and blocks
+ * fresh adjustments of that variant. Only a definitive server answer clears it; a refresh alone cannot show
+ * whether this particular adjustment committed, and no lookup-only endpoint exists.
  */
-export function createStockAdjustmentSubmission() {
+export function createStockAdjustmentSubmission(
+  uncertainty: StockAdjustmentUncertainty = stockAdjustmentUncertainty
+) {
   let current: Opening | undefined;
   let flight: AbortController | undefined;
   let preparing = false;
-  let reconciliationRequired = false;
-  const usedKeys = new Set<string>();
+  const ownMarkers = new Set<string>();
   const terminalOpenings = new Map<string, 'denied' | 'completed'>();
 
+  /** Remembers a finished opening id, keeping only the most recent so the map stays small. */
+  function rememberTerminal(openId: string, state: 'denied' | 'completed') {
+    terminalOpenings.set(openId, state);
+    if (terminalOpenings.size > MAX_TERMINAL_OPENINGS) {
+      terminalOpenings.delete(terminalOpenings.keys().next().value as string);
+    }
+  }
+
+  /** Drops the opening and its private key and body. An unresolved attempt stays marked by account, workspace and variant. */
   function retire() {
-    if (current?.attempt) reconciliationRequired = true;
     current = undefined;
     flight?.abort();
   }
 
+  /** The key may have committed; block fresh adjustments of this variant until the server answers definitively. */
+  function markUncertain(opening: Opening) {
+    uncertainty.mark(opening.markerKey);
+    ownMarkers.add(opening.markerKey);
+  }
+
+  /** A definitive server answer for this attempt ends the uncertainty. */
+  function settle(opening: Opening) {
+    uncertainty.clear(opening.markerKey);
+    ownMarkers.delete(opening.markerKey);
+  }
+
   function reconcile(opening: Opening): StockAdjustmentSubmissionResult {
     opening.attempt = undefined;
-    reconciliationRequired = true;
     return { status: 'reconcile' };
   }
 
@@ -123,8 +152,9 @@ export function createStockAdjustmentSubmission() {
         // A retry refusal says nothing about whether the original uncertain attempt committed.
         if (retry) return reconcile(opening);
         opening.attempt = undefined;
+        settle(opening);
         opening.state = denied ? 'denied' : conflict ? 'stockConflict' : 'rejected';
-        if (denied) terminalOpenings.set(opening.scope.openId, 'denied');
+        if (denied) rememberTerminal(opening.scope.openId, 'denied');
         return { status: opening.state };
       }
     }
@@ -139,15 +169,18 @@ export function createStockAdjustmentSubmission() {
   ): Promise<StockAdjustmentSubmissionResult> {
     const opening = current;
     if (!opening || opening.token !== token) return { status: 'inactive' };
-    if (reconciliationRequired) return { status: 'reconcile' };
     if (opening.state !== 'ready') return { status: opening.state };
     if (preparing || flight) return { status: 'busy' };
     preparing = true;
     try {
       if (retry) {
-        if (!opening.attempt) return { status: 'inactive' };
+        if (!opening.attempt) {
+          return uncertainty.has(opening.markerKey)
+            ? { status: 'reconcile' }
+            : { status: 'inactive' };
+        }
       } else {
-        if (opening.attempt) return { status: 'reconcile' };
+        if (opening.attempt || uncertainty.has(opening.markerKey)) return { status: 'reconcile' };
         let input: string | undefined;
         try {
           input = draft && validatedPayload(opening, draft);
@@ -156,10 +189,15 @@ export function createStockAdjustmentSubmission() {
         }
         if (current !== opening) return { status: 'inactive' };
         if (!input) return { status: 'invalid' };
-        if (typeof key !== 'string' || !IDEMPOTENCY_KEY_PATTERN.test(key) || usedKeys.has(key))
+        if (
+          typeof key !== 'string' ||
+          !IDEMPOTENCY_KEY_PATTERN.test(key) ||
+          opening.usedKeys.has(key)
+        )
           return { status: 'invalidKey' };
-        usedKeys.add(key);
+        opening.usedKeys.add(key);
         opening.attempt = Object.freeze({ key, input });
+        markUncertain(opening);
       }
     } finally {
       preparing = false;
@@ -178,8 +216,9 @@ export function createStockAdjustmentSubmission() {
       // Typed client checks movement identity, normalized reason, delta, variant, and stock invariant.
       // A replay can return a later version/stock; don't invent before/after or compare to preview.
       opening.attempt = undefined;
+      settle(opening);
       opening.state = 'completed';
-      terminalOpenings.set(opening.scope.openId, 'completed');
+      rememberTerminal(opening.scope.openId, 'completed');
       return { status: 'confirmed', outcome };
     } catch (error) {
       if (current !== opening) return { status: 'inactive' };
@@ -226,6 +265,8 @@ export function createStockAdjustmentSubmission() {
       current = {
         token: Symbol(),
         identity,
+        markerKey: createStockAdjustmentMarkerKey(scope),
+        usedKeys: new Set(),
         snapshot,
         client: context.client,
         scope: scopeCopy(scope),
@@ -253,6 +294,13 @@ export function createStockAdjustmentSubmission() {
   }
   return {
     sync,
-    needsReconciliation: () => reconciliationRequired || Boolean(current?.attempt && !flight),
+    /** True while an adjustment of the given variant (or any this owner started) may have committed. */
+    needsReconciliation: (scope?: StockAdjustmentScope) => {
+      if (scope) return uncertainty.has(createStockAdjustmentMarkerKey(scope));
+      return (
+        Boolean(current && uncertainty.has(current.markerKey)) ||
+        [...ownMarkers].some((key) => uncertainty.has(key))
+      );
+    },
   };
 }

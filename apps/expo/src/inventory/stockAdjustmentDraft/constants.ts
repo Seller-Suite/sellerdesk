@@ -27,6 +27,8 @@ export const STOCK_ADJUSTMENT_MESSAGES = {
 
 export const STOCK_ADJUSTMENT_COPY = {
   DRAFT_NOTICE: 'Draft only. Nothing is saved and your stock does not change.',
+  SUBMIT_NOTICE:
+    'Confirming records a permanent stock movement on the server. Check the quantity and reason first.',
   NO_PERMISSION: 'You do not have permission to adjust stock.',
   STOCK_UNAVAILABLE:
     'Current stock for this product is not available, so the change cannot be previewed.',

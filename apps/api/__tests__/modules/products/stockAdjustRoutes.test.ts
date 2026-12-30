@@ -32,6 +32,8 @@ type Options = {
   member?: boolean;
   role?: WorkspaceRole;
   enabled?: boolean;
+  /** Product creation gate; defaults to the stock gate so only the distinct-gate tests separate them. */
+  productsEnabled?: boolean;
   adjustStock?: StockAdjuster;
   replayed?: boolean;
 };
@@ -71,7 +73,8 @@ function buildApp(options: Options = {}) {
       ...dependencies,
       createProduct: jest.fn(),
       adjustStock,
-      createEnabled: enabled,
+      createEnabled: options.productsEnabled ?? enabled,
+      stockAdjustEnabled: enabled,
     }),
   });
   return { app, requests };
@@ -118,6 +121,22 @@ describe('POST /api/workspaces/:workspaceId/products/variants/:variantId/stock-a
       expect((await response.json()).error.code).toBe('service_unavailable');
       expect(requests).toHaveLength(0);
     }
+  });
+
+  it('keeps stock adjustment off with 503 and no mutation when only the product-creation gate is on', async () => {
+    for (const role of [WorkspaceRole.OWNER, WorkspaceRole.ADMIN]) {
+      const { app, requests } = buildApp({ role, enabled: false, productsEnabled: true });
+      const response = await post(app, BODY);
+      expect(response.status).toBe(503);
+      expect((await response.json()).error.code).toBe('service_unavailable');
+      expect(requests).toHaveLength(0);
+    }
+  });
+
+  it('adjusts when only the stock gate is on, independent of product creation', async () => {
+    const { app, requests } = buildApp({ enabled: true, productsEnabled: false });
+    expect((await post(app, BODY)).status).toBe(201);
+    expect(requests).toHaveLength(1);
   });
 
   it('refuses a missing or malformed key with 422 before reading the body', async () => {

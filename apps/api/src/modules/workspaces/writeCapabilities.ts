@@ -7,16 +7,18 @@ import {
 
 import type { WorkspaceAccess } from '../../middleware/types';
 
-/** The same two immutable startup gate values passed to the existing write routers. */
+/** The same immutable startup gate values passed to the existing write routers. */
 export type WorkspaceWriteGates = Readonly<{
   orderCreateEnabled: boolean;
   catalogWritesEnabled: boolean;
+  stockAdjustEnabled: boolean;
 }>;
 
 /** A caller that does not inject the runtime gates cannot advertise live writes. */
 export const WRITE_GATES_DISABLED: WorkspaceWriteGates = {
   orderCreateEnabled: false,
   catalogWritesEnabled: false,
+  stockAdjustEnabled: false,
 };
 
 /**
@@ -46,7 +48,11 @@ export function getWorkspaceWriteCapabilities(
       supportsMonetaryCreate &&
       workspace.permissions.includes('orders.create'),
     canCreateProduct: canWriteCatalog && supportsMonetaryCreate,
-    canAdjustStock: canWriteCatalog,
+    // Its own gate: product creation being on never makes stock adjustment available.
+    canAdjustStock:
+      gates.stockAdjustEnabled === true &&
+      validCurrency &&
+      workspace.permissions.includes('products.write'),
   });
   return response.success ? response.data : null;
 }
