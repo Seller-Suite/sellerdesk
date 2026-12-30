@@ -1,7 +1,10 @@
 import {
+  FULFILMENT_ADDRESS_MESSAGES,
   calculateLineAmounts,
+  fulfilmentMethodNeedsAddress,
   calculateOrderTotals,
   derivePaymentStatus,
+  resolveFulfilmentMethod,
   resolveOrderCurrency,
   toPublicOrder,
   type CreateManualOrderInput,
@@ -210,7 +213,9 @@ async function createInTransaction(
   const [sequenceRow] = await tx.execute<{ allocate_order_sequence: number }>(
     sql`select allocate_order_sequence(${workspaceId}::uuid)`
   );
+  // The contract guarantees an address exactly for the methods that need one; pickup and counter store none.
   const address = input.shippingAddress;
+  const fulfilmentMethod = resolveFulfilmentMethod(input);
   const [order] = await tx
     .insert(orders)
     .values({
@@ -227,14 +232,15 @@ async function createInTransaction(
       lineCount: lines.length,
       // The contract's status for an empty ledger: unpaid, or paid when the total is zero.
       paymentStatus: derivePaymentStatus(totals.totalMinor, []),
-      shipRecipientName: address.recipientName,
-      shipPhone: address.phone,
-      shipLine1: address.line1,
-      shipLine2: address.line2 ?? null,
-      shipCity: address.city,
-      shipState: address.state,
-      shipPostalCode: address.postalCode,
-      shipCountry: address.country,
+      fulfilmentMethod,
+      shipRecipientName: address?.recipientName ?? null,
+      shipPhone: address?.phone ?? null,
+      shipLine1: address?.line1 ?? null,
+      shipLine2: address?.line2 ?? null,
+      shipCity: address?.city ?? null,
+      shipState: address?.state ?? null,
+      shipPostalCode: address?.postalCode ?? null,
+      shipCountry: address?.country ?? null,
       notes: input.notes ?? null,
       createdByMemberId: memberId,
       idempotencyKey,
@@ -268,9 +274,25 @@ async function createInTransaction(
   return { order: toPublicOrder(toOrderRecord(order!, items)), replayed: false };
 }
 
+/** Refuses an address that does not match the method, so a caller that skipped route validation cannot store one. */
+function assertAddressMatchesMethod(input: CreateManualOrderInput): void {
+  const needsAddress = fulfilmentMethodNeedsAddress(resolveFulfilmentMethod(input));
+  if (needsAddress && !input.shippingAddress) {
+    throw new OrderRequestError('validation_failed', {
+      shippingAddress: FULFILMENT_ADDRESS_MESSAGES.ADDRESS_REQUIRED,
+    });
+  }
+  if (!needsAddress && input.shippingAddress) {
+    throw new OrderRequestError('validation_failed', {
+      shippingAddress: FULFILMENT_ADDRESS_MESSAGES.ADDRESS_NOT_ALLOWED,
+    });
+  }
+}
+
 /**
  * Creates a manual order in one transaction: the workspace comes from the validated membership, the
  * customer, conversation and variants must belong to it, and the server prices, taxes and numbers it.
+ * Courier and local-delivery orders carry a shipping address snapshot; pickup and counter orders carry none.
  * The order starts new, unfulfilled and unpaid with no stock reserved; a retried key returns the
  * first order, and the same key with another request is refused.
  */
@@ -279,6 +301,7 @@ export async function createManualOrder(
   request: CreateOrderRequest
 ): Promise<CreateOrderResult> {
   const input = normalizeOrderInput(request.input);
+  assertAddressMatchesMethod(input);
   if (input.conversationId && !request.permissions.includes('inbox.read')) {
     throw new OrderRequestError('forbidden');
   }

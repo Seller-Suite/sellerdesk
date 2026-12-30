@@ -1,8 +1,9 @@
 import {
+  compatibleOrderStepResponseSchema,
   createManualOrderInputSchema,
+  DEFAULT_FULFILMENT_METHOD,
   IDEMPOTENCY_KEY_HEADER,
   IDEMPOTENCY_KEY_PATTERN,
-  orderStepResponseSchema,
   type CreateManualOrderInput,
   type PublicOrder,
 } from '@repo/contracts';
@@ -29,7 +30,12 @@ export async function createOrder(
   input: CreateManualOrderInput,
   { idempotencyKey, signal }: CreateOrderOptions
 ): Promise<CreateOrderOutcome> {
-  const body = createManualOrderInputSchema.parse(input);
+  const { fulfilmentMethod, ...rest } = createManualOrderInputSchema.parse(input);
+  // A courier order is sent without the field, so a server that predates fulfilment methods accepts it.
+  const body =
+    fulfilmentMethod === undefined || fulfilmentMethod === DEFAULT_FULFILMENT_METHOD
+      ? rest
+      : { ...rest, fulfilmentMethod };
   if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
     throw new Error('A valid order idempotency key is required.');
   }
@@ -40,6 +46,6 @@ export async function createOrder(
   if (response.status !== 200 && response.status !== 201) {
     throw await toApiError(response);
   }
-  const { order } = orderStepResponseSchema.parse(await response.json());
+  const { order } = compatibleOrderStepResponseSchema.parse(await response.json());
   return { order, replayed: response.status === 200 };
 }

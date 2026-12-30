@@ -1,4 +1,4 @@
-import { orderDetailResponseSchema, type OrderDetail } from '@repo/contracts';
+import { compatibleOrderDetailResponseSchema, type OrderDetail } from '@repo/contracts';
 
 import type { ApiClient } from './client';
 import { toApiError } from './errors';
@@ -27,5 +27,5 @@ export async function getOrderDetail(
   if (!response.ok) {
     throw await toApiError(response);
   }
-  return orderDetailResponseSchema.parse(await response.json()).order;
+  return compatibleOrderDetailResponseSchema.parse(await response.json()).order;
 }

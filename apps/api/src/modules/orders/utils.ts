@@ -8,6 +8,7 @@ import {
   roleHasPermission,
   toPublicOrder,
   WorkspaceStatus,
+  type AddressSnapshot,
   type CreateManualOrderInput,
   type OrderRecord,
   type Permission,
@@ -72,6 +73,31 @@ export function toValidationError(error: unknown, field: string): never {
   throw error;
 }
 
+/** Rebuilds the stored shipping address, or null for a pickup or counter order, which keeps none. */
+function toAddressSnapshot(order: typeof orders.$inferSelect): AddressSnapshot | null {
+  if (
+    order.shipRecipientName === null ||
+    order.shipPhone === null ||
+    order.shipLine1 === null ||
+    order.shipCity === null ||
+    order.shipState === null ||
+    order.shipPostalCode === null ||
+    order.shipCountry === null
+  ) {
+    return null;
+  }
+  return {
+    recipientName: order.shipRecipientName,
+    phone: order.shipPhone,
+    line1: order.shipLine1,
+    line2: order.shipLine2 ?? undefined,
+    city: order.shipCity,
+    state: order.shipState,
+    postalCode: order.shipPostalCode,
+    country: order.shipCountry,
+  };
+}
+
 /** Builds the stored order record the public DTO is allowlisted from. */
 export function toOrderRecord(
   order: typeof orders.$inferSelect,
@@ -91,6 +117,7 @@ export function toOrderRecord(
     paymentStatus: order.paymentStatus,
     fulfilmentStatus: order.fulfilmentStatus,
     returnStatus: order.returnStatus,
+    fulfilmentMethod: order.fulfilmentMethod,
     items: items.map((item) => ({
       lineId: item.id,
       variantId: item.variantId,
@@ -114,16 +141,7 @@ export function toOrderRecord(
       shippingMinor: order.shippingMinor,
       totalMinor: order.totalMinor,
     },
-    shippingAddress: {
-      recipientName: order.shipRecipientName,
-      phone: order.shipPhone,
-      line1: order.shipLine1,
-      line2: order.shipLine2 ?? undefined,
-      city: order.shipCity,
-      state: order.shipState,
-      postalCode: order.shipPostalCode,
-      country: order.shipCountry,
-    },
+    shippingAddress: toAddressSnapshot(order),
     notes: order.notes,
     internalNote: order.internalNote,
     createdAt: order.createdAt.toISOString(),

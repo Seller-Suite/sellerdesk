@@ -164,7 +164,7 @@ export const orderCounters = pgTable(
 
 /**
  * An order. Customer, totals, currency, number and shipping address are a snapshot fixed at
- * creation (a trigger refuses to change them); only the four states and notes move afterwards.
+ * creation (a trigger refuses to change them), including the fulfilment method; only the four states and notes move afterwards.
  * `payment_status` is derived from the ledger: a deferred trigger requires it to equal the ledger at commit.
  */
 export const orders = pgTable(
@@ -189,6 +189,10 @@ export const orders = pgTable(
     returnStatus: text('return_status', { enum: domain.ORDER_RETURN_STATUSES })
       .notNull()
       .default('none'),
+    // How the order reaches the customer. The shipping-address columns below are filled exactly for the methods that need one.
+    fulfilmentMethod: text('fulfilment_method', { enum: domain.FULFILMENT_METHODS })
+      .notNull()
+      .default(domain.DEFAULT_FULFILMENT_METHOD),
     subtotalMinor: integer('subtotal_minor').notNull(),
     discountMinor: integer('discount_minor').notNull(),
     taxMinor: integer('tax_minor').notNull(),
@@ -196,14 +200,14 @@ export const orders = pgTable(
     totalMinor: integer('total_minor').notNull(),
     // The number of lines the order was created with; a deferred trigger keeps its lines equal to it, so none can be added later.
     lineCount: integer('line_count').notNull(),
-    shipRecipientName: text('ship_recipient_name').notNull(),
-    shipPhone: text('ship_phone').notNull(),
-    shipLine1: text('ship_line1').notNull(),
+    shipRecipientName: text('ship_recipient_name'),
+    shipPhone: text('ship_phone'),
+    shipLine1: text('ship_line1'),
     shipLine2: text('ship_line2'),
-    shipCity: text('ship_city').notNull(),
-    shipState: text('ship_state').notNull(),
-    shipPostalCode: text('ship_postal_code').notNull(),
-    shipCountry: text('ship_country').notNull(),
+    shipCity: text('ship_city'),
+    shipState: text('ship_state'),
+    shipPostalCode: text('ship_postal_code'),
+    shipCountry: text('ship_country'),
     notes: text('notes'),
     internalNote: text('internal_note'),
     // The creating member. A membership row is retained (and detached from its user) when a member leaves, so this stays valid.
@@ -243,6 +247,18 @@ export const orders = pgTable(
       inList('fulfilment_status', domain.ORDER_FULFILMENT_STATUSES)
     ),
     check('orders_return_status_valid', inList('return_status', domain.ORDER_RETURN_STATUSES)),
+    check('orders_fulfilment_method_valid', inList('fulfilment_method', domain.FULFILMENT_METHODS)),
+    // Courier and local delivery keep a full address snapshot; pickup and counter keep none, so no unneeded personal data is stored.
+    check(
+      'orders_address_by_method',
+      sql`(fulfilment_method in ('courier', 'local_delivery')
+          and ship_recipient_name is not null and ship_phone is not null and ship_line1 is not null
+          and ship_city is not null and ship_state is not null and ship_postal_code is not null
+          and ship_country is not null)
+        or (fulfilment_method in ('pickup', 'counter')
+          and ship_recipient_name is null and ship_phone is null and ship_line1 is null and ship_line2 is null
+          and ship_city is null and ship_state is null and ship_postal_code is null and ship_country is null)`
+    ),
     check('orders_rule_0', sql`order_sequence >= 1`),
     check(
       'orders_rule_1',

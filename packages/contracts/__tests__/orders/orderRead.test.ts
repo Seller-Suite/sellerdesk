@@ -210,6 +210,7 @@ describe('response schemas', () => {
       paymentStatus: 'unpaid',
       fulfilmentStatus: 'unfulfilled',
       returnStatus: 'none',
+      fulfilmentMethod: 'courier',
       items: [],
       totals: { subtotalMinor: 0, discountMinor: 0, taxMinor: 0, shippingMinor: 0, totalMinor: 0 },
       shippingAddress: {

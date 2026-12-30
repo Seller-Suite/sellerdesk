@@ -26,6 +26,7 @@ function orderRow(index: number, totalMinor = 21_000) {
     paymentStatus: 'unpaid',
     fulfilmentStatus: 'unfulfilled',
     returnStatus: 'none',
+    fulfilmentMethod: 'courier',
     totalMinor,
     createdAt: CREATED,
     updatedAt: CREATED,

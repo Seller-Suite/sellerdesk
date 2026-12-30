@@ -3,6 +3,10 @@ import { COUNTRY_CODE_PATTERN } from '../workspaceDetails';
 import {
   ADDRESS_NAME_MAX_LENGTH,
   ADDRESS_PART_MAX_LENGTH,
+  ADDRESS_REQUIRED_FULFILMENT_METHODS,
+  DEFAULT_FULFILMENT_METHOD,
+  FULFILMENT_ADDRESS_MESSAGES,
+  FULFILMENT_METHODS,
   INDIA_PIN_CODE_PATTERN,
   MAX_MINOR_UNITS,
   ORDER_FULFILMENT_STATUSES,
@@ -48,6 +52,22 @@ export const addressSnapshotSchema = z
 
 export type AddressSnapshot = z.infer<typeof addressSnapshotSchema>;
 
+export const fulfilmentMethodSchema = z.enum(FULFILMENT_METHODS);
+
+export type FulfilmentMethod = z.infer<typeof fulfilmentMethodSchema>;
+
+/** True when the method delivers goods to the customer and so needs a shipping address. */
+export function fulfilmentMethodNeedsAddress(method: FulfilmentMethod): boolean {
+  return (ADDRESS_REQUIRED_FULFILMENT_METHODS as readonly FulfilmentMethod[]).includes(method);
+}
+
+/** The method a create request means: an omitted one is courier, so requests made before methods existed keep working. */
+export function resolveFulfilmentMethod(input: {
+  fulfilmentMethod?: FulfilmentMethod | undefined;
+}): FulfilmentMethod {
+  return input.fulfilmentMethod ?? DEFAULT_FULFILMENT_METHOD;
+}
+
 /**
  * One requested line. Names, SKU, catalog price and tax rate are read from the catalog by the
  * server and snapshotted; a client-sent tax rate, total or cost is rejected.
@@ -63,16 +83,37 @@ export const createOrderLineInputSchema = z.strictObject({
  * A manual order from Orders, Customer details or a chat. The workspace comes from the path and
  * the session, never from this body, and the currency is the workspace's (an optional value must
  * match it, see `resolveOrderCurrency`); totals, numbers and every status are server-owned.
+ * `fulfilmentMethod` defaults to courier when omitted. Courier and local delivery need a shipping
+ * address; pickup and counter orders must not carry one.
  */
-export const createManualOrderInputSchema = z.strictObject({
-  customerId: z.uuid(),
-  conversationId: z.uuid().optional(),
-  currency: orderCurrencySchema.optional(),
-  lines: z.array(createOrderLineInputSchema).min(1).max(ORDER_LINES_MAX),
-  shippingMinor: minorUnitsSchema.default(0),
-  shippingAddress: addressSnapshotSchema,
-  notes: z.string().trim().max(ORDER_NOTES_MAX_LENGTH).optional(),
-});
+export const createManualOrderInputSchema = z
+  .strictObject({
+    customerId: z.uuid(),
+    conversationId: z.uuid().optional(),
+    currency: orderCurrencySchema.optional(),
+    lines: z.array(createOrderLineInputSchema).min(1).max(ORDER_LINES_MAX),
+    shippingMinor: minorUnitsSchema.default(0),
+    fulfilmentMethod: fulfilmentMethodSchema.optional(),
+    shippingAddress: addressSnapshotSchema.optional(),
+    notes: z.string().trim().max(ORDER_NOTES_MAX_LENGTH).optional(),
+  })
+  .superRefine((order, context) => {
+    const needsAddress = fulfilmentMethodNeedsAddress(resolveFulfilmentMethod(order));
+    if (needsAddress && !order.shippingAddress) {
+      context.addIssue({
+        code: 'custom',
+        path: ['shippingAddress'],
+        message: FULFILMENT_ADDRESS_MESSAGES.ADDRESS_REQUIRED,
+      });
+    }
+    if (!needsAddress && order.shippingAddress) {
+      context.addIssue({
+        code: 'custom',
+        path: ['shippingAddress'],
+        message: FULFILMENT_ADDRESS_MESSAGES.ADDRESS_NOT_ALLOWED,
+      });
+    }
+  });
 
 export type CreateManualOrderInput = z.infer<typeof createManualOrderInputSchema>;
 
@@ -116,9 +157,11 @@ export const publicOrderSchema = z.strictObject({
   paymentStatus: z.enum(ORDER_PAYMENT_STATUSES),
   fulfilmentStatus: z.enum(ORDER_FULFILMENT_STATUSES),
   returnStatus: z.enum(ORDER_RETURN_STATUSES),
+  fulfilmentMethod: fulfilmentMethodSchema,
   items: z.array(publicOrderItemSchema),
   totals: orderTotalsSchema,
-  shippingAddress: addressSnapshotSchema,
+  /** Null for pickup and counter orders, which have no delivery address. */
+  shippingAddress: addressSnapshotSchema.nullable(),
   notes: z.string().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -176,6 +219,7 @@ export function toPublicOrder(record: OrderRecord): PublicOrder {
     paymentStatus: record.paymentStatus,
     fulfilmentStatus: record.fulfilmentStatus,
     returnStatus: record.returnStatus,
+    fulfilmentMethod: record.fulfilmentMethod,
     items: record.items.map((item) => ({
       lineId: item.lineId,
       variantId: item.variantId,
@@ -199,7 +243,14 @@ export function toPublicOrder(record: OrderRecord): PublicOrder {
   });
 }
 
-/** Deterministic form of a create request, parsed first so defaults count; the API hashes it to detect a reused key. */
+/**
+ * Deterministic form of a create request, parsed first so defaults count; the API hashes it to detect a reused key.
+ * A courier method, explicit or omitted, is left out so the form of a request made before methods existed does not change
+ * and its key still replays.
+ */
 export function canonicalizeCreateOrderInput(input: unknown): string {
-  return stableStringify(createManualOrderInputSchema.parse(input));
+  const { fulfilmentMethod, ...rest } = createManualOrderInputSchema.parse(input);
+  const isDefaultMethod =
+    resolveFulfilmentMethod({ fulfilmentMethod }) === DEFAULT_FULFILMENT_METHOD;
+  return stableStringify(isDefaultMethod ? rest : { ...rest, fulfilmentMethod });
 }

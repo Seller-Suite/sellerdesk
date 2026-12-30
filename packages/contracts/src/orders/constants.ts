@@ -27,6 +27,25 @@ export const ORDER_FULFILMENT_STATUSES = [
   'rto',
 ] as const;
 
+/** How an order reaches the customer. `courier` is the original behaviour and the value an omitted method means. */
+export const FULFILMENT_METHODS = ['courier', 'local_delivery', 'pickup', 'counter'] as const;
+
+/** The method an order has when a request omits it, so requests made before methods existed keep working. */
+export const DEFAULT_FULFILMENT_METHOD =
+  'courier' as const satisfies (typeof FULFILMENT_METHODS)[number];
+
+/** Methods whose goods travel to the customer and so need a shipping address; pickup and counter hand over in person. */
+export const ADDRESS_REQUIRED_FULFILMENT_METHODS = [
+  'courier',
+  'local_delivery',
+] as const satisfies readonly (typeof FULFILMENT_METHODS)[number][];
+
+/** Field messages for the fulfilment-method and address rule. */
+export const FULFILMENT_ADDRESS_MESSAGES = {
+  ADDRESS_REQUIRED: 'A shipping address is required for courier and local delivery orders.',
+  ADDRESS_NOT_ALLOWED: 'Pickup and counter orders do not take a shipping address.',
+} as const;
+
 /** Customer return handling, independent of the order status. */
 export const ORDER_RETURN_STATUSES = [
   'none',

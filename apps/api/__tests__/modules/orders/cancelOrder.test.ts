@@ -56,6 +56,7 @@ function orderRow(overrides: Row = {}): Row {
     paymentStatus: 'unpaid',
     fulfilmentStatus: 'unfulfilled',
     returnStatus: 'none',
+    fulfilmentMethod: 'courier',
     subtotalMinor: 100,
     discountMinor: 0,
     taxMinor: 5,

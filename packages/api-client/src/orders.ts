@@ -1,6 +1,6 @@
 import {
   listOrdersResponseSchema,
-  orderDetailSchema,
+  compatibleOrderDetailResponseSchema,
   type ListOrdersQuery,
   type SearchOrdersBody,
   type ListOrdersResponse,
@@ -39,7 +39,7 @@ export async function getOrder(
   if (!response.ok) throw await toApiError(response);
   const body: unknown = await response.json();
   const order = body && typeof body === 'object' && 'order' in body ? body.order : undefined;
-  return orderDetailSchema.parse(order);
+  return compatibleOrderDetailResponseSchema.parse({ order }).order;
 }
 
 /** Searches via a non-caching JSON body: customer names and phone fragments never enter a URL. */

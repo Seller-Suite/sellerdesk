@@ -100,7 +100,7 @@ describe('createOrder', () => {
     const withTotal = { ...input, totalMinor: 1 };
     const invalidAddress = {
       ...input,
-      shippingAddress: { ...input.shippingAddress, phone: 'invalid' },
+      shippingAddress: { ...PUBLIC_ORDER.shippingAddress, phone: 'invalid' },
     };
     await expect(
       createOrder(client, WORKSPACE_ID, withTotal, { idempotencyKey: key })

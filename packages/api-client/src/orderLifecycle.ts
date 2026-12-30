@@ -1,8 +1,8 @@
 import {
   IDEMPOTENCY_KEY_HEADER,
-  orderStepResponseSchema,
+  compatibleOrderStepResponseSchema,
+  compatibleRestockReturnResponseSchema,
   recordLedgerEntryResponseSchema,
-  restockReturnResponseSchema,
   type OrderLedgerSummary,
   type PublicLedgerEntry,
   type PublicOrder,
@@ -42,7 +42,7 @@ async function readOrderStep(response: StepResponse): Promise<PublicOrder> {
   if (!response.ok) {
     throw await toApiError(response);
   }
-  return orderStepResponseSchema.parse(await response.json()).order;
+  return compatibleOrderStepResponseSchema.parse(await response.json()).order;
 }
 
 /** Confirms a new order, reserving its stock; the server answers the order after the step. */
@@ -248,7 +248,7 @@ export async function restockOrderReturn(
   if (!response.ok) {
     throw await toApiError(response);
   }
-  return restockReturnResponseSchema.parse(await response.json());
+  return compatibleRestockReturnResponseSchema.parse(await response.json());
 }
 
 /** Reads a payment or refund response: 201 is a new entry, 200 a replay of the first attempt; any other status throws the API error. */

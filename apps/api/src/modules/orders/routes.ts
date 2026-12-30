@@ -3,11 +3,21 @@ import {
   API_ERROR_CODES,
   IDEMPOTENCY_KEY_HEADER,
   IDEMPOTENCY_KEY_PATTERN,
+  ORDER_CONTRACT_VERSIONS,
   createManualOrderInputSchema,
+  DEFAULT_FULFILMENT_METHOD,
+  isLegacyRepresentable,
+  resolveFulfilmentMethod,
   listOrdersQuerySchema,
+  resolveOrderContractVersion,
+  toLegacyOrderDetail,
+  toLegacyPublicOrder,
   searchOrdersBodySchema,
   orderVersionPreconditionSchema,
   restockReturnInputSchema,
+  type FulfilmentMethod,
+  type OrderDetail,
+  type PublicOrder,
 } from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -100,6 +110,54 @@ function readFulfilmentRequest(c: Context<WorkspaceContext>) {
   return { workspaceId, memberId, permissions, orderId: orderId.data.toLowerCase() };
 }
 
+/** Reports whether the caller asked, in `Accept`, for the contract that carries the fulfilment method and a null address. */
+function wantsFulfilmentContract(c: Context<WorkspaceContext>): boolean {
+  return (
+    resolveOrderContractVersion(c.req.header('Accept')) ===
+    ORDER_CONTRACT_VERSIONS.FULFILMENT_METHOD
+  );
+}
+
+/** True when a create request names the courier method, explicitly or by leaving it out. */
+function isLegacyMethod(input: { fulfilmentMethod?: FulfilmentMethod | undefined }): boolean {
+  return resolveFulfilmentMethod(input) === DEFAULT_FULFILMENT_METHOD;
+}
+
+/** Refuses a caller whose contract cannot represent the order, with no order data, so an address is never made up and nothing is omitted silently. */
+function refuseUnsupportedClient(c: Context<WorkspaceContext>) {
+  return jsonError(
+    c,
+    426,
+    API_ERROR_CODES.CLIENT_UPGRADE_REQUIRED,
+    ORDER_MESSAGES.CLIENT_UPGRADE_REQUIRED
+  );
+}
+
+/** Answers with an order in the contract the caller asked for; a caller on the legacy contract gets the exact original shape, or a refusal for an order it cannot represent. */
+function respondWithOrder<Extra extends object = Record<never, never>>(
+  c: Context<WorkspaceContext>,
+  order: PublicOrder,
+  status: 200 | 201 = 200,
+  extra?: Extra
+) {
+  if (wantsFulfilmentContract(c)) {
+    return c.json({ order, ...extra }, status);
+  }
+  const legacyOrder = toLegacyPublicOrder(order);
+  return legacyOrder
+    ? c.json({ order: legacyOrder, ...extra }, status)
+    : refuseUnsupportedClient(c);
+}
+
+/** Answers with an order detail in the contract the caller asked for, or a refusal when the legacy contract cannot represent it. */
+function respondWithOrderDetail(c: Context<WorkspaceContext>, order: OrderDetail) {
+  if (wantsFulfilmentContract(c)) {
+    return c.json({ order }, 200);
+  }
+  const legacyOrder = toLegacyOrderDetail(order);
+  return legacyOrder ? c.json({ order: legacyOrder }, 200) : refuseUnsupportedClient(c);
+}
+
 /** Mounts the authenticated order endpoints (create, list, detail, confirm, cancel, process, pack, unpack, ship, deliver, return-to-origin, return request, approve, reject, receive, close, restock) under the workspace path; every write answers 503 until the write gate is on, reads need only orders.read. */
 export function createOrderRoutes({
   getSessionUser,
@@ -127,6 +185,23 @@ export function createOrderRoutes({
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
     if (!createEnabled) {
       return jsonError(c, 503, API_ERROR_CODES.SERVICE_UNAVAILABLE, ORDER_MESSAGES.WRITES_DISABLED);
+    }
+    await next();
+    return undefined;
+  });
+  /** Refuses a legacy-contract caller before any write to an order it cannot represent, so no change is made behind a response it could not read. */
+  const requireLegacyOrderSupport = createMiddleware<WorkspaceContext>(async (c, next) => {
+    const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
+    if (!wantsFulfilmentContract(c) && orderId.success) {
+      const { workspaceId, permissions } = c.get('workspace');
+      const order = await readOrder({
+        workspaceId,
+        permissions,
+        orderId: orderId.data.toLowerCase(),
+      });
+      if (order && !isLegacyRepresentable(order)) {
+        return refuseUnsupportedClient(c);
+      }
     }
     await next();
     return undefined;
@@ -170,6 +245,11 @@ export function createOrderRoutes({
             error.fields
           );
       }
+    })
+    .use('*', async (c, next) => {
+      // The body depends on the Accept contract, so caches must key on it.
+      c.header('Vary', 'Accept');
+      await next();
     })
     .use('*', requireAuth(getSessionUser), requireWorkspace(findMembership))
     .get(
@@ -240,7 +320,7 @@ export function createOrderRoutes({
       if (!order) {
         return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
       }
-      return c.json({ order });
+      return respondWithOrderDetail(c, order);
     })
     .post(
       '/',
@@ -270,21 +350,27 @@ export function createOrderRoutes({
             { [IDEMPOTENCY_KEY_HEADER]: ORDER_MESSAGES.IDEMPOTENCY_KEY_REQUIRED }
           );
         }
+        const input = c.req.valid('json');
+        // A legacy-contract caller cannot read a non-courier order back, so it is refused before anything is written.
+        if (!wantsFulfilmentContract(c) && !isLegacyMethod(input)) {
+          return refuseUnsupportedClient(c);
+        }
         const { workspaceId, memberId, permissions } = c.get('workspace');
         const result = await createOrder({
           workspaceId,
           memberId,
           permissions,
           idempotencyKey,
-          input: c.req.valid('json'),
+          input,
         });
-        return c.json({ order: result.order }, result.replayed ? 200 : 201);
+        return respondWithOrder(c, result.order, result.replayed ? 200 : 201);
       }
     )
     .post(
       '/:orderId/confirm',
       requirePermission(ORDER_CONFIRM_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         // A malformed id is the same 404 as a missing or cross-workspace one, so ids reveal nothing.
         const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
@@ -298,25 +384,27 @@ export function createOrderRoutes({
           permissions,
           orderId: orderId.data.toLowerCase(),
         });
-        return c.json({ order: result.order }, 200);
+        return respondWithOrder(c, result.order);
       }
     )
     .post(
       '/:orderId/process',
       requirePermission(ORDER_PROCESS_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await processOrder(request)).order }, 200);
+        return respondWithOrder(c, (await processOrder(request)).order);
       }
     )
     .post(
       '/:orderId/pack',
       requirePermission(ORDER_PACK_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       requireJsonBody,
       zValidator('json', orderVersionPreconditionSchema, (result, c) => {
         if (!result.success) {
@@ -336,13 +424,14 @@ export function createOrderRoutes({
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
         const { expectedVersion } = c.req.valid('json');
-        return c.json({ order: (await packOrder({ ...request, expectedVersion })).order }, 200);
+        return respondWithOrder(c, (await packOrder({ ...request, expectedVersion })).order);
       }
     )
     .post(
       '/:orderId/unpack',
       requirePermission(ORDER_UNPACK_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       requireJsonBody,
       zValidator('json', orderVersionPreconditionSchema, (result, c) => {
         if (!result.success) {
@@ -362,85 +451,92 @@ export function createOrderRoutes({
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
         const { expectedVersion } = c.req.valid('json');
-        return c.json({ order: (await unpackOrder({ ...request, expectedVersion })).order }, 200);
+        return respondWithOrder(c, (await unpackOrder({ ...request, expectedVersion })).order);
       }
     )
     .post(
       '/:orderId/return-to-origin',
       requirePermission(ORDER_RETURN_TO_ORIGIN_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await returnOrderToOrigin(request)).order }, 200);
+        return respondWithOrder(c, (await returnOrderToOrigin(request)).order);
       }
     )
     .post(
       '/:orderId/return/request',
       requirePermission(ORDER_RETURN_REQUEST_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await requestReturn(request)).order }, 200);
+        return respondWithOrder(c, (await requestReturn(request)).order);
       }
     )
     .post(
       '/:orderId/return/approve',
       requirePermission(ORDER_RETURN_APPROVE_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await approveReturn(request)).order }, 200);
+        return respondWithOrder(c, (await approveReturn(request)).order);
       }
     )
     .post(
       '/:orderId/return/reject',
       requirePermission(ORDER_RETURN_REJECT_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await rejectReturn(request)).order }, 200);
+        return respondWithOrder(c, (await rejectReturn(request)).order);
       }
     )
     .post(
       '/:orderId/return/receive',
       requirePermission(ORDER_RETURN_RECEIVE_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await receiveReturn(request)).order }, 200);
+        return respondWithOrder(c, (await receiveReturn(request)).order);
       }
     )
     .post(
       '/:orderId/return/close',
       requirePermission(ORDER_RETURN_CLOSE_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await closeReturn(request)).order }, 200);
+        return respondWithOrder(c, (await closeReturn(request)).order);
       }
     )
     .post(
       '/:orderId/return/restock',
       requirePermission(ORDER_RETURN_RESTOCK_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       requireJsonBody,
       zValidator('json', restockReturnInputSchema, (result, c) => {
         if (!result.success) {
@@ -461,37 +557,40 @@ export function createOrderRoutes({
         }
         const { lines } = c.req.valid('json');
         const { order, restocked } = await restockReturn({ ...request, lines });
-        return c.json({ order, restocked }, 200);
+        return respondWithOrder(c, order, 200, { restocked });
       }
     )
     .post(
       '/:orderId/ship',
       requirePermission(ORDER_SHIP_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await shipOrder(request)).order }, 200);
+        return respondWithOrder(c, (await shipOrder(request)).order);
       }
     )
     .post(
       '/:orderId/deliver',
       requirePermission(ORDER_DELIVER_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         const request = readFulfilmentRequest(c);
         if (!request) {
           return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
         }
-        return c.json({ order: (await deliverOrder(request)).order }, 200);
+        return respondWithOrder(c, (await deliverOrder(request)).order);
       }
     )
     .post(
       '/:orderId/cancel',
       requirePermission(ORDER_CANCEL_PERMISSION),
       requireWritesEnabled,
+      requireLegacyOrderSupport,
       async (c) => {
         // A malformed id is the same 404 as a missing or cross-workspace one, so ids reveal nothing.
         const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
@@ -505,7 +604,7 @@ export function createOrderRoutes({
           permissions,
           orderId: orderId.data.toLowerCase(),
         });
-        return c.json({ order: result.order }, 200);
+        return respondWithOrder(c, result.order);
       }
     );
 }

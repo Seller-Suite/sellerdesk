@@ -17,6 +17,7 @@ import type {
 } from '../../../src/modules/orders/types';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 import { UNUSED_FULFILMENT_STEPS } from '../../utils/fulfilmentRouteStubs';
+import { speakingFulfilmentContract } from '../../utils/orderContract';
 
 const VARIANT_ID = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 const CUSTOMER_ID = '1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -57,21 +58,23 @@ function buildApp(
     role = WorkspaceRole.AGENT,
     createEnabled = true,
   } = options;
-  return new Hono().route(
-    '/',
-    createOrderRoutes({
-      ...UNUSED_FULFILMENT_STEPS,
-      getSessionUser: async () => (signedIn ? TEST_USER : null),
-      findMembership: async (workspaceId) =>
-        member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
-      createOrder,
-      createEnabled,
-      listOrders: options.listOrders ?? jest.fn(),
-      readOrder: options.readOrder ?? jest.fn(),
-      confirmOrder: options.confirmOrder ?? jest.fn(),
-      cancelOrder: options.cancelOrder ?? jest.fn(),
-      ...options.fulfilment,
-    })
+  return speakingFulfilmentContract(
+    new Hono().route(
+      '/',
+      createOrderRoutes({
+        ...UNUSED_FULFILMENT_STEPS,
+        getSessionUser: async () => (signedIn ? TEST_USER : null),
+        findMembership: async (workspaceId) =>
+          member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
+        createOrder,
+        createEnabled,
+        listOrders: options.listOrders ?? jest.fn(),
+        readOrder: options.readOrder ?? jest.fn(),
+        confirmOrder: options.confirmOrder ?? jest.fn(),
+        cancelOrder: options.cancelOrder ?? jest.fn(),
+        ...options.fulfilment,
+      })
+    )
   );
 }
 

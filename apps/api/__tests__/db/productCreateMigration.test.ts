@@ -6,7 +6,6 @@ import { WorkspaceRole } from '@repo/contracts';
 import {
   customers,
   orderItems,
-  orders,
   productCreateRequests,
   productVariants,
   products,
@@ -19,7 +18,11 @@ import { createProduct } from '../../src/modules/productManagement/createProduct
 import { ProductRequestError } from '../../src/modules/productManagement/errors';
 import { catalogWritePolicy } from '../../src/modules/productManagement/policy';
 import { inboxTenant } from '../utils/inboxFixtures';
-import { createOrder, fakeRequestHash, orderTenant } from '../utils/orderFixtures';
+import {
+  createOrderBeforeFulfilmentMethod,
+  readOrdersWithoutFulfilmentMethod,
+} from '../utils/legacyOrders';
+import { fakeRequestHash, orderTenant } from '../utils/orderFixtures';
 import { addCatalogMember, productBody } from '../utils/productFixtures';
 import { PG_ERROR_CODES, rejectedPgCode } from '../utils/pgError';
 import {
@@ -84,8 +87,8 @@ describe('upgrading 0016 to 0017 (durable product-create idempotency)', () => {
     const outsider = await inboxTenant(db);
     const seller = await orderTenant(db, 10, tenant);
     const stranger = await orderTenant(db, 10, outsider);
-    await createOrder(db, seller, [{ quantity: 2 }]);
-    await createOrder(db, stranger, [{ quantity: 1 }]);
+    await createOrderBeforeFulfilmentMethod(db, seller, [{ quantity: 2 }]);
+    await createOrderBeforeFulfilmentMethod(db, stranger, [{ quantity: 1 }]);
     const admin = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.ADMIN);
     const [legacyVariant] = await db
       .select()
@@ -98,7 +101,7 @@ describe('upgrading 0016 to 0017 (durable product-create idempotency)', () => {
       customers: await db.select().from(customers).orderBy(customers.id),
       products: await db.select().from(products).orderBy(products.id),
       variants: await db.select().from(productVariants).orderBy(productVariants.id),
-      orders: await db.select().from(orders).orderBy(orders.id),
+      orders: await readOrdersWithoutFulfilmentMethod(db),
       items: await db.select().from(orderItems).orderBy(orderItems.id),
     });
     const before = await snapshot();

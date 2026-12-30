@@ -22,6 +22,7 @@ const publicOrder = {
   paymentStatus: 'partially_paid',
   fulfilmentStatus: 'shipped',
   returnStatus: 'none',
+  fulfilmentMethod: 'courier',
   items: [
     {
       lineId: ITEM_ID,

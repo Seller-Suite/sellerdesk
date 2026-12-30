@@ -17,6 +17,7 @@ describe('API_ERROR_CODES', () => {
         'not_found',
         'malformed_request',
         'validation_failed',
+        'client_upgrade_required',
         'payload_too_large',
         'idempotency_conflict',
         'sku_conflict',
