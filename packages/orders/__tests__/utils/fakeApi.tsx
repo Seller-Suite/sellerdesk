@@ -11,6 +11,7 @@ export const TEST_API_BASE_URL = 'http://api.test';
 export type FakeRequest = {
   method: string;
   path: string;
+  search: string;
   body: unknown;
   idempotencyKey: string | null;
 };
@@ -36,6 +37,7 @@ export function createFakeApi(respond: FakeResponder): FakeApi {
     const request: FakeRequest = {
       method: init?.method ?? 'GET',
       path: url.pathname,
+      search: url.search,
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
       idempotencyKey: headers.get(IDEMPOTENCY_KEY_HEADER),
     };
