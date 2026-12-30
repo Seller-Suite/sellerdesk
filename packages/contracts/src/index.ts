@@ -196,6 +196,7 @@ export * from './orders/customerPicker';
 export * from './orders/catalogCreate';
 
 export * from './workspaceWriteCapabilities';
+export * from './customerPrivacy';
 
 export * from './orders/stockAdjustment';
 

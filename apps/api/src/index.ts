@@ -30,6 +30,7 @@ import { adjustStock } from './modules/productManagement/adjustStock';
 import { createProduct } from './modules/productManagement/createProduct';
 import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
+import { createCustomerPrivacyRoutes, readCustomerErasureImpact } from './modules/customerPrivacy';
 import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
 import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
@@ -192,6 +193,12 @@ const inventoryRoutes = createInventoryRoutes({
   findMembership: workspaceDependencies.findMembership,
   readStockHistory: (request) => readStockHistory(db, request),
 });
+// Read-only: a counts-only erasure impact preview. It has no write gate because it writes nothing.
+const customerPrivacyRoutes = createCustomerPrivacyRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readErasureImpact: (request) => readCustomerErasureImpact(db, request),
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -207,6 +214,7 @@ const app = createApp({
   orderCustomerRoutes,
   customerDirectoryRoutes,
   orderPaymentRoutes,
+  customerPrivacyRoutes,
   inventoryRoutes,
 });
 
