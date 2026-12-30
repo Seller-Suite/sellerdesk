@@ -32,6 +32,7 @@ const row = {
   status: 'new',
   paymentStatus: 'unpaid',
   fulfilmentStatus: 'unfulfilled',
+  returnStatus: 'none',
   unitCount: 1,
   totalMinor: 10000,
   payment: { remainingMinor: 10000 },
@@ -231,4 +232,79 @@ it('drops private search state on a changed permission set, without reissuing th
   expect(screen.getByLabelText('Search orders')).toHaveDisplayValue('');
   expect(screen.queryByRole('button', { name: 'Open order ORD-000002' })).toBeNull();
   expect(mockSearch).toHaveBeenCalledTimes(1);
+});
+
+it('uses exact queue filters and restarts pagination when another queue or order status is selected', async () => {
+  mockList
+    .mockResolvedValueOnce({ items: [row], nextCursor: 'test-unfiltered-cursor' })
+    .mockResolvedValue({ items: [], nextCursor: null });
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: 'To pack' }));
+  await waitFor(() =>
+    expect(mockList.mock.calls.at(-1)?.[2]).toMatchObject({
+      status: 'processing',
+      fulfilmentStatus: 'unfulfilled',
+      cursor: undefined,
+    })
+  );
+  expect(screen.getByRole('button', { name: 'To pack' })).toBeSelected();
+  expect(await screen.findByText('No matching orders')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'To ship' }));
+  await waitFor(() =>
+    expect(mockList.mock.calls.at(-1)?.[2]).toMatchObject({
+      status: 'processing',
+      fulfilmentStatus: 'packed',
+      cursor: undefined,
+    })
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Confirmed' }));
+  await waitFor(() =>
+    expect(mockList.mock.calls.at(-1)?.[2]).toEqual({
+      limit: 25,
+      status: 'confirmed',
+      orderNumber: undefined,
+      cursor: undefined,
+    })
+  );
+  expect(screen.getByRole('button', { name: 'To ship' })).not.toBeSelected();
+  expect(await screen.findByText('No matching orders')).toBeOnTheScreen();
+});
+
+it('combines a return queue with the submitted private search, displays the exact return state, and clears on All', async () => {
+  mockSearch.mockResolvedValue({
+    items: [{ ...row, returnStatus: 'requested' }],
+    nextCursor: null,
+  });
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.changeText(await screen.findByLabelText('Search orders'), 'TEST-ONLY product');
+  await fireEvent.press(screen.getByRole('button', { name: 'Find order' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Return requests' }));
+  await waitFor(() =>
+    expect(mockSearch.mock.calls.at(-1)?.[2]).toMatchObject({
+      search: 'TEST-ONLY product',
+      returnStatus: 'requested',
+      cursor: undefined,
+    })
+  );
+  expect(await screen.findByText('Return: Requested')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Unpaid' }));
+  await waitFor(() =>
+    expect(mockSearch.mock.calls.at(-1)?.[2]).toMatchObject({
+      search: 'TEST-ONLY product',
+      paymentStatus: 'unpaid',
+      cursor: undefined,
+    })
+  );
+  expect(mockSearch.mock.calls.at(-1)?.[2]).not.toHaveProperty('returnStatus');
+  await fireEvent.press(screen.getByRole('button', { name: 'All' }));
+  await waitFor(() =>
+    expect(mockSearch.mock.calls.at(-1)?.[2]).toEqual({
+      limit: 25,
+      status: undefined,
+      orderNumber: undefined,
+      search: 'TEST-ONLY product',
+      cursor: undefined,
+    })
+  );
+  expect(await screen.findByText('Return: Requested')).toBeOnTheScreen();
 });
