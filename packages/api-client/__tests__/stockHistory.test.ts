@@ -145,6 +145,8 @@ describe('getStockHistory', () => {
       { cursor: 'has space' },
       { from: '2026-02-01T00:00:00.000Z', to: '2026-01-01T00:00:00.000Z' },
       { from: '2026-01-01T00:00:00.1234Z' },
+      { from: '0000-01-01T00:00:00Z' },
+      { to: '0000-02-29T00:00:00.000Z' },
       { workspaceId: WORKSPACE_ID },
     ];
     for (const filters of bad) {

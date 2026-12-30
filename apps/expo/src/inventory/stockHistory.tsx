@@ -209,88 +209,89 @@ export function StockHistory({
       </View>
     );
   return (
-    <View className="min-h-0 flex-1 gap-3 bg-background px-4 pt-4 lg:px-6">
-      <View className="items-start">
-        <Button
-          variant="secondary"
-          label="Back to inventory"
-          onPress={() => {
-            if (isCurrent()) onBack();
-          }}
-        />
-      </View>
-      <Text accessibilityRole="header" variant="title">
-        Stock history
-      </Text>
-      <Text className="text-muted-foreground">
-        {variantId
-          ? 'Movements for the selected variant.'
-          : 'Movements for all variants in this workspace.'}
-      </Text>
-      <Text className="text-muted-foreground">
-        Recorded stock changes only. Before and after balances are not available.
-      </Text>
-      {query.isPending ? <Text>Loading stock history…</Text> : null}
-      {query.isError ? (
-        <View className="gap-2">
-          <Text accessibilityRole="alert">
-            {query.isFetchNextPageError
-              ? 'Could not load more movements.'
-              : query.data
-                ? 'Could not refresh history. Showing last loaded movements.'
-                : 'Could not load stock history.'}
-          </Text>
-          <Button label="Try again" onPress={retry} />
-        </View>
-      ) : null}
-      {query.data ? (
-        <>
-          <View className="items-start">
-            <Button
-              label="Refresh history"
-              variant="secondary"
-              disabled={query.isFetching}
-              onPress={() => {
-                if (isCurrent()) void query.refetch();
-              }}
-            />
-          </View>
-          <FlatList
-            accessibilityLabel="Stock movements"
-            data={rows}
-            extraData={access}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <HistoryRow item={item} access={access} />}
-            contentContainerClassName="pb-24"
-            ListEmptyComponent={
-              <Text>
-                {query.hasNextPage
-                  ? 'No movements in loaded pages.'
-                  : 'No recorded stock movements.'}
-              </Text>
-            }
-            ListFooterComponent={
-              limited ? (
-                <Text>
-                  {variantId
-                    ? 'Stopped at the loaded history limit. More movements may exist.'
-                    : 'Stopped at the loaded history limit. Select a variant in inventory to narrow the results.'}
+    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
+      <FlatList
+        className="min-h-0 flex-1"
+        accessibilityLabel="Stock movements"
+        data={rows}
+        extraData={access}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => <HistoryRow item={item} access={access} />}
+        contentContainerClassName="pb-24"
+        ListHeaderComponent={
+          <View className="mb-3 gap-3">
+            <View className="items-start">
+              <Button
+                variant="secondary"
+                label="Back to inventory"
+                onPress={() => {
+                  if (isCurrent()) onBack();
+                }}
+              />
+            </View>
+            <Text accessibilityRole="header" variant="title">
+              Stock history
+            </Text>
+            <Text className="text-muted-foreground">
+              {variantId
+                ? 'Movements for the selected variant.'
+                : 'Movements for all variants in this workspace.'}
+            </Text>
+            <Text className="text-muted-foreground">
+              Recorded stock changes only. Before and after balances are not available.
+            </Text>
+            {query.isPending ? <Text>Loading stock history…</Text> : null}
+            {query.isError ? (
+              <View className="gap-2">
+                <Text accessibilityRole="alert">
+                  {query.isFetchNextPageError
+                    ? 'Could not load more movements.'
+                    : query.data
+                      ? 'Could not refresh history. Showing last loaded movements.'
+                      : 'Could not load stock history.'}
                 </Text>
-              ) : query.hasNextPage && !query.isFetchNextPageError ? (
+                <Button label="Try again" disabled={query.isFetching} onPress={retry} />
+              </View>
+            ) : null}
+            {query.data ? (
+              <View className="items-start">
                 <Button
-                  label={
-                    query.isFetchingNextPage ? 'Loading more movements…' : 'Load more movements'
-                  }
+                  label="Refresh history"
+                  variant="secondary"
                   disabled={query.isFetching}
                   onPress={() => {
-                    if (isCurrent() && !query.isFetching) void query.fetchNextPage();
+                    if (isCurrent()) void query.refetch();
                   }}
                 />
-              ) : null
-            }
-          />
-        </>
-      ) : null}
+              </View>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
+          query.data && !query.isError ? (
+            <Text>
+              {query.hasNextPage ? 'No movements in loaded pages.' : 'No recorded stock movements.'}
+            </Text>
+          ) : null
+        }
+        ListFooterComponent={
+          limited ? (
+            <Text>
+              {variantId
+                ? 'Stopped at the loaded history limit. More movements may exist.'
+                : 'Stopped at the loaded history limit. Select a variant in inventory to narrow the results.'}
+            </Text>
+          ) : query.hasNextPage && !query.isFetchNextPageError ? (
+            <Button
+              label={query.isFetchingNextPage ? 'Loading more movements…' : 'Load more movements'}
+              disabled={query.isFetching}
+              onPress={() => {
+                if (isCurrent() && !query.isFetching) void query.fetchNextPage();
+              }}
+            />
+          ) : null
+        }
+      />
     </View>
   );
 }

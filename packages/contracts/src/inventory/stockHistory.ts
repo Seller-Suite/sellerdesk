@@ -18,6 +18,8 @@ const optionalId = z
   .optional();
 const optionalInstant = z.iso
   .datetime()
+  // PostgreSQL's AD date input has no year zero, unlike ISO 8601 and Date.
+  .refine((value) => !value.startsWith('0000-'), 'Use a year from 0001 onward.')
   .refine((value) => !/\.\d{4,}/.test(value), 'Use at most millisecond precision.')
   .optional();
 const cursorToken = z

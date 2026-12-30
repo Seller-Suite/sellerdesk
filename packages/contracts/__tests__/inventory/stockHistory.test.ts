@@ -61,6 +61,14 @@ describe('stockHistoryQuerySchema', () => {
     ).toMatchObject({ from: '2026-01-01T00:00:00Z', to: '2026-01-01T00:00:00.123Z' });
   });
 
+  it('accepts year 0001 and valid leap dates without losing millisecond precision', () => {
+    const bounds = {
+      from: '0001-01-01T00:00:00.001Z',
+      to: '2000-02-29T23:59:59.999Z',
+    };
+    expect(stockHistoryQuerySchema.parse(bounds)).toMatchObject(bounds);
+  });
+
   it('lowercases ids and coerces the limit from a query string', () => {
     const parsed = stockHistoryQuerySchema.parse({
       limit: '50',
@@ -90,6 +98,9 @@ describe('stockHistoryQuerySchema', () => {
     { variantId: '' },
     { from: 'yesterday' },
     { to: '2026-01-01' },
+    { from: '0000-01-01T00:00:00Z' },
+    { to: '0000-02-29T00:00:00.000Z' },
+    { from: '0001-02-29T00:00:00Z' },
     { from: '2026-01-01T00:00:00.1239Z' },
     { to: '2026-01-01T00:00:00.123456Z' },
     { workspaceId: ID },

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { ThemeModeProvider } from '@repo/ui';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 
 import { StockWorkspace } from '@/inventory/stockWorkspace';
 
@@ -809,4 +809,78 @@ it('preserves unsubmitted draft and committed filter across mobile–desktop–m
   await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
   await waitFor(() => expect(mockVariants.mock.calls.at(-1)?.[2].q).toBe('unsubmitted'));
   expect(mockVariants).toHaveBeenCalledTimes(calls + 1);
+});
+
+describe('explicit web inventory refresh and accessible filters', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('refreshes the same applied query, keeps draft/filter/selection, and refuses an overlapping fetch', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    setWindowWidth(1280);
+    await render(<StockWorkspace />, { wrapper: Wrapper });
+    await row('TEST-ONLY blue');
+    await fireEvent.changeText(screen.getByLabelText('Search variants or SKU'), 'applied');
+    await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(mockVariants.mock.calls.at(-1)?.[2].q).toBe('applied'));
+    await fireEvent.press(screen.getByRole('tab', { name: 'Has reserved' }));
+    await fireEvent.press(await row('TEST-ONLY blue'));
+    await fireEvent.changeText(screen.getByLabelText('Search variants or SKU'), 'not applied');
+    const calls = mockVariants.mock.calls.length;
+    let resolveRefresh!: (value: unknown) => void;
+    mockVariants.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        })
+    );
+    const refresh = screen.getByRole('button', { name: 'Refresh inventory' });
+    await fireEvent.press(refresh);
+    await waitFor(() => expect(mockVariants).toHaveBeenCalledTimes(calls + 1));
+    expect(refresh).toBeDisabled();
+    await fireEvent.press(refresh);
+    expect(mockVariants).toHaveBeenCalledTimes(calls + 1);
+    await act(async () => resolveRefresh({ items: [blue, red], cursor: null }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Refresh inventory' })).not.toBeDisabled()
+    );
+    expect(mockVariants.mock.calls.at(-1)?.[2].q).toBe('applied');
+    expect(screen.getByLabelText('Search variants or SKU')).toHaveProp('value', 'not applied');
+    expect(screen.getByRole('tab', { name: 'Has reserved' })).toBeSelected();
+    expect(await row('TEST-ONLY blue')).toBeSelected();
+    expect(screen.getByLabelText('Selected variant stock details')).toBeOnTheScreen();
+  });
+
+  it('exposes a keyboard-operable tablist and a refresh button on narrow web, and closes everything on real refusal', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    setWindowWidth(320);
+    await render(<StockWorkspace />, { wrapper: Wrapper });
+    await row('TEST-ONLY blue');
+    const tablist = screen.getByLabelText('Filter loaded variants');
+    expect(tablist.props.accessibilityRole).toBe('tablist');
+    const tabs = within(tablist);
+    const all = tabs.getByRole('tab', { name: 'All loaded' });
+    expect(all.props.tabIndex).toBe(0);
+    const preventDefault = jest.fn();
+    await fireEvent(all, 'keyDown', { nativeEvent: { key: 'ArrowRight' }, preventDefault });
+    const out = tabs.getByRole('tab', { name: 'Out of stock' });
+    expect(out).toBeSelected();
+    expect(out.props.tabIndex).toBe(0);
+    expect(all.props.tabIndex).toBe(-1);
+    expect(preventDefault).toHaveBeenCalled();
+    await fireEvent(out, 'keyDown', { nativeEvent: { key: 'End' }, preventDefault });
+    const reserved = tabs.getByRole('tab', { name: 'Has reserved' });
+    expect(reserved).toBeSelected();
+    await fireEvent(reserved, 'keyDown', { nativeEvent: { key: 'Home' }, preventDefault });
+    expect(all).toBeSelected();
+    expect(mockVariants).toHaveBeenCalledTimes(1);
+    mockVariants.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'private'));
+    const refresh = screen.getByRole('button', { name: 'Refresh inventory' });
+    await fireEvent.press(refresh);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'You do not have access to inventory in this workspace.'
+    );
+    expect(screen.queryByRole('button', { name: 'Refresh inventory' })).toBeNull();
+    expect(screen.queryByLabelText('Filter loaded variants')).toBeNull();
+    expect(mockVariants).toHaveBeenCalledTimes(2);
+  });
 });

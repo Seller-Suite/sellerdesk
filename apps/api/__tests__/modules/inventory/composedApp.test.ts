@@ -46,6 +46,32 @@ describe('stock history inside the composed app', () => {
     });
   });
 
+  it.each(['from', 'to'])(
+    'refuses year zero in the %s bound before reading history',
+    async (field) => {
+      const reader = jest.fn<ReturnType<StockHistoryReader>, Parameters<StockHistoryReader>>(
+        async () => EMPTY_PAGE
+      );
+      const response = await buildApp(reader).request(`${PATH}?${field}=0000-01-01T00:00:00.000Z`);
+      expect(response.status).toBe(422);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(await response.json()).toMatchObject({
+        error: { code: 'validation_failed', fields: { [field]: expect.any(String) } },
+      });
+      expect(reader).not.toHaveBeenCalled();
+    }
+  );
+
+  it('passes the year 0001 boundary and valid leap date to the reader', async () => {
+    const reader = jest.fn<ReturnType<StockHistoryReader>, Parameters<StockHistoryReader>>(
+      async () => EMPTY_PAGE
+    );
+    const from = '0001-01-01T00:00:00.001Z';
+    const to = '2000-02-29T23:59:59.999Z';
+    expect((await buildApp(reader).request(`${PATH}?from=${from}&to=${to}`)).status).toBe(200);
+    expect(reader.mock.calls[0]![0]).toMatchObject({ query: { from, to } });
+  });
+
   it('is absent when no inventory routes are supplied', async () => {
     const app = createApp({
       corsOrigins: [],

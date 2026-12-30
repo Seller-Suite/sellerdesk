@@ -1,4 +1,4 @@
-import { BottomSheet, Button, Pressable, Text, useScreenSize } from '@repo/ui';
+import { BottomSheet, Button, Segmented, Text, useScreenSize } from '@repo/ui';
 import { listCatalogVariants, useApiClient, type ApiClient } from '@repo/api-client';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -51,19 +51,19 @@ function StockFilterBar({
   onFilter: (value: StockFilter) => void;
 }) {
   return (
-    <View accessibilityLabel="Filter loaded variants" className="mb-3 flex-row flex-wrap gap-2">
-      {STOCK_FILTERS.map(({ key, label }) => (
-        <Pressable
-          key={key}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: filter === key }}
-          className={`min-h-10 justify-center rounded-full border border-border px-4 ${filter === key ? 'bg-accent' : 'bg-card'}`}
-          onPress={() => onFilter(key)}
-        >
-          <Text>{label}</Text>
-        </Pressable>
-      ))}
-    </View>
+    <ScrollView horizontal className="mb-3 flex-grow-0" contentContainerClassName="min-w-full">
+      <View className="min-w-[390px] flex-1">
+        <Segmented
+          accessibilityLabel="Filter loaded variants"
+          items={STOCK_FILTERS}
+          value={filter}
+          onChange={(key) => {
+            const option = STOCK_FILTERS.find((item) => item.key === key);
+            if (option) onFilter(option.key);
+          }}
+        />
+      </View>
+    </ScrollView>
   );
 }
 
@@ -158,6 +158,12 @@ function ScopedStockWorkspace({
     if (isCurrent()) void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
   };
 
+  /** Shared native pull and explicit web refresh; an already running fetch must not be replaced. */
+  const refresh = () => {
+    if (isCurrent() && !query.isFetching && !queryClient.isFetching({ queryKey, exact: true }))
+      void query.refetch();
+  };
+
   /** A new search is a new result set: the old selection must not survive it. */
   const applySearch = (value: string) => {
     if (!isCurrent()) return;
@@ -209,6 +215,14 @@ function ScopedStockWorkspace({
         onSearch={applySearch}
       />
       <StockFilterBar filter={filter} onFilter={applyFilter} />
+      <View className="mb-3 items-start">
+        <Button
+          label="Refresh inventory"
+          variant="secondary"
+          disabled={query.isFetching}
+          onPress={refresh}
+        />
+      </View>
     </>
   );
   const errorNotice = query.isError ? (
@@ -249,9 +263,7 @@ function ScopedStockWorkspace({
       onSelect={(variant) => {
         if (isCurrent() && visible.includes(variant)) setSelectedId(variant.id);
       }}
-      onRefresh={() => {
-        if (isCurrent()) void query.refetch();
-      }}
+      onRefresh={refresh}
       onLoadMore={() => {
         if (isCurrent() && hasMore && !limitReached && !query.isFetching)
           void query.fetchNextPage();

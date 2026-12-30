@@ -2,7 +2,7 @@ import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import type { Permission, StockHistoryItem, StockHistoryResponse } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { useEffect, useState, type PropsWithChildren } from 'react';
 import { Dimensions } from 'react-native';
 
@@ -206,7 +206,48 @@ it('pages unfiltered history with the opaque server cursor and redacts earlier r
   expect(screen.queryByRole('button', { name: 'Load more movements' })).toBeNull();
 });
 
+it('keeps history loading, initial error, retry, rows, refresh and back in one scrolling surface at 667 × 375', async () => {
+  const landscape = { width: 667, height: 375, scale: 1, fontScale: 1 };
+  Dimensions.set({ window: landscape, screen: landscape });
+  let rejectFirst!: (response: Response) => void;
+  serveHistory = async () =>
+    new Promise<Response>((resolve) => {
+      rejectFirst = resolve;
+    });
+  await render(<InventoryRoute />, { wrapper: Wrapper });
+  await fireEvent.press(screen.getByRole('button', { name: 'View all stock history' }));
+  await waitFor(() => expect(historyCalls()).toHaveLength(1));
+  const list = screen.getByLabelText('Stock movements');
+  const controls = within(list);
+  expect(controls.getByRole('button', { name: 'Back to inventory' })).toBeOnTheScreen();
+  expect(controls.getByText('Loading stock history…')).toBeOnTheScreen();
+  expect(screen.queryByText('No recorded stock movements.')).toBeNull();
+  await act(async () =>
+    rejectFirst(
+      Response.json({ error: { code: 'internal_error', message: 'Failure' } }, { status: 500 })
+    )
+  );
+  expect(await controls.findByText('Could not load stock history.')).toBeOnTheScreen();
+  expect(screen.queryByText('No recorded stock movements.')).toBeNull();
+  serveHistory = async (url) =>
+    Response.json(
+      url.searchParams.has('cursor') ? page : { ...page, nextCursor: 'server-cursor_1' }
+    );
+  await fireEvent.press(controls.getByRole('button', { name: 'Try again' }));
+  expect(await controls.findByText('Order: ORD-000001')).toBeOnTheScreen();
+  expect(controls.getByRole('button', { name: 'Refresh history' })).toBeOnTheScreen();
+  await fireEvent.press(controls.getByRole('button', { name: 'Load more movements' }));
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Load more movements' })).toBeNull()
+  );
+  expect(screen.getByLabelText('Stock movements')).toBe(list);
+  await fireEvent.press(controls.getByRole('button', { name: 'Back to inventory' }));
+  expect(await screen.findByRole('header', { name: 'Inventory' })).toBeOnTheScreen();
+});
+
 it('immediately hides cached optional fields when a refresh narrows the first page and the later page fails', async () => {
+  const landscape = { width: 667, height: 375, scale: 1, fontScale: 1 };
+  Dimensions.set({ window: landscape, screen: landscape });
   serveHistory = async (url) =>
     Response.json(
       url.searchParams.has('cursor') ? page : { ...page, nextCursor: 'server-cursor_1' }
@@ -238,7 +279,9 @@ it('immediately hides cached optional fields when a refresh narrows the first pa
     )
   );
   expect(
-    await screen.findByText('Could not refresh history. Showing last loaded movements.')
+    await within(screen.getByLabelText('Stock movements')).findByText(
+      'Could not refresh history. Showing last loaded movements.'
+    )
   ).toBeOnTheScreen();
   expect(screen.queryByText('Order: ORD-000001')).toBeNull();
   expect(screen.queryByText('Recorded by: TEST-ONLY actor')).toBeNull();
