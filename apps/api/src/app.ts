@@ -19,6 +19,7 @@ export function createApp({
   customerDirectoryRoutes = new Hono<WorkspaceContext>(),
   orderRoutes = new Hono<WorkspaceContext>(),
   orderPaymentRoutes = new Hono<WorkspaceContext>(),
+  receiptHealthRoutes = new Hono<WorkspaceContext>(),
   workspaceMemberRoutes = new Hono<WorkspaceContext>(),
   inventoryRoutes = new Hono<WorkspaceContext>(),
   webhookRoutes = new Hono<RequestContext>(),
@@ -31,6 +32,7 @@ export function createApp({
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
     .route('/', inboxRoutes)
+    .route('/', receiptHealthRoutes)
     .route('/', orderCustomerRoutes)
     .route('/', customerDirectoryRoutes)
     .route('/', orderRoutes)
