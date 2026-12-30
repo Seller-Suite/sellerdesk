@@ -65,3 +65,11 @@ export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
 export { getCustomerErasureImpact, type CustomerPrivacyScope } from './customerPrivacy';
 
 export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';
+
+export {
+  changeWorkspaceMemberRole,
+  getMemberManagement,
+  removeWorkspaceMember,
+  type MemberChangeOptions,
+  type WorkspaceMemberScope,
+} from './workspaceMembers';

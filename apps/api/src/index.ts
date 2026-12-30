@@ -34,6 +34,10 @@ import { createCustomerPrivacyRoutes, readCustomerErasureImpact } from './module
 import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
 import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
+import { changeMemberRole } from './modules/workspaceMembers/changeMemberRole';
+import { readMemberRoster } from './modules/workspaceMembers/readMemberRoster';
+import { removeMember } from './modules/workspaceMembers/removeMember';
+import { createWorkspaceMemberRoutes } from './modules/workspaceMembers/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
@@ -193,6 +197,15 @@ const inventoryRoutes = createInventoryRoutes({
   findMembership: workspaceDependencies.findMembership,
   readStockHistory: (request) => readStockHistory(db, request),
 });
+// Member administration writes stay off: no rollout flag exists yet, so they answer 503 until a gate is decided.
+const workspaceMemberRoutes = createWorkspaceMemberRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readMemberRoster: (request) => readMemberRoster(db, request),
+  changeMemberRole: (request) => changeMemberRole(db, request),
+  removeMember: (request) => removeMember(db, request),
+  writesEnabled: false,
+});
 // Read-only: a counts-only erasure impact preview. It has no write gate because it writes nothing.
 const customerPrivacyRoutes = createCustomerPrivacyRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
@@ -215,6 +228,7 @@ const app = createApp({
   customerDirectoryRoutes,
   orderPaymentRoutes,
   customerPrivacyRoutes,
+  workspaceMemberRoutes,
   inventoryRoutes,
 });
 
