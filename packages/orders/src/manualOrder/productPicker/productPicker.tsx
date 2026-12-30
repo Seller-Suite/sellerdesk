@@ -19,11 +19,15 @@ type PageRequest = { cursor?: string };
 type PageState = { kind: 'ready'; page: CatalogVariantsPage } | { kind: 'error' };
 type PageRegistration = { client: ApiClient; request: PageRequest };
 type PageResult = { registration: PageRegistration; state: PageState };
+// One authenticated picker visit. A refusal latches here, outside any single search or page.
+type AccessVisit = { client: ApiClient };
 type ProductResultsProps = {
   workspaceId: string;
   query: string;
+  visit: AccessVisit;
+  isOpen: (visit: AccessVisit) => boolean;
   onSelect: ManualOrderProductPickerProps['onSelect'];
-  onRefused: () => void;
+  onRefused: (visit: AccessVisit) => void;
 };
 
 /** Requires both the catalog read permission and permission to create the order before any catalog read. */
@@ -91,7 +95,14 @@ function ProductVariantRow({
 }
 
 /** Reads one bounded page at a time. Only the active request/client can populate or expose a page. */
-function ProductResults({ workspaceId, query, onSelect, onRefused }: ProductResultsProps) {
+function ProductResults({
+  workspaceId,
+  query,
+  visit,
+  isOpen,
+  onSelect,
+  onRefused,
+}: ProductResultsProps) {
   const client = useApiClient();
   const [request, setRequest] = useState<PageRequest>({});
   const [result, setResult] = useState<PageResult | null>(null);
@@ -128,6 +139,7 @@ function ProductResults({ workspaceId, query, onSelect, onRefused }: ProductResu
   function selectCurrent(selection: Parameters<ProductResultsProps['onSelect']>[0]) {
     const presented = currentPage.current;
     if (
+      !isOpen(visit) ||
       currentRegistration.current !== registration ||
       presented?.registration !== registration ||
       presented.page !== readyPage
@@ -168,20 +180,23 @@ function ProductResults({ workspaceId, query, onSelect, onRefused }: ProductResu
         });
       })
       .catch((error: unknown) => {
-        if (!active || currentRegistration.current !== registration) return;
+        // A real refusal from any request of this live visit ends the visit, even when a newer search
+        // or page has already replaced this one. A retired visit's refusal is ignored entirely.
         if (isAccessLostError(error)) {
+          if (!isOpen(visit)) return;
           currentRegistration.current = null;
           currentPage.current = null;
-          onRefused();
-        } else {
-          setResult({ registration, state: { kind: 'error' } });
+          onRefused(visit);
+          return;
         }
+        if (!active || currentRegistration.current !== registration) return;
+        setResult({ registration, state: { kind: 'error' } });
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [registration, workspaceId, query, onRefused]);
+  }, [registration, workspaceId, query, visit, isOpen, onRefused]);
 
   if (!state) {
     return (
@@ -246,7 +261,31 @@ function ScopedProductPicker({ workspace, onSelect, onAccessLost }: ManualOrderP
   const [query, setQuery] = useState('');
   const [accessLost, setAccessLost] = useState(false);
   const notified = useRef(false);
-  const refuse = useCallback(() => setAccessLost(true), []);
+  const client = useApiClient();
+  // A replaced client, scope or unmount retires this visit; its late refusals are ignored.
+  const visit = useMemo<AccessVisit>(() => ({ client }), [client]);
+  const liveVisit = useRef<AccessVisit | null>(null);
+  const refusedVisit = useRef<AccessVisit | null>(null);
+  useLayoutEffect(() => {
+    liveVisit.current = visit;
+    return () => {
+      if (liveVisit.current === visit) liveVisit.current = null;
+    };
+  }, [visit]);
+  /** A visit is open until its client, scope or mount is replaced, or a genuine refusal latches it. */
+  const isOpen = useCallback(
+    (from: AccessVisit) => liveVisit.current === from && refusedVisit.current !== from,
+    []
+  );
+  /** Latches a genuine refusal synchronously so retained row callbacks cannot select afterwards. */
+  const refuse = useCallback(
+    (from: AccessVisit) => {
+      if (!isOpen(from)) return;
+      refusedVisit.current = from;
+      setAccessLost(true);
+    },
+    [isOpen]
+  );
   const valid = draft.length <= PRODUCT_PICKER_SEARCH_MAX && !draft.includes('\0');
   const changed = draft.trim() !== query;
 
@@ -308,6 +347,8 @@ function ScopedProductPicker({ workspace, onSelect, onAccessLost }: ManualOrderP
           key={query}
           workspaceId={workspace.workspaceId}
           query={query}
+          visit={visit}
+          isOpen={isOpen}
           onSelect={onSelect}
           onRefused={refuse}
         />

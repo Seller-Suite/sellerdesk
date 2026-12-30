@@ -416,6 +416,60 @@ describe('ManualOrderProductPicker', () => {
     await waitFor(() => expect(screen.getByText('New workspace variant')).toBeOnTheScreen());
   });
 
+  /** Types and submits a literal search through the visible controls. */
+  async function submitSearch(text: string) {
+    await fireEvent.changeText(screen.getByTestId('product-picker-search-input'), text);
+    await fireEvent.press(screen.getByText(copy.search));
+  }
+
+  /** A refusal body shaped like the API's error envelope. */
+  function refusal(status: number) {
+    return Response.json({ error: { code: 'forbidden', message: 'Refused' } }, { status });
+  }
+
+  it.each([401, 403, 404])(
+    'retires the whole picker when search A is refused %i after search B succeeded',
+    async (status) => {
+      const late = deferred();
+      const api = fakeCatalog(({ url }) => {
+        const q = url.searchParams.get('q');
+        return q === 'a' ? late.promise : q === 'b' ? page([OTHER_VARIANT]) : page([VARIANT]);
+      });
+      const onAccessLost = jest.fn();
+      const onSelect = jest.fn();
+      await render(picker(api, { onAccessLost, onSelect }));
+      await waitFor(() => expect(screen.getByText('Cotton kurta')).toBeOnTheScreen());
+      await submitSearch('a');
+      await waitFor(() => expect(api.requests).toHaveLength(2));
+      await submitSearch('b');
+      await waitFor(() => expect(screen.getByText('New workspace variant')).toBeOnTheScreen());
+      const retained = retainPress(OTHER_VARIANT);
+      expect(api.requests[1]?.signal?.aborted).toBe(true);
+      await act(async () => late.resolve(refusal(status)));
+      expect(screen.getByTestId('product-picker-access-lost')).toBeOnTheScreen();
+      expect(screen.queryByText('New workspace variant')).toBeNull();
+      expect(onAccessLost).toHaveBeenCalledTimes(1);
+      await act(async () => retained());
+      expect(onSelect).not.toHaveBeenCalled();
+    }
+  );
+
+  it('ignores a late refusal from an old scope or client after a newer visit', async () => {
+    const late = deferred();
+    const api = fakeCatalog(({ url }) =>
+      url.pathname.includes(WORKSPACE.workspaceId) ? late.promise : page([OTHER_VARIANT])
+    );
+    const onAccessLost = jest.fn();
+    const rendered = await render(picker(api, { onAccessLost }));
+    await waitFor(() => expect(api.requests).toHaveLength(1));
+    await rendered.rerender(picker(api, { workspace: OTHER_WORKSPACE, onAccessLost }));
+    await waitFor(() => expect(screen.getByText('New workspace variant')).toBeOnTheScreen());
+    await act(async () => late.resolve(refusal(403)));
+    expect(onAccessLost).not.toHaveBeenCalled();
+    expect(screen.getByText('New workspace variant')).toBeOnTheScreen();
+    await rendered.unmount();
+  });
+
   it('clears failed reads, retries the same page and refuses invalid server stock figures', async () => {
     const api = fakeCatalog(() => {
       if (api.requests.length === 1) return page([{ ...VARIANT, available: 999 }]);

@@ -32,11 +32,13 @@ export function SubmissionStatus({ state, retry }: { state: SubmissionState; ret
     <Text variant="body" accessibilityLiveRegion="polite" testID="draft-status">
       {state.status === 'submitting'
         ? 'Sending order…'
-        : state.status === 'reconciliationRequired'
-          ? 'Verify the previous order before starting another for this customer.'
-          : state.status === 'rejected' && state.httpStatus === 503
-            ? 'Order creation is unavailable.'
-            : 'The order request was refused. Review it before starting a new draft.'}
+        : state.status === 'completed'
+          ? 'An order was already created from this opening. Start a new order to create another.'
+          : state.status === 'reconciliationRequired'
+            ? 'Verify the previous order before starting another for this customer.'
+            : state.status === 'rejected' && state.httpStatus === 503
+              ? 'Order creation is unavailable.'
+              : 'The order request was refused. Review it before starting a new draft.'}
     </Text>
   );
 }

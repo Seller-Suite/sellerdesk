@@ -14,6 +14,7 @@ export type SubmissionState =
       status:
         | 'reconciliationRequired'
         | 'closed'
+        | 'completed'
         | 'ready'
         | 'invalid'
         | 'keyUnavailable'

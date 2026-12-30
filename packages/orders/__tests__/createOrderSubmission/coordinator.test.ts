@@ -297,6 +297,83 @@ it('blocks A after A to B to A, including stale reconciliation and retries', asy
 });
 
 it.each([
+  { label: 'a new selection', change: { selectionId: 'second' } },
+  { label: 'the same selection', change: {} },
+  { label: 'another customer', change: { selectionId: 'second', customerId: SECOND_USER_ID } },
+  { label: 'a refreshed session', change: { sessionId: 'refreshed' } },
+])(
+  'never creates a second order for the same opening after success: $label',
+  async ({ change }) => {
+    const { machine, open, fetchMock, key } = setup();
+    fetchMock.mockResolvedValueOnce(Response.json({ order: CREATED }, { status: 201 }));
+    await machine.submit(draft());
+    expect(machine.getState().status).toBe('created');
+    // Temporary readiness loss or a host unmount closes the visit; the opening stays complete.
+    machine.close();
+    const returned = open({ ...SCOPE, ...change });
+    expect(returned.getState()).toEqual({ status: 'completed' });
+    await returned.submit(draft());
+    await returned.retry();
+    returned.reconcile('verifiedNotCreated');
+    expect(returned.getState()).toEqual({ status: 'completed' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(key).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('permits a fresh opening or another account after success', async () => {
+  const { machine, open, fetchMock } = setup();
+  fetchMock.mockResolvedValueOnce(Response.json({ order: CREATED }, { status: 201 }));
+  await machine.submit(draft());
+  expect(open({ ...SCOPE, openId: 'fresh' }).getState()).toEqual({ status: 'ready' });
+  expect(open({ ...SCOPE, userId: SECOND_USER_ID }).getState()).toEqual({ status: 'ready' });
+  expect(open({ ...SCOPE, workspaceId: SECOND_WORKSPACE_ID }).getState()).toEqual({
+    status: 'ready',
+  });
+});
+
+it('keeps an uncertain reconciliation across a completed opening and a fresh one', async () => {
+  const { machine, open, fetchMock } = setup();
+  fetchMock.mockRejectedValueOnce(new Error());
+  await machine.submit(draft());
+  expect(machine.getState().status).toBe('uncertain');
+  machine.close();
+  const fresh = open({ ...SCOPE, openId: 'fresh' });
+  expect(fresh.getState()).toEqual({ status: 'reconciliationRequired' });
+  await fresh.submit(draft());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fresh.reconcile('verifiedCreated');
+  expect(open({ ...SCOPE, openId: 'fresh', selectionId: 'again' }).getState()).toEqual({
+    status: 'completed',
+  });
+  expect(open({ ...SCOPE, openId: 'later' }).getState()).toEqual({ status: 'ready' });
+});
+
+it('completes the opening that made the uncertain attempt when another opening verifies it created', async () => {
+  const { machine, open, fetchMock } = setup();
+  fetchMock.mockRejectedValueOnce(new Error());
+  await machine.submit(draft());
+  machine.close();
+  const verifier = open({ ...SCOPE, openId: 'verifier' });
+  expect(verifier.getState()).toEqual({ status: 'reconciliationRequired' });
+  verifier.reconcile('verifiedCreated');
+  const original = open({ ...SCOPE, selectionId: 'again' });
+  expect(original.getState()).toEqual({ status: 'completed' });
+  await original.submit(draft());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(open({ ...SCOPE, openId: 'fresh' }).getState()).toEqual({ status: 'ready' });
+});
+
+it('lets the opening that made an uncertain attempt continue after another verifies nothing was created', async () => {
+  const { machine, open, fetchMock } = setup();
+  fetchMock.mockRejectedValueOnce(new Error());
+  await machine.submit(draft());
+  machine.close();
+  open({ ...SCOPE, openId: 'verifier' }).reconcile('verifiedNotCreated');
+  expect(open({ ...SCOPE, selectionId: 'again' }).getState()).toEqual({ status: 'ready' });
+});
+
+it.each([
   null,
   { permissions: [] },
   { writeAccess: false },
@@ -549,5 +626,7 @@ it('clears a confirmed result on close without creating an unresolved marker', a
   await machine.submit(draft());
   machine.close();
   expect(machine.getState()).toEqual({ status: 'closed' });
-  expect(open(SCOPE).getState()).toEqual({ status: 'ready' });
+  // The same opening is complete, but no uncertain-order marker was left for a fresh one.
+  expect(open(SCOPE).getState()).toEqual({ status: 'completed' });
+  expect(open({ ...SCOPE, openId: 'fresh' }).getState()).toEqual({ status: 'ready' });
 });

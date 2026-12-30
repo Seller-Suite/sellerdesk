@@ -16,7 +16,7 @@ import {
   searchError,
   searchResponse,
 } from '../manualOrder/utils/pickerApi';
-import { createFakeApi } from '../utils/fakeApi';
+import { createFakeApi, type FakeRequest } from '../utils/fakeApi';
 import { buildPublicOrder } from '../utils/orderFixtures';
 
 const ORDER = buildPublicOrder();
@@ -72,13 +72,16 @@ async function setup(
   scope = SCOPE,
   write?: () => Promise<Response>,
   grantScope = scope,
-  verify: VerifyOrderWrite | null = async (request) => proof(request)
+  verify: VerifyOrderWrite | null = async (request) => proof(request),
+  catalog?: (request: FakeRequest) => Response | Promise<Response> | undefined
 ) {
   const onAccessLost = jest.fn();
   let refused = false;
   const api = createFakeApi((request) => {
     const prefix = '/api/workspaces/' + SCOPE.workspaceId;
     if (refused) return searchError(403, 'forbidden');
+    const custom = request.path === prefix + '/products/variants' ? catalog?.(request) : undefined;
+    if (custom) return custom;
     if (request.method === 'POST' && request.path === prefix + '/order-customers/search')
       return searchResponse([ASHA, ROHAN]);
     if (request.method === 'GET' && request.path === prefix + '/products/variants')
@@ -96,11 +99,11 @@ async function setup(
       }
     : undefined;
   // Keep the same provider while changing the visit.
-  function view(current: typeof SCOPE, open = true) {
+  function view(current: typeof SCOPE, open = true, granted = capability) {
     return (
       <ApiClientProvider client={api.client}>
         <CreateOrderDraftScreen
-          capability={capability}
+          capability={granted}
           verifyWrite={verify ?? undefined}
           scope={current}
           open={open}
@@ -117,6 +120,9 @@ async function setup(
       refused = true;
     },
     change: (next: typeof SCOPE, open = true) => rendered.rerender(view(next, open)),
+    // Open a new opening that the host has granted for exactly its own scope.
+    reopen: (next: typeof SCOPE) =>
+      rendered.rerender(view(next, true, capability && { ...capability, scope: next })),
   };
 }
 
@@ -511,4 +517,105 @@ it('refreshes separately before each dispatch while preserving the retry body an
   expect(writes).toHaveLength(2);
   expect(writes[0]?.idempotencyKey).toBeTruthy();
   expect(writes[1]).toEqual(writes[0]);
+});
+
+// Return a server-shaped 201 that matches the prepared draft.
+function created() {
+  return Response.json(
+    {
+      order: {
+        ...ORDER,
+        status: 'new',
+        version: 1,
+        updatedAt: ORDER.createdAt,
+        customerId: ASHA.customerId,
+      },
+    },
+    { status: 201 }
+  );
+}
+
+it('never posts a second order for the same opening after success, then allows a fresh opening', async () => {
+  const write = jest.fn(async () => created());
+  const { api, change, reopen } = await setup(SCOPE, write);
+  await prepare();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  expect(await screen.findByText('Order created')).toBeOnTheScreen();
+  // The host unmounts and the same caller opening returns, as after a temporary readiness loss.
+  await change(SCOPE, false);
+  await change(SCOPE);
+  await search();
+  await fireEvent.press(await screen.findByTestId('customer-picker-result-' + ASHA.customerId));
+  expect(screen.getByText(/order was already created from this opening/i)).toBeOnTheScreen();
+  expect(screen.queryByTestId('draft-create')).toBeNull();
+  expect(write).toHaveBeenCalledTimes(1);
+  await reopen({ ...SCOPE, openId: 'fresh' });
+  await prepare();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  expect(await screen.findByText('Order created')).toBeOnTheScreen();
+  const keys = api.requests.filter((r) => r.path.endsWith('/orders')).map((r) => r.idempotencyKey);
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBeTruthy();
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
+/** Answers catalog search A only when released, and search B at once. */
+function lateCatalog() {
+  let refuse!: () => void;
+  const pending = new Promise<Response>((resolve) => {
+    refuse = () => resolve(searchError(403, 'forbidden'));
+  });
+  const catalog = (request: FakeRequest) => {
+    if (request.search.includes('q=a')) return pending;
+    if (request.search.includes('q=b')) return Response.json({ items: [VARIANT], cursor: null });
+    return undefined;
+  };
+  return { catalog, refuse };
+}
+
+/** Submits a literal catalog search through the visible product picker. */
+async function searchCatalog(text: string) {
+  const input = screen.getByTestId('product-picker-search-input');
+  await fireEvent.changeText(input, text);
+  await fireEvent(input, 'submitEditing');
+}
+
+it('closes the entire editor when catalog search A is refused after search B succeeded', async () => {
+  const write = jest.fn(async () => created());
+  const verify = jest.fn(async (request: Check) => proof(request));
+  const { catalog, refuse } = lateCatalog();
+  const { onAccessLost } = await setup(SCOPE, write, SCOPE, verify, catalog);
+  await prepare();
+  // Keep the live review action, as a delayed native press would.
+  const retainedCreate = screen.getByTestId('draft-create');
+  await searchCatalog('a');
+  await searchCatalog('b');
+  await waitFor(() => expect(screen.getByTestId('product-picker-results')).toBeOnTheScreen());
+  await act(async () => refuse());
+  await waitFor(() => expect(onAccessLost).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('manual-order-draft')).toBeNull();
+  expect(screen.queryByTestId('draft-create')).toBeNull();
+  // A stale press has nothing to act on, and must not reach verification or the network.
+  await act(async () => {
+    try {
+      fireEvent.press(retainedCreate);
+    } catch {
+      // The element was unmounted with the editor.
+    }
+  });
+  expect(verify).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('ignores a late catalog refusal from an old authenticated identity', async () => {
+  const { catalog, refuse } = lateCatalog();
+  const { onAccessLost, change } = await setup(SCOPE, undefined, SCOPE, undefined, catalog);
+  await select();
+  await searchCatalog('a');
+  await change({ ...SCOPE, sessionId: 'next' });
+  await select();
+  await act(async () => refuse());
+  expect(onAccessLost).not.toHaveBeenCalled();
+  expect(screen.getByTestId('manual-order-draft')).toBeOnTheScreen();
 });

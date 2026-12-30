@@ -27,15 +27,17 @@ function scopeIdentity(scope: SubmissionScope | null) {
 }
 
 // Keep one coordinator above the editor across openings and session changes.
-// Only opaque account, workspace and customer IDs survive an unresolved close.
+// Only opaque account, workspace, customer and opening IDs survive an unresolved close.
 export function createOrderSubmission() {
-  const unresolved = new Set<string>();
+  // Each uncertain customer context remembers every opening that left an unverified attempt.
+  const unresolved = new Map<string, Set<string>>();
+  const completed = new Set<string>();
   let closeCurrent: (() => void) | undefined;
 
   // Replace the visit even when the same customer returns. Forward permission changes to updateScope.
   function open(client: ApiClient, scope: SubmissionScope, generateKey: () => string) {
     closeCurrent?.();
-    const visit = createVisit(client, scope, generateKey, unresolved, release);
+    const visit = createVisit(client, scope, generateKey, { unresolved, completed }, release);
     closeCurrent = visit.close;
     return visit;
   }
@@ -52,25 +54,33 @@ function createVisit(
   client: ApiClient,
   scope: SubmissionScope,
   generateKey: () => string,
-  unresolved: Set<string>,
+  { unresolved, completed }: { unresolved: Map<string, Set<string>>; completed: Set<string> },
   release: (close: () => void) => void
 ) {
   const identity = scopeIdentity(scope);
   const { workspaceId, customerId } = scope;
+  // One opening creates at most one order, whatever customer or selection it later shows.
+  const opening = JSON.stringify([scope.userId, workspaceId?.toLowerCase(), scope.openId]);
   const context = JSON.stringify([
     scope.userId,
     workspaceId?.toLowerCase(),
     customerId?.toLowerCase(),
   ]);
   let state: SubmissionState = {
-    status: !identity ? 'closed' : unresolved.has(context) ? 'reconciliationRequired' : 'ready',
+    status: !identity
+      ? 'closed'
+      : completed.has(opening)
+        ? 'completed'
+        : unresolved.has(context)
+          ? 'reconciliationRequired'
+          : 'ready',
   };
   let active: AbortController | undefined;
   let pending: { input: CreateManualOrderInput; idempotencyKey: string } | undefined;
 
   // Drop the private snapshot before abort listeners or late completions can run.
   function close() {
-    if (pending) unresolved.add(context);
+    if (pending) unresolved.set(context, (unresolved.get(context) ?? new Set()).add(opening));
     state = { status: 'closed' };
     release(close);
     pending = undefined;
@@ -85,9 +95,14 @@ function createVisit(
     if (state.status !== 'reconciliationRequired' && state.status !== 'uncertain') return;
     if (result !== 'verifiedCreated' && result !== 'verifiedNotCreated') return;
     pending = undefined;
+    const attempts = unresolved.get(context) ?? [];
     unresolved.delete(context);
-    if (result === 'verifiedCreated') close();
-    else state = { status: 'ready' };
+    if (result === 'verifiedCreated') {
+      // The order exists, so every opening that attempted it is finished, not just this one.
+      for (const attempted of attempts) completed.add(attempted);
+      completed.add(opening);
+      close();
+    } else state = { status: 'ready' };
   }
 
   // Permanently invalidate callbacks when this opening loses its authority.
@@ -113,6 +128,7 @@ function createVisit(
         state = { status: 'uncertain' };
         return;
       }
+      completed.add(opening);
       state = { status: 'created', outcome };
       pending = undefined;
     } catch (error) {
