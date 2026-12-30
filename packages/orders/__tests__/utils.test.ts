@@ -86,7 +86,7 @@ describe('toOrderErrorView', () => {
   it('reports a network failure when the request could not be sent', () => {
     expect(toOrderErrorView(new TypeError('Failed to fetch'))).toEqual({
       kind: 'network',
-      message: ORDER_DETAIL_STRINGS.networkBody,
+      message: 'We could not reach SellerSet. Check your connection and try again.',
       fields: {},
     });
   });

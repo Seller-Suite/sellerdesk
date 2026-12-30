@@ -30,5 +30,5 @@ export const shellStrings = {
   loading: 'Opening your business',
   overviewScreenTitle: 'Overview',
   accountSettingsScreenTitle: 'Account settings',
-  indexScreenTitle: 'SellerDesk',
+  indexScreenTitle: 'SellerSet',
 } as const;
