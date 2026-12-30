@@ -32,6 +32,7 @@ export function requireWorkspace(
       memberId: membership.memberId,
       role: membership.role,
       permissions: permissionsForRole(membership.role),
+      ...(membership.currency !== undefined ? { currency: membership.currency } : {}),
     });
     return next();
   };
