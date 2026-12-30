@@ -57,6 +57,7 @@ it('requires the current public version in the read-only order detail contract',
     fulfilmentStatus: 'unfulfilled',
     returnStatus: 'none',
     version: 2,
+    fulfilmentMethod: 'courier',
     items: [
       {
         lineId: '44444444-4444-4444-8444-444444444444',

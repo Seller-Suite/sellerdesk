@@ -67,6 +67,7 @@ export function buildOrderDetail(overrides: Partial<OrderDetailView> = {}): Orde
     paymentStatus: 'unpaid',
     fulfilmentStatus: 'unfulfilled',
     returnStatus: 'none',
+    fulfilmentMethod: 'courier',
     items: [buildOrderItem()],
     totals: {
       subtotalMinor: 99800,

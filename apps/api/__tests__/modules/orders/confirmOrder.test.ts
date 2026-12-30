@@ -31,6 +31,7 @@ const order = {
   paymentStatus: 'unpaid',
   fulfilmentStatus: 'unfulfilled',
   returnStatus: 'none',
+  fulfilmentMethod: 'courier',
   subtotalMinor: 300,
   discountMinor: 0,
   taxMinor: 0,

@@ -15,6 +15,7 @@ export const PUBLIC_ORDER = {
   paymentStatus: 'unpaid',
   fulfilmentStatus: 'unfulfilled',
   returnStatus: 'none',
+  fulfilmentMethod: 'courier',
   items: [
     {
       lineId: LINE_ID,

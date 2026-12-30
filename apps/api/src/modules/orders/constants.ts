@@ -4,6 +4,8 @@ export const ORDERS_ROUTE_SEGMENT = 'orders';
 
 export const ORDER_MESSAGES = {
   WRITES_DISABLED: 'Changing orders is not available yet.',
+  CLIENT_UPGRADE_REQUIRED:
+    'This order uses a fulfilment method this version of the app cannot show or change. Update the app to continue.',
   VALIDATION_FAILED: 'Check the order details.',
   IDEMPOTENCY_CONFLICT: 'This request does not match the original.',
   IDEMPOTENCY_KEY_REQUIRED: 'Send an Idempotency-Key header of printable characters, up to 128.',

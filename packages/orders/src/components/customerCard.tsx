@@ -13,12 +13,14 @@ export function CustomerCard({
   order: Pick<PublicOrder, 'customerId' | 'conversationId' | 'shippingAddress'>;
 }) {
   const { shippingAddress } = order;
-  const addressLines = [
-    shippingAddress.line1,
-    shippingAddress.line2,
-    `${shippingAddress.city}, ${shippingAddress.state} ${shippingAddress.postalCode}`,
-    shippingAddress.country,
-  ].filter((line): line is string => Boolean(line));
+  const addressLines = shippingAddress
+    ? [
+        shippingAddress.line1,
+        shippingAddress.line2,
+        `${shippingAddress.city}, ${shippingAddress.state} ${shippingAddress.postalCode}`,
+        shippingAddress.country,
+      ].filter((line): line is string => Boolean(line))
+    : [];
 
   return (
     <SectionCard heading={ORDER_DETAIL_STRINGS.customerHeading} testID="order-customer">
@@ -27,22 +29,30 @@ export function CustomerCard({
           label={ORDER_DETAIL_STRINGS.customerRecord}
           value={`···${order.customerId.slice(-6)}`}
         />
-        <KeyValueRow
-          label={ORDER_DETAIL_STRINGS.recipientLabel}
-          value={shippingAddress.recipientName}
-        />
-        <KeyValueRow label={ORDER_DETAIL_STRINGS.phoneLabel} value={shippingAddress.phone} />
+        {shippingAddress ? (
+          <>
+            <KeyValueRow
+              label={ORDER_DETAIL_STRINGS.recipientLabel}
+              value={shippingAddress.recipientName}
+            />
+            <KeyValueRow label={ORDER_DETAIL_STRINGS.phoneLabel} value={shippingAddress.phone} />
+          </>
+        ) : null}
       </Box>
-      <Text accessibilityRole="header" className="pt-2" variant="label">
-        {ORDER_DETAIL_STRINGS.shippingHeading}
-      </Text>
-      <Box className="gap-1" testID="order-address">
-        {addressLines.map((line) => (
-          <Text key={line} className="text-foreground" variant="body">
-            {line}
+      {shippingAddress ? (
+        <>
+          <Text accessibilityRole="header" className="pt-2" variant="label">
+            {ORDER_DETAIL_STRINGS.shippingHeading}
           </Text>
-        ))}
-      </Box>
+          <Box className="gap-1" testID="order-address">
+            {addressLines.map((line) => (
+              <Text key={line} className="text-foreground" variant="body">
+                {line}
+              </Text>
+            ))}
+          </Box>
+        </>
+      ) : null}
       <Text className="text-muted-foreground" variant="caption">
         {order.conversationId ? 'Linked to a conversation.' : ORDER_DETAIL_STRINGS.noConversation}
       </Text>

@@ -69,6 +69,54 @@ The server snapshots each item (product name, variant label, SKU, unit price, ta
 and amounts) and the address (recipient, E.164 phone, lines, city, state, postal code, country; a
 six-digit PIN when the country is IN). Later catalog or customer edits never rewrite an order.
 
+### Fulfilment method and the conditional address (migration 0021)
+
+An order has a `fulfilmentMethod`: `courier`, `local_delivery`, `pickup` or `counter`. A request that
+omits it means `courier`, so every client written before the field existed keeps working.
+
+- **Address:** `courier` and `local_delivery` require a `shippingAddress` (the same snapshot rules as
+  before). `pickup` and `counter` must not carry one (422 on field `shippingAddress`); no personal
+  address data is stored for them, and the public order returns `shippingAddress: null`. The route
+  schema, the service and a database check (`orders_address_by_method`) all enforce the pairing.
+- **Immutable:** the method is part of the creation snapshot; the `orders_guard_update` trigger refuses
+  to change it, with the totals and address.
+- **Idempotency:** the request hash covers the method. A courier request, with the method omitted or
+  explicit, keeps the exact canonical form it had before, so a key stored by earlier code still replays.
+  Reusing a key with another method (or with an address added or removed) is a 409 `idempotency_conflict`.
+- **Unchanged:** the fulfilment status machine, stock reservation on confirm, deduction on ship, release
+  on cancel, restock, shipping charge arithmetic and the payment ledger do not depend on the method.
+  An address-free order still moves packed, shipped, delivered; a hand-over in person is recorded with
+  those same steps.
+- **UNRESOLVED (not specified by the product docs, so no policy was added):** whether pickup or counter
+  orders may carry a shipping charge (nothing is enforced; the server accepts and totals whatever
+  `shippingMinor` is sent), and separate status labels for pickup or counter (they reuse packed, shipped,
+  delivered). Both need a product decision before any rule or label is built.
+
+#### Rollout contract: old and new clients (`@repo/contracts` `orderContract`)
+
+The public order gained `fulfilmentMethod` and a nullable `shippingAddress`, and the old strict response
+schema rejects any extra key, so "deploy server and client together" is not safe. The shape is negotiated
+per request instead.
+
+- **Signal:** the request `Accept` header. A client that understands the new shape sends
+  `application/vnd.sellerdesk.orders.v2+json, application/json;q=0.9`. That media type is CORS-safelisted
+  (no new preflight) and an old server ignores it. The server always sends `Vary: Accept`.
+- **Default (no v2 in `Accept`) is the legacy contract.** A courier order with an address is answered
+  in the original strict shape (it parses with the frozen old schema): no `fulfilmentMethod`, `shippingAddress` present. This holds
+  for detail, create (201 and idempotent replay 200), and every lifecycle and payment endpoint. Lists
+  never carried the address or method and are unchanged.
+- **Legacy caller, order it cannot represent** (`local_delivery`, `pickup`, `counter`, or no address):
+  `426` with the typed error `client_upgrade_required`. The server never invents an address, drops the
+  row, or returns the new fields to a caller that did not ask. Reads (GET detail) refuse; every mutating
+  `/:orderId/...` route refuses before writing, so a refused call changes nothing. Creating a non-courier
+  order as a legacy caller is refused before the write. A replay of a key under the other contract
+  returns the stored order projected for the caller (200), the same key with a different body stays 409.
+  Order of checks is unchanged: the writes-enabled gate answers first (503), unknown or foreign ids are 404.
+- **New client against an old server:** the client parses either the current shape or the legacy shape
+  (lifted to `fulfilmentMethod: 'courier'`), so legitimate old courier responses still parse. An old server
+  rejects non-courier creation (422), which is the expected, safe outcome.
+- **Gate unchanged:** the order-writes gate stays default-off; nothing here enables it.
+
 ## 4. Stock
 
 Per variant: `onHand` (physical), `reserved` (promised to orders), `available = onHand − reserved`.

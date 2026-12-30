@@ -7,7 +7,6 @@ import {
   catalogVariantDetails,
   productCreateRequests,
   productVariants,
-  orders,
   orderItems,
 } from '@repo/database';
 import { sql } from 'drizzle-orm';
@@ -15,7 +14,11 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 
 import { createProduct } from '../../src/modules/productManagement/createProduct';
 import { catalogWritePolicy } from '../../src/modules/productManagement/policy';
-import { createOrder, orderTenant } from '../utils/orderFixtures';
+import {
+  createOrderBeforeFulfilmentMethod,
+  readOrdersWithoutFulfilmentMethod,
+} from '../utils/legacyOrders';
+import { orderTenant } from '../utils/orderFixtures';
 import { addCatalogMember, catalogTenant } from '../utils/productFixtures';
 import {
   createTestDatabase,
@@ -52,7 +55,7 @@ describe('catalog enrichment upgrade preserves legacy variants, orders and durab
   it('migrates existing data without rewriting prices or order snapshots, and still replays the legacy key', async () => {
     const db = test.db;
     const tenant = await orderTenant(db);
-    await createOrder(db, tenant);
+    await createOrderBeforeFulfilmentMethod(db, tenant);
     const actor = await addCatalogMember(db, tenant.workspaceId, WorkspaceRole.ADMIN);
     const request = {
       actor,
@@ -61,7 +64,7 @@ describe('catalog enrichment upgrade preserves legacy variants, orders and durab
     };
     const legacy = await createProduct(db, request, catalogWritePolicy);
     const beforeVariants = await db.select().from(productVariants).orderBy(productVariants.id);
-    const beforeOrders = await db.select().from(orders).orderBy(orders.id);
+    const beforeOrders = await readOrdersWithoutFulfilmentMethod(db);
     const beforeLines = await db.select().from(orderItems).orderBy(orderItems.id);
     const beforeKeys = await db
       .select()
@@ -96,7 +99,7 @@ describe('catalog enrichment upgrade preserves legacy variants, orders and durab
     expect(await db.select().from(productVariants).orderBy(productVariants.id)).toEqual(
       beforeVariants
     );
-    expect(await db.select().from(orders).orderBy(orders.id)).toEqual(beforeOrders);
+    expect(await readOrdersWithoutFulfilmentMethod(db)).toEqual(beforeOrders);
     expect(await db.select().from(orderItems).orderBy(orderItems.id)).toEqual(beforeLines);
     expect(
       await db.select().from(productCreateRequests).orderBy(productCreateRequests.productId)

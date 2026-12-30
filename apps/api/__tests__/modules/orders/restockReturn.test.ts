@@ -48,6 +48,7 @@ function orderRow(overrides: Row = {}): Row {
     paymentStatus: 'partially_paid',
     fulfilmentStatus: 'delivered',
     returnStatus: 'received',
+    fulfilmentMethod: 'courier',
     subtotalMinor: 100,
     discountMinor: 0,
     taxMinor: 5,

@@ -2,11 +2,16 @@ import {
   addressSnapshotSchema,
   canonicalizeCreateOrderInput,
   createManualOrderInputSchema,
+  FULFILMENT_ADDRESS_MESSAGES,
+  FULFILMENT_METHODS,
+  fulfilmentMethodNeedsAddress,
+  fulfilmentMethodSchema,
   orderRecordSchema,
   OrderDomainError,
   orderVersionPreconditionSchema,
   restockReturnInputSchema,
   publicOrderSchema,
+  resolveFulfilmentMethod,
   toPublicOrder,
   type OrderRecord,
 } from '../../src';
@@ -58,6 +63,7 @@ const record: OrderRecord = {
   paymentStatus: 'unpaid',
   fulfilmentStatus: 'unfulfilled',
   returnStatus: 'none',
+  fulfilmentMethod: 'courier',
   items: [{ ...item, purchasePriceMinor: 6_000 }],
   totals: {
     subtotalMinor: 20_000,
@@ -164,6 +170,7 @@ describe('public order privacy', () => {
         'paymentStatus',
         'fulfilmentStatus',
         'returnStatus',
+        'fulfilmentMethod',
         'items',
         'totals',
         'shippingAddress',
@@ -310,5 +317,97 @@ describe('restock return input', () => {
     for (const value of invalid) {
       expect(restockReturnInputSchema.safeParse(value).success).toBe(false);
     }
+  });
+});
+
+describe('fulfilment method and shipping address', () => {
+  const parse = (value: unknown) => createManualOrderInputSchema.safeParse(value);
+  const { shippingAddress: _address, ...withoutAddress } = input;
+
+  /** The message the schema reports against the shipping address field, or undefined when it accepts. */
+  function addressMessage(value: unknown) {
+    const result = parse(value);
+    return result.success
+      ? undefined
+      : result.error.issues.find((issue) => issue.path.join('.') === 'shippingAddress')?.message;
+  }
+
+  it('lists the four approved methods and rejects any other', () => {
+    expect([...FULFILMENT_METHODS]).toEqual(['courier', 'local_delivery', 'pickup', 'counter']);
+    expect(fulfilmentMethodSchema.safeParse('drone').success).toBe(false);
+    expect(parse({ ...input, fulfilmentMethod: 'drone' }).success).toBe(false);
+    expect(parse({ ...input, fulfilmentMethod: 'COURIER' }).success).toBe(false);
+  });
+
+  it('keeps a request made before methods existed valid and means courier', () => {
+    const parsed = createManualOrderInputSchema.parse(input);
+    expect(parsed.fulfilmentMethod).toBeUndefined();
+    expect(resolveFulfilmentMethod(parsed)).toBe('courier');
+    expect(addressMessage(withoutAddress)).toBe(FULFILMENT_ADDRESS_MESSAGES.ADDRESS_REQUIRED);
+  });
+
+  it.each(['courier', 'local_delivery'] as const)('%s needs an address', (fulfilmentMethod) => {
+    expect(fulfilmentMethodNeedsAddress(fulfilmentMethod)).toBe(true);
+    expect(parse({ ...input, fulfilmentMethod }).success).toBe(true);
+    expect(addressMessage({ ...withoutAddress, fulfilmentMethod })).toBe(
+      FULFILMENT_ADDRESS_MESSAGES.ADDRESS_REQUIRED
+    );
+  });
+
+  it.each(['pickup', 'counter'] as const)('%s takes no address', (fulfilmentMethod) => {
+    expect(fulfilmentMethodNeedsAddress(fulfilmentMethod)).toBe(false);
+    const parsed = createManualOrderInputSchema.parse({ ...withoutAddress, fulfilmentMethod });
+    expect(parsed.shippingAddress).toBeUndefined();
+    expect(addressMessage({ ...input, fulfilmentMethod })).toBe(
+      FULFILMENT_ADDRESS_MESSAGES.ADDRESS_NOT_ALLOWED
+    );
+  });
+
+  it('still validates an address that a method needs', () => {
+    const badPin = { ...address, postalCode: '12' };
+    expect(
+      parse({ ...input, fulfilmentMethod: 'local_delivery', shippingAddress: badPin }).success
+    ).toBe(false);
+  });
+
+  it('keeps the canonical form of a courier request unchanged, so an old idempotency key still replays', () => {
+    // The form a request had before methods existed: sorted keys, defaults filled, no method.
+    const legacyForm =
+      '{"customerId":"11111111-1111-4111-8111-111111111111",' +
+      '"lines":[{"discountMinor":0,"quantity":2,"variantId":"22222222-2222-4222-8222-222222222222"}],' +
+      '"shippingAddress":{"city":"Bengaluru","country":"IN","line1":"1 Example Road","phone":"+12025550123","postalCode":"560001","recipientName":"Test Recipient","state":"Karnataka"},' +
+      '"shippingMinor":0}';
+    expect(canonicalizeCreateOrderInput(input)).toBe(legacyForm);
+    expect(canonicalizeCreateOrderInput({ ...input, fulfilmentMethod: 'courier' })).toBe(
+      legacyForm
+    );
+  });
+
+  it('canonicalises every other method differently, so a reused key with a changed method conflicts', () => {
+    const forms = new Set([
+      canonicalizeCreateOrderInput(input),
+      canonicalizeCreateOrderInput({ ...input, fulfilmentMethod: 'local_delivery' }),
+      canonicalizeCreateOrderInput({ ...withoutAddress, fulfilmentMethod: 'pickup' }),
+      canonicalizeCreateOrderInput({ ...withoutAddress, fulfilmentMethod: 'counter' }),
+    ]);
+    expect(forms.size).toBe(4);
+  });
+
+  it('returns the method and a null address for an address-free order, and no extra address fields', () => {
+    const { shippingAddress: _stored, ...rest } = record;
+    const pickup = toPublicOrder({
+      ...rest,
+      fulfilmentMethod: 'pickup',
+      shippingAddress: null,
+    } as OrderRecord);
+    expect(pickup.fulfilmentMethod).toBe('pickup');
+    expect(pickup.shippingAddress).toBeNull();
+    expect(toPublicOrder(record)).toMatchObject({
+      fulfilmentMethod: 'courier',
+      shippingAddress: address,
+    });
+    expect(orderRecordSchema.safeParse({ ...record, fulfilmentMethod: 'drone' }).success).toBe(
+      false
+    );
   });
 });

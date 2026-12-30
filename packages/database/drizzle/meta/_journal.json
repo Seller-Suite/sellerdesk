@@ -148,6 +148,13 @@
       "when": 1798568109995,
       "tag": "0020_catalog_options_discounts",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798607919464,
+      "tag": "0021_order_fulfilment_method",
+      "breakpoints": true
     }
   ]
 }

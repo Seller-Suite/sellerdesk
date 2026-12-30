@@ -183,6 +183,7 @@ export * from './orders/payments';
 export * from './orders/orders';
 export * from './orders/orderRead';
 export * from './orders/lifecycle';
+export * from './orders/orderContract';
 export { stableStringify } from './orders/utils';
 export * from './orders/catalog';
 

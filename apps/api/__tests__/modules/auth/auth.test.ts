@@ -1,6 +1,7 @@
 import { createInboxRoutes } from '../../../src/modules/inbox/routes';
 import { LEDGER_MESSAGES } from '../../../src/modules/orderPayments/constants';
 import { createOrderPaymentRoutes } from '../../../src/modules/orderPayments/routes';
+import { speakingFulfilmentContract } from '../../utils/orderContract';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
@@ -84,37 +85,39 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
     Response.json({ path: new URL(request.url).pathname, method: request.method })
   );
   return {
-    app: createApp({
-      inboxRoutes,
-      productRoutes,
-      orderRoutes,
-      orderPaymentRoutes,
-      corsOrigins: [origin],
-      webhookRoutes: metaWebhook({
-        db,
-        provider: PROVIDER,
-      }),
-      authHandler: createAuthRouter({
-        auth: { handler: authHandler, api: { getSession: async () => null } },
-        db,
-        socialProviders: [],
-        mailEnabled: false,
-        otpGuards: createOtpGuards(createMemoryRateLimiter()),
-        findEmailAccount: async () => null,
-      }),
-      workspaceRoutes: createWorkspaceRoutes({
-        getSessionUser: async () => null,
-        findMembership: async () => null,
-        listWorkspaces: async () => [],
-        createWorkspace: async () => ({
-          status: 'limit_reached',
-          limitKey: 'workspaces.max',
-          limit: 0,
-          current: 0,
+    app: speakingFulfilmentContract(
+      createApp({
+        inboxRoutes,
+        productRoutes,
+        orderRoutes,
+        orderPaymentRoutes,
+        corsOrigins: [origin],
+        webhookRoutes: metaWebhook({
+          db,
+          provider: PROVIDER,
         }),
-        listMembers: async () => [],
-      }),
-    }),
+        authHandler: createAuthRouter({
+          auth: { handler: authHandler, api: { getSession: async () => null } },
+          db,
+          socialProviders: [],
+          mailEnabled: false,
+          otpGuards: createOtpGuards(createMemoryRateLimiter()),
+          findEmailAccount: async () => null,
+        }),
+        workspaceRoutes: createWorkspaceRoutes({
+          getSessionUser: async () => null,
+          findMembership: async () => null,
+          listWorkspaces: async () => [],
+          createWorkspace: async () => ({
+            status: 'limit_reached',
+            limitKey: 'workspaces.max',
+            limit: 0,
+            current: 0,
+          }),
+          listMembers: async () => [],
+        }),
+      })
+    ),
     authHandler,
     productCalls: productDb.calls,
     createOrder,

@@ -49,6 +49,22 @@ describe('normalizeOrderInput and hashOrderRequest', () => {
     ).toBe(lower);
   });
 
+  it('hashes a courier request the same with the method omitted or explicit, and a different method differently', () => {
+    const omitted = hashOrderRequest(WORKSPACE, MEMBER, normalizeOrderInput(input));
+    const explicit = hashOrderRequest(
+      WORKSPACE,
+      MEMBER,
+      normalizeOrderInput({ ...input, fulfilmentMethod: 'courier' })
+    );
+    const local = hashOrderRequest(
+      WORKSPACE,
+      MEMBER,
+      normalizeOrderInput({ ...input, fulfilmentMethod: 'local_delivery' })
+    );
+    expect(explicit).toBe(omitted);
+    expect(local).not.toBe(omitted);
+  });
+
   it('changes with the workspace, the acting member and the request', () => {
     const base = hashOrderRequest(WORKSPACE, MEMBER, normalizeOrderInput(input));
     expect(
@@ -94,6 +110,7 @@ describe('toOrderRecord', () => {
     paymentStatus: 'unpaid',
     fulfilmentStatus: 'unfulfilled',
     returnStatus: 'none',
+    fulfilmentMethod: 'courier',
     subtotalMinor: 100,
     discountMinor: 0,
     taxMinor: 5,
@@ -119,7 +136,7 @@ describe('toOrderRecord', () => {
 
   it('maps rows to the stored record, omitting an empty second address line', () => {
     const record = toOrderRecord(order, []);
-    expect(record.shippingAddress.line2).toBeUndefined();
+    expect(record.shippingAddress?.line2).toBeUndefined();
     expect(record.createdAt).toBe(when.toISOString());
     expect(record.items).toEqual([]);
     const withLine2 = toOrderRecord({ ...order, shipLine2: 'Flat 2' }, [
@@ -140,8 +157,30 @@ describe('toOrderRecord', () => {
         totalMinor: 105,
       } as unknown as typeof orderItems.$inferSelect,
     ]);
-    expect(withLine2.shippingAddress.line2).toBe('Flat 2');
+    expect(withLine2.shippingAddress?.line2).toBe('Flat 2');
     expect(withLine2.items[0]).toMatchObject({ lineId: 'i1', purchasePriceMinor: 60 });
+  });
+
+  it('maps a pickup or counter row with no address to a null address and keeps its method', () => {
+    const noAddress = {
+      fulfilmentMethod: 'pickup' as const,
+      shipRecipientName: null,
+      shipPhone: null,
+      shipLine1: null,
+      shipLine2: null,
+      shipCity: null,
+      shipState: null,
+      shipPostalCode: null,
+      shipCountry: null,
+    };
+    const record = toOrderRecord({ ...order, ...noAddress }, []);
+    expect(record.shippingAddress).toBeNull();
+    expect(record.fulfilmentMethod).toBe('pickup');
+    expect(toOrderRecord(order, []).fulfilmentMethod).toBe('courier');
+  });
+
+  it('treats a row with only part of an address as having none rather than inventing one', () => {
+    expect(toOrderRecord({ ...order, shipCity: null }, []).shippingAddress).toBeNull();
   });
 
   it('refuses a row without an order number', () => {

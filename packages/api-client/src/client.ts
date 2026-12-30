@@ -1,4 +1,5 @@
 import type { AppType } from '@repo/api';
+import { ORDER_CONTRACT_ACCEPT_VALUE, ORDER_CONTRACT_PATH_PATTERN } from '@repo/contracts';
 import { hc } from 'hono/client';
 
 import { createAuthenticatedFetch, type ApiAuthOptions } from './authenticatedFetch';
@@ -12,11 +13,29 @@ export type ApiClientOptions = {
   auth?: ApiAuthOptions;
 };
 
-// Builds the typed Hono client, wrapping fetch with the session transport when auth options are given.
-export function createApiClient(baseUrl: string, options: ApiClientOptions = {}): ApiClient {
-  const fetchImplementation = options.auth
-    ? createAuthenticatedFetch(options.auth, options.fetch)
-    : options.fetch;
+// Wraps fetch so order requests say, in Accept, that they understand fulfilment methods; Accept is CORS-safelisted and an older server ignores it.
+function withOrderContract(baseFetch?: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const target = baseFetch ?? fetch;
+    const url = input instanceof Request ? input.url : String(input);
+    if (!ORDER_CONTRACT_PATH_PATTERN.test(new URL(url, 'http://localhost').pathname)) {
+      return target(input, init);
+    }
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
+    if (!headers.has('Accept')) {
+      headers.set('Accept', ORDER_CONTRACT_ACCEPT_VALUE);
+    }
+    return target(input, { ...init, headers });
+  };
+}
 
-  return hc<AppType>(baseUrl, fetchImplementation ? { fetch: fetchImplementation } : undefined);
+// Builds the typed Hono client, wrapping fetch with the order contract and, when auth options are given, the session transport.
+export function createApiClient(baseUrl: string, options: ApiClientOptions = {}): ApiClient {
+  const orderAwareFetch = withOrderContract(options.fetch);
+  const fetchImplementation = options.auth
+    ? createAuthenticatedFetch(options.auth, orderAwareFetch)
+    : orderAwareFetch;
+
+  return hc<AppType>(baseUrl, { fetch: fetchImplementation });
 }
