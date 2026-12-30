@@ -1,4 +1,4 @@
-import type { CatalogVariantDetails, WorkspaceRole } from '@repo/contracts';
+import type { CreatedProduct, CreatedProductVariant, WorkspaceRole } from '@repo/contracts';
 import type { Database } from '@repo/database';
 
 /** One open database transaction, as a service receives it inside `db.transaction`. */
@@ -22,35 +22,9 @@ export type CreateProductRequest = {
   input: unknown;
 };
 
-/** A new variant as returned to the client. Cost price, workspace id and internals are never included. */
-export type PublicProductVariant = {
-  id: string;
-  productId: string;
-  sku: string | null;
-  label: string | null;
-  salePriceMinor: number;
-  details?: CatalogVariantDetails;
-  taxBasisPoints: number;
-  status: 'active' | 'archived';
-  stock: { onHand: number; reserved: number; available: number };
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type PublicProduct = {
-  id: string;
-  name: string;
-  description: string | null;
-  category: string | null;
-  status: 'active' | 'archived';
-  /** The workspace's validated currency; every minor-unit price on the product is in it. */
-  currency: string;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-  variants: PublicProductVariant[];
-};
+/** Public catalog records are shared with the typed client; cost and tenant fields are absent. */
+export type PublicProductVariant = CreatedProductVariant;
+export type PublicProduct = CreatedProduct;
 
 /** `replayed` is true when the key had already created this product and nothing new was written. */
 export type CreateProductResult = { product: PublicProduct; replayed: boolean };
