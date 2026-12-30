@@ -116,8 +116,9 @@ per request instead.
   checks pass, a non-courier create body from a legacy caller receives 426 before the service or
   idempotency lookup runs. For requests accepted by those checks and the negotiated contract, creation
   returns 201, a matching replay returns the stored order projected for the caller (200), and a
-  different request for the same key returns 409. The writes-enabled gate answers
-  503 before reading a body or touching the database; unknown or foreign order ids remain 404.
+  different request for the same key returns 409. After authentication and workspace validation, the
+  writes-enabled gate answers 503 before reading a body or accessing order data; unknown or foreign
+  order ids remain 404.
 - **New client against an old server:** the client parses either the current shape or the legacy shape
   (lifted to `fulfilmentMethod: 'courier'`), so legitimate old courier responses still parse. An old server
   rejects non-courier creation (422), which is the expected, safe outcome.
