@@ -55,6 +55,7 @@ describe('ShellBottomNav', () => {
     const menuLabels = (await screen.findAllByRole('menuitem')).map(readAccessibilityLabel);
     expect(menuLabels).toEqual([
       'Overview',
+      'Inventory',
       'Invoices & Payments',
       'Automations',
       'Reports & Analytics',
@@ -90,6 +91,9 @@ describe('ShellBottomNav', () => {
     await fireEvent.press(await screen.findByRole('menuitem', { name: 'Settings' }));
 
     expect(onNavigate).toHaveBeenCalledWith('/account-settings');
+    await fireEvent.press(screen.getByRole('button', { name: 'More' }));
+    await fireEvent.press(await screen.findByRole('menuitem', { name: 'Inventory' }));
+    expect(onNavigate).toHaveBeenCalledWith('/inventory');
   });
 
   it('says a planned module chosen from the More menu is coming soon, and does not navigate', async () => {

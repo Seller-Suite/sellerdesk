@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import { BRAND_MARK_STROKE_WIDTH } from './constants';
 
-// SellerDesk lockup: the shopping-bag mark in a primary tile followed by the product name; the mark uses the on-primary colour.
+// SellerSet lockup: the shopping-bag mark in a primary tile followed by the product name; the mark uses the on-primary colour.
 export function Wordmark() {
   return (
     <View className="flex-row items-center gap-2">
@@ -16,7 +16,7 @@ export function Wordmark() {
         />
       </View>
       <Text className="text-foreground" variant="heading">
-        SellerDesk
+        SellerSet
       </Text>
     </View>
   );

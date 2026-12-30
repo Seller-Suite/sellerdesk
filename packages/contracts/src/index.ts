@@ -189,4 +189,12 @@ export * from './orders/catalog';
 
 export * from './orders/catalogOptions';
 
+export * from './inventory/constants';
+export * from './inventory/stockHistory';
 export * from './orders/customerPicker';
+
+export * from './orders/catalogCreate';
+
+export * from './workspaceWriteCapabilities';
+
+export * from './orders/stockAdjustment';

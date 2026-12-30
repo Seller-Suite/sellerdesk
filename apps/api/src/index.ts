@@ -1,5 +1,6 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { createInventoryRoutes, readStockHistory } from './modules/inventory';
 import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
 import { createManualOrder } from './modules/orders/createOrder';
@@ -95,7 +96,12 @@ const workspaceDependencies = createWorkspacesDependencies(
   db,
   createSessionUserReader(getSession, { requireVerifiedEmail: false })
 );
-const workspaceRoutes = createWorkspaceRoutes(workspaceDependencies);
+// One snapshot of the parsed, default-off runtime gates is shared by the read signal and all existing write routers.
+const writeGates = {
+  orderCreateEnabled: isOrderCreateEnabled(env),
+  catalogWritesEnabled: isCatalogWritesEnabled(env),
+};
+const workspaceRoutes = createWorkspaceRoutes({ ...workspaceDependencies, writeGates });
 // The sender runs only when explicitly enabled; build it before serving so a misconfigured one
 // stops startup. The receive drain follows INBOX_LOOPS_ENABLED alone.
 const senderDeps = isOutboundSenderEnabled(env)
@@ -131,13 +137,13 @@ const orderCustomerRoutes = createOrderCustomerRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
   searchCustomers: (request) => searchOrderCustomers(db, request),
-  createEnabled: isOrderCreateEnabled(env),
+  createEnabled: writeGates.orderCreateEnabled,
 });
 const orderRoutes = createOrderRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
   createOrder: (request) => createManualOrder(db, request),
-  createEnabled: isOrderCreateEnabled(env),
+  createEnabled: writeGates.orderCreateEnabled,
   listOrders: (request) => listOrders(db, request),
   readOrder: (request) => getOrder(db, request),
   confirmOrder: (request) => confirmOrder(db, request),
@@ -161,7 +167,7 @@ const productRoutes = createProductRoutes({
   findMembership: workspaceDependencies.findMembership,
   createProduct: (request) => createProduct(db, request, catalogWritePolicy),
   adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
-  createEnabled: isCatalogWritesEnabled(env),
+  createEnabled: writeGates.catalogWritesEnabled,
 });
 // Payments and refunds share the order-write gate (ORDERS_CREATE_ENABLED), which is off by default.
 const orderPaymentRoutes = createOrderPaymentRoutes({
@@ -169,7 +175,13 @@ const orderPaymentRoutes = createOrderPaymentRoutes({
   findMembership: workspaceDependencies.findMembership,
   recordLedgerEntry: (request) => recordLedgerEntry(db, request),
   readPaymentHistory: (request) => readPaymentHistory(db, request),
-  writesEnabled: isOrderCreateEnabled(env),
+  writesEnabled: writeGates.orderCreateEnabled,
+});
+// Read-only stock movement history; it has no write path, so it needs no gate.
+const inventoryRoutes = createInventoryRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readStockHistory: (request) => readStockHistory(db, request),
 });
 const app = createApp({
   webhookRoutes: metaWebhook({
@@ -185,6 +197,7 @@ const app = createApp({
   orderRoutes,
   orderCustomerRoutes,
   orderPaymentRoutes,
+  inventoryRoutes,
 });
 
 const server = Bun.serve({

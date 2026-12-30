@@ -84,10 +84,10 @@ describe('ShellHeader', () => {
     expect(screen.getByTestId('theme-toggle')).toBeOnTheScreen();
   });
 
-  it('shows the SellerDesk wordmark', async () => {
+  it('shows the SellerSet wordmark', async () => {
     await renderShellHeader();
 
-    expect(screen.getByText('SellerDesk')).toBeOnTheScreen();
+    expect(screen.getByText('SellerSet')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: /Switch business/ })).toBeNull();
   });
 

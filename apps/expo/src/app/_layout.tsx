@@ -120,7 +120,7 @@ function RootLayoutContent() {
     return (
       <View
         accessible
-        accessibilityLabel="Opening SellerDesk"
+        accessibilityLabel="Opening SellerSet"
         accessibilityRole="progressbar"
         className="flex-1 items-center justify-center bg-background"
       >

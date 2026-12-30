@@ -25,10 +25,11 @@ function setup(results: unknown[]) {
 
 describe('findMembership', () => {
   it('returns the member id and role of an active membership', async () => {
-    const { dependencies } = setup([[{ memberId: MEMBER_ID, role: 'moderator' }]]);
+    const { dependencies } = setup([[{ memberId: MEMBER_ID, role: 'moderator', currency: 'USD' }]]);
     expect(await dependencies.findMembership(WORKSPACE_ID, TEST_USER.id)).toEqual({
       memberId: MEMBER_ID,
       role: WorkspaceRole.MODERATOR,
+      currency: 'USD',
     });
   });
 
