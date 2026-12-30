@@ -37,6 +37,7 @@ import {
 import { restockReturn } from '../../src/modules/orders/restockReturn';
 import { createOrderRoutes } from '../../src/modules/orders/routes';
 import { createOrderPaymentRoutes } from '../../src/modules/orderPayments';
+import { readPaymentHistory } from '../../src/modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from '../../src/modules/orderPayments/recordLedgerEntry';
 import { createProduct } from '../../src/modules/productManagement/createProduct';
 import { catalogWritePolicy } from '../../src/modules/productManagement/policy';
@@ -151,6 +152,7 @@ describe('composed app: fulfilment progression over HTTP (real Postgres)', () =>
         getSessionUser,
         findMembership,
         recordLedgerEntry: (request) => recordLedgerEntry(db, request),
+        readPaymentHistory: (request) => readPaymentHistory(db, request),
         writesEnabled: gates.payments ?? gates.orders,
       }),
     });

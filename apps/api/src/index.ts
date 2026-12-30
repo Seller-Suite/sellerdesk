@@ -25,6 +25,7 @@ import { adjustStock } from './modules/productManagement/adjustStock';
 import { createProduct } from './modules/productManagement/createProduct';
 import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
+import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
 import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
@@ -159,6 +160,7 @@ const orderPaymentRoutes = createOrderPaymentRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
   recordLedgerEntry: (request) => recordLedgerEntry(db, request),
+  readPaymentHistory: (request) => readPaymentHistory(db, request),
   writesEnabled: isOrderCreateEnabled(env),
 });
 const app = createApp({

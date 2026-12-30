@@ -580,5 +580,11 @@ blocker (section 9) still applies.
 
 ## 15. Next slice
 
-Unpack, return and inspected restock, and tracking and carrier fields. A payment-history read (entries with
-method, time and actor) and customer-name search belong to those slices.
+Unpack, return and inspected restock, and tracking and carrier fields. Customer-name search belongs to those slices. A separate read endpoint,
+`GET /api/workspaces/:workspaceId/orders/:orderId/payment-history`, returns the recorded payments
+and refunds newest first, including integer minor units, method, recorded time and workspace-scoped
+recording member ID. It requires active membership and `orders.read`, is independent of the write gate
+and is private/no-store. The page defaults to 25 entries (maximum 100); the next cursor is the final
+entry ID scoped to that order, with recorded time and ID used to break ties. Reference free text,
+idempotency keys, hashes and actor profile data are not returned. Neither reads nor pagination change
+ledger state. The detail and list summaries remain authoritative for total payment amounts.

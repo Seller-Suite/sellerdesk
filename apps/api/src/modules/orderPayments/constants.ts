@@ -27,6 +27,7 @@ export const POSTGRES_CHECK_VIOLATION = '23514';
 
 export const LEDGER_MESSAGES = {
   VALIDATION_FAILED: 'Check the payment details.',
+  INVALID_HISTORY_CURSOR: 'This page token is not valid. Start again from the first page.',
   IDEMPOTENCY_KEY_INVALID: 'Send an idempotency key of printable characters, up to 128.',
   ORDER_TERMINAL:
     'A cancelled or returned order cannot receive a payment; record a refund instead.',

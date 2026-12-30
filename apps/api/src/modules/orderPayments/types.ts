@@ -1,4 +1,10 @@
-import type { OrderPaymentStatus, Permission, RecordLedgerEntryInput } from '@repo/contracts';
+import type {
+  OrderPaymentStatus,
+  PaymentHistoryQuery,
+  PaymentHistoryResponse,
+  Permission,
+  RecordLedgerEntryInput,
+} from '@repo/contracts';
 
 /** What the trusted caller (the future route) passes: tenant and member come from the validated session, never a body. */
 export type RecordLedgerEntryRequest = {
@@ -45,3 +51,16 @@ export type RecordLedgerEntryResult = {
 export type LedgerRecorder = (
   request: RecordLedgerEntryRequest
 ) => Promise<RecordLedgerEntryResult>;
+
+/** History belongs to one authorized order; identity and permissions are supplied by the authenticated route. */
+export type PaymentHistoryRequest = {
+  workspaceId: string;
+  memberId: string;
+  permissions: readonly Permission[];
+  orderId: string;
+  query: PaymentHistoryQuery;
+};
+
+export type PaymentHistoryReader = (
+  request: PaymentHistoryRequest
+) => Promise<PaymentHistoryResponse>;

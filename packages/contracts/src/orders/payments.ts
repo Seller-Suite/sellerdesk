@@ -14,6 +14,34 @@ export const recordLedgerEntryInputSchema = z.strictObject({
 
 export type RecordLedgerEntryInput = z.infer<typeof recordLedgerEntryInputSchema>;
 
+/** Bounded history page; the cursor is the prior page's final entry ID, scoped to this order. */
+export const paymentHistoryQuerySchema = z.strictObject({
+  cursor: z
+    .uuid()
+    .transform((value) => value.toLowerCase())
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export type PaymentHistoryQuery = z.infer<typeof paymentHistoryQuerySchema>;
+
+/** Read-only monetary history, includes the workspace-scoped recording member, but excludes free-text evidence. */
+export const paymentHistoryItemSchema = z.strictObject({
+  id: z.uuid(),
+  kind: z.enum(PAYMENT_LEDGER_KINDS),
+  amountMinor: minorUnitsSchema.min(1),
+  method: z.enum(PAYMENT_METHODS),
+  recordedByMemberId: z.uuid(),
+  recordedAt: z.iso.datetime(),
+});
+
+export const paymentHistoryResponseSchema = z.strictObject({
+  items: z.array(paymentHistoryItemSchema),
+  nextCursor: z.uuid().nullable(),
+});
+
+export type PaymentHistoryResponse = z.infer<typeof paymentHistoryResponseSchema>;
+
 export type LedgerAmount = Pick<RecordLedgerEntryInput, 'kind' | 'amountMinor'>;
 
 /** Sums the ledger into total paid, total refunded and the net of the two. */
