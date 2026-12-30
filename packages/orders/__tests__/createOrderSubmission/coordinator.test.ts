@@ -279,10 +279,12 @@ it('blocks A after A to B to A, including stale reconciliation and retries', asy
   fetchMock.mockRejectedValueOnce(new Error());
   await machine.submit({ ...draft(), notes: 'private' });
   const other = open({ ...SCOPE, selectionId: 'second', customerId: SECOND_USER_ID });
-  expect(other.getState()).toEqual({ status: 'ready' });
+  expect(other.getState()).toEqual({ status: 'reconciliationRequired' });
   await other.retry();
-  await other.submit(draft());
-  expect(other.getState().status).toBe('invalid');
+  await other.submit({ ...draft(), customerId: SECOND_USER_ID });
+  expect(other.getState().status).toBe('reconciliationRequired');
+  expect(key).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   const back = open({ ...SCOPE, selectionId: 'third' });
   machine.reconcile('verifiedNotCreated');
   await machine.retry();
@@ -293,6 +295,92 @@ it('blocks A after A to B to A, including stale reconciliation and retries', asy
   back.reconcile('verifiedCreated');
   expect(back.getState()).toEqual({ status: 'closed' });
   expect(open({ ...SCOPE, openId: 'new' }).getState()).toEqual({ status: 'ready' });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+// Draft for the second customer, never the one whose attempt is unresolved.
+function otherDraft(): CreateManualOrderInput {
+  return { ...draft(), customerId: SECOND_USER_ID };
+}
+
+it.each([
+  { label: 'an ambiguous failure', pendingRequest: false },
+  { label: 'a request still in flight', pendingRequest: true },
+])(
+  'blocks another customer in the same opening after $label, without a key or request',
+  async ({ pendingRequest }) => {
+    const { machine, open, fetchMock, key } = setup();
+    let first: Promise<void> | undefined;
+    if (pendingRequest) {
+      fetchMock.mockReturnValueOnce(new Promise<Response>(() => undefined));
+      first = machine.submit(draft());
+    } else {
+      fetchMock.mockRejectedValueOnce(new Error());
+      await machine.submit(draft());
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The host closes the visit on a temporary readiness loss; only the opening survives.
+    machine.close();
+    const other = open({ ...SCOPE, selectionId: 'second', customerId: SECOND_USER_ID });
+    expect(other.getState()).toEqual({ status: 'reconciliationRequired' });
+    await other.submit(otherDraft());
+    await other.retry();
+    other.reconcile('verifiedNotCreated');
+    other.reconcile('verifiedCreated');
+    await other.submit(otherDraft());
+    expect(other.getState()).toEqual({ status: 'reconciliationRequired' });
+    expect(key).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(open({ ...SCOPE, selectionId: 'again' }).getState()).toEqual({
+      status: 'reconciliationRequired',
+    });
+    void first;
+  }
+);
+
+it('lets only the original customer clear the opening, then requires an explicit new submission', async () => {
+  const { machine, open, fetchMock, key } = setup();
+  key.mockReturnValueOnce('TEST-first').mockReturnValueOnce('TEST-second');
+  fetchMock
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValueOnce(Response.json({ order: CREATED }, { status: 201 }));
+  await machine.submit(draft());
+  machine.close();
+  const other = open({ ...SCOPE, selectionId: 'second', customerId: SECOND_USER_ID });
+  other.reconcile('verifiedNotCreated');
+  expect(other.getState()).toEqual({ status: 'reconciliationRequired' });
+  const original = open({ ...SCOPE, selectionId: 'third' });
+  expect(original.getState()).toEqual({ status: 'reconciliationRequired' });
+  original.reconcile('verifiedNotCreated');
+  // Clearing the marker dispatches nothing.
+  expect(original.getState()).toEqual({ status: 'ready' });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(open({ ...SCOPE, selectionId: 'fourth', customerId: SECOND_USER_ID }).getState()).toEqual({
+    status: 'ready',
+  });
+  const explicit = open({ ...SCOPE, selectionId: 'fifth' });
+  await explicit.submit(draft());
+  expect(explicit.getState().status).toBe('created');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(
+    fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER))
+  ).toEqual(['TEST-first', 'TEST-second']);
+});
+
+it('completes the whole opening for every customer after the original outcome is verified created', async () => {
+  const { machine, open, fetchMock, key } = setup();
+  fetchMock.mockRejectedValueOnce(new Error());
+  await machine.submit(draft());
+  machine.close();
+  open({ ...SCOPE, selectionId: 'second' }).reconcile('verifiedCreated');
+  for (const customerId of [ORDER.customerId, SECOND_USER_ID, WORKSPACE_ID]) {
+    const returned = open({ ...SCOPE, selectionId: customerId, customerId });
+    expect(returned.getState()).toEqual({ status: 'completed' });
+    await returned.submit({ ...draft(), customerId });
+    returned.reconcile('verifiedNotCreated');
+    expect(returned.getState()).toEqual({ status: 'completed' });
+  }
+  expect(key).toHaveBeenCalledTimes(1);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 

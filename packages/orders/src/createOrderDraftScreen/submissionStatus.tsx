@@ -35,7 +35,7 @@ export function SubmissionStatus({ state, retry }: { state: SubmissionState; ret
         : state.status === 'completed'
           ? 'An order was already created from this opening. Start a new order to create another.'
           : state.status === 'reconciliationRequired'
-            ? 'Verify the previous order before starting another for this customer.'
+            ? 'Verify the previous order before starting another from this opening or for this customer.'
             : state.status === 'rejected' && state.httpStatus === 503
               ? 'Order creation is unavailable.'
               : 'The order request was refused. Review it before starting a new draft.'}

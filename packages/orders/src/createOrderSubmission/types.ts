@@ -23,3 +23,12 @@ export type SubmissionState =
     }
   | { status: 'rejected'; httpStatus: number }
   | { status: 'created'; outcome: CreateOrderOutcome };
+
+// Opaque IDs that survive a closed visit: no payloads, keys or customer data.
+export type SubmissionRegistry = {
+  // Customer context to every opening that left it an unverified attempt.
+  unresolved: Map<string, Set<string>>;
+  // Opening to the one customer context whose attempt it left unverified.
+  unresolvedOpenings: Map<string, string>;
+  completed: Set<string>;
+};

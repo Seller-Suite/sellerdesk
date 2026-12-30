@@ -115,6 +115,7 @@ async function setup(
   const rendered = await render(view(scope));
   return {
     api,
+    capability,
     onAccessLost,
     refuse: () => {
       refused = true;
@@ -329,6 +330,96 @@ it('retires a denied retry and blocks a fresh order for the unresolved customer'
   await fireEvent.press(await screen.findByTestId('customer-picker-result-' + ASHA.customerId));
   expect(screen.getByText(/Verify the previous order/)).toBeOnTheScreen();
   expect(write).toHaveBeenCalledTimes(2);
+});
+
+// Reload the same opening after a temporary readiness loss and choose another saved customer.
+async function remountAndChoose(
+  change: (next: typeof SCOPE, open?: boolean) => Promise<void>,
+  customer: typeof ASHA
+) {
+  await change(SCOPE, false);
+  await change(SCOPE);
+  await search();
+  await fireEvent.press(await screen.findByTestId('customer-picker-result-' + customer.customerId));
+}
+
+// An ambiguous first attempt leaves the opening unresolved for its original customer only.
+async function leaveUnknownAttempt(
+  write: jest.Mock<Promise<Response>, []>,
+  mode: 'failure' | 'inFlight'
+) {
+  const setupResult = await setup(SCOPE, write);
+  await prepare();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  if (mode === 'failure') await screen.findByTestId('draft-retry');
+  return setupResult;
+}
+
+it.each(['failure', 'inFlight'] as const)(
+  'fails closed for another customer after the same opening left an unknown order (%s)',
+  async (mode) => {
+    const write = jest.fn<Promise<Response>, []>(() =>
+      mode === 'failure' ? Promise.reject(new Error()) : new Promise<Response>(() => undefined)
+    );
+    const { api, change } = await leaveUnknownAttempt(write, mode);
+    await remountAndChoose(change, ROHAN);
+    expect(screen.getByText(/Verify the previous order/)).toBeOnTheScreen();
+    expect(screen.queryByTestId('draft-create')).toBeNull();
+    expect(screen.queryByTestId('draft-review')).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(api.requests.filter((r) => r.path.endsWith('/orders'))).toHaveLength(1);
+    // The original customer is equally blocked until its outcome is verified independently.
+    await remountAndChoose(change, ASHA);
+    expect(screen.getByText(/Verify the previous order/)).toBeOnTheScreen();
+    expect(write).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('allows a new explicit order only after the original customer verifies nothing was created', async () => {
+  const write = jest
+    .fn<Promise<Response>, []>()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValueOnce(created());
+  const { api, change, capability } = await leaveUnknownAttempt(write, 'failure');
+  await change(SCOPE, false);
+  const verifier = capability!.coordinator.open(
+    api.client,
+    { ...SCOPE, customerId: ASHA.customerId, selectionId: 'verify', writeAccess: true },
+    () => 'TEST-ONLY-verifier-key'
+  );
+  expect(verifier.getState()).toEqual({ status: 'reconciliationRequired' });
+  verifier.reconcile('verifiedNotCreated');
+  // Verification alone dispatches nothing.
+  expect(write).toHaveBeenCalledTimes(1);
+  await change(SCOPE);
+  await prepare();
+  expect(write).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  expect(await screen.findByText('Order created')).toBeOnTheScreen();
+  const keys = api.requests.filter((r) => r.path.endsWith('/orders')).map((r) => r.idempotencyKey);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBeTruthy();
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
+it('blocks every customer in the opening after the original outcome is verified created', async () => {
+  const write = jest.fn<Promise<Response>, []>().mockRejectedValueOnce(new Error());
+  const { api, change, capability } = await leaveUnknownAttempt(write, 'failure');
+  await change(SCOPE, false);
+  capability!.coordinator
+    .open(
+      api.client,
+      { ...SCOPE, customerId: ASHA.customerId, selectionId: 'verify', writeAccess: true },
+      () => 'TEST-ONLY-verifier-key'
+    )
+    .reconcile('verifiedCreated');
+  for (const customer of [ROHAN, ASHA]) {
+    await remountAndChoose(change, customer);
+    expect(screen.getByText(/order was already created from this opening/i)).toBeOnTheScreen();
+    expect(screen.queryByTestId('draft-create')).toBeNull();
+    await change(SCOPE, false);
+  }
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it('ignores a late receipt after closing and requires reconciliation on return', async () => {

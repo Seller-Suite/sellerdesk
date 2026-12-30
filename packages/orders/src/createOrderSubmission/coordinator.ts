@@ -8,7 +8,7 @@ import {
 } from '@repo/contracts';
 import { buildPermissionsKey, isAccessLostError } from '../utils';
 import { receiptMatchesInput } from './receipt';
-import type { SubmissionScope, SubmissionState } from './types';
+import type { SubmissionRegistry, SubmissionScope, SubmissionState } from './types';
 
 // Capture the authority for one opening without holding a mutable permissions array.
 function scopeIdentity(scope: SubmissionScope | null) {
@@ -30,14 +30,19 @@ function scopeIdentity(scope: SubmissionScope | null) {
 // Only opaque account, workspace, customer and opening IDs survive an unresolved close.
 export function createOrderSubmission() {
   // Each uncertain customer context remembers every opening that left an unverified attempt.
-  const unresolved = new Map<string, Set<string>>();
-  const completed = new Set<string>();
+  // The opening index binds the same attempt to its original customer context, so no other
+  // customer can reuse that opening until the original customer's outcome is verified.
+  const registry: SubmissionRegistry = {
+    unresolved: new Map(),
+    unresolvedOpenings: new Map(),
+    completed: new Set(),
+  };
   let closeCurrent: (() => void) | undefined;
 
   // Replace the visit even when the same customer returns. Forward permission changes to updateScope.
   function open(client: ApiClient, scope: SubmissionScope, generateKey: () => string) {
     closeCurrent?.();
-    const visit = createVisit(client, scope, generateKey, { unresolved, completed }, release);
+    const visit = createVisit(client, scope, generateKey, registry, release);
     closeCurrent = visit.close;
     return visit;
   }
@@ -54,7 +59,7 @@ function createVisit(
   client: ApiClient,
   scope: SubmissionScope,
   generateKey: () => string,
-  { unresolved, completed }: { unresolved: Map<string, Set<string>>; completed: Set<string> },
+  { unresolved, unresolvedOpenings, completed }: SubmissionRegistry,
   release: (close: () => void) => void
 ) {
   const identity = scopeIdentity(scope);
@@ -66,12 +71,17 @@ function createVisit(
     workspaceId?.toLowerCase(),
     customerId?.toLowerCase(),
   ]);
+  // Another customer's unverified attempt in this opening blocks this one and cannot be resolved here.
+  function isBlockedByOtherCustomer() {
+    const owner = unresolvedOpenings.get(opening);
+    return owner !== undefined && owner !== context;
+  }
   let state: SubmissionState = {
     status: !identity
       ? 'closed'
       : completed.has(opening)
         ? 'completed'
-        : unresolved.has(context)
+        : unresolved.has(context) || unresolvedOpenings.has(opening)
           ? 'reconciliationRequired'
           : 'ready',
   };
@@ -80,7 +90,10 @@ function createVisit(
 
   // Drop the private snapshot before abort listeners or late completions can run.
   function close() {
-    if (pending) unresolved.set(context, (unresolved.get(context) ?? new Set()).add(opening));
+    if (pending) {
+      unresolved.set(context, (unresolved.get(context) ?? new Set()).add(opening));
+      unresolvedOpenings.set(opening, context);
+    }
     state = { status: 'closed' };
     release(close);
     pending = undefined;
@@ -94,9 +107,14 @@ function createVisit(
   function reconcile(result: 'verifiedCreated' | 'verifiedNotCreated') {
     if (state.status !== 'reconciliationRequired' && state.status !== 'uncertain') return;
     if (result !== 'verifiedCreated' && result !== 'verifiedNotCreated') return;
+    // Only the customer that made the attempt can verify its outcome.
+    if (isBlockedByOtherCustomer()) return;
     pending = undefined;
     const attempts = unresolved.get(context) ?? [];
     unresolved.delete(context);
+    for (const attempted of attempts) {
+      if (unresolvedOpenings.get(attempted) === context) unresolvedOpenings.delete(attempted);
+    }
     if (result === 'verifiedCreated') {
       // The order exists, so every opening that attempted it is finished, not just this one.
       for (const attempted of attempts) completed.add(attempted);
@@ -158,6 +176,10 @@ function createVisit(
   // Validate and copy the entire draft before assigning a fresh key.
   async function submit(input: CreateManualOrderInput) {
     if (!['ready', 'invalid', 'keyUnavailable'].includes(state.status)) return;
+    if (isBlockedByOtherCustomer()) {
+      state = { status: 'reconciliationRequired' };
+      return;
+    }
     const parsed = createManualOrderInputSchema.safeParse(input);
     if (
       !parsed.success ||
