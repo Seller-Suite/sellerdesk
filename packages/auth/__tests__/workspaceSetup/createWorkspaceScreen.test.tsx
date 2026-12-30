@@ -59,7 +59,7 @@ describe('CreateWorkspaceScreen', () => {
 
     expect(screen.getByTestId('workspace-setup-wide')).toBeOnTheScreen();
     expect(screen.getByText(/Set up your business in a few steps/)).toBeOnTheScreen();
-    expect(screen.getByText('© 2026 SellerDesk')).toBeOnTheScreen();
+    expect(screen.getByText('© 2026 SellerSet')).toBeOnTheScreen();
   });
 
   it('keeps the optional details collapsed until the header is pressed', async () => {
@@ -249,18 +249,18 @@ describe('CreateWorkspaceScreen', () => {
       .fn<Promise<WorkspaceSetupResult>, []>()
       .mockResolvedValueOnce({
         ok: false,
-        error: { message: 'We couldn’t reach SellerDesk.', isNetworkError: true },
+        error: { message: 'We couldn’t reach SellerSet.', isNetworkError: true },
       })
       .mockResolvedValueOnce({ ok: true });
     const props = await renderSetupScreen({ onCreateWorkspace });
     await fillRequiredFields('Acme');
     await fireEvent.press(screen.getByRole('button', { name: 'Create business' }));
 
-    expect(await screen.findByText('We couldn’t reach SellerDesk.')).toBeOnTheScreen();
+    expect(await screen.findByText('We couldn’t reach SellerSet.')).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => expect(props.onCreated).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('We couldn’t reach SellerDesk.')).toBeNull();
+    expect(screen.queryByText('We couldn’t reach SellerSet.')).toBeNull();
   });
 
   it('blocks a second submit while the first is still running', async () => {

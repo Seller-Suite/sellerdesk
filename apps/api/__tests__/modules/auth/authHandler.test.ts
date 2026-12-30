@@ -234,8 +234,8 @@ describe('code email dispatch', () => {
       JSON.stringify({
         from: { address: 'mail@example.test', display_name: 'SellerDesk' },
         to: [{ address: user.email }],
-        subject: 'Your SellerDesk verification code',
-        plain: 'Your SellerDesk verification code is 123456. It expires in 10 minutes.',
+        subject: 'Your SellerSet verification code',
+        plain: 'Your SellerSet verification code is 123456. It expires in 10 minutes.',
       })
     );
   });
@@ -250,8 +250,8 @@ describe('code email dispatch', () => {
       JSON.stringify({
         from: { address: 'mail@example.test', display_name: 'SellerDesk' },
         to: [{ address: user.email }],
-        subject: 'Your SellerDesk sign-in code',
-        plain: 'Your SellerDesk sign-in code is 654321. It expires in 10 minutes.',
+        subject: 'Your SellerSet sign-in code',
+        plain: 'Your SellerSet sign-in code is 654321. It expires in 10 minutes.',
       })
     );
   });

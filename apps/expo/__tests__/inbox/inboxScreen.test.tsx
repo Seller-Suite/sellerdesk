@@ -111,7 +111,7 @@ describe('InboxScreen', () => {
     'opens workspace actions directly from the header at %ipx',
     async (width) => {
       await renderInboxScreen(width);
-      expect(screen.queryByText('SellerDesk')).toBeNull();
+      expect(screen.queryByText('SellerSet')).toBeNull();
       await fireEvent.press(await screen.findByRole('button', { name: 'Switch business: Acme' }));
       expect(await screen.findByRole('menuitem', { name: 'Create business' })).toBeOnTheScreen();
     }

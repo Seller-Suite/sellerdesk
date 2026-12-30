@@ -17,11 +17,11 @@ export const OTP_EXPIRY_MINUTES = Math.round(OTP_EXPIRY_SECONDS / 60);
 /** Subject and sentence opening for each code email; the code and expiry follow the opening. */
 export const AUTH_CODE_MAIL_COPY: Record<AuthMailKind, { subject: string; lead: string }> = {
   verification: {
-    subject: 'Your SellerDesk verification code',
-    lead: 'Your SellerDesk verification code is',
+    subject: 'Your SellerSet verification code',
+    lead: 'Your SellerSet verification code is',
   },
   signIn: {
-    subject: 'Your SellerDesk sign-in code',
-    lead: 'Your SellerDesk sign-in code is',
+    subject: 'Your SellerSet sign-in code',
+    lead: 'Your SellerSet sign-in code is',
   },
 };

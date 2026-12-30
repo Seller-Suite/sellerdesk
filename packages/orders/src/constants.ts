@@ -169,7 +169,7 @@ export const ORDER_DETAIL_STRINGS = {
   versionConflictBody: 'Someone else updated this order. Reload it and try again.',
   reloadLabel: 'Reload order',
   unauthorizedBody: 'Your session has ended. Sign in again to continue.',
-  networkBody: 'We could not reach SellerDesk. Check your connection and try again.',
+  networkBody: 'We could not reach SellerSet. Check your connection and try again.',
   unknownBody: 'Something went wrong. Try again.',
   noActions: 'No further steps are available for this order.',
   terminalNote: 'This order is closed. Money already received can still be refunded.',

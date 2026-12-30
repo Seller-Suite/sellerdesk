@@ -4,8 +4,8 @@ import type { WorkspaceSetupField, WorkspaceSetupValues } from './types';
 
 // Visible copy for the business setup screen, taken from the Figma "Set up your business" frames.
 export const WORKSPACE_SETUP_COPY = {
-  brandName: 'SellerDesk',
-  welcomeHeading: 'Welcome to SellerDesk!',
+  brandName: 'SellerSet',
+  welcomeHeading: 'Welcome to SellerSet!',
   welcomeBody:
     'Set up your business in a few steps and start managing your orders, customers, and more—all in one place.',
   illustrationLabel: 'A storefront with a shopping cart, a shopping bag and parcels',
@@ -33,7 +33,7 @@ export const WORKSPACE_SETUP_COPY = {
   companyEmailPlaceholder: 'hello@example.com',
   submit: 'Create business',
   retry: 'Try again',
-  footer: '© 2026 SellerDesk',
+  footer: '© 2026 SellerSet',
 } as const;
 
 // Form values before the seller has typed anything; country and currency start at the launch market.
