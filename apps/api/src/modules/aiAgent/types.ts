@@ -65,4 +65,15 @@ export type AgentProposalDependencies = {
   catalog: AgentCatalogResolver;
   /** Bound for each outside call, clamped to AGENT_MAX_TIMEOUT_MS. */
   timeoutMs?: number;
+  /**
+   * Re-checks the caller's authorization. It runs after the history is read and before the provider, and
+   * again after the provider returns and before any catalog read. It throws `AgentAccessLostError` to refuse.
+   */
+  revalidate?: () => Promise<void>;
 };
+
+/** The conversation a proposal is requested for, checked against the workspace the server already authorized. */
+export type AgentConversationScope = { workspaceId: string; conversationId: string };
+
+/** Reports whether the conversation exists inside the workspace. A foreign or missing conversation is simply "no". */
+export type AgentConversationAccess = (scope: AgentConversationScope) => Promise<boolean>;

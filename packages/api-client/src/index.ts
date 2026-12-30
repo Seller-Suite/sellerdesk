@@ -63,3 +63,5 @@ export {
 export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
 
 export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';
+
+export { AiProposalScopeError, requestAiProposal } from './aiCopilot';
