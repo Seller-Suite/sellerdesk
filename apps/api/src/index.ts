@@ -20,6 +20,8 @@ import {
   rejectReturn,
   requestReturn,
 } from './modules/orders/returnOrder';
+import { createOrderCustomerRoutes } from './modules/orderCustomers/routes';
+import { searchOrderCustomers } from './modules/orderCustomers/searchCustomers';
 import { createOrderRoutes } from './modules/orders/routes';
 import { adjustStock } from './modules/productManagement/adjustStock';
 import { createProduct } from './modules/productManagement/createProduct';
@@ -125,6 +127,12 @@ const inboxRoutes = createInboxRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
+const orderCustomerRoutes = createOrderCustomerRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  searchCustomers: (request) => searchOrderCustomers(db, request),
+  createEnabled: isOrderCreateEnabled(env),
+});
 const orderRoutes = createOrderRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
@@ -175,6 +183,7 @@ const app = createApp({
   productRoutes,
   workspaceRoutes,
   orderRoutes,
+  orderCustomerRoutes,
   orderPaymentRoutes,
 });
 

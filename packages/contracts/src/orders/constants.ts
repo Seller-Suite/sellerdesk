@@ -101,3 +101,8 @@ export const ORDER_CURSOR_MAX_LENGTH = 256;
 
 /** The canonical order number: `ORD-` plus the sequence, zero-padded to six digits and widening beyond. */
 export const ORDER_NUMBER_PATTERN = /^ORD-\d{6,10}$/;
+
+/** Manual order customer picker limits; search terms and results never travel in a URL. */
+export const CUSTOMER_PICKER_QUERY_MIN = 3;
+export const CUSTOMER_PICKER_QUERY_MAX = 120;
+export const CUSTOMER_PICKER_LIMIT = 20;

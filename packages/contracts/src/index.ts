@@ -187,3 +187,5 @@ export { stableStringify } from './orders/utils';
 export * from './orders/catalog';
 
 export * from './orders/catalogOptions';
+
+export * from './orders/customerPicker';

@@ -15,6 +15,7 @@ export function createApp({
   inboxRoutes,
   productRoutes,
   workspaceRoutes,
+  orderCustomerRoutes = new Hono<WorkspaceContext>(),
   orderRoutes = new Hono<WorkspaceContext>(),
   orderPaymentRoutes = new Hono<WorkspaceContext>(),
   webhookRoutes = new Hono<RequestContext>(),
@@ -27,6 +28,7 @@ export function createApp({
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
     .route('/', inboxRoutes)
+    .route('/', orderCustomerRoutes)
     .route('/', orderRoutes)
     .route('/', productRoutes)
     .route('/', orderPaymentRoutes)
