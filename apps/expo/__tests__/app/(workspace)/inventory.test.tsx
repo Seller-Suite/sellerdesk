@@ -212,6 +212,37 @@ it('pages unfiltered history with the opaque server cursor and redacts earlier r
   expect(screen.queryByRole('button', { name: 'Load more movements' })).toBeNull();
 });
 
+it('requires a successful history refresh before loading more but allows next-page retry', async () => {
+  const firstPage = { ...page, nextCursor: 'server-cursor_1' };
+  serveHistory = async () => Response.json(firstPage);
+  await render(<InventoryRoute />, { wrapper: Wrapper });
+  await fireEvent.press(screen.getByRole('button', { name: 'View all stock history' }));
+  expect(await screen.findByText('Order: ORD-000001')).toBeOnTheScreen();
+  const failure = () =>
+    Response.json({ error: { code: 'internal_error', message: 'Failure' } }, { status: 500 });
+  serveHistory = async () => failure();
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh history' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Could not refresh history. Showing last loaded movements.'
+  );
+  expect(screen.getByText('Order: ORD-000001')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Load more movements' })).toBeNull();
+  serveHistory = async (url) =>
+    url.searchParams.has('cursor') ? failure() : Response.json(firstPage);
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  const loadMore = await screen.findByRole('button', { name: 'Load more movements' });
+  expect(new URL(String(historyCalls().at(-1)![0])).searchParams.has('cursor')).toBe(false);
+  expect(screen.queryByRole('alert')).toBeNull();
+  await fireEvent.press(loadMore);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more movements.');
+  serveHistory = async () => Response.json(hiddenPage);
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(new URL(String(historyCalls().at(-1)![0])).searchParams.get('cursor')).toBe(
+    'server-cursor_1'
+  );
+});
+
 it('keeps history loading, initial error, retry, rows, refresh and back in one scrolling surface at 667 × 375', async () => {
   const landscape = { width: 667, height: 375, scale: 1, fontScale: 1 };
   Dimensions.set({ window: landscape, screen: landscape });

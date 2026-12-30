@@ -281,12 +281,12 @@ export function StockHistory({
                 ? 'Stopped at the loaded history limit. More movements may exist.'
                 : 'Stopped at the loaded history limit. Select a variant in inventory to narrow the results.'}
             </Text>
-          ) : query.hasNextPage && !query.isFetchNextPageError ? (
+          ) : query.hasNextPage && !query.isError ? (
             <Button
               label={query.isFetchingNextPage ? 'Loading more movements…' : 'Load more movements'}
               disabled={query.isFetching}
               onPress={() => {
-                if (isCurrent() && !query.isFetching) void query.fetchNextPage();
+                if (isCurrent() && !query.isFetching && !query.isError) void query.fetchNextPage();
               }}
             />
           ) : null

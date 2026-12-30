@@ -257,7 +257,7 @@ function ScopedStockWorkspace({
         ) : undefined
       }
       refreshing={query.isRefetching}
-      canLoadMore={Boolean(hasMore) && !limitReached && !query.isFetchNextPageError}
+      canLoadMore={Boolean(hasMore) && !limitReached && !query.isError}
       loadingMore={query.isFetchingNextPage}
       limitReached={limitReached}
       emptyTitle={empty.title}
@@ -267,7 +267,7 @@ function ScopedStockWorkspace({
       }}
       onRefresh={refresh}
       onLoadMore={() => {
-        if (isCurrent() && hasMore && !limitReached && !query.isFetching)
+        if (isCurrent() && hasMore && !limitReached && !query.isFetching && !query.isError)
           void query.fetchNextPage();
       }}
     />

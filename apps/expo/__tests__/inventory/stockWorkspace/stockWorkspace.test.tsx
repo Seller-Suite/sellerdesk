@@ -425,6 +425,32 @@ describe('failures', () => {
     await row('TEST-ONLY blue');
   });
 
+  it('requires a successful refresh before loading more or using retained stock actions', async () => {
+    setWindowWidth(1280);
+    mockVariants
+      .mockResolvedValueOnce({ items: [blue], cursor: 'page-2' })
+      .mockRejectedValueOnce(new Error('TEST-ONLY refresh failure'))
+      .mockResolvedValueOnce({ items: [green], cursor: 'page-2' })
+      .mockResolvedValue({ items: [red], cursor: null });
+    await render(<StockWorkspace actions={{ onViewHistory: jest.fn() }} />, { wrapper: Wrapper });
+    await fireEvent.press(await row('TEST-ONLY blue'));
+    expect(screen.getByRole('button', { name: 'View history' })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh inventory' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not refresh inventory. Showing the last loaded stock.'
+    );
+    expect(screen.getByRole('button', { name: /blue\. On hand/ })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'View history' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    await row('TEST-ONLY green');
+    expect(mockVariants.mock.calls.at(-1)?.[2]).toMatchObject({ cursor: undefined });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+    await row('TEST-ONLY red');
+    expect(mockVariants.mock.calls.at(-1)?.[2]).toMatchObject({ cursor: 'page-2' });
+  });
+
   it('keeps loaded rows when loading more fails and retries that page', async () => {
     mockVariants
       .mockResolvedValueOnce({ items: [blue], cursor: 'page-2' })
