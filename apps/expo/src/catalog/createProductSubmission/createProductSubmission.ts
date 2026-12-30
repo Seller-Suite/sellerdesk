@@ -33,6 +33,7 @@ function validatedPayload(input: CreateProductInput) {
 /**
  * One owner across form opens. Call sync on each context change and sync(null) on close.
  * After losing an unresolved attempt, replace this owner only after external reconciliation.
+ * A completed or denied open stays that way for its openId; another product needs a fresh openId.
  */
 export function createProductSubmission(nextKey: () => string) {
   let current: SubmissionScope | undefined;
@@ -40,12 +41,20 @@ export function createProductSubmission(nextKey: () => string) {
   let flight: AbortController | undefined;
   let reconciliationRequired = false;
   const usedKeys = new Set<string>();
+  // Only opaque open ids are kept: a finished or denied open stays finished across unmount and resync.
+  const terminalOpens = new Map<string, 'completed' | 'denied'>();
 
   // Retire the private snapshot even when the underlying transport ignores cancellation.
   function close() {
     if (current?.attempt) reconciliationRequired = true;
     current = undefined;
     flight?.abort();
+  }
+
+  // Remember that this open ended, so closing and resyncing the same open cannot recreate a ready scope.
+  function finish(scope: SubmissionScope, state: 'completed' | 'denied') {
+    scope.state = state;
+    terminalOpens.set(scope.openId, state);
   }
 
   // Block all fresh writes when the previous outcome cannot safely be determined.
@@ -59,7 +68,7 @@ export function createProductSubmission(nextKey: () => string) {
   function failure(scope: SubmissionScope, error: unknown, retry: boolean): SubmissionResult {
     if (isIdempotencyConflictError(error)) return reconcile(scope);
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-      scope.state = 'denied';
+      finish(scope, 'denied');
       if (retry) return reconcile(scope);
       scope.attempt = undefined;
       return { status: 'denied' };
@@ -124,7 +133,7 @@ export function createProductSubmission(nextKey: () => string) {
       );
       if (current !== scope) return { status: 'inactive' };
       scope.attempt = undefined;
-      scope.state = 'completed';
+      finish(scope, 'completed');
       return { status: 'confirmed', outcome };
     } catch (error) {
       if (current !== scope) return { status: 'inactive' };
@@ -171,7 +180,14 @@ export function createProductSubmission(nextKey: () => string) {
     ]);
     if (current?.identity !== identity || current.client !== client) {
       close();
-      current = { identity, client, workspaceId, token: Symbol(), state: 'ready' };
+      current = {
+        identity,
+        client,
+        workspaceId,
+        openId,
+        token: Symbol(),
+        state: terminalOpens.get(openId) ?? 'ready',
+      };
     }
     return actions(current.token);
   }

@@ -252,3 +252,152 @@ it('accepts a server-confirmed replay only after a delayed live capability read'
   expect(owner.needsReconciliation()).toBe(false);
   expect(key).toHaveBeenCalledTimes(1);
 });
+
+describe('terminal opens across a temporary host remount', () => {
+  const createdAt = '2026-12-30T10:00:00.000Z';
+  const metadata = { version: 1, status: 'active', createdAt, updatedAt: createdAt };
+
+  /** Build a valid 201 body for the product the form creates. */
+  function createdProduct(productId: string) {
+    return {
+      ...metadata,
+      id: productId,
+      name: 'Test product',
+      currency: 'INR',
+      category: null,
+      description: null,
+      variants: [
+        {
+          ...metadata,
+          id: '6b2c3d4e-5f6a-4b7c-8d8e-0f1a2b3c4d5e',
+          productId,
+          sku: null,
+          label: null,
+          salePriceMinor: 1000,
+          taxBasisPoints: 0,
+          stock: { onHand: 0, reserved: 0, available: 0 },
+          details: { regularPriceMinor: 1000, discount: null, options: [] },
+        },
+      ],
+    };
+  }
+
+  /** Answer capability reads with the proof and each write with the next queued status. */
+  function route(fetchMock: ReturnType<typeof setup>['fetchMock'], writes: number[]) {
+    let created = 0;
+    fetchMock.mockImplementation(async (_url, init) => {
+      if (init?.method !== 'POST') return Response.json(proof);
+      const status = writes.shift() ?? 500;
+      if (status !== 201) return Response.json({}, { status });
+      created++;
+      const productId = `5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4${created}`;
+      return Response.json({ product: createdProduct(productId) }, { status });
+    });
+  }
+
+  /** Count writes sent to the transport. */
+  function posts(fetchMock: ReturnType<typeof setup>['fetchMock']) {
+    return fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+  }
+
+  const temporaryLosses = {
+    'a null open': async (
+      view: Awaited<ReturnType<ReturnType<typeof setup>['mount']>>,
+      host: ReturnType<typeof setup>['host']
+    ) => {
+      await view.rerender(host(null));
+      await view.rerender(host('first'));
+    },
+    'a readiness refresh': async (
+      view: Awaited<ReturnType<ReturnType<typeof setup>['mount']>>,
+      host: ReturnType<typeof setup>['host']
+    ) => {
+      mockReady = false;
+      await view.rerender(host('first'));
+      mockReady = true;
+      await view.rerender(host('first'));
+    },
+    'a provider remount': async (
+      view: Awaited<ReturnType<ReturnType<typeof setup>['mount']>>,
+      _host: ReturnType<typeof setup>['host'],
+      remount: () => Promise<unknown>
+    ) => {
+      await view.unmount();
+      await remount();
+    },
+  };
+
+  it.each(Object.entries(temporaryLosses))(
+    'does not create a second product for the same open after %s',
+    async (_name, lose) => {
+      const { fetchMock, mount, key, owner, host } = setup();
+      let sequence = 0;
+      key.mockImplementation(() => `test-only-key-${++sequence}`);
+      route(fetchMock, [201, 201]);
+      const view = await mount();
+      await submit();
+      expect(await screen.findByText('Product created · Test product')).toBeOnTheScreen();
+      await lose(view, host, mount);
+      await submit();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Product creation is unavailable for this workspace.'
+      );
+      expect(posts(fetchMock)).toHaveLength(1);
+      expect(key).toHaveBeenCalledTimes(1);
+      expect(owner.needsReconciliation()).toBe(false);
+    }
+  );
+
+  it.each(Object.entries(temporaryLosses))(
+    'keeps a denied open denied after %s',
+    async (_name, lose) => {
+      const { fetchMock, mount, key, host } = setup();
+      let sequence = 0;
+      key.mockImplementation(() => `test-only-key-${++sequence}`);
+      route(fetchMock, [403, 201]);
+      const view = await mount();
+      await submit();
+      await screen.findByRole('alert');
+      await lose(view, host, mount);
+      await submit();
+      await screen.findByRole('alert');
+      expect(posts(fetchMock)).toHaveLength(1);
+      expect(key).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('allows another product only from a globally fresh open with a new key', async () => {
+    const { fetchMock, mount, key, host } = setup();
+    let sequence = 0;
+    key.mockImplementation(() => `test-only-key-${++sequence}`);
+    route(fetchMock, [201, 201]);
+    const view = await mount();
+    await submit();
+    await screen.findByText('Product created · Test product');
+    await view.rerender(host(null));
+    await view.rerender(host('second'));
+    await submit();
+    await screen.findByText('Product created · Test product');
+    expect(posts(fetchMock)).toHaveLength(2);
+    expect(
+      posts(fetchMock).map(([, init]) => new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER))
+    ).toEqual(['test-only-key-1', 'test-only-key-2']);
+  });
+
+  it('keeps an uncertain create latched across a temporary remount', async () => {
+    const { fetchMock, mount, key, owner, host } = setup();
+    fetchMock.mockImplementation(async (_url, init) => {
+      if (init?.method !== 'POST') return Response.json(proof);
+      throw new Error('lost');
+    });
+    const view = await mount();
+    await submit();
+    await screen.findByRole('button', { name: 'Retry same request' });
+    await view.rerender(host(null));
+    await view.rerender(host('first'));
+    expect(owner.needsReconciliation()).toBe(true);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Check the catalog/);
+    expect(posts(fetchMock)).toHaveLength(1);
+    expect(key).toHaveBeenCalledTimes(1);
+  });
+});

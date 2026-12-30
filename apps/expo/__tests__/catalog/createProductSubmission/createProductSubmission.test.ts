@@ -301,3 +301,118 @@ it('rejects failed serialization before assigning a key', async () => {
   expect(key).not.toHaveBeenCalled();
   expect(transport).not.toHaveBeenCalled();
 });
+
+/** Create one product so the open is finished, then retire its scope. */
+async function completeOpen(setupResult: ReturnType<typeof setup>) {
+  setupResult.transport.mockResolvedValueOnce(response(201));
+  expect((await setupResult.handle.submit(input)).status).toBe('confirmed');
+}
+
+describe('terminal opens survive close and resync', () => {
+  it.each(['close', 'syncNull', 'client'])(
+    'keeps a completed open completed after %s and resync of the same open',
+    async (how) => {
+      const state = setup();
+      const { owner, handle, transport, context, key } = state;
+      await completeOpen(state);
+      if (how === 'close') handle.close();
+      else if (how === 'syncNull') owner.sync(null);
+      else owner.sync({ ...context, client: setup().context.client });
+      const reopened = owner.sync(context)!;
+      expect(await reopened.submit(input)).toEqual({ status: 'completed' });
+      expect(await reopened.submit({ ...input, name: 'Another product' })).toEqual({
+        status: 'completed',
+      });
+      expect(await reopened.retry(input)).toEqual({ status: 'completed' });
+      expect(await handle.submit(input)).toEqual({ status: 'inactive' });
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(key).toHaveBeenCalledTimes(1);
+      expect(owner.needsReconciliation()).toBe(false);
+    }
+  );
+
+  it.each([401, 403, 404])(
+    'keeps an open denied by HTTP %i denied after close and resync',
+    async (status) => {
+      const { owner, handle, transport, context, key } = setup();
+      transport.mockResolvedValueOnce(response(status, {}));
+      expect(await handle.submit(input)).toEqual({ status: 'denied' });
+      handle.close();
+      const reopened = owner.sync(context)!;
+      expect(await reopened.submit(input)).toEqual({ status: 'denied' });
+      expect(await reopened.retry(input)).toEqual({ status: 'denied' });
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(key).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each<Partial<SubmissionContext>>([
+    { sessionId: 'next-session' },
+    { userId: 'next-user' },
+    { permissions: ['products.write', 'products.read'] },
+    { workspaceId: '4a7d2c0f-5b63-4f1c-8e8b-2d3c4e5f6071' },
+  ])('does not reopen a completed open when only %j changes', async (change) => {
+    const state = setup();
+    const { owner, transport, context, key } = state;
+    await completeOpen(state);
+    const reopened = owner.sync({ ...context, ...change })!;
+    expect(await reopened.submit(input)).toEqual({ status: 'completed' });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(key).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows another product only from a globally fresh open with its own key', async () => {
+    const state = setup();
+    const { owner, transport, context, key } = state;
+    await completeOpen(state);
+    const second = owner.sync({ ...context, openId: 'two' })!;
+    transport.mockResolvedValueOnce(response(201, { product: { ...product, name: 'Second' } }));
+    expect((await second.submit({ ...input, name: 'Second' })).status).toBe('confirmed');
+    expect(await owner.sync(context)!.submit(input)).toEqual({ status: 'completed' });
+    expect(
+      transport.mock.calls.map(([, init]) => new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER))
+    ).toEqual(['test-key-1', 'test-key-2']);
+    expect(key).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a fresh open start after a denied one', async () => {
+    const { owner, handle, transport, context } = setup();
+    transport.mockResolvedValueOnce(response(403, {}));
+    expect(await handle.submit(input)).toEqual({ status: 'denied' });
+    transport.mockResolvedValueOnce(response(201));
+    const fresh = owner.sync({ ...context, openId: 'two' })!;
+    expect((await fresh.submit(input)).status).toBe('confirmed');
+  });
+
+  it('keeps the reconciliation latch ahead of a denied terminal open', async () => {
+    const { owner, handle, transport, context } = setup();
+    transport.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(response(403, {}));
+    expect(await handle.submit(input)).toEqual({ status: 'ambiguous' });
+    expect(await handle.retry(input)).toEqual({ status: 'reconcile' });
+    handle.close();
+    const reopened = owner.sync(context)!;
+    expect(await reopened.submit(input)).toEqual({ status: 'reconcile' });
+    expect(owner.needsReconciliation()).toBe(true);
+    const fresh = owner.sync({ ...context, openId: 'two' })!;
+    expect(await fresh.submit(input)).toEqual({ status: 'reconcile' });
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not mark an open finished when its result is discarded by close', async () => {
+    const { owner, handle, transport, context } = setup();
+    let finishRequest!: (value: Response) => void;
+    transport.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRequest = resolve;
+        })
+    );
+    const pending = handle.submit(input);
+    handle.close();
+    finishRequest(response(201));
+    expect(await pending).toEqual({ status: 'inactive' });
+    expect(owner.needsReconciliation()).toBe(true);
+    expect(await owner.sync(context)!.submit(input)).toEqual({ status: 'reconcile' });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+});

@@ -32,6 +32,7 @@ export type SubmissionScope = {
   identity: string;
   client: ApiClient;
   workspaceId: string;
+  openId: string;
   token: symbol;
   state: 'ready' | 'denied' | 'completed';
   attempt?: { key: string; payload: string };
