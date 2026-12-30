@@ -7,7 +7,7 @@ matrix must authorize `customers.erase`. Its single SELECT rechecks active membe
 workspace, user and role, and scopes the customer and each linked order row by workspace.
 Missing and other-tenant customers have the same result.
 
-The output counts: orders, one required immutable shipping snapshot per order, orders
+The output counts: orders, actual immutable shipping snapshots (courier and local delivery have an address; pickup and counter have none), orders
 with a non-null note or internal note (separate counts), order-line snapshots, payment
 ledger entries, and payment entries with a reference that may require personal-data
 review. No identifiers, text, addresses, prices, amounts or payment reference values

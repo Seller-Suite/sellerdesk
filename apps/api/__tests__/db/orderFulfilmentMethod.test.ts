@@ -98,6 +98,7 @@ describe('conditional fulfilment method and address (real Postgres)', () => {
     overrides: Partial<CreateOrderRequest> = {}
   ): CreateOrderRequest {
     return {
+      userId: tenant.userId,
       workspaceId: tenant.workspaceId,
       memberId: tenant.memberId,
       permissions: AGENT,
@@ -476,7 +477,7 @@ describe('conditional fulfilment method and address (real Postgres)', () => {
             lines: [{ variantId: other.variantId, quantity: 2, discountMinor: 0 }],
           },
           'shared-key',
-          { workspaceId: other.workspaceId, memberId: other.memberId }
+          { workspaceId: other.workspaceId, memberId: other.memberId, userId: other.userId }
         )
       );
       expect(there.replayed).toBe(false);
@@ -595,7 +596,7 @@ describe('conditional fulfilment method and address (real Postgres)', () => {
         '/',
         createOrderRoutes({
           ...UNUSED_FULFILMENT_STEPS,
-          getSessionUser: async () => ({ id: randomUUID(), name: 'Seller', role: 'user' }),
+          getSessionUser: async () => ({ id: tenant.userId, name: 'Seller', role: 'user' }),
           findMembership: async (workspaceId) =>
             workspaceId === tenant.workspaceId ? { memberId: tenant.memberId, role } : null,
           createOrder: (created) => createManualOrder(db, created),

@@ -357,6 +357,7 @@ export function createOrderRoutes({
         }
         const { workspaceId, memberId, permissions } = c.get('workspace');
         const result = await createOrder({
+          userId: c.get('user').id,
           workspaceId,
           memberId,
           permissions,

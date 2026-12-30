@@ -311,6 +311,7 @@ describe('catalog option and discount HTTP foundation (real Postgres)', () => {
       })
       .returning();
     const { order } = await createManualOrder(db, {
+      userId: tenant.userId,
       workspaceId: tenant.workspaceId,
       memberId: tenant.memberId,
       permissions: permissionsForRole(WorkspaceRole.ADMIN),

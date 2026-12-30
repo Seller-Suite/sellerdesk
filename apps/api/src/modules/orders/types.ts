@@ -12,6 +12,8 @@ import type { Database } from '@repo/database';
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 export type CreateOrderRequest = {
+  /** Exact signed-in session account; the current membership must still belong to it. */
+  userId: string;
   workspaceId: string;
   memberId: string;
   permissions: readonly Permission[];

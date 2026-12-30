@@ -1,5 +1,8 @@
 import {
   FULFILMENT_ADDRESS_MESSAGES,
+  isWorkspaceRole,
+  permissionsForRole,
+  WorkspaceStatus,
   calculateLineAmounts,
   fulfilmentMethodNeedsAddress,
   calculateOrderTotals,
@@ -19,9 +22,11 @@ import {
   productVariants,
   products,
   workspaces,
+  workspaceMembers,
   type Database,
 } from '@repo/database';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { ORDER_MESSAGES } from './constants';
 import { OrderRequestError } from './errors';
@@ -29,6 +34,45 @@ import type { CreateOrderRequest, CreateOrderResult } from './types';
 import { hashOrderRequest, normalizeOrderInput, toOrderRecord, toValidationError } from './utils';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+const actorId = z.uuid();
+
+/** Revalidates the exact session actor before any order or replay is read. Locks both the active
+ * workspace and its membership for the transaction, so a deletion or membership removal/demotion
+ * completed first is seen, and one started later waits. Claimed permissions can only narrow access. */
+async function authorizeCreateActor(tx: Tx, request: CreateOrderRequest) {
+  const { workspaceId, memberId, userId, permissions } = request;
+  if (
+    ![workspaceId, memberId, userId].every((id) => actorId.safeParse(id).success) ||
+    !permissions.includes('orders.create')
+  )
+    throw new OrderRequestError('forbidden');
+
+  const [actor] = await tx
+    .select({ role: workspaceMembers.role, currency: workspaces.currency })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.id, memberId),
+        eq(workspaceMembers.userId, userId),
+        isNull(workspaceMembers.removedAt),
+        eq(workspaces.status, WorkspaceStatus.ACTIVE)
+      )
+    )
+    .for('share', { of: [workspaceMembers, workspaces] });
+  if (!actor || !isWorkspaceRole(actor.role)) throw new OrderRequestError('forbidden');
+  const granted = permissionsForRole(actor.role).filter((permission) =>
+    permissions.includes(permission)
+  );
+  if (
+    !granted.includes('orders.create') ||
+    (request.input.conversationId && !granted.includes('inbox.read'))
+  )
+    throw new OrderRequestError('forbidden');
+
+  return { currency: actor.currency, mayOverridePrice: granted.includes('orders.priceOverride') };
+}
 
 /** Returns the order this key already created, or null; the same key with another request is a conflict. */
 async function findReplay(
@@ -47,6 +91,9 @@ async function findReplay(
   if (existing.requestHash !== requestHash) {
     throw new OrderRequestError('idempotency_conflict');
   }
+  await assertCustomer(tx, workspaceId, existing.customerId);
+  if (existing.conversationId)
+    await assertConversation(tx, workspaceId, existing.customerId, existing.conversationId);
   const items = await tx
     .select()
     .from(orderItems)
@@ -66,7 +113,8 @@ async function assertCustomer(tx: Tx, workspaceId: string, customerId: string): 
         eq(customers.id, customerId),
         isNull(customers.erasedAt)
       )
-    );
+    )
+    .for('share', { of: customers });
   if (!customer) {
     throw new OrderRequestError('validation_failed', {
       customerId: ORDER_MESSAGES.CUSTOMER_NOT_FOUND,
@@ -81,23 +129,46 @@ async function assertConversation(
   customerId: string,
   conversationId: string
 ): Promise<void> {
-  const [conversation] = await tx
-    .select({ customerId: inboxContacts.customerId })
+  // Inbox receive resolves/updates a contact before locking its conversation. Follow that same
+  // order instead of acquiring both locks through an unordered join, which can deadlock receipt processing.
+  const [candidate] = await tx
+    .select({ contactId: inboxConversations.contactId })
     .from(inboxConversations)
-    .innerJoin(
-      inboxContacts,
-      and(
-        eq(inboxContacts.workspaceId, inboxConversations.workspaceId),
-        eq(inboxContacts.id, inboxConversations.contactId)
-      )
-    )
     .where(
       and(
         eq(inboxConversations.workspaceId, workspaceId),
         eq(inboxConversations.id, conversationId)
       )
     );
-  if (!conversation || conversation.customerId !== customerId) {
+  if (!candidate) {
+    throw new OrderRequestError('validation_failed', {
+      conversationId: ORDER_MESSAGES.CONVERSATION_NOT_FOUND,
+    });
+  }
+  const [contact] = await tx
+    .select({ customerId: inboxContacts.customerId })
+    .from(inboxContacts)
+    .where(
+      and(eq(inboxContacts.workspaceId, workspaceId), eq(inboxContacts.id, candidate.contactId))
+    )
+    .for('share', { of: inboxContacts });
+  if (!contact || contact.customerId !== customerId) {
+    throw new OrderRequestError('validation_failed', {
+      conversationId: ORDER_MESSAGES.CONVERSATION_NOT_FOUND,
+    });
+  }
+  const [conversation] = await tx
+    .select({ id: inboxConversations.id })
+    .from(inboxConversations)
+    .where(
+      and(
+        eq(inboxConversations.workspaceId, workspaceId),
+        eq(inboxConversations.id, conversationId),
+        eq(inboxConversations.contactId, candidate.contactId)
+      )
+    )
+    .for('share', { of: inboxConversations });
+  if (!conversation) {
     throw new OrderRequestError('validation_failed', {
       conversationId: ORDER_MESSAGES.CONVERSATION_NOT_FOUND,
     });
@@ -144,7 +215,8 @@ async function createInTransaction(
   input: CreateManualOrderInput,
   requestHash: string
 ): Promise<CreateOrderResult> {
-  const { workspaceId, memberId, permissions, idempotencyKey } = request;
+  const { workspaceId, memberId, idempotencyKey } = request;
+  const actor = await authorizeCreateActor(tx, request);
   // Postgres matches a uuid in any case, so the lock lowercases the workspace id; the key stays exact.
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId.toLowerCase()}:${idempotencyKey}`}, 0))`
@@ -154,16 +226,9 @@ async function createInTransaction(
     return replay;
   }
 
-  const [workspace] = await tx
-    .select({ currency: workspaces.currency })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId));
-  if (!workspace) {
-    throw new OrderRequestError('forbidden');
-  }
   let currency;
   try {
-    currency = resolveOrderCurrency(workspace.currency, input.currency);
+    currency = resolveOrderCurrency(actor.currency, input.currency);
   } catch (error) {
     return toValidationError(error, 'currency');
   }
@@ -174,7 +239,7 @@ async function createInTransaction(
 
   const variantIds = [...new Set(input.lines.map((line) => line.variantId))].sort();
   const variants = await loadVariants(tx, workspaceId, variantIds);
-  const mayOverridePrice = permissions.includes('orders.priceOverride');
+  const { mayOverridePrice } = actor;
   const lines = input.lines.map((line, index) => {
     const variant = variants.get(line.variantId);
     if (!variant) {
@@ -302,9 +367,6 @@ export async function createManualOrder(
 ): Promise<CreateOrderResult> {
   const input = normalizeOrderInput(request.input);
   assertAddressMatchesMethod(input);
-  if (input.conversationId && !request.permissions.includes('inbox.read')) {
-    throw new OrderRequestError('forbidden');
-  }
   const requestHash = hashOrderRequest(request.workspaceId, request.memberId, input);
   return db.transaction((tx) => createInTransaction(tx, request, input, requestHash));
 }

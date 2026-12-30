@@ -134,9 +134,9 @@ describe('POST /api/workspaces/:workspaceId/orders', () => {
     expect(request).toMatchObject({
       workspaceId: WORKSPACE_ID,
       memberId: MEMBER_ID,
+      userId: TEST_USER.id,
       idempotencyKey: 'key-1',
     });
-    expect(request).not.toHaveProperty('userId');
     expect(request.permissions).toContain('orders.create');
     expect(request.permissions).not.toContain('orders.priceOverride');
     expect(request.input.currency).toBeUndefined();
@@ -180,6 +180,8 @@ describe('POST /api/workspaces/:workspaceId/orders', () => {
     ['client status', { ...VALID_BODY, status: 'confirmed' }],
     ['client payment status', { ...VALID_BODY, paymentStatus: 'paid' }],
     ['client workspace id', { ...VALID_BODY, workspaceId: WORKSPACE_ID }],
+    ['client session user id', { ...VALID_BODY, userId: TEST_USER.id }],
+    ['client actor member id', { ...VALID_BODY, memberId: MEMBER_ID }],
     ['float quantity', { ...VALID_BODY, lines: [{ variantId: VARIANT_ID, quantity: 1.5 }] }],
     ['no lines', { ...VALID_BODY, lines: [] }],
     ['missing customer', { ...VALID_BODY, customerId: undefined }],

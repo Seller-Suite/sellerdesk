@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { permissionsForRole, WorkspaceRole } from '@repo/contracts';
+import { FULFILMENT_METHODS, permissionsForRole, WorkspaceRole } from '@repo/contracts';
 import {
   type Database,
   customers,
@@ -11,6 +11,7 @@ import {
 import { eq } from 'drizzle-orm';
 
 import { previewCustomerOrderErasure } from '../../src/modules/customers/orderErasureImpact';
+import { createManualOrder } from '../../src/modules/orders/createOrder';
 import {
   addPaymentEntry,
   createOrder,
@@ -63,6 +64,48 @@ describe('customer order erasure impact (real Postgres)', () => {
       },
     };
   }
+
+  it('counts shipping snapshots only for actual courier and local-delivery addresses', async () => {
+    for (const method of FULFILMENT_METHODS) {
+      const needsAddress = method === 'courier' || method === 'local_delivery';
+      await createManualOrder(db, {
+        userId,
+        workspaceId: tenant.workspaceId,
+        memberId: tenant.memberId,
+        permissions: permissionsForRole(WorkspaceRole.ADMIN),
+        idempotencyKey: randomUUID(),
+        input: {
+          customerId: tenant.customerId,
+          lines: [{ variantId: tenant.variantId, quantity: 1, discountMinor: 0 }],
+          shippingMinor: 0,
+          fulfilmentMethod: method,
+          ...(needsAddress
+            ? {
+                shippingAddress: {
+                  recipientName: 'Synthetic Recipient',
+                  phone: '+12025550101',
+                  line1: 'Synthetic Address',
+                  city: 'Synthetic City',
+                  state: 'Synthetic State',
+                  postalCode: '999999',
+                  country: 'IN',
+                },
+              }
+            : {}),
+        },
+      });
+    }
+    await createOrder(db, sameWorkspace);
+    await createOrder(db, otherWorkspace);
+    const preview = await previewCustomerOrderErasure(db, context(), tenant.customerId);
+    expect(preview).toMatchObject({
+      status: 'preview',
+      counts: { orders: 4, shippingSnapshots: 2, orderLineSnapshots: 4 },
+      orderHistoryBlocksErasure: true,
+      execution: 'not_supported',
+    });
+    expect(JSON.stringify(preview)).not.toContain('Synthetic Address');
+  });
 
   it('counts only the requested customer; separates notes, lines and ledger entries without mutating them', async () => {
     const first = await createOrder(db, tenant, [{ quantity: 1 }, { quantity: 2 }]);
