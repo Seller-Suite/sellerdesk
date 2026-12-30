@@ -10,8 +10,11 @@ import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
+import { createStockAdjustmentSubmission } from './stockAdjustmentSubmission/stockAdjustmentSubmission';
+import { STOCK_ADJUSTMENT_MOUNT_ENABLED } from './constants';
 import { StockHistory } from './stockHistory';
 import { StockWorkspace, type StockVariant } from './stockWorkspace';
+import { isInventorySessionCoherent } from './utils';
 
 type HistorySelection = { variantId?: string };
 
@@ -38,6 +41,8 @@ function ScopedInventory({
   ready: boolean;
 }) {
   const [history, setHistory] = useState<HistorySelection>();
+  // One coordinator per authenticated scope; it outlives each dialog so an unresolved attempt keeps blocking writes.
+  const [adjustmentOwner] = useState(createStockAdjustmentSubmission);
   const queryClient = useQueryClient();
   const visit = usePrivateReadVisit(() => {
     setHistory(undefined);
@@ -85,7 +90,11 @@ function ScopedInventory({
       <View className="items-end px-4 pt-4 lg:px-6">
         <Button label="View all stock history" variant="secondary" onPress={() => openHistory()} />
       </View>
-      <StockWorkspace actions={{ onViewHistory: openHistory }} authorizationVisit={visit} />
+      <StockWorkspace
+        actions={{ onViewHistory: openHistory }}
+        adjustment={STOCK_ADJUSTMENT_MOUNT_ENABLED ? { owner: adjustmentOwner } : undefined}
+        authorizationVisit={visit}
+      />
     </View>
   );
 }
@@ -93,12 +102,13 @@ function ScopedInventory({
 /** The route owns a session-, client-, workspace- and permission-bound instance. No selection goes in a URL. */
 export function InventoryScreen() {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const { data, isPending, error } = authClient.useSession();
+  const session = authClient.useSession();
+  const { data } = session;
   const client = useApiClient();
   const [binding, setBinding] = useState({ client, revision: 0 });
   const revision = binding.client === client ? binding.revision : binding.revision + 1;
   if (binding.client !== client) setBinding({ client, revision });
-  const ready = !isPending && !error && isSelectionReady;
+  const ready = isInventorySessionCoherent(session) && isSelectionReady;
   if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingInventory />;
   const { id: workspaceId, permissions } = selectedWorkspace;
   if (!permissions.includes('products.read'))

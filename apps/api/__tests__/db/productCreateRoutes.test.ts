@@ -100,6 +100,7 @@ describe('product creation over HTTP (real Postgres)', () => {
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
         adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled,
+        stockAdjustEnabled: createEnabled,
       }),
     });
   }
