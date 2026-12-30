@@ -1,0 +1,2 @@
+CREATE INDEX "stock_movements_idx_2" ON "stock_movements" USING btree ("workspace_id","created_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);--> statement-breakpoint
+CREATE INDEX "stock_movements_idx_3" ON "stock_movements" USING btree ("workspace_id","variant_id","created_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);

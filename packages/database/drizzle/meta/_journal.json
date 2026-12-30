@@ -155,6 +155,13 @@
       "when": 1798607919464,
       "tag": "0021_order_fulfilment_method",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798622122970,
+      "tag": "0022_stock_history_keyset_indexes",
+      "breakpoints": true
     }
   ]
 }
