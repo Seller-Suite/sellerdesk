@@ -665,3 +665,61 @@ it.each(['before', 'during'])(
     expect(await row('TEST-ONLY blue')).toBeOnTheScreen();
   }
 );
+
+describe('stock row responsive layout', () => {
+  const longVariant = makeVariant('long', 123456, 23456, {
+    productName: 'TEST-ONLY long product name for narrow inventory layout',
+    label: 'TEST-ONLY long variant label',
+    sku: 'SKU-WITH-A-LONG-VARIANT-IDENTIFIER',
+  });
+
+  it.each([320, 360])(
+    'stacks variant identity above equal flexible quantity cells at %i px',
+    async (width) => {
+      setWindowWidth(width);
+      mockVariants.mockResolvedValue({ items: [longVariant], cursor: null });
+      await render(<StockWorkspace />, { wrapper: Wrapper });
+      const button = await row('TEST-ONLY long variant label');
+      expect(button.props.className).toContain('flex-col');
+      expect(button.props.className).not.toContain('flex-row');
+      const content = within(button);
+      expect(content.getByText(longVariant.productName)).toHaveProp('numberOfLines', 2);
+      expect(content.getByText(longVariant.label)).toHaveProp('numberOfLines', 2);
+      expect(content.getByText(`SKU: ${longVariant.sku}`)).toHaveProp('numberOfLines', 2);
+      for (const [label, value] of [
+        ['On hand', '123456'],
+        ['Reserved', '23456'],
+        ['Available', '100000'],
+      ]) {
+        expect(content.getByText(label)).toBeOnTheScreen();
+        const figure = content.getByText(value);
+        const cell = figure.parent;
+        expect(cell?.props.className).toContain('flex-1');
+        expect(cell?.props.className).not.toMatch(/w-20|w-24/);
+      }
+      await fireEvent.press(button);
+      expect(await screen.findByLabelText('Selected variant stock details')).toBeOnTheScreen();
+    }
+  );
+
+  it('retains side-by-side labels and right-aligned fixed columns on wide screens', async () => {
+    setWindowWidth(1280);
+    mockVariants.mockResolvedValue({ items: [longVariant], cursor: null });
+    await render(<StockWorkspace />, { wrapper: Wrapper });
+    const button = await row('TEST-ONLY long variant label');
+    expect(button.props.className).toContain('flex-row');
+    expect(button.props.className).not.toContain('flex-col');
+    const content = within(button);
+    expect(content.getByText(longVariant.label)).toHaveProp('numberOfLines', 1);
+    expect(content.getByText(`SKU: ${longVariant.sku}`)).toHaveProp('numberOfLines', 1);
+    for (const label of ['On hand', 'Reserved', 'Available']) {
+      expect(screen.getByText(label)).toBeOnTheScreen();
+      expect(content.queryByText(label)).toBeNull();
+    }
+    for (const value of ['123456', '23456', '100000']) {
+      const cell = content.getByText(value).parent;
+      expect(cell?.props.className).toContain('w-24');
+      expect(cell?.props.className).toContain('items-end');
+    }
+  });
+});

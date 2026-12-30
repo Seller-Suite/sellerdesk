@@ -16,7 +16,7 @@ function StockCell({
   showLabel: boolean;
 }) {
   return (
-    <View className="w-20 items-end gap-1 lg:w-24">
+    <View className={showLabel ? 'min-w-0 flex-1 items-start gap-1' : 'w-24 items-end gap-1'}>
       {showLabel ? (
         <Text className="text-muted-foreground" variant="label">
           {label}
@@ -60,20 +60,22 @@ function StockVariantRow({
       accessibilityLabel={describeStockRow(variant)}
       accessibilityState={{ selected }}
       onPress={onSelect}
-      className={`mb-2 min-h-16 flex-row items-center gap-3 rounded-lg border p-3 ${selected ? 'border-primary bg-accent' : 'border-border bg-card'}`}
+      className={`mb-2 min-h-16 gap-3 rounded-lg border p-3 ${showLabels ? 'flex-col' : 'flex-row items-center'} ${selected ? 'border-primary bg-accent' : 'border-border bg-card'}`}
     >
-      <View className="min-w-0 flex-1 gap-1">
+      <View className={showLabels ? 'min-w-0 gap-1' : 'min-w-0 flex-1 gap-1'}>
         <Text variant="title" numberOfLines={2}>
           {variant.productName}
         </Text>
-        <Text numberOfLines={1}>{describeStockVariant(variant)}</Text>
-        <Text className="text-muted-foreground" numberOfLines={1}>
+        <Text numberOfLines={showLabels ? 2 : 1}>{describeStockVariant(variant)}</Text>
+        <Text className="text-muted-foreground" numberOfLines={showLabels ? 2 : 1}>
           {variant.sku ? `SKU: ${variant.sku}` : 'No SKU'}
         </Text>
       </View>
-      <StockCell label="On hand" value={variant.onHand} showLabel={showLabels} />
-      <StockCell label="Reserved" value={variant.reserved} showLabel={showLabels} />
-      <StockCell label="Available" value={variant.available} showLabel={showLabels} />
+      <View className="flex-row gap-3">
+        <StockCell label="On hand" value={variant.onHand} showLabel={showLabels} />
+        <StockCell label="Reserved" value={variant.reserved} showLabel={showLabels} />
+        <StockCell label="Available" value={variant.available} showLabel={showLabels} />
+      </View>
     </Pressable>
   );
 }
