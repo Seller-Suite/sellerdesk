@@ -1,6 +1,6 @@
 import { CUSTOMER_PICKER_LIMIT, WorkspaceRole, WorkspaceStatus } from '@repo/contracts';
 import { customers, workspaceMembers, workspaces, type Database } from '@repo/database';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 
 import { createApp } from '../../src/app';
@@ -164,5 +164,46 @@ describe('manual order customer picker (real Postgres)', () => {
       .set({ status: WorkspaceStatus.DELETING })
       .where(eq(workspaces.id, tenant.workspaceId));
     expect((await search(server, 'Alice')).status).toBe(403);
+  });
+
+  it('stores and finds names at the 120 code-point boundary, in Malayalam and emoji, and refuses 121 or a lone surrogate', async () => {
+    const emoji120 = '\u{1F600}'.repeat(120);
+    const malayalam120 = '\u0D2E'.repeat(120);
+    const mixed = '\u0D2E\u0D32\u0D2F\u0D3E\u0D33\u0D02 \u{1F600} TEST-ONLY';
+    await db.insert(customers).values([
+      { workspaceId: tenant.workspaceId, displayName: emoji120, phoneE164: '+12025550777' },
+      { workspaceId: tenant.workspaceId, displayName: malayalam120 },
+      { workspaceId: tenant.workspaceId, displayName: mixed },
+      { workspaceId: other.workspaceId, displayName: '\u{1F600}'.repeat(60) + ' foreign' },
+    ]);
+    await expect(
+      db.insert(customers).values({
+        workspaceId: tenant.workspaceId,
+        displayName: '\u{1F600}'.repeat(121),
+      })
+    ).rejects.toThrow();
+    const [{ chars, units }] = await db.execute<{ chars: number; units: number }>(
+      sql`select char_length(display_name) as chars, octet_length(display_name) as units
+          from customers where display_name = ${emoji120}`
+    );
+    expect(chars).toBe(120);
+    expect(units).toBe(480);
+
+    const server = app();
+    const names = async (text: string) => {
+      const response = await search(server, text);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { items: { displayName: string }[] };
+      return body.items.map((entry) => entry.displayName);
+    };
+    expect(await names(emoji120)).toEqual([emoji120]);
+    expect(await names('\u{1F600}'.repeat(3))).toEqual([emoji120]);
+    expect(await names(malayalam120)).toEqual([malayalam120]);
+    expect(await names('\u0D2E\u0D32\u0D2F')).toEqual([mixed]);
+    expect(await names('\u{1F600} test-only')).toEqual([mixed]);
+    expect(await names('\u{1F600}'.repeat(60) + ' foreign')).toEqual([]);
+    expect((await search(server, '\u{1F600}'.repeat(121))).status).toBe(422);
+    for (const bad of ['abc\ud83d', 'abc\ude00', '\ude00\ud83dabc'])
+      expect((await search(server, bad)).status).toBe(422);
   });
 });
