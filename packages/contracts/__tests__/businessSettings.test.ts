@@ -86,6 +86,26 @@ describe('updateBusinessSettingsInputSchema', () => {
     expect(result.error?.issues.some((issue) => issue.path[0] === field)).toBe(true);
   });
 
+  it('trims a timezone before checking it, so a padded valid name is accepted and stored trimmed', () => {
+    const result = updateBusinessSettingsInputSchema.safeParse({
+      expectedVersion: VERSION,
+      timezone: '  Asia/Dubai\t',
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.timezone).toBe('Asia/Dubai');
+  });
+
+  it('still rejects a blank or padded unknown timezone', () => {
+    for (const timezone of ['   ', '', ' Mars/Base ']) {
+      const result = updateBusinessSettingsInputSchema.safeParse({
+        expectedVersion: VERSION,
+        timezone,
+      });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.some((issue) => issue.path[0] === 'timezone')).toBe(true);
+    }
+  });
+
   it('rejects a request that changes nothing', () => {
     const result = updateBusinessSettingsInputSchema.safeParse({ expectedVersion: VERSION });
     expect(result.success).toBe(false);

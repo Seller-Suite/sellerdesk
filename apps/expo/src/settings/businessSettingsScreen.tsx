@@ -11,12 +11,14 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { BusinessSettingsForm } from './businessSettingsForm';
 import { BUSINESS_SETTINGS_PERMISSION, BUSINESS_SETTINGS_STRINGS as STRINGS } from './constants';
-import { useBusinessSettings } from './hooks';
+import { useBusinessSettings, useSaveGate, type SaveGate } from './hooks';
 
 type Scope = {
   scopeKey: string;
   workspaceId: string;
   visit: PrivateReadVisit;
+  /** This visit's save lock and unknown-outcome pause; it outlives any one form. */
+  saveGate: SaveGate;
   /** Reports whether the authenticated scope this instance was opened under is still the live, settled one. */
   isAuthorized: () => boolean;
 };
@@ -40,7 +42,13 @@ function AccessDenied() {
 }
 
 /** Loads the settings for one authorization visit and shows the right state: failed with retry, or the form. */
-function WorkspaceBusinessSettings({ scopeKey, workspaceId, visit, isAuthorized }: Scope) {
+function WorkspaceBusinessSettings({
+  scopeKey,
+  workspaceId,
+  visit,
+  saveGate,
+  isAuthorized,
+}: Scope) {
   const { query, isActive } = useBusinessSettings(scopeKey, workspaceId, visit, isAuthorized);
   const [formEpoch, setFormEpoch] = useState(0);
 
@@ -49,16 +57,20 @@ function WorkspaceBusinessSettings({ scopeKey, workspaceId, visit, isAuthorized 
     return (
       <View className="gap-3 p-4">
         <Banner tone="error">{STRINGS.loadFailed}</Banner>
-        <Button label={STRINGS.retry} onPress={() => void query.refetch()} variant="secondary" />
+        <Button label={STRINGS.retry} onPress={() => void refreshLatest()} variant="secondary" />
       </View>
     );
   }
 
-  /** Fetches the latest settings, then restarts the form from them only if the answer arrived for this same visit. */
-  async function reload() {
-    if (!isActive()) return;
+  /**
+   * Fetches the latest settings from the server, and only when that succeeds for this same visit with
+   * no save in flight does it lift an unknown-outcome pause and restart the form from the answer.
+   */
+  async function refreshLatest() {
+    if (!isActive() || saveGate.inFlight) return;
     const result = await query.refetch();
-    if (result.status !== 'success' || !isActive()) return;
+    if (result.status !== 'success' || !isActive() || saveGate.inFlight) return;
+    saveGate.set({ unknown: false });
     setFormEpoch((epoch) => epoch + 1);
   }
 
@@ -67,7 +79,8 @@ function WorkspaceBusinessSettings({ scopeKey, workspaceId, visit, isAuthorized 
       <BusinessSettingsForm
         key={formEpoch}
         isCurrent={isActive}
-        onReload={() => void reload()}
+        onReload={() => void refreshLatest()}
+        saveGate={saveGate}
         settings={query.data}
         visit={visit}
         workspaceId={workspaceId}
@@ -82,16 +95,18 @@ function ScopedBusinessSettings({
   workspaceId,
   isAuthorized,
   ready,
-}: Omit<Scope, 'visit'> & { ready: boolean }) {
+}: Omit<Scope, 'visit' | 'saveGate'> & { ready: boolean }) {
   const queryClient = useQueryClient();
   const visit = usePrivateReadVisit(() => {
     void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
+  const saveGate = useSaveGate();
   if (!ready) return <LoadingSettings />;
   if (visit.refused) return <AccessDenied />;
   return (
     <WorkspaceBusinessSettings
       isAuthorized={isAuthorized}
+      saveGate={saveGate}
       scopeKey={scopeKey}
       visit={visit}
       workspaceId={workspaceId}

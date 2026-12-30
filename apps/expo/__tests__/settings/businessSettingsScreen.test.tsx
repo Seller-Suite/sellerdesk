@@ -611,6 +611,88 @@ describe('the form', () => {
     });
   });
 
+  it('keeps an unknown outcome across a same-visit remount until the latest settings are loaded', async () => {
+    mockUpdate.mockRejectedValueOnce(new TypeError('network'));
+    const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
+    await screen.findByLabelText(/^Business name/);
+    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText('We could not confirm that the save went through.');
+
+    // The session settles again inside the same visit: the form is replaced by a new one.
+    mockSessionRefetching = true;
+    await view.rerender(<BusinessSettingsRoute />);
+    expect(screen.queryByLabelText(/^Business name/)).toBeNull();
+    mockSessionRefetching = false;
+    await view.rerender(<BusinessSettingsRoute />);
+    await screen.findByLabelText(/^Business name/);
+
+    // The new form does not unlock writes: it still asks for the latest settings first.
+    expect(screen.getByText('We could not confirm that the save went through.')).toBeOnTheScreen();
+    await fireEvent.changeText(field('Business name'), 'Another Name');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+
+    mockGet.mockResolvedValue({ ...settings, name: 'Applied Name', version: NEXT_VERSION });
+    await fireEvent.press(screen.getByRole('button', { name: 'Load latest settings' }));
+    await waitFor(() => expect(field('Business name').props.value).toBe('Applied Name'));
+    expect(screen.queryByText('We could not confirm that the save went through.')).toBeNull();
+
+    await fireEvent.changeText(field('Business name'), 'Another Name');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+    expect(mockUpdate.mock.calls[1]?.[2]).toEqual({
+      expectedVersion: NEXT_VERSION,
+      name: 'Another Name',
+    });
+  });
+
+  it('treats a save still in flight when its form is replaced as unknown, and reloads only once it has settled', async () => {
+    const late = deferred<typeof settings>();
+    mockUpdate.mockReturnValue(late.promise);
+    const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
+    await screen.findByLabelText(/^Business name/);
+    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+
+    mockSessionRefetching = true;
+    await view.rerender(<BusinessSettingsRoute />);
+    mockSessionRefetching = false;
+    await view.rerender(<BusinessSettingsRoute />);
+    await screen.findByText('We could not confirm that the save went through.');
+    expect(screen.getByRole('button', { name: 'Load latest settings' })).toBeDisabled();
+    await fireEvent.changeText(field('Business name'), 'Another Name');
+    expect(field('Business name').props.value).toBe(settings.name);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+
+    // Even a definite success from the replaced form does not unlock writes by itself.
+    await act(async () => {
+      late.resolve({ ...settings, name: 'Applied Name', version: NEXT_VERSION });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Load latest settings' })).toBeEnabled()
+    );
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the recovery button beside the alert, not inside it, so a screen reader can reach it', async () => {
+    mockUpdate.mockRejectedValueOnce(new TypeError('network'));
+    await openForm();
+    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText('We could not confirm that the save went through.');
+
+    const alert = screen.getByRole('alert');
+    const recovery = screen.getByRole('button', { name: 'Load latest settings' });
+    expect(recovery).toBeOnTheScreen();
+    for (let ancestor = recovery.parent; ancestor; ancestor = ancestor.parent) {
+      expect(ancestor).not.toBe(alert);
+      expect(ancestor.props.accessible).not.toBe(true);
+    }
+  });
+
   it('on a stale version keeps the draft, then loads the latest only when the seller asks', async () => {
     mockUpdate.mockRejectedValue(
       new ApiError(409, 'settings_version_conflict', 'Changed elsewhere.')

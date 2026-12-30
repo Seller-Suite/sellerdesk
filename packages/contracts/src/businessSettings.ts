@@ -80,7 +80,11 @@ export const updateBusinessSettingsInputSchema = z
       .min(1, BUSINESS_NAME_MESSAGE)
       .max(BUSINESS_NAME_MAX_LENGTH, BUSINESS_NAME_TOO_LONG_MESSAGE)
       .optional(),
-    timezone: z.string(TIMEZONE_MESSAGE).refine(isKnownTimezone, TIMEZONE_MESSAGE).optional(),
+    timezone: z
+      .string(TIMEZONE_MESSAGE)
+      .trim()
+      .refine(isKnownTimezone, TIMEZONE_MESSAGE)
+      .optional(),
     category: z
       .string(CATEGORY_MESSAGE)
       .trim()

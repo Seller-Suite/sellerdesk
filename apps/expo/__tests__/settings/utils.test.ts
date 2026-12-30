@@ -95,6 +95,16 @@ describe('buildSubmission', () => {
     });
   });
 
+  it('sends a padded timezone trimmed, and treats padding alone as no change', () => {
+    const padded = { ...settingsToFormValues(settings), timezone: '  Asia/Dubai ' };
+    expect(buildSubmission(settings, padded)).toEqual({
+      status: 'ready',
+      request: { expectedVersion: settings.version, timezone: 'Asia/Dubai' },
+    });
+    const same = { ...settingsToFormValues(settings), timezone: ` ${settings.timezone} ` };
+    expect(buildSubmission(settings, same)).toEqual({ status: 'unchanged' });
+  });
+
   it('returns a message per invalid field and sends nothing', () => {
     const values = {
       ...settingsToFormValues(settings),

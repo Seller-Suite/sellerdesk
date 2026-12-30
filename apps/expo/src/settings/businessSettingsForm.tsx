@@ -13,13 +13,18 @@ import {
   Text,
   TextInput,
 } from '@repo/ui';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 
 import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 
 import { BUSINESS_SETTINGS_FIELDS, BUSINESS_SETTINGS_STRINGS as STRINGS } from './constants';
-import { useUnsavedChangesGuard, useUpdateBusinessSettings } from './hooks';
+import {
+  StaleSaveError,
+  useUnsavedChangesGuard,
+  useUpdateBusinessSettings,
+  type SaveGate,
+} from './hooks';
 import type { BusinessSettingsFieldErrors, BusinessSettingsFormValues } from './types';
 import { buildSubmission, describeSaveFailure, isFormDirty, settingsToFormValues } from './utils';
 
@@ -30,6 +35,8 @@ type BusinessSettingsFormProps = {
   workspaceId: string;
   /** The authorization visit this form belongs to; a refusal retires it. */
   visit: PrivateReadVisit;
+  /** The visit's save gate: one-flight lock and unknown-outcome pause, shared across form remounts. */
+  saveGate: SaveGate;
   /** Reports whether this mounted view and its visit are still current, so a late callback does nothing. */
   isCurrent: () => boolean;
   /** Reloads the latest settings from the server and restarts the form from them. */
@@ -61,6 +68,7 @@ export function BusinessSettingsForm({
   settings: loadedSettings,
   workspaceId,
   visit,
+  saveGate,
   isCurrent,
   onReload,
 }: BusinessSettingsFormProps) {
@@ -72,21 +80,22 @@ export function BusinessSettingsForm({
   const [errors, setErrors] = useState<BusinessSettingsFieldErrors>({});
   const [notice, setNotice] = useState<Notice>();
   const [hasConflict, setHasConflict] = useState(false);
-  const [isOutcomeUnknown, setIsOutcomeUnknown] = useState(false);
   // This form instance's identity: false once it is replaced or closed, so its retained callbacks do nothing.
   const live = useRef(false);
   useLayoutEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
+      // Closed while a save is in flight: its answer will never reach a form, so the outcome is unknown until the settings are reloaded.
+      if (saveGate.inFlight) saveGate.set({ unknown: true });
     };
-  }, []);
-  // The synchronous one-flight lock; rendered pending state lags a press, so it cannot stop a second dispatch.
-  const inFlight = useRef(false);
+  }, [saveGate]);
+  // The gate is the synchronous one-flight lock and the unknown-outcome pause; rendered pending state lags a press, so it cannot stop a second dispatch. It is shared by every form of this visit.
+  useSyncExternalStore(saveGate.subscribe, saveGate.getVersion);
+  const isOutcomeUnknown = saveGate.unknown;
+  const isSaving = saveGate.inFlight;
   /** Reports whether this form, its visit and the authenticated scope are all still current. */
   const isLive = () => live.current && isCurrent();
-  // Once a save's outcome is unknown this latch closes dispatch synchronously, before the one-flight lock opens; only a fresh form from a successful authoritative load clears it.
-  const unknownLatch = useRef(false);
   // The draft generation and base version of the latest render. A callback kept from an older render carries older values and is refused.
   const [draftGeneration, setDraftGeneration] = useState(0);
   const latest = useRef({ generation: 0, version: loadedSettings.version });
@@ -107,7 +116,7 @@ export function BusinessSettingsForm({
 
   /** Updates one field's text and clears its message, so an error does not outlive the edit that fixes it. */
   function changeField(field: keyof BusinessSettingsFormValues, text: string) {
-    if (inFlight.current) return;
+    if (saveGate.inFlight) return;
     advanceGeneration();
     setValues((current) => ({ ...current, [field]: text }));
     setErrors((current) => ({ ...current, [field]: undefined }));
@@ -119,14 +128,7 @@ export function BusinessSettingsForm({
     // A save is dispatched only by the latest render's callback (current draft and base version), for the identity and visit this form was opened under, once at a time, and never after an unknown outcome.
     const isLatestRender =
       latest.current.generation === draftGeneration && latest.current.version === settings.version;
-    if (
-      inFlight.current ||
-      unknownLatch.current ||
-      isOutcomeUnknown ||
-      !isLatestRender ||
-      !isLive()
-    )
-      return;
+    if (saveGate.inFlight || saveGate.unknown || !isLatestRender || !isLive()) return;
     const submission = buildSubmission(settings, values);
     if (submission.status === 'unchanged') {
       setNotice({ tone: 'info', message: STRINGS.nothingToSave });
@@ -138,9 +140,18 @@ export function BusinessSettingsForm({
       return;
     }
     setNotice(undefined);
-    inFlight.current = true;
+    saveGate.set({ inFlight: true });
+    const { generation, version } = latest.current;
     mutation
-      .mutateAsync(submission.request)
+      .save({
+        request: submission.request,
+        // Checked again inside the mutation, right before the request leaves: the same form, draft generation, base version and live scope.
+        canDispatch: () =>
+          isLive() &&
+          !saveGate.unknown &&
+          latest.current.generation === generation &&
+          latest.current.version === version,
+      })
       .then((saved) => {
         if (!isLive()) return;
         advanceGeneration(saved.version);
@@ -149,27 +160,27 @@ export function BusinessSettingsForm({
         setNotice({ tone: 'success', message: STRINGS.saved });
       })
       .catch((error: unknown) => {
+        // Nothing was sent, so this is neither a failure to show nor an unknown outcome.
+        if (error instanceof StaleSaveError) return;
         const failure = describeSaveFailure(error);
         // Closed first, whether or not this form is still shown, and before the lock below opens.
-        if (failure.kind === 'unknown') unknownLatch.current = true;
+        if (failure.kind === 'unknown') saveGate.set({ unknown: true });
         if (!isLive()) return;
         if (failure.kind === 'conflict') {
           setHasConflict(true);
-        } else if (failure.kind === 'unknown') {
-          setIsOutcomeUnknown(true);
-        } else {
+        } else if (failure.kind !== 'unknown') {
           setErrors(failure.fieldErrors);
           setNotice({ tone: 'error', message: failure.message });
         }
       })
       .finally(() => {
-        inFlight.current = false;
+        saveGate.set({ inFlight: false });
       });
   }
 
   /** Reloads only when no save is in flight, so a reload can never overlap a write it might not show. */
   function reload() {
-    if (inFlight.current || !isLive()) return;
+    if (saveGate.inFlight || !isLive()) return;
     onReload();
   }
 
@@ -189,18 +200,21 @@ export function BusinessSettingsForm({
       </Text>
 
       {hasConflict || isOutcomeUnknown ? (
-        <Banner tone="error">
-          <Text className="font-semibold">
-            {isOutcomeUnknown ? STRINGS.unknownTitle : STRINGS.conflictTitle}
-          </Text>
-          <Text>{isOutcomeUnknown ? STRINGS.unknownBody : STRINGS.conflictBody}</Text>
+        // The error banner is one accessible element, so the recovery button sits beside it, not inside it.
+        <View className="gap-3">
+          <Banner tone="error">
+            <Text className="font-semibold">
+              {isOutcomeUnknown ? STRINGS.unknownTitle : STRINGS.conflictTitle}
+            </Text>
+            <Text>{isOutcomeUnknown ? STRINGS.unknownBody : STRINGS.conflictBody}</Text>
+          </Banner>
           <Button
-            disabled={mutation.isPending}
+            disabled={isSaving}
             label={STRINGS.conflictAction}
             onPress={reload}
             variant="secondary"
           />
-        </Banner>
+        </View>
       ) : null}
       {notice ? <Banner tone={notice.tone}>{notice.message}</Banner> : null}
 
@@ -218,7 +232,7 @@ export function BusinessSettingsForm({
               autoCapitalize={field.autoCapitalize}
               autoComplete={field.autoComplete}
               className={field.multiline ? 'h-28' : undefined}
-              editable={!mutation.isPending}
+              editable={!isSaving}
               invalid={Boolean(errors[field.name])}
               keyboardType={field.keyboardType}
               multiline={field.multiline}

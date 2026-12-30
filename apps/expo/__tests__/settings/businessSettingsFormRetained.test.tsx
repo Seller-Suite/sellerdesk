@@ -5,11 +5,16 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { useState, type PropsWithChildren } from 'react';
 
 import { BusinessSettingsForm } from '@/settings/businessSettingsForm';
+import { createSaveGate } from '@/settings/hooks';
 
 const mockUpdate = jest.fn();
+const mockClient = {};
 /** Every "Save changes" onPress the form handed to its button, oldest first, so a test can call a retained one. */
 const mockSaveHandlers: (() => void)[] = [];
 let mockCurrent = true;
+let mockGate = createSaveGate();
+/** How many more "still current" answers the scope gives before it reports a change. */
+let mockCurrentBudget = Infinity;
 
 jest.mock('@repo/api-client', () => {
   class ApiError extends Error {
@@ -24,7 +29,7 @@ jest.mock('@repo/api-client', () => {
   }
   return {
     ApiError,
-    useApiClient: () => ({}),
+    useApiClient: () => mockClient,
     updateBusinessSettings: (...args: unknown[]) => mockUpdate(...args),
   };
 });
@@ -74,8 +79,9 @@ function Wrapper({ children }: PropsWithChildren) {
 async function openForm() {
   await render(
     <BusinessSettingsForm
-      isCurrent={() => mockCurrent}
+      isCurrent={() => mockCurrent && mockCurrentBudget-- > 0}
       onReload={jest.fn()}
+      saveGate={mockGate}
       settings={settings}
       visit={visit}
       workspaceId="workspace-test-1"
@@ -104,6 +110,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSaveHandlers.length = 0;
   mockCurrent = true;
+  mockCurrentBudget = Infinity;
+  mockGate = createSaveGate();
 });
 
 describe('retained save callbacks', () => {
@@ -184,5 +192,29 @@ describe('retained save callbacks', () => {
     mockCurrent = false;
     await callRetained(mockSaveHandlers[mockSaveHandlers.length - 1]!);
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing, and reports no unknown outcome, when the scope changes between the press and the request', async () => {
+    await openForm();
+    await fireEvent.changeText(field('Business name'), 'Draft A');
+    // The press-time check passes; the check made inside the mutation, right before sending, does not.
+    mockCurrentBudget = 1;
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByText('We could not confirm that the save went through.')).toBeNull();
+  });
+
+  it('still pauses on an unknown outcome and then refuses retained callbacks', async () => {
+    mockUpdate.mockRejectedValueOnce(new TypeError('network'));
+    await openForm();
+    await fireEvent.changeText(field('Business name'), 'Draft A');
+    const preFailure = mockSaveHandlers[mockSaveHandlers.length - 1]!;
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText('We could not confirm that the save went through.');
+    await callRetained(preFailure);
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
   });
 });
