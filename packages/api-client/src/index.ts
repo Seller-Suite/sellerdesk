@@ -47,3 +47,5 @@ export {
 } from './catalog';
 
 export { searchOrderCustomers } from './customerPicker';
+
+export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
