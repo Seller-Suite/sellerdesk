@@ -26,9 +26,6 @@ export const STOCK_ADJUSTMENTS_SEGMENT = 'stock-adjustments';
 /** The movement kind a manual stock adjustment is stored as. */
 export const STOCK_ADJUSTMENT_KIND = 'adjustment';
 
-/** Matches an email address or a run of ten or more digits (phone-like, with common separators). */
-export const CONTACT_DETAIL_PATTERN = /\S+@\S+|(?:\d[\s().-]*){10,}/;
-
 export const PRODUCT_MESSAGES = {
   VALIDATION_FAILED: 'Check the product details.',
   FORBIDDEN: 'You cannot do that in this workspace.',
@@ -41,8 +38,6 @@ export const PRODUCT_MESSAGES = {
   STOCK_CONFLICT: 'The stock change could not be applied.',
   STOCK_BELOW_RESERVED: 'Stock on hand cannot drop below what is reserved for orders.',
   STOCK_OVERFLOW: 'Stock on hand would exceed the maximum.',
-  QUANTITY_NONZERO: 'Enter a whole number other than zero.',
-  NO_CONTACT_DETAILS: 'Leave contact details out of the reason.',
   IDEMPOTENCY_CONFLICT: 'This request does not match the original.',
   IDEMPOTENCY_KEY_REQUIRED: 'Send an Idempotency-Key header of printable characters, up to 128.',
 } as const;

@@ -223,6 +223,7 @@ describe('navigation model helpers', () => {
     ]);
     expect(more.map((module) => module.key)).toEqual([
       'overview',
+      'inventory',
       'invoices',
       'automations',
       'reports',
@@ -257,6 +258,7 @@ describe('navigation model helpers', () => {
       'inbox',
       'orders',
       'products',
+      'inventory',
       'settings',
     ]);
     expect(
@@ -281,6 +283,7 @@ describe('navigation model helpers', () => {
     expect(resolveActiveModuleKey(SHELL_MODULES, '/account-settings')).toBe('settings');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/orders')).toBe('orders');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/products')).toBe('products');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/inventory')).toBe('inventory');
   });
 
   it('highlights More when the open screen belongs to the More menu, and nothing otherwise', () => {
