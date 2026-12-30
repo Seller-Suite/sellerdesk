@@ -56,6 +56,7 @@ import { createApp } from './app';
 import { parseEnv } from './env';
 import {
   isCatalogWritesEnabled,
+  isStockAdjustEnabled,
   isOrderCreateEnabled,
   isOutboundSenderEnabled,
   parseCorsOrigins,
@@ -106,6 +107,7 @@ const workspaceDependencies = createWorkspacesDependencies(
 const writeGates = {
   orderCreateEnabled: isOrderCreateEnabled(env),
   catalogWritesEnabled: isCatalogWritesEnabled(env),
+  stockAdjustEnabled: isStockAdjustEnabled(env),
 };
 const workspaceRoutes = createWorkspaceRoutes({ ...workspaceDependencies, writeGates });
 // The sender runs only when explicitly enabled; build it before serving so a misconfigured one
@@ -181,6 +183,7 @@ const productRoutes = createProductRoutes({
   createProduct: (request) => createProduct(db, request, catalogWritePolicy),
   adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
   createEnabled: writeGates.catalogWritesEnabled,
+  stockAdjustEnabled: writeGates.stockAdjustEnabled,
 });
 // Payments and refunds share the order-write gate (ORDERS_CREATE_ENABLED), which is off by default.
 const orderPaymentRoutes = createOrderPaymentRoutes({

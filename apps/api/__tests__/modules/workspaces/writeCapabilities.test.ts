@@ -10,8 +10,8 @@ import type { WorkspacesDependencies } from '../../../src/modules/workspaces/typ
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 
 const OTHER_WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
-const both = { orderCreateEnabled: true, catalogWritesEnabled: true };
-const off = { orderCreateEnabled: false, catalogWritesEnabled: false };
+const both = { orderCreateEnabled: true, catalogWritesEnabled: true, stockAdjustEnabled: true };
+const off = { orderCreateEnabled: false, catalogWritesEnabled: false, stockAdjustEnabled: false };
 const disabled = { canCreateOrder: false, canCreateProduct: false, canAdjustStock: false };
 
 /** Mounts the real workspace router and authorization middleware; all records are disposable stubs. */
@@ -67,7 +67,12 @@ describe('authenticated workspace write capabilities', () => {
     [
       { ...off, catalogWritesEnabled: true },
       WorkspaceRole.ADMIN,
-      { ...disabled, canCreateProduct: true, canAdjustStock: true },
+      { ...disabled, canCreateProduct: true },
+    ],
+    [
+      { ...off, stockAdjustEnabled: true },
+      WorkspaceRole.ADMIN,
+      { ...disabled, canAdjustStock: true },
     ],
     [
       both,
@@ -131,6 +136,7 @@ describe('authenticated workspace write capabilities', () => {
       gates: {
         orderCreateEnabled: 'true',
         catalogWritesEnabled: 'true',
+        stockAdjustEnabled: 'true',
       } as unknown as WorkspaceWriteGates,
     });
     expect(await (await read(app)).json()).toMatchObject(disabled);

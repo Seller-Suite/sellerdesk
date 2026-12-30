@@ -8,6 +8,12 @@ import {
 import { createStockAdjustmentPermissionKey } from '@/inventory/stockAdjustmentDraft';
 import { createStockAdjustmentSubmission } from '@/inventory/stockAdjustmentSubmission/stockAdjustmentSubmission';
 import type { StockAdjustmentSubmissionContext } from '@/inventory/stockAdjustmentSubmission/types';
+import { stockAdjustmentUncertainty } from '@/inventory/stockAdjustmentSubmission/uncertainty';
+import { resetUncertaintyDouble } from '../../utils/stockAdjustmentUncertaintyDouble';
+
+jest.mock('@/inventory/stockAdjustmentSubmission/uncertainty', () =>
+  jest.requireActual('../../utils/stockAdjustmentUncertaintyDouble').uncertaintyModuleDouble()
+);
 
 const scope = {
   userId: 'user',
@@ -37,6 +43,7 @@ const response = {
     updatedAt: '2026-01-01T00:00:00.000Z',
   },
 };
+beforeEach(() => resetUncertaintyDouble(stockAdjustmentUncertainty));
 function success(status = 201) {
   return Response.json(response, { status });
 }
@@ -61,6 +68,7 @@ async function setup(fetchMock = jest.fn().mockImplementation(async () => succes
   const props: StockAdjustmentDialogProps = {
     owner: createStockAdjustmentSubmission(),
     context,
+    refreshCapability: jest.fn(async (capability) => capability),
     isCapabilityCurrent: jest.fn(() => true),
     onClose: jest.fn(),
     onConfirmed: jest.fn(),
@@ -105,17 +113,94 @@ it('requires explicit valid draft and current capability, sends signed delta the
   expect(screen.getByText('Stock adjustment confirmed.')).toBeOnTheScreen();
 });
 
-it('never sends after positive capability is no longer current', async () => {
+it('never sends when the fresh proof is refused, rejects or the capability is no longer current', async () => {
   const { props, fetchMock } = await setup();
   await typeDraft();
+  const unverified =
+    'Could not verify your current access and stock, so nothing was sent. Try again.';
+  jest.mocked(props.refreshCapability).mockResolvedValueOnce(null);
+  await fireEvent.press(submit());
+  expect(await screen.findByText(unverified)).toBeOnTheScreen();
+  jest.mocked(props.refreshCapability).mockRejectedValueOnce(new Error('offline'));
+  await fireEvent.press(submit());
+  await waitFor(() => expect(props.refreshCapability).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(unverified)).toBeOnTheScreen();
   jest.mocked(props.isCapabilityCurrent).mockReturnValue(false);
   await fireEvent.press(submit());
+  await waitFor(() => expect(props.refreshCapability).toHaveBeenCalledTimes(3));
+  expect(await screen.findByText(unverified)).toBeOnTheScreen();
   expect(fetchMock).not.toHaveBeenCalled();
+  expect(submit()).toBeEnabled();
   expect(
-    screen.getByText(
-      'Stock adjustment is unavailable for this session. Reopen after access is verified.'
+    stockAdjustmentUncertainty.has(
+      JSON.stringify([scope.userId, scope.workspaceId, scope.variantId])
     )
-  ).toBeOnTheScreen();
+  ).toBe(false);
+});
+
+it('locks synchronously: a second press in the same tick starts no second proof or write', async () => {
+  let release!: (value: unknown) => void;
+  const { props, fetchMock } = await setup();
+  await typeDraft();
+  jest.mocked(props.refreshCapability).mockImplementationOnce(
+    (capability) =>
+      new Promise((resolve) => {
+        release = () => resolve(capability);
+      })
+  );
+  const button = submit();
+  // Both presses land before React commits the 'sending' state, so only the synchronous lock can stop the second.
+  await act(async () => {
+    await Promise.all([fireEvent.press(button), fireEvent.press(button)]);
+  });
+  expect(props.refreshCapability).toHaveBeenCalledTimes(1);
+  expect(fetchMock).not.toHaveBeenCalled();
+  await act(async () => release(undefined));
+  await waitFor(() => expect(props.onConfirmed).toHaveBeenCalledTimes(1));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('proves again before the explicit retry and keeps the same attempt when that proof fails', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockImplementationOnce(async () => success(200));
+  const { props } = await setup(fetchMock);
+  await typeDraft();
+  await fireEvent.press(submit());
+  const retry = () => screen.getByRole('button', { name: 'Retry same adjustment' });
+  await waitFor(() => expect(retry()).toBeOnTheScreen());
+  expect(props.refreshCapability).toHaveBeenCalledTimes(1);
+  jest.mocked(props.refreshCapability).mockResolvedValueOnce(null);
+  await fireEvent.press(retry());
+  await waitFor(() => expect(props.refreshCapability).toHaveBeenCalledTimes(2));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(retry()).toBeOnTheScreen();
+  await fireEvent.press(retry());
+  await waitFor(() =>
+    expect(props.onConfirmed).toHaveBeenCalledWith({ ...response, replayed: true })
+  );
+  expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
+  expect(new Headers(fetchMock.mock.calls[1][1].headers).get('Idempotency-Key')).toBe(
+    new Headers(fetchMock.mock.calls[0][1].headers).get('Idempotency-Key')
+  );
+});
+
+it('ignores a fresh proof that completes after the dialog closed', async () => {
+  let release!: () => void;
+  const { props, fetchMock } = await setup();
+  await typeDraft();
+  jest.mocked(props.refreshCapability).mockImplementationOnce(
+    (capability) =>
+      new Promise((resolve) => {
+        release = () => resolve(capability);
+      })
+  );
+  await fireEvent.press(submit());
+  await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+  await act(async () => release());
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(props.onConfirmed).not.toHaveBeenCalled();
 });
 
 it('unknown outcome only permits explicit same-key same-body retry', async () => {

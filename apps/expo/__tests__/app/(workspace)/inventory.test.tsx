@@ -43,7 +43,10 @@ jest.mock('@/lib/authClient', () => ({
       isPending: mockPending,
       error: mockSessionError,
       data: mockUser
-        ? { user: { id: mockUser }, session: mockSession ? { id: mockSession } : undefined }
+        ? {
+            user: { id: mockUser },
+            session: mockSession ? { id: mockSession, userId: mockUser } : undefined,
+          }
         : undefined,
     }),
   },
@@ -160,6 +163,7 @@ afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 
 async function openVariantHistory() {
   await fireEvent.press(await screen.findByRole('button', { name: /TEST-ONLY Blue\. On hand/ }));
+  // The adjustment mount is hard-false (see STOCK_ADJUSTMENT_MOUNT_ENABLED): no action, no capability read.
   expect(screen.queryByRole('button', { name: 'Adjust stock' })).toBeNull();
   await fireEvent.press(await screen.findByRole('button', { name: 'View history' }));
 }
