@@ -182,10 +182,14 @@ describe('manual order customer picker (real Postgres)', () => {
         displayName: '\u{1F600}'.repeat(121),
       })
     ).rejects.toThrow();
-    const [{ chars, units }] = await db.execute<{ chars: number; units: number }>(
+    const lengthRows = await db.execute<{ chars: number; units: number }>(
       sql`select char_length(display_name) as chars, octet_length(display_name) as units
           from customers where display_name = ${emoji120}`
     );
+    const lengthRow = lengthRows[0];
+    if (!lengthRow) throw new Error('Expected the stored 120-code-point customer row to exist.');
+    const { chars, units } = lengthRow;
+    expect(lengthRows).toHaveLength(1);
     expect(chars).toBe(120);
     expect(units).toBe(480);
 
