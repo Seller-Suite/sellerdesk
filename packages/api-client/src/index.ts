@@ -50,3 +50,5 @@ export {
 export { searchOrderCustomers } from './customerPicker';
 
 export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
+
+export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';

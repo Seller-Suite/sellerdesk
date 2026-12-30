@@ -194,3 +194,5 @@ export * from './inventory/stockHistory';
 export * from './orders/customerPicker';
 
 export * from './workspaceWriteCapabilities';
+
+export * from './orders/stockAdjustment';
