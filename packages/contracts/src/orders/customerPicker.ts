@@ -8,7 +8,14 @@ import {
 
 /** A private, explicit search rather than exposing or downloading the whole customer directory. */
 export const customerPickerBodySchema = z.strictObject({
-  search: z.string().trim().min(CUSTOMER_PICKER_QUERY_MIN).max(CUSTOMER_PICKER_QUERY_MAX),
+  search: z
+    .string()
+    .max(CUSTOMER_PICKER_QUERY_MAX)
+    .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value), {
+      message: 'Control characters are not allowed.',
+    })
+    .trim()
+    .min(CUSTOMER_PICKER_QUERY_MIN),
 });
 
 /** Only the details needed to identify a customer; the shipping address and telephone are entered separately. */

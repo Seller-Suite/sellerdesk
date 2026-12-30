@@ -97,6 +97,7 @@ describe('manual order customer picker (real Postgres)', () => {
 
   it('matches current names case-insensitively and formatted phone fragments, hides erased and other tenants, exposes only masked digits', async () => {
     const server = app();
+    expect((await search(server, 'abc\u0000')).status).toBe(422);
     const expected = {
       items: [{ customerId: knownCustomerId, displayName: 'TEST-ONLY Alice', phoneLast4: '0100' }],
       hasMore: false,

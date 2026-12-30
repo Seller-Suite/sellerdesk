@@ -64,6 +64,10 @@ describe('searchOrderCustomers', () => {
       searchOrderCustomers(db, { ...request, body: { search: 'x' } })
     ).rejects.toMatchObject({ kind: 'validation_failed' });
     expect(calls).toHaveLength(0);
+    await expect(
+      searchOrderCustomers(db, { ...request, body: { search: 'abc\u0000' } })
+    ).rejects.toMatchObject({ kind: 'validation_failed' });
+    expect(calls).toHaveLength(0);
   });
 
   it.each([{ rows: [] }, { rows: [{ role: 'unknown' }] }])(

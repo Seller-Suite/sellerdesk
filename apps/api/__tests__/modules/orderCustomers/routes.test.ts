@@ -73,6 +73,8 @@ describe('customer picker route', () => {
     const { app, searchCustomers } = setup();
     expect((await send(app, { search: 'Test' }, path + '?search=Test')).status).toBe(422);
     expect((await send(app, { search: 'ab' })).status).toBe(422);
+    expect((await send(app, { search: 'abc\u0000' })).status).toBe(422);
+    expect((await send(app, { search: 'abc\n' })).status).toBe(422);
     expect((await send(app, { search: 'Test', extra: true })).status).toBe(422);
     expect(
       (

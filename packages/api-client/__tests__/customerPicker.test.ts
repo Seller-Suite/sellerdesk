@@ -42,5 +42,8 @@ it('preserves a forbidden result without returning stale data and rejects privat
 it('validates the search before network', async () => {
   const { client, fetchMock } = setup(Response.json({ items: [], hasMore: false }));
   await expect(searchOrderCustomers(client, WORKSPACE_ID, { search: 'a' })).rejects.toThrow();
+  await expect(
+    searchOrderCustomers(client, WORKSPACE_ID, { search: 'abc\u0000' })
+  ).rejects.toThrow();
   expect(fetchMock).not.toHaveBeenCalled();
 });

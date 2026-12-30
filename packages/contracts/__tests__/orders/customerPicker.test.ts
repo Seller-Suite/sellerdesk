@@ -9,6 +9,9 @@ describe('manual order customer picker contract', () => {
     expect(customerPickerBodySchema.parse({ search: '  Test  ' })).toEqual({ search: 'Test' });
     for (const input of [
       { search: '  A  ' },
+      { search: 'abc\u0000' },
+      { search: 'abc\n' },
+      { search: '\tTest' },
       { search: 'a'.repeat(121) },
       { search: 'abc', workspaceId: 'other' },
       {},
