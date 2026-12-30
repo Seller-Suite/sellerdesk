@@ -20,13 +20,15 @@ export type WorkspaceAccess = {
   memberId: string;
   role: WorkspaceRole;
   permissions: Permission[];
+  /** Internal verified workspace currency; never released by default from this context. */
+  currency?: string;
 };
 
 /** Finds the user's active membership in an active workspace, or null when there is none. */
 export type WorkspaceMembershipFinder = (
   workspaceId: string,
   userId: string
-) => Promise<{ memberId: string; role: WorkspaceRole } | null>;
+) => Promise<{ memberId: string; role: WorkspaceRole; currency?: string } | null>;
 
 export type WorkspaceContext = {
   Variables: AuthContext['Variables'] & { workspace: WorkspaceAccess };
