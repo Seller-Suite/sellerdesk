@@ -11,7 +11,8 @@ import {
 } from './constants';
 
 const ID = z.string().min(1).max(MAX_ID_LENGTH).regex(/^\d+$/);
-const REF = z
+// Message and event reference ids: nonblank, whitespace-free, NUL-free and length bounded.
+export const REF = z
   .string()
   .min(1)
   .max(MAX_MESSAGE_ID_LENGTH)
