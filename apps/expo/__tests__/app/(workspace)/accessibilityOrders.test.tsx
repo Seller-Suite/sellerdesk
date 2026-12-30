@@ -29,6 +29,7 @@ import {
 import { installFakeBrowser, modalPropsAround } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
+const mockUserId = 'TEST-ONLY user';
 let mockSessionId: string | undefined = 'TEST-ONLY session';
 
 jest.mock(
@@ -39,10 +40,12 @@ jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => ({
       isPending: false,
+      isRefetching: false,
       error: undefined,
+      // The session names the signed-in user, as the guards require; an absent session stays absent on purpose.
       data: {
-        user: { id: 'TEST-ONLY user' },
-        session: mockSessionId ? { id: mockSessionId } : undefined,
+        user: { id: mockUserId },
+        session: mockSessionId ? { id: mockSessionId, userId: mockUserId } : undefined,
       },
     }),
   },

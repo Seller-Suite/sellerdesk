@@ -38,8 +38,13 @@ jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => ({
       isPending: false,
+      isRefetching: false,
       error: undefined,
-      data: { user: { id: 'TEST-ONLY user' }, session: { id: 'TEST-ONLY session' } },
+      // A coherent session: the session names the same user, as the Inventory and Products guards require.
+      data: {
+        user: { id: 'TEST-ONLY user' },
+        session: { id: 'TEST-ONLY session', userId: 'TEST-ONLY user' },
+      },
     }),
   },
 }));
