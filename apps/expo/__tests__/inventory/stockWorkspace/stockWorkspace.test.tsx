@@ -4,6 +4,7 @@ import { act, render, screen, fireEvent, waitFor, within } from '@testing-librar
 import { ThemeModeProvider } from '@repo/ui';
 import { useEffect, useState, type PropsWithChildren } from 'react';
 import { Dimensions, Platform } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { StockWorkspace } from '@/inventory/stockWorkspace';
 
@@ -17,6 +18,13 @@ let mockUserId: string | undefined;
 let mockSessionId: string | undefined;
 let mockPending = false;
 let mockSessionError: Error | undefined;
+let mockBottomInset = 0;
+
+// The package's own jest mock supplies zero insets without a provider and honours an explicit one.
+jest.mock(
+  'react-native-safe-area-context',
+  () => jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
@@ -101,9 +109,16 @@ function Wrapper({ children }: PropsWithChildren) {
   );
   useEffect(() => () => client.clear(), [client]);
   return (
-    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    </ThemeModeProvider>
+    <SafeAreaProvider
+      initialMetrics={{
+        frame: { x: 0, y: 0, width: 390, height: 900 },
+        insets: { top: 0, left: 0, right: 0, bottom: mockBottomInset },
+      }}
+    >
+      <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </ThemeModeProvider>
+    </SafeAreaProvider>
   );
 }
 
@@ -137,6 +152,7 @@ function row(label: string) {
 beforeEach(() => {
   jest.clearAllMocks();
   setWindowWidth(390);
+  mockBottomInset = 0;
   mockSelectionReady = true;
   mockClient = {};
   mockUserId = 'test-user';
@@ -267,6 +283,17 @@ describe('selection', () => {
     await waitFor(() =>
       expect(screen.queryByLabelText('Selected variant stock details')).toBeNull()
     );
+  });
+
+  it('pads the narrow sheet by the bottom safe-area inset so the last action clears the home indicator', async () => {
+    mockBottomInset = 34;
+    await render(<StockWorkspace actions={{ onViewHistory: jest.fn() }} />, {
+      wrapper: Wrapper,
+    });
+    await fireEvent.press(await row('TEST-ONLY blue'));
+    const sheet = await screen.findByTestId('bottom-sheet-surface');
+    expect(sheet).toHaveStyle({ paddingBottom: 34 });
+    expect(within(sheet).getByRole('button', { name: 'View history' })).toBeOnTheScreen();
   });
 
   it('shows list and detail side by side on a wide screen with an empty prompt first', async () => {

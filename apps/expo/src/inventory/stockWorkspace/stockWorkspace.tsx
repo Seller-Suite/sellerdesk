@@ -3,6 +3,7 @@ import { listCatalogVariants, useApiClient, type ApiClient } from '@repo/api-cli
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   isPrivateReadRefusal,
@@ -84,6 +85,7 @@ function ScopedStockWorkspace({
   const [filter, setFilter] = useState<StockFilter>('all');
   const [selectedId, setSelectedId] = useState<string>();
   const isWide = useScreenSize() === 'laptop';
+  const { bottom: bottomInset } = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const instance = useId();
   const queryKey = useMemo(
@@ -292,6 +294,7 @@ function ScopedStockWorkspace({
       </View>
       {isWide ? null : (
         <BottomSheet
+          bottomInset={bottomInset}
           isOpen={Boolean(selected)}
           onClose={() => {
             if (isCurrent()) setSelectedId(undefined);

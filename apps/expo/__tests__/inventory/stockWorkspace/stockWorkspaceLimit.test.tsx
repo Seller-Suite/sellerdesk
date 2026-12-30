@@ -6,6 +6,12 @@ import { useEffect, useState, type PropsWithChildren } from 'react';
 import { StockWorkspace } from '@/inventory/stockWorkspace';
 
 const mockVariants = jest.fn();
+
+// The package's own jest mock supplies zero insets without a provider and honours an explicit one.
+jest.mock(
+  'react-native-safe-area-context',
+  () => jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
 const mockClient = {};
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
