@@ -45,3 +45,5 @@ export {
   type CatalogProductsPage,
   type CatalogVariantsPage,
 } from './catalog';
+
+export { searchOrderCustomers } from './customerPicker';
