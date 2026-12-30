@@ -1,0 +1,67 @@
+import type { ManagedMember, WorkspaceRole } from '@repo/contracts';
+import { Avatar, Box, Button, Card, Text } from '@repo/ui';
+
+import { MEMBERS_COPY, ROLE_LABELS } from './constants';
+import { formatJoinedDate } from './utils';
+
+type MemberRowProps = {
+  member: ManagedMember;
+  disabled: boolean;
+  /** False while the server's write gate is off: the row then shows the member and nothing to do. */
+  actionsEnabled: boolean;
+  onChangeRole: (member: ManagedMember, role: WorkspaceRole) => void;
+  onRemove: (member: ManagedMember) => void;
+};
+
+/** Shows one member and only the actions the server says the signed-in member may take on them; the actions wrap on narrow screens. */
+export function MemberRow({
+  member,
+  disabled,
+  actionsEnabled,
+  onChangeRole,
+  onRemove,
+}: MemberRowProps) {
+  const removeLabel = member.isCurrent ? MEMBERS_COPY.leave : MEMBERS_COPY.remove;
+
+  return (
+    <Card className="gap-3 md:flex-row md:items-center" testID={`member-row-${member.id}`}>
+      <Box className="flex-1 flex-row items-center gap-3">
+        <Avatar name={member.displayName} />
+        <Box className="flex-1">
+          <Text variant="label">
+            {member.displayName}
+            {member.isCurrent ? ` (${MEMBERS_COPY.you})` : ''}
+          </Text>
+          <Text className="text-muted-foreground" variant="caption">
+            {`${ROLE_LABELS[member.role]} · ${MEMBERS_COPY.joined} ${formatJoinedDate(member.joinedAt)}`}
+          </Text>
+        </Box>
+      </Box>
+      <Box className="flex-row flex-wrap gap-2">
+        {(actionsEnabled ? member.assignableRoles : []).map((role) => (
+          <Button
+            accessibilityLabel={`Make ${member.displayName} ${ROLE_LABELS[role]}`}
+            disabled={disabled}
+            key={role}
+            label={`${MEMBERS_COPY.makeRolePrefix} ${ROLE_LABELS[role]}`}
+            onPress={() => onChangeRole(member, role)}
+            size="sm"
+            variant="secondary"
+          />
+        ))}
+        {actionsEnabled && member.canRemove ? (
+          <Button
+            accessibilityLabel={
+              member.isCurrent ? removeLabel : `${MEMBERS_COPY.remove} ${member.displayName}`
+            }
+            disabled={disabled}
+            label={removeLabel}
+            onPress={() => onRemove(member)}
+            size="sm"
+            variant="ghost"
+          />
+        ) : null}
+      </Box>
+    </Card>
+  );
+}
