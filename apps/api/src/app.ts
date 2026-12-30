@@ -15,6 +15,7 @@ export function createApp({
   inboxRoutes,
   productRoutes,
   workspaceRoutes,
+  businessSettingsRoutes = new Hono<WorkspaceContext>(),
   orderCustomerRoutes = new Hono<WorkspaceContext>(),
   customerDirectoryRoutes = new Hono<WorkspaceContext>(),
   orderRoutes = new Hono<WorkspaceContext>(),
@@ -35,6 +36,7 @@ export function createApp({
     .route('/', orderRoutes)
     .route('/', productRoutes)
     .route('/', orderPaymentRoutes)
+    .route('/', businessSettingsRoutes)
     .route('/', inventoryRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }

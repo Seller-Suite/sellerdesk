@@ -1,0 +1,304 @@
+import { COUNTRIES, CURRENCIES, type BusinessSettings } from '@repo/contracts';
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogBody,
+  AlertDialogContent,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  Banner,
+  Button,
+  Card,
+  FormField,
+  Text,
+  TextInput,
+} from '@repo/ui';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { View } from 'react-native';
+
+import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+
+import { BUSINESS_SETTINGS_FIELDS, BUSINESS_SETTINGS_STRINGS as STRINGS } from './constants';
+import { useUnsavedChangesGuard, useUpdateBusinessSettings } from './hooks';
+import type { BusinessSettingsFieldErrors, BusinessSettingsFormValues } from './types';
+import { buildSubmission, describeSaveFailure, isFormDirty, settingsToFormValues } from './utils';
+
+type Notice = { tone: 'error' | 'info' | 'success'; message: string };
+
+type BusinessSettingsFormProps = {
+  settings: BusinessSettings;
+  workspaceId: string;
+  /** The authorization visit this form belongs to; a refusal retires it. */
+  visit: PrivateReadVisit;
+  /** Reports whether this mounted view and its visit are still current, so a late callback does nothing. */
+  isCurrent: () => boolean;
+  /** Reloads the latest settings from the server and restarts the form from them. */
+  onReload: () => void;
+};
+
+/** Names a country or currency code for the read-only fields; an unknown code is shown as it is. */
+function describeCode(code: string, names: readonly { code: string; name: string }[]) {
+  const match = names.find((entry) => entry.code === code);
+  return match ? `${match.name} (${code})` : code;
+}
+
+/** Lists the plain facts about the profile; none of them is a tax or invoice verdict. */
+function readinessMessages(settings: BusinessSettings): string[] {
+  const { readiness } = settings;
+  const messages: string[] = [];
+  if (!readiness.orderCurrencySupported) messages.push(STRINGS.currencyUnsupported);
+  messages.push(readiness.taxIdProvided ? STRINGS.taxIdSaved : STRINGS.taxIdMissing);
+  messages.push(readiness.companyEmailProvided ? STRINGS.emailSaved : STRINGS.emailMissing);
+  return messages;
+}
+
+/**
+ * The editable business profile. It keeps the seller's draft on every failure, sends only changed
+ * fields with the version it loaded, and on a stale version asks the seller to reload instead of
+ * overwriting someone else's change.
+ */
+export function BusinessSettingsForm({
+  settings: loadedSettings,
+  workspaceId,
+  visit,
+  isCurrent,
+  onReload,
+}: BusinessSettingsFormProps) {
+  // The settings this draft is based on. A background refresh must not move them, or a stale draft would pass the version check.
+  const [settings, setSettings] = useState(loadedSettings);
+  const [values, setValues] = useState<BusinessSettingsFormValues>(() =>
+    settingsToFormValues(loadedSettings)
+  );
+  const [errors, setErrors] = useState<BusinessSettingsFieldErrors>({});
+  const [notice, setNotice] = useState<Notice>();
+  const [hasConflict, setHasConflict] = useState(false);
+  const [isOutcomeUnknown, setIsOutcomeUnknown] = useState(false);
+  // This form instance's identity: false once it is replaced or closed, so its retained callbacks do nothing.
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  // The synchronous one-flight lock; rendered pending state lags a press, so it cannot stop a second dispatch.
+  const inFlight = useRef(false);
+  /** Reports whether this form, its visit and the authenticated scope are all still current. */
+  const isLive = () => live.current && isCurrent();
+  // Once a save's outcome is unknown this latch closes dispatch synchronously, before the one-flight lock opens; only a fresh form from a successful authoritative load clears it.
+  const unknownLatch = useRef(false);
+  // The draft generation and base version of the latest render. A callback kept from an older render carries older values and is refused.
+  const [draftGeneration, setDraftGeneration] = useState(0);
+  const latest = useRef({ generation: 0, version: loadedSettings.version });
+  useLayoutEffect(() => {
+    latest.current = { generation: draftGeneration, version: settings.version };
+  });
+  /** Moves the draft generation forward at once (not at the next render), so an older render's callbacks are stale immediately. */
+  function advanceGeneration(version?: string) {
+    const generation = latest.current.generation + 1;
+    latest.current = { generation, version: version ?? latest.current.version };
+    setDraftGeneration(generation);
+  }
+  const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false);
+  const mutation = useUpdateBusinessSettings(workspaceId, visit);
+
+  const isDirty = isFormDirty(settings, values);
+  useUnsavedChangesGuard(isDirty);
+
+  /** Updates one field's text and clears its message, so an error does not outlive the edit that fixes it. */
+  function changeField(field: keyof BusinessSettingsFormValues, text: string) {
+    if (inFlight.current) return;
+    advanceGeneration();
+    setValues((current) => ({ ...current, [field]: text }));
+    setErrors((current) => ({ ...current, [field]: undefined }));
+    setNotice(undefined);
+  }
+
+  /** Validates the draft with the shared contract, then saves it once; a failure leaves the draft untouched. */
+  function save() {
+    // A save is dispatched only by the latest render's callback (current draft and base version), for the identity and visit this form was opened under, once at a time, and never after an unknown outcome.
+    const isLatestRender =
+      latest.current.generation === draftGeneration && latest.current.version === settings.version;
+    if (
+      inFlight.current ||
+      unknownLatch.current ||
+      isOutcomeUnknown ||
+      !isLatestRender ||
+      !isLive()
+    )
+      return;
+    const submission = buildSubmission(settings, values);
+    if (submission.status === 'unchanged') {
+      setNotice({ tone: 'info', message: STRINGS.nothingToSave });
+      return;
+    }
+    if (submission.status === 'invalid') {
+      setErrors(submission.errors);
+      setNotice({ tone: 'error', message: STRINGS.checkFields });
+      return;
+    }
+    setNotice(undefined);
+    inFlight.current = true;
+    mutation
+      .mutateAsync(submission.request)
+      .then((saved) => {
+        if (!isLive()) return;
+        advanceGeneration(saved.version);
+        setSettings(saved);
+        setValues(settingsToFormValues(saved));
+        setNotice({ tone: 'success', message: STRINGS.saved });
+      })
+      .catch((error: unknown) => {
+        const failure = describeSaveFailure(error);
+        // Closed first, whether or not this form is still shown, and before the lock below opens.
+        if (failure.kind === 'unknown') unknownLatch.current = true;
+        if (!isLive()) return;
+        if (failure.kind === 'conflict') {
+          setHasConflict(true);
+        } else if (failure.kind === 'unknown') {
+          setIsOutcomeUnknown(true);
+        } else {
+          setErrors(failure.fieldErrors);
+          setNotice({ tone: 'error', message: failure.message });
+        }
+      })
+      .finally(() => {
+        inFlight.current = false;
+      });
+  }
+
+  /** Reloads only when no save is in flight, so a reload can never overlap a write it might not show. */
+  function reload() {
+    if (inFlight.current || !isLive()) return;
+    onReload();
+  }
+
+  /** Puts the saved values back and clears every message. */
+  function discard() {
+    advanceGeneration();
+    setValues(settingsToFormValues(settings));
+    setErrors({});
+    setNotice(undefined);
+    setIsConfirmingDiscard(false);
+  }
+
+  return (
+    <View className="w-full max-w-2xl gap-6 self-center">
+      <Text accessibilityRole="header" variant="title">
+        {STRINGS.title}
+      </Text>
+
+      {hasConflict || isOutcomeUnknown ? (
+        <Banner tone="error">
+          <Text className="font-semibold">
+            {isOutcomeUnknown ? STRINGS.unknownTitle : STRINGS.conflictTitle}
+          </Text>
+          <Text>{isOutcomeUnknown ? STRINGS.unknownBody : STRINGS.conflictBody}</Text>
+          <Button
+            disabled={mutation.isPending}
+            label={STRINGS.conflictAction}
+            onPress={reload}
+            variant="secondary"
+          />
+        </Banner>
+      ) : null}
+      {notice ? <Banner tone={notice.tone}>{notice.message}</Banner> : null}
+
+      <Card className="gap-4 p-4">
+        {BUSINESS_SETTINGS_FIELDS.map((field) => (
+          <FormField
+            key={field.name}
+            error={errors[field.name]}
+            hint={field.hint}
+            label={field.label}
+            required={field.required}
+          >
+            <TextInput
+              aria-required={field.required}
+              autoCapitalize={field.autoCapitalize}
+              autoComplete={field.autoComplete}
+              className={field.multiline ? 'h-28' : undefined}
+              editable={!mutation.isPending}
+              invalid={Boolean(errors[field.name])}
+              keyboardType={field.keyboardType}
+              multiline={field.multiline}
+              onChangeText={(text) => changeField(field.name, text)}
+              textAlignVertical={field.multiline ? 'top' : undefined}
+              value={values[field.name]}
+              variant="form"
+            />
+          </FormField>
+        ))}
+      </Card>
+
+      <Card className="gap-4 p-4">
+        <View className="gap-1">
+          <Text variant="label">{STRINGS.lockedTitle}</Text>
+          <Text className="text-muted-foreground">{STRINGS.lockedBody}</Text>
+        </View>
+        <FormField label={STRINGS.country}>
+          <TextInput
+            editable={false}
+            value={describeCode(settings.country, COUNTRIES)}
+            variant="form"
+          />
+        </FormField>
+        <FormField label={STRINGS.currency}>
+          <TextInput
+            editable={false}
+            value={describeCode(settings.currency, CURRENCIES)}
+            variant="form"
+          />
+        </FormField>
+      </Card>
+
+      <Card className="gap-2 p-4">
+        <Text accessibilityRole="header" variant="label">
+          {STRINGS.readinessTitle}
+        </Text>
+        {readinessMessages(settings).map((message) => (
+          <Text key={message} className="text-muted-foreground">
+            {message}
+          </Text>
+        ))}
+      </Card>
+
+      <View className="flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <Button
+          disabled={!isDirty || mutation.isPending}
+          label={STRINGS.discard}
+          onPress={() => setIsConfirmingDiscard(true)}
+          variant="secondary"
+        />
+        <Button
+          disabled={!isDirty || isOutcomeUnknown}
+          label={mutation.isPending ? STRINGS.saving : STRINGS.save}
+          loading={mutation.isPending}
+          onPress={save}
+        />
+      </View>
+
+      <AlertDialog isOpen={isConfirmingDiscard} onClose={() => setIsConfirmingDiscard(false)}>
+        <AlertDialogBackdrop accessibilityLabel={STRINGS.discardKeep} />
+        <AlertDialogContent accessibilityLabel={STRINGS.discardTitle}>
+          <AlertDialogHeader>
+            <Text accessibilityRole="header" variant="title">
+              {STRINGS.discardTitle}
+            </Text>
+          </AlertDialogHeader>
+          <AlertDialogBody>
+            <Text className="text-muted-foreground">{STRINGS.discardBody}</Text>
+          </AlertDialogBody>
+          <AlertDialogFooter className="flex-row flex-wrap justify-end gap-2">
+            <Button
+              label={STRINGS.discardKeep}
+              onPress={() => setIsConfirmingDiscard(false)}
+              variant="secondary"
+            />
+            <Button label={STRINGS.discardConfirm} onPress={discard} />
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </View>
+  );
+}
