@@ -59,6 +59,7 @@ describe('active tenant catalog HTTP reads', () => {
           throw new Error('reads never adjust stock');
         },
         createEnabled: false,
+        stockAdjustEnabled: false,
       })
     );
     const base = '/api/workspaces/' + own.workspaceId + '/products';

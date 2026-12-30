@@ -36,7 +36,9 @@ jest.mock('@/lib/authClient', () => ({
     useSession: () => ({
       isPending: mockPending,
       error: mockSessionError,
-      data: mockUserId ? { user: { id: mockUserId }, session: { id: mockSessionId } } : undefined,
+      data: mockUserId
+        ? { user: { id: mockUserId }, session: { id: mockSessionId, userId: mockUserId } }
+        : undefined,
     }),
   },
 }));

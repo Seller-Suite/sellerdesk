@@ -1,7 +1,7 @@
 import { BottomSheet, Button, Segmented, Text, useScreenSize } from '@repo/ui';
 import { listCatalogVariants, useApiClient, type ApiClient } from '@repo/api-client';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13,6 +13,12 @@ import {
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 
+import { INVENTORY_HISTORY_QUERY_ROOT, STOCK_WORKSPACE_QUERY_ROOT } from '../constants';
+import { isInventorySessionCoherent } from '../utils';
+import { StockAdjustmentMount } from '../stockAdjustmentMount/stockAdjustmentMount';
+import type { StockAdjustmentHost } from '../stockAdjustmentMount/types';
+import { createStockAdjustmentOpenId } from '../stockAdjustmentMount/utils';
+
 import { MAX_LOADED_STOCK_VARIANTS, MAX_STOCK_PAGES, STOCK_FILTERS } from './constants';
 import { StockSearchBar } from './stockSearchBar';
 import { StockSummary } from './stockSummary';
@@ -22,6 +28,12 @@ import type { StockFilter, StockVariant, StockWorkspaceActions } from './types';
 import { filterStockVariants, resolveSelectedVariant, summarizeLoadedStock } from './utils';
 
 type Scope = { scopeKey: string; workspaceId: string; canAdjust: boolean; client: ApiClient };
+type Adjustment = StockAdjustmentHost & {
+  userId: string;
+  sessionId: string;
+  permissions: readonly string[];
+};
+type Opening = { openId: string; variantId: string };
 
 /** Picks the empty-state wording from what is actually applied, never implying a workspace total. */
 function describeEmptyList(
@@ -75,21 +87,24 @@ function ScopedStockWorkspace({
   canAdjust,
   client,
   actions,
+  adjustment,
   authorizationVisit: visit,
 }: Scope & {
   actions?: StockWorkspaceActions;
+  adjustment?: Adjustment;
   authorizationVisit: PrivateReadVisit;
 }) {
   const [search, setSearch] = useState('');
   const [searchDraft, setSearchDraft] = useState('');
   const [filter, setFilter] = useState<StockFilter>('all');
   const [selectedId, setSelectedId] = useState<string>();
+  const [opening, setOpening] = useState<Opening>();
   const isWide = useScreenSize() === 'laptop';
   const { bottom: bottomInset } = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const instance = useId();
   const queryKey = useMemo(
-    () => ['stock-workspace', scopeKey, instance, search],
+    () => [STOCK_WORKSPACE_QUERY_ROOT, scopeKey, instance, search],
     [scopeKey, instance, search]
   );
   const query = useInfiniteQuery({
@@ -136,6 +151,29 @@ function ScopedStockWorkspace({
   );
   /** A retained native callback must belong to the latest mounted and authorized render. */
   const isCurrent = () => visit.isCurrent() && !accessLost && registration.current === renderToken;
+  const latestRefresh = useRef<() => void>(() => undefined);
+  useLayoutEffect(() => {
+    latestRefresh.current = () => {
+      if (!visit.isCurrent() || accessLost) return;
+      void queryClient.invalidateQueries({ queryKey: [STOCK_WORKSPACE_QUERY_ROOT, scopeKey] });
+      void queryClient.invalidateQueries({ queryKey: [INVENTORY_HISTORY_QUERY_ROOT, scopeKey] });
+    };
+  });
+  const latestRead = useRef<(variantId: string) => Promise<StockVariant | undefined>>(
+    async () => undefined
+  );
+  useLayoutEffect(() => {
+    latestRead.current = async (variantId) => {
+      if (!visit.isCurrent() || accessLost) return undefined;
+      const result = await query.refetch();
+      if (!visit.isCurrent() || result.isError || !result.data) return undefined;
+      return result.data.pages.flatMap((page) => page.items).find(({ id }) => id === variantId);
+    };
+  });
+  /** Re-reads authoritative stock for one variant; undefined when the read fails, access is lost or the variant is gone. */
+  const readFreshVariant = useCallback((variantId: string) => latestRead.current(variantId), []);
+  /** Re-reads stock and history after a confirmed movement or a closed attempt of uncertain outcome; uses the latest render, not a retained closure. */
+  const refreshStockViews = useCallback(() => latestRefresh.current(), []);
 
   const loaded = useMemo(() => {
     const byId = new Map<string, StockVariant>();
@@ -181,16 +219,23 @@ function ScopedStockWorkspace({
 
   const empty = describeEmptyList(search, filter, hasMore, Boolean(limitReached));
   const canUseActions = !query.isError && !query.isFetching;
+  /** Opens one guarded adjustment attempt for the selected variant; the openId is never reused. */
+  const openAdjustment = () => {
+    if (selected && isCurrent())
+      setOpening({ openId: createStockAdjustmentOpenId(), variantId: selected.id });
+  };
   const detail = selected ? (
     <StockVariantDetail
       variant={selected}
       actions={{
         onAdjustStock:
-          canUseActions && canAdjust && actions?.onAdjustStock
-            ? () => {
-                if (isCurrent()) actions.onAdjustStock?.(selected);
-              }
-            : undefined,
+          canUseActions && canAdjust && adjustment
+            ? openAdjustment
+            : canUseActions && canAdjust && actions?.onAdjustStock
+              ? () => {
+                  if (isCurrent()) actions.onAdjustStock?.(selected);
+                }
+              : undefined,
         onViewHistory:
           canUseActions && actions?.onViewHistory
             ? () => {
@@ -295,7 +340,7 @@ function ScopedStockWorkspace({
       {isWide ? null : (
         <BottomSheet
           bottomInset={bottomInset}
-          isOpen={Boolean(selected)}
+          isOpen={Boolean(selected) && !opening}
           onClose={() => {
             if (isCurrent()) setSelectedId(undefined);
           }}
@@ -304,6 +349,26 @@ function ScopedStockWorkspace({
           {detail}
         </BottomSheet>
       )}
+      {adjustment && opening ? (
+        <StockAdjustmentMount
+          owner={adjustment.owner}
+          openId={opening.openId}
+          variantId={opening.variantId}
+          variant={loaded.find((candidate) => candidate.id === opening.variantId)}
+          readFreshVariant={readFreshVariant}
+          client={client}
+          userId={adjustment.userId}
+          sessionId={adjustment.sessionId}
+          workspaceId={workspaceId}
+          permissions={adjustment.permissions}
+          onClose={({ refresh }) => {
+            setOpening(undefined);
+            if (refresh) refreshStockViews();
+          }}
+          onAccessRefused={visit.refuse}
+          onConfirmed={refreshStockViews}
+        />
+      ) : null}
     </View>
   );
 }
@@ -333,6 +398,7 @@ function StockVisitWorkspace({
 }: Scope & {
   ready: boolean;
   actions?: StockWorkspaceActions;
+  adjustment?: Adjustment;
   onAccessLost?: () => void;
   authorizationVisit?: PrivateReadVisit;
 }) {
@@ -343,23 +409,27 @@ function StockVisitWorkspace({
   return <ScopedStockWorkspace {...scope} authorizationVisit={visit} />;
 }
 
-/** Read-only stock list and detail; requires a session, an active workspace and products.read. */
+/** Stock list and detail; requires a session, an active workspace and products.read. Writes exist only when `adjustment` is supplied. */
 export function StockWorkspace({
   actions,
+  adjustment,
   onAccessLost,
   authorizationVisit,
 }: {
   actions?: StockWorkspaceActions;
+  /** Enables the guarded Adjust stock flow; the screen owns the coordinator for this authenticated scope. */
+  adjustment?: StockAdjustmentHost;
   onAccessLost?: () => void;
   authorizationVisit?: PrivateReadVisit;
 }) {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const { data, isPending, error } = authClient.useSession();
+  const session = authClient.useSession();
+  const { data } = session;
   const client = useApiClient();
   const [binding, setBinding] = useState({ client, revision: 0 });
   const revision = binding.client === client ? binding.revision : binding.revision + 1;
   if (binding.client !== client) setBinding({ client, revision });
-  const ready = !isPending && !error && isSelectionReady;
+  const ready = isInventorySessionCoherent(session) && isSelectionReady;
   if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingInventory />;
   if (!selectedWorkspace.permissions.includes('products.read'))
     return ready ? <StockAccessDenied /> : <LoadingInventory />;
@@ -379,6 +449,14 @@ export function StockWorkspace({
       workspaceId={selectedWorkspace.id}
       canAdjust={selectedWorkspace.permissions.includes('products.write')}
       actions={actions}
+      adjustment={
+        adjustment && {
+          owner: adjustment.owner,
+          userId: data.user.id,
+          sessionId: data.session.id,
+          permissions: selectedWorkspace.permissions,
+        }
+      }
       onAccessLost={onAccessLost}
       authorizationVisit={authorizationVisit}
     />

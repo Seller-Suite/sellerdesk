@@ -35,6 +35,11 @@ export function isCatalogWritesEnabled(env: Pick<Env, 'CATALOG_WRITES_ENABLED'>)
   return env.CATALOG_WRITES_ENABLED;
 }
 
+/** Reports whether manual stock adjustment is explicitly on; it is off unless STOCK_ADJUST_ENABLED=true, independent of product creation. */
+export function isStockAdjustEnabled(env: Pick<Env, 'STOCK_ADJUST_ENABLED'>) {
+  return env.STOCK_ADJUST_ENABLED;
+}
+
 /** Fails with the names that are missing when an inbox feature is on or when a group of names is only partly set. */
 export function assertInboxEnv(env: Env) {
   for (const group of INBOX_REQUIRED_TOGETHER) {

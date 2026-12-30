@@ -83,6 +83,7 @@ function buildApp(options: Options = {}) {
       createProduct,
       adjustStock: jest.fn(),
       createEnabled,
+      stockAdjustEnabled: createEnabled,
     }),
   });
   return { app, requests, orderCreate, orderConfirm };

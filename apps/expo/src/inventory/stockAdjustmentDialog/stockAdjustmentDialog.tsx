@@ -9,7 +9,9 @@ import {
   createStockAdjustmentDraftKey,
   createStockAdjustmentPermissionKey,
   type StockAdjustmentDraftResult,
+  type StockAdjustmentStock,
 } from '../stockAdjustmentDraft';
+import { STOCK_ADJUSTMENT_COPY } from '../stockAdjustmentDraft/constants';
 import { readStockLevel } from '../stockAdjustmentDraft/utils';
 import type { createStockAdjustmentSubmission } from '../stockAdjustmentSubmission/stockAdjustmentSubmission';
 import type {
@@ -25,7 +27,16 @@ export type StockAdjustmentDialogProps = {
   /** Keep the coordinator outside this dialog until any uncertain movement is reconciled. */
   owner: Owner;
   context: StockAdjustmentSubmissionContext | null;
-  /** The host must check its current positive server capability immediately before either action. */
+  /**
+   * Immediately before every send or retry the host must obtain a fresh authoritative proof for exactly this
+   * capability and stock snapshot (same scope, member, client, currency, permissions and unchanged stock). It
+   * returns the proven capability, or null to refuse; the dialog sends nothing on null, a throw or a rejection.
+   */
+  refreshCapability: (
+    capability: StockAdjustmentCapability,
+    stock: StockAdjustmentStock
+  ) => Promise<StockAdjustmentCapability | null>;
+  /** The host must still hold that proof as current, synchronously, at the moment of the write. */
   isCapabilityCurrent: (capability: StockAdjustmentCapability) => boolean;
   onClose: () => void;
   onConfirmed: (
@@ -49,7 +60,8 @@ function hasScopedInput(context: StockAdjustmentSubmissionContext) {
 
 const messages: Partial<Record<Status, string>> = {
   denied: 'Stock adjustment is unavailable for this session. Reopen after access is verified.',
-  stockConflict: 'Stock changed before the adjustment could be applied. Refresh stock and reopen.',
+  stockConflict:
+    'The server could not apply this adjustment to its current stock. Stock was refreshed; reopen to try again.',
   rejected: 'The server rejected the adjustment. Refresh stock and reopen.',
   ambiguous:
     'We could not confirm whether the adjustment saved. Retry this same adjustment only; do not create another.',
@@ -69,11 +81,13 @@ function DialogBody({
   onClose,
   onConfirmed,
   isCapabilityCurrent,
+  refreshCapability,
 }: Omit<StockAdjustmentDialogProps, 'context'> & { context: StockAdjustmentSubmissionContext }) {
   const [draft, setDraft] = useState<StockAdjustmentDraftResult>();
   const [status, setStatus] = useState<Status>(() =>
-    owner.needsReconciliation() ? 'reconcile' : 'ready'
+    owner.needsReconciliation(context.scope) ? 'reconcile' : 'ready'
   );
+  const [proofFailed, setProofFailed] = useState(false);
   const registration = useRef<{ token: object; actions?: Actions } | null>(null);
   const pending = useRef(false);
   const mounted = useRef(false);
@@ -111,24 +125,36 @@ function DialogBody({
         : !draft?.input || !['ready', 'invalid', 'invalidKey'].includes(status)
     )
       return;
-    if (!retry && owner.needsReconciliation()) {
+    if (!retry && owner.needsReconciliation(context.scope)) {
       setStatus('reconcile');
       return;
     }
-    let allowed = false;
-    try {
-      allowed = Boolean(context.capability && isCapabilityCurrent(context.capability));
-    } catch {
-      /* Fail closed. */
-    }
-    if (!allowed) {
-      owner.sync(null);
-      setStatus(owner.needsReconciliation() ? 'reconcile' : 'denied');
-      return;
-    }
+    // Lock before the first await so a second press cannot start another proof or write.
     pending.current = true;
+    const previous = status;
     setStatus('sending');
+    setProofFailed(false);
     try {
+      const { capability, stock } = context;
+      let proven: StockAdjustmentCapability | null = null;
+      try {
+        proven = capability && stock ? await refreshCapability(capability, stock) : null;
+      } catch {
+        /* Fail closed. */
+      }
+      if (!mounted.current || !registration.current) return;
+      let allowed = false;
+      try {
+        allowed = Boolean(proven && isCapabilityCurrent(proven));
+      } catch {
+        /* Fail closed. */
+      }
+      if (!allowed) {
+        // Nothing was sent. A held retry attempt stays exactly as it was.
+        setProofFailed(true);
+        setStatus(previous);
+        return;
+      }
       let key: string | undefined;
       if (!retry) {
         try {
@@ -149,7 +175,8 @@ function DialogBody({
     }
   }
 
-  const visibleStatus = status === 'ready' && owner.needsReconciliation() ? 'reconcile' : status;
+  const visibleStatus =
+    status === 'ready' && owner.needsReconciliation(context.scope) ? 'reconcile' : status;
   const editing = eligible && ['ready', 'invalid', 'invalidKey'].includes(visibleStatus);
   return (
     <Modal isOpen={context.active} onClose={close} title="Adjust stock">
@@ -169,12 +196,18 @@ function DialogBody({
                 permissions={context.permissions}
                 stock={context.stock}
                 onDraftChange={setDraft}
+                notice={STOCK_ADJUSTMENT_COPY.SUBMIT_NOTICE}
               />
             </>
           ) : null}
           {messages[visibleStatus] ? (
             <Banner tone={visibleStatus === 'confirmed' ? 'success' : 'info'}>
               {messages[visibleStatus]}
+            </Banner>
+          ) : null}
+          {proofFailed ? (
+            <Banner tone="info">
+              Could not verify your current access and stock, so nothing was sent. Try again.
             </Banner>
           ) : null}
           {status === 'sending' ? (
@@ -206,7 +239,7 @@ function DialogBody({
   );
 }
 
-/** Unmounted reusable dialog. No route, gate, query invalidation or automatic mutation. */
+/** Reusable guarded dialog. The host owns the route, capability proof, coordinator and query refresh; nothing here sends automatically. */
 export function StockAdjustmentDialog(props: StockAdjustmentDialogProps) {
   const { context: supplied, owner } = props;
   const scopeKey = supplied

@@ -125,6 +125,7 @@ describe('composed app: catalog, create, confirm and cancel over HTTP (real Post
         createProduct: (request) => createProduct(db, request, catalogWritePolicy),
         adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
         createEnabled: gates.catalog ?? false,
+        stockAdjustEnabled: gates.catalog ?? false,
       }),
       workspaceRoutes: createWorkspaceRoutes({
         getSessionUser: async () => null,
