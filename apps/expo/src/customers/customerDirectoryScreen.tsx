@@ -1,0 +1,204 @@
+import { Text } from '@repo/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { ScrollView, useWindowDimensions, View } from 'react-native';
+
+import { isPrivateReadRefusal, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+
+import {
+  CUSTOMER_DIRECTORY_QUERY_KEY,
+  CUSTOMER_MESSAGES,
+  CUSTOMER_TWO_PANE_MIN_WIDTH,
+} from './constants';
+import { CustomerDetailPanel } from './customerDetailPanel';
+import { CustomerInfoNotice } from './customerNotice';
+import { CustomerResults } from './customerResults';
+import { CustomerSearchForm } from './customerSearchForm';
+import { useCurrentRenderCheck, useCustomerDetail, useCustomerList } from './hooks';
+import type { CustomerDirectoryReader, CustomerDirectoryScope } from './types';
+import {
+  canReadCustomerDirectory,
+  classifyCustomerFailure,
+  customerScopeKey,
+  mergeCustomerPages,
+} from './utils';
+
+type Props = {
+  /** The coherent session, client, workspace and permissions; null when any of them is absent. */
+  scope: CustomerDirectoryScope | null;
+  /** False while the session or the workspace selection is pending, refetching or errored: nothing may be read. */
+  ready: boolean;
+  reader: CustomerDirectoryReader;
+  /** Called once per visit when the server refuses a read, so the caller can refresh the current authorization. */
+  onAccessLost?: () => void;
+};
+
+/** The loading card shown while the session or the workspace selection cannot yet be trusted. */
+function CustomerLoading() {
+  return (
+    <View className="p-4">
+      <Text>{CUSTOMER_MESSAGES.loading}</Text>
+    </View>
+  );
+}
+
+/** The refusal card; it is a plain notice with no cache side effects. */
+function CustomerRefusalNotice() {
+  return (
+    <View className="p-4">
+      <Text accessibilityRole="alert">{CUSTOMER_MESSAGES.forbidden}</Text>
+    </View>
+  );
+}
+
+/** Removes every cached customer read, so a later remount cannot flash data read under authorization now lost. */
+function usePurgeCustomerReads() {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    queryClient.removeQueries({ queryKey: [CUSTOMER_DIRECTORY_QUERY_KEY] });
+  }, [queryClient]);
+}
+
+/** The refusal shown in place of the whole directory once no read is mounted; it also purges cached reads. */
+function CustomerAccessRefused() {
+  usePurgeCustomerReads();
+  return <CustomerRefusalNotice />;
+}
+
+/** Signed-out or no-workspace notice; it purges cached customer reads for the same reason a refusal does. */
+function CustomerSignedOut() {
+  usePurgeCustomerReads();
+  return (
+    <View className="p-4">
+      <CustomerInfoNotice message={CUSTOMER_MESSAGES.signedOut} />
+    </View>
+  );
+}
+
+/** Search, selection, list and detail state for one visit; remounting resets all of it and drops its cached reads. */
+function CustomerDirectoryReads({
+  scope,
+  reader,
+  visit,
+}: {
+  scope: CustomerDirectoryScope;
+  reader: CustomerDirectoryReader;
+  visit: PrivateReadVisit;
+}) {
+  const [search, setSearch] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [visitKey] = useState(() => customerScopeKey(scope));
+  const queryClient = useQueryClient();
+  const { width } = useWindowDimensions();
+  const twoPane = width >= CUSTOMER_TWO_PANE_MIN_WIDTH;
+  const list = useCustomerList(scope, reader, search, visit);
+  const detail = useCustomerDetail(scope, reader, selectedId, visit);
+  const accessLost =
+    visit.refused || isPrivateReadRefusal(list.error) || isPrivateReadRefusal(detail.error);
+  const isCurrent = useCurrentRenderCheck(visit, accessLost);
+
+  // Nothing read for this visit outlives it, even when a retired query settles after the view is gone.
+  useLayoutEffect(
+    () => () => {
+      void queryClient.cancelQueries({ queryKey: visitKey });
+      queryClient.removeQueries({ queryKey: visitKey });
+    },
+    [queryClient, visitKey]
+  );
+
+  /** Applies a new search (or null for the full list) and drops any selection from the previous results. */
+  const applySearch = (nextSearch: string | null) => {
+    if (!isCurrent()) return;
+    setSelectedId(null);
+    setSearch(nextSearch);
+  };
+
+  // Any server refusal, even a late one on a later page, a retired search or a profile, replaces everything loaded.
+  if (accessLost) return <CustomerRefusalNotice />;
+
+  const listFailure = list.isError ? classifyCustomerFailure(list.error) : null;
+  const detailFailure = detail.isError ? classifyCustomerFailure(detail.error) : null;
+  const showList = twoPane || selectedId === null;
+  const showDetail = selectedId !== null;
+  return (
+    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
+      <Text accessibilityRole="header" variant="title" className="mb-3">
+        Customers
+      </Text>
+      <View className="min-h-0 flex-1 gap-4 lg:flex-row">
+        {showList ? (
+          <View className="min-h-0 flex-1 lg:max-w-md">
+            <CustomerSearchForm onSubmit={applySearch} onClear={() => applySearch(null)} />
+            <CustomerResults
+              searched={search !== null}
+              pending={list.isPending}
+              failure={listFailure}
+              items={mergeCustomerPages(list.data?.pages ?? [])}
+              hasMore={list.hasNextPage}
+              loadingMore={list.isFetchingNextPage}
+              selectedId={selectedId}
+              onRetry={() => {
+                if (isCurrent()) void list.refetch();
+              }}
+              onLoadMore={() => {
+                if (isCurrent() && !list.isFetching) void list.fetchNextPage();
+              }}
+              onSelect={(customerId) => {
+                if (isCurrent()) setSelectedId(customerId);
+              }}
+            />
+          </View>
+        ) : null}
+        {showDetail ? (
+          <ScrollView className="min-h-0 flex-1">
+            <CustomerDetailPanel
+              pending={detail.isPending}
+              failure={detailFailure}
+              customer={detail.data}
+              onRetry={() => {
+                if (isCurrent()) void detail.refetch();
+              }}
+              onBack={() => {
+                if (isCurrent()) setSelectedId(null);
+              }}
+            />
+          </ScrollView>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Owns the refusal latch for one authenticated visit. A refusal sticks until the visit identity changes (a different
+ * user, session, client, workspace or permission set remounts this component); while the session or workspace
+ * selection is not ready the reads are unmounted but the latch is kept.
+ */
+function ScopedCustomerDirectory({
+  scope,
+  ready,
+  reader,
+  onAccessLost,
+}: Props & { scope: CustomerDirectoryScope }) {
+  const visit = usePrivateReadVisit(onAccessLost);
+  if (!ready) return <CustomerLoading />;
+  if (visit.refused) return <CustomerAccessRefused />;
+  return <CustomerDirectoryReads scope={scope} reader={reader} visit={visit} />;
+}
+
+/** Fails closed: not ready, no session or workspace, or no permission renders a notice and reads nothing. */
+export function CustomerDirectoryScreen({ scope, ready, reader, onAccessLost }: Props) {
+  if (!scope) return ready ? <CustomerSignedOut /> : <CustomerLoading />;
+  if (!canReadCustomerDirectory(scope.permissions))
+    return ready ? <CustomerAccessRefused /> : <CustomerLoading />;
+  return (
+    <ScopedCustomerDirectory
+      key={JSON.stringify(customerScopeKey(scope))}
+      scope={scope}
+      ready={ready}
+      reader={reader}
+      onAccessLost={onAccessLost}
+    />
+  );
+}
