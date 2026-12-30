@@ -1,7 +1,7 @@
 import type { AdjustStockOutcome, ApiClient } from '@repo/api-client';
 import type { StockAdjustmentScope, StockAdjustmentStock } from '../stockAdjustmentDraft';
 
-/** Positive, independently established capability for this exact opening. No capability API exists yet. */
+/** Positive, independently established capability for this exact opening. The host derives it from a current server write-capabilities read for this opening. */
 export type StockAdjustmentCapability = StockAdjustmentScope & {
   enabled: true;
   permissionKey: string;

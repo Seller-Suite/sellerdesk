@@ -68,6 +68,7 @@ function setup({
       findMembership: async (workspaceId) =>
         isMember && workspaceId === scope.workspaceId ? { memberId, role } : null,
       createEnabled: enabled,
+      stockAdjustEnabled: enabled,
       createProduct: jest.fn(),
       adjustStock: adjuster,
     }),
