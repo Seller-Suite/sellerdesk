@@ -2,7 +2,7 @@ import { getStockHistory, type ApiClient } from '@repo/api-client';
 import type { Permission, StockHistoryAccess, StockHistoryItem } from '@repo/contracts';
 import { Button, Text } from '@repo/ui';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useLayoutEffect, useMemo, useRef } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
@@ -17,6 +17,53 @@ const KIND_LABELS: Record<StockHistoryItem['kind'], string> = {
   restock: 'Restocked',
   adjustment: 'Manual adjustment',
 };
+
+// Optional field authorization is workspace-wide for one authorization visit. React Query commits an
+// entire infinite refresh atomically; a later page failure must not discard an earlier page's
+// successfully observed narrower policy. Retain only the three booleans, never row data.
+function createHistoryAccessStore() {
+  let access: StockHistoryAccess = { order: true, actor: true, note: true };
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => access,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    narrow(next: StockHistoryAccess) {
+      const narrowed = {
+        order: access.order && next.order,
+        actor: access.actor && next.actor,
+        note: access.note && next.note,
+      };
+      if (
+        narrowed.order === access.order &&
+        narrowed.actor === access.actor &&
+        narrowed.note === access.note
+      )
+        return;
+      access = narrowed;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+// The visit callback is stable until the session/client/workspace/permission identity retires.
+// Weak keys avoid retaining a completed visit, including its listeners or cached policy.
+const historyAccessByVisit = new WeakMap<
+  PrivateReadVisit['isCurrent'],
+  ReturnType<typeof createHistoryAccessStore>
+>();
+function historyAccessFor(visit: PrivateReadVisit) {
+  let store = historyAccessByVisit.get(visit.isCurrent);
+  if (!store) {
+    store = createHistoryAccessStore();
+    historyAccessByVisit.set(visit.isCurrent, store);
+  }
+  return store;
+}
 
 function signed(value: number) {
   return value > 0 ? `+${value}` : String(value);
@@ -64,6 +111,12 @@ export function StockHistory({
 }) {
   const queryClient = useQueryClient();
   const instance = useId();
+  const accessStore = historyAccessFor(authorizationVisit);
+  const observedAccess = useSyncExternalStore(
+    accessStore.subscribe,
+    accessStore.getSnapshot,
+    accessStore.getSnapshot
+  );
   const queryKey = useMemo(
     () => ['inventory-history', scopeKey, instance, variantId ?? null],
     [scopeKey, instance, variantId]
@@ -86,6 +139,9 @@ export function StockHistory({
           page.items.some((row) => row.variant.id.toLowerCase() !== variantId.toLowerCase())
         )
           throw new Error('Unexpected stock history page.');
+        // Narrow on each validated page even if a later page fails or this history view retires.
+        // A retired authorization identity cannot affect the current visit.
+        if (authorizationVisit.isCurrent()) accessStore.narrow(page.access);
         return page;
       } catch (error) {
         if (isPrivateReadRefusal(error)) authorizationVisit.refuse();
@@ -122,9 +178,18 @@ export function StockHistory({
   // A newly redacted page must also redact previously loaded pages. The current route permission
   // set may narrow, never widen, the permissions reported by every returned page.
   const access: StockHistoryAccess = {
-    order: permissions.includes('orders.read') && pages.every((page) => page.access.order),
-    actor: permissions.includes('members.view') && pages.every((page) => page.access.actor),
-    note: permissions.includes('products.write') && pages.every((page) => page.access.note),
+    order:
+      permissions.includes('orders.read') &&
+      observedAccess.order &&
+      pages.every((page) => page.access.order),
+    actor:
+      permissions.includes('members.view') &&
+      observedAccess.actor &&
+      pages.every((page) => page.access.actor),
+    note:
+      permissions.includes('products.write') &&
+      observedAccess.note &&
+      pages.every((page) => page.access.note),
   };
   const rows = useMemo(() => {
     const byId = new Map<string, StockHistoryItem>();

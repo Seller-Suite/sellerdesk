@@ -41,7 +41,7 @@ no indexes are created or removed by this reader change.
 
 ## Verification before rollout
 
-1. Run the existing real-Postgres test suite (`pnpm test:db`) with the migrations applied. Exercise actual composed
+1. Run the existing real-Postgres test suite (`pnpm --filter @repo/api test:db`) with the migrations applied. Exercise actual composed
    endpoint pagination with tied timestamps, product/variant/time filters together, tenant distractors, and
    inclusive/exclusive date boundaries.
 2. On an appropriately sized disposable synthetic database, run natural `EXPLAIN (ANALYZE, BUFFERS)` of the actual

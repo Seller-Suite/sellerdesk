@@ -1,5 +1,4 @@
 import { Button, Text, TextInput } from '@repo/ui';
-import { useState } from 'react';
 import { View } from 'react-native';
 
 import { STOCK_SEARCH_MAX_LENGTH } from './constants';
@@ -7,13 +6,14 @@ import { normalizeStockSearch } from './utils';
 
 /** Applies a literal variant or SKU search only on submit, so edits do not fire requests. */
 export function StockSearchBar({
-  search,
+  draft,
+  onDraftChange,
   onSearch,
 }: {
-  search: string;
+  draft: string;
+  onDraftChange: (value: string) => void;
   onSearch: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState(search);
   const { value, valid } = normalizeStockSearch(draft);
   return (
     <View className="mb-3 gap-2">
@@ -23,7 +23,7 @@ export function StockSearchBar({
           placeholder="Search variants or SKU"
           value={draft}
           maxLength={STOCK_SEARCH_MAX_LENGTH}
-          onChangeText={setDraft}
+          onChangeText={onDraftChange}
           onSubmitEditing={() => {
             if (valid) onSearch(value);
           }}
@@ -36,7 +36,7 @@ export function StockSearchBar({
           label="Clear search"
           variant="secondary"
           onPress={() => {
-            setDraft('');
+            onDraftChange('');
             onSearch('');
           }}
         />

@@ -1,5 +1,6 @@
 import { Button, Pressable, Text } from '@repo/ui';
 import { FlatList, View } from 'react-native';
+import type { ReactElement } from 'react';
 
 import { STOCK_LIST_LABEL } from './constants';
 import type { StockVariant } from './types';
@@ -84,6 +85,9 @@ type StockVariantListProps = {
   variants: StockVariant[];
   selectedId: string | undefined;
   wide: boolean;
+  header?: ReactElement;
+  notice?: ReactElement | null;
+  emptyContent?: ReactElement | null;
   refreshing: boolean;
   canLoadMore: boolean;
   loadingMore: boolean;
@@ -100,6 +104,9 @@ export function StockVariantList({
   variants,
   selectedId,
   wide,
+  header,
+  notice,
+  emptyContent,
   refreshing,
   canLoadMore,
   loadingMore,
@@ -118,8 +125,16 @@ export function StockVariantList({
       extraData={selectedId}
       refreshing={refreshing}
       onRefresh={onRefresh}
+      className="min-h-0 flex-1"
       contentContainerClassName="pb-24"
-      ListHeaderComponent={wide && variants.length > 0 ? <ColumnHeader /> : null}
+      keyboardShouldPersistTaps="handled"
+      ListHeaderComponent={
+        <>
+          {header}
+          {notice}
+          {wide && variants.length > 0 ? <ColumnHeader /> : null}
+        </>
+      }
       renderItem={({ item }) => (
         <StockVariantRow
           variant={item}
@@ -129,10 +144,12 @@ export function StockVariantList({
         />
       )}
       ListEmptyComponent={
-        <View className="gap-2 rounded-lg border border-border bg-card p-4">
-          <Text variant="title">{emptyTitle}</Text>
-          <Text className="text-muted-foreground">{emptyMessage}</Text>
-        </View>
+        emptyContent ?? (
+          <View className="gap-2 rounded-lg border border-border bg-card p-4">
+            <Text variant="title">{emptyTitle}</Text>
+            <Text className="text-muted-foreground">{emptyMessage}</Text>
+          </View>
+        )
       }
       ListFooterComponent={
         limitReached ? (

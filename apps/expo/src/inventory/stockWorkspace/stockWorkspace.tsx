@@ -80,6 +80,7 @@ function ScopedStockWorkspace({
   authorizationVisit: PrivateReadVisit;
 }) {
   const [search, setSearch] = useState('');
+  const [searchDraft, setSearchDraft] = useState('');
   const [filter, setFilter] = useState<StockFilter>('all');
   const [selectedId, setSelectedId] = useState<string>();
   const isWide = useScreenSize() === 'laptop';
@@ -194,60 +195,73 @@ function ScopedStockWorkspace({
 
   if (accessLost) return <StockAccessDenied />;
 
-  let results;
-  if (query.isError && !query.data)
-    results = (
-      <View className="gap-2 rounded-lg border border-border bg-card p-4">
-        <Text accessibilityRole="alert">Could not load inventory.</Text>
-        <Button label="Try again" onPress={retry} />
-      </View>
-    );
-  else if (query.isPending) results = <Text accessibilityRole="text">Loading inventory…</Text>;
-  else
-    results = (
-      <>
-        {query.isError ? (
-          <View className="mb-2 gap-2 rounded-lg border border-border bg-card p-3">
-            <Text accessibilityRole="alert">
-              {query.isFetchNextPageError
-                ? 'Could not load more variants.'
-                : 'Could not refresh inventory. Showing the last loaded stock.'}
-            </Text>
-            <Button label="Try again" onPress={retry} />
-          </View>
-        ) : null}
-        <StockVariantList
-          variants={visible}
-          selectedId={selected?.id}
-          wide={isWide}
-          refreshing={query.isRefetching}
-          canLoadMore={Boolean(hasMore) && !limitReached && !query.isFetchNextPageError}
-          loadingMore={query.isFetchingNextPage}
-          limitReached={limitReached}
-          emptyTitle={empty.title}
-          emptyMessage={empty.message}
-          onSelect={(variant) => {
-            if (isCurrent() && visible.includes(variant)) setSelectedId(variant.id);
-          }}
-          onRefresh={() => {
-            if (isCurrent()) void query.refetch();
-          }}
-          onLoadMore={() => {
-            if (isCurrent() && hasMore && !limitReached && !query.isFetching)
-              void query.fetchNextPage();
-          }}
-        />
-      </>
-    );
-
-  return (
-    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
+  const controls = (
+    <>
       <Text accessibilityRole="header" variant="title" className="mb-3">
         Inventory
       </Text>
       {query.data ? <StockSummary summary={summary} hasMore={Boolean(hasMore)} /> : null}
-      <StockSearchBar search={search} onSearch={applySearch} />
+      <StockSearchBar
+        draft={searchDraft}
+        onDraftChange={(value) => {
+          if (isCurrent()) setSearchDraft(value);
+        }}
+        onSearch={applySearch}
+      />
       <StockFilterBar filter={filter} onFilter={applyFilter} />
+    </>
+  );
+  const errorNotice = query.isError ? (
+    <View className="mb-2 gap-2 rounded-lg border border-border bg-card p-3">
+      <Text accessibilityRole="alert">
+        {!query.data
+          ? 'Could not load inventory.'
+          : query.isFetchNextPageError
+            ? 'Could not load more variants.'
+            : 'Could not refresh inventory. Showing the last loaded stock.'}
+      </Text>
+      <Button label="Try again" onPress={retry} />
+    </View>
+  ) : null;
+  // The narrow controls share the single virtualized scroll surface with rows and pagination.
+  // Keep this list and its element header mounted during loading/errors so search draft and focus
+  // are not discarded by query transitions.
+  const results = (
+    <StockVariantList
+      variants={visible}
+      selectedId={selected?.id}
+      wide={isWide}
+      header={!isWide ? controls : undefined}
+      notice={query.data ? errorNotice : undefined}
+      emptyContent={
+        query.isPending ? (
+          <Text accessibilityRole="text">Loading inventory…</Text>
+        ) : !query.data && query.isError ? (
+          errorNotice
+        ) : undefined
+      }
+      refreshing={query.isRefetching}
+      canLoadMore={Boolean(hasMore) && !limitReached && !query.isFetchNextPageError}
+      loadingMore={query.isFetchingNextPage}
+      limitReached={limitReached}
+      emptyTitle={empty.title}
+      emptyMessage={empty.message}
+      onSelect={(variant) => {
+        if (isCurrent() && visible.includes(variant)) setSelectedId(variant.id);
+      }}
+      onRefresh={() => {
+        if (isCurrent()) void query.refetch();
+      }}
+      onLoadMore={() => {
+        if (isCurrent() && hasMore && !limitReached && !query.isFetching)
+          void query.fetchNextPage();
+      }}
+    />
+  );
+
+  return (
+    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
+      {isWide ? controls : null}
       <View className="min-h-0 flex-1 gap-4 lg:flex-row">
         <View className="min-h-0 flex-1 lg:flex-[3]">{results}</View>
         {isWide ? (

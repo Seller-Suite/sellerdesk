@@ -206,6 +206,73 @@ it('pages unfiltered history with the opaque server cursor and redacts earlier r
   expect(screen.queryByRole('button', { name: 'Load more movements' })).toBeNull();
 });
 
+it('immediately hides cached optional fields when a refresh narrows the first page and the later page fails', async () => {
+  serveHistory = async (url) =>
+    Response.json(
+      url.searchParams.has('cursor') ? page : { ...page, nextCursor: 'server-cursor_1' }
+    );
+  await render(<InventoryRoute />, { wrapper: Wrapper });
+  await fireEvent.press(screen.getByRole('button', { name: 'View all stock history' }));
+  expect(await screen.findByText('Order: ORD-000001')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Load more movements' }));
+  await waitFor(() => expect(historyCalls()).toHaveLength(2));
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Load more movements' })).toBeNull()
+  );
+  let failLater!: (response: Response) => void;
+  serveHistory = async (url) =>
+    url.searchParams.has('cursor')
+      ? new Promise<Response>((resolve) => {
+          failLater = resolve;
+        })
+      : Response.json({ ...hiddenPage, nextCursor: 'server-cursor_1' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh history' }));
+  await waitFor(() => expect(historyCalls()).toHaveLength(4));
+  // First page has been observed, but the second page is still in flight.
+  await waitFor(() => expect(screen.queryByText('Order: ORD-000001')).toBeNull());
+  expect(screen.queryByText('Recorded by: TEST-ONLY actor')).toBeNull();
+  expect(screen.queryByText('Note: TEST-ONLY note')).toBeNull();
+  await act(async () =>
+    failLater(
+      Response.json({ error: { code: 'internal_error', message: 'Failure' } }, { status: 500 })
+    )
+  );
+  expect(
+    await screen.findByText('Could not refresh history. Showing last loaded movements.')
+  ).toBeOnTheScreen();
+  expect(screen.queryByText('Order: ORD-000001')).toBeNull();
+  expect(screen.queryByText('Recorded by: TEST-ONLY actor')).toBeNull();
+  expect(screen.queryByText('Note: TEST-ONLY note')).toBeNull();
+
+  // An all-permitted response from another filter/view in this visit does not widen the observed policy.
+  serveHistory = async () => Response.json(page);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to inventory' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'View all stock history' }));
+  expect(await screen.findByText('On hand change: -2')).toBeOnTheScreen();
+  expect(screen.queryByText('Order: ORD-000001')).toBeNull();
+  expect(screen.queryByText('Recorded by: TEST-ONLY actor')).toBeNull();
+  expect(screen.queryByText('Note: TEST-ONLY note')).toBeNull();
+});
+
+it('does not narrow a new authorization visit when an old history response arrives late', async () => {
+  let resolveOld!: (response: Response) => void;
+  serveHistory = async () =>
+    new Promise<Response>((resolve) => {
+      resolveOld = resolve;
+    });
+  const rendered = await render(<InventoryRoute />, { wrapper: Wrapper });
+  await fireEvent.press(screen.getByRole('button', { name: 'View all stock history' }));
+  await waitFor(() => expect(historyCalls()).toHaveLength(1));
+  mockWorkspace = { id: OTHER_WORKSPACE, permissions: ALL_PERMISSIONS };
+  await rendered.rerender(<InventoryRoute />);
+  serveHistory = async () => Response.json(page);
+  await fireEvent.press(await screen.findByRole('button', { name: 'View all stock history' }));
+  expect(await screen.findByText('Order: ORD-000001')).toBeOnTheScreen();
+  await act(async () => resolveOld(Response.json(hiddenPage)));
+  expect(screen.getByText('Order: ORD-000001')).toBeOnTheScreen();
+  expect(screen.getByText('Note: TEST-ONLY note')).toBeOnTheScreen();
+});
+
 it('does not widen the route permission set even if a page declares optional access', async () => {
   mockWorkspace = { id: WORKSPACE, permissions: ['products.read'] };
   await render(<InventoryRoute />, { wrapper: Wrapper });

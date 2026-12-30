@@ -723,3 +723,90 @@ describe('stock row responsive layout', () => {
     }
   });
 });
+
+describe('narrow scroll surface', () => {
+  it.each([
+    [320, 568],
+    [667, 375],
+  ])(
+    'keeps controls, rows and pagination in one scroll surface at %i × %i',
+    async (width, height) => {
+      const dimensions = { width, height, scale: 1, fontScale: 1 };
+      Dimensions.set({ window: dimensions, screen: dimensions });
+      mockVariants
+        .mockResolvedValueOnce({ items: [blue], cursor: 'next' })
+        .mockResolvedValueOnce({ items: [red], cursor: null });
+      await render(<StockWorkspace />, { wrapper: Wrapper });
+      await row('TEST-ONLY blue');
+      const list = screen.getByLabelText('Stock variants');
+      const content = within(list);
+      expect(content.getByRole('header', { name: 'Inventory' })).toBeOnTheScreen();
+      expect(content.getByLabelText('Variants loaded: 1')).toBeOnTheScreen();
+      expect(content.getByLabelText('Search variants or SKU')).toBeOnTheScreen();
+      expect(content.getByLabelText('Filter loaded variants')).toBeOnTheScreen();
+      expect(content.getByRole('button', { name: /blue\. On hand/ })).toBeOnTheScreen();
+      await fireEvent.press(content.getByRole('button', { name: 'Load more' }));
+      expect(await row('TEST-ONLY red')).toBeOnTheScreen();
+      await fireEvent.press(await row('TEST-ONLY red'));
+      expect(await screen.findByLabelText('Selected variant stock details')).toBeOnTheScreen();
+    }
+  );
+
+  it('keeps the same search input and its unsubmitted draft through initial loading, refusal-free error and recovery', async () => {
+    let rejectRead!: (error: Error) => void;
+    mockVariants.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRead = reject;
+        })
+    );
+    await render(<StockWorkspace />, { wrapper: Wrapper });
+    await waitFor(() => expect(mockVariants).toHaveBeenCalledTimes(1));
+    const input = screen.getByLabelText('Search variants or SKU');
+    await fireEvent.changeText(input, 'unsubmitted draft');
+    expect(input).toHaveProp('value', 'unsubmitted draft');
+    await act(async () => rejectRead(new Error('temporary failure')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load inventory.');
+    expect(screen.getByLabelText('Search variants or SKU')).toBe(input);
+    expect(input).toHaveProp('value', 'unsubmitted draft');
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    await row('TEST-ONLY blue');
+    expect(screen.getByLabelText('Search variants or SKU')).toBe(input);
+    expect(input).toHaveProp('value', 'unsubmitted draft');
+    expect(mockVariants.mock.calls[1]?.[2].q).toBeUndefined();
+  });
+
+  it('keeps the desktop controls outside its row scroll surface and preserves the details panel', async () => {
+    setWindowWidth(1280);
+    await render(<StockWorkspace />, { wrapper: Wrapper });
+    await row('TEST-ONLY blue');
+    const content = within(screen.getByLabelText('Stock variants'));
+    expect(content.queryByLabelText('Search variants or SKU')).toBeNull();
+    expect(screen.getByLabelText('Search variants or SKU')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Variant details')).toBeOnTheScreen();
+  });
+});
+
+it('preserves unsubmitted draft and committed filter across mobile–desktop–mobile without requesting or selecting again', async () => {
+  setWindowWidth(320);
+  const view = await render(<StockWorkspace />, { wrapper: Wrapper });
+  await row('TEST-ONLY blue');
+  await fireEvent.changeText(screen.getByLabelText('Search variants or SKU'), 'applied');
+  await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+  await waitFor(() => expect(mockVariants.mock.calls.at(-1)?.[2].q).toBe('applied'));
+  await fireEvent.press(await row('TEST-ONLY blue'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+  await fireEvent.changeText(screen.getByLabelText('Search variants or SKU'), 'unsubmitted');
+  const calls = mockVariants.mock.calls.length;
+  for (const width of [1280, 320]) {
+    await act(() => setWindowWidth(width));
+    await view.rerender(<StockWorkspace />);
+    expect(screen.getByLabelText('Search variants or SKU')).toHaveProp('value', 'unsubmitted');
+    expect(screen.queryByLabelText('Selected variant stock details')).toBeNull();
+    expect(mockVariants).toHaveBeenCalledTimes(calls);
+    expect(mockVariants.mock.calls.at(-1)?.[2].q).toBe('applied');
+  }
+  await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+  await waitFor(() => expect(mockVariants.mock.calls.at(-1)?.[2].q).toBe('unsubmitted'));
+  expect(mockVariants).toHaveBeenCalledTimes(calls + 1);
+});
