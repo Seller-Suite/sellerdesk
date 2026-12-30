@@ -5,11 +5,11 @@ import {
   type OrderListItem,
   type OrderStatus,
 } from '@repo/contracts';
-import { ApiError } from '@repo/api-client';
+import { useApiClient } from '@repo/api-client';
 import { OrderDetailScreen } from '@repo/orders';
 import { Button, Text, TextInput } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
@@ -17,11 +17,11 @@ import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { ORDER_QUEUES, type OrderQueue } from './constants';
-import { useOrderList } from './hooks';
+import { useOrderAccessVisit, useOrderList, type OrderAccessVisit } from './hooks';
 import { OrderStatusQuickEdit } from './quickEdit/orderStatusQuickEdit';
 import type { QuickEditIntent, QuickEditScope } from './quickEdit/types';
 import { isQuickEditTargetCurrent } from './quickEdit/utils';
-import { formatOrderMoney, formatOrderStatus } from './utils';
+import { formatOrderMoney, formatOrderStatus, isOrderReadRefusal } from './utils';
 
 /** Sibling detail and status controls avoid nested buttons; no row contains private customer data. */
 function OrderRow({
@@ -96,28 +96,38 @@ function OrderRow({
   );
 }
 
-/** One actual read refusal closes the visit and unmounts search text, rows and their callbacks. */
-function WorkspaceOrders(scope: QuickEditScope) {
+/** One authorization visit per session, client, workspace and permission set; one real refusal closes it for good. */
+function ScopedOrders({
+  scope,
+  scopeKey,
+  ready,
+}: {
+  scope: QuickEditScope;
+  scopeKey: string;
+  ready: boolean;
+}) {
   const queryClient = useQueryClient();
-  const [accessLost, setAccessLost] = useState(false);
-  const handledRefusal = useRef(false);
-  useEffect(() => {
-    if (accessLost && !handledRefusal.current) {
-      handledRefusal.current = true;
-      queryClient.removeQueries({
-        queryKey: [
-          'orders',
-          'list',
-          scope.workspaceId,
-          scope.userId,
-          [...scope.permissions].sort(),
-        ],
-      });
-      void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+  const { workspaceId, userId } = scope;
+  // Removes every private row, detail and payment history this visit could still show; leaves the visit latch alone.
+  const retirePrivateCaches = useCallback(() => {
+    queryClient.removeQueries({ queryKey: ['orders', 'list', workspaceId, scopeKey] });
+    for (const kind of ['detail', 'payment-history']) {
+      queryClient.removeQueries({ queryKey: ['orders', kind, workspaceId, userId] });
     }
-  }, [accessLost, queryClient, scope]);
-  if (accessLost) return <OrdersAccessRefusal />;
-  return <WorkspaceOrdersContent {...scope} onListAccessLost={() => setAccessLost(true)} />;
+  }, [queryClient, workspaceId, userId, scopeKey]);
+  const visit = useOrderAccessVisit(() => {
+    retirePrivateCaches();
+    void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+  });
+  // Nothing private outlives a readiness outage or this visit itself.
+  useLayoutEffect(() => {
+    if (!ready) retirePrivateCaches();
+  }, [ready, retirePrivateCaches]);
+  useLayoutEffect(() => retirePrivateCaches, [retirePrivateCaches]);
+  // The latch outlives a readiness outage, but rows, search text, menus and detail never do.
+  if (!ready) return <LoadingOrders />;
+  if (visit.refused) return <OrdersAccessRefusal />;
+  return <WorkspaceOrdersContent {...scope} scopeKey={scopeKey} visit={visit} />;
 }
 
 /** A refusal is not an empty list or a retryable failure. */
@@ -136,8 +146,9 @@ function WorkspaceOrdersContent({
   userId,
   workspaceId,
   permissions,
-  onListAccessLost,
-}: QuickEditScope & { onListAccessLost: () => void }) {
+  scopeKey,
+  visit,
+}: QuickEditScope & { scopeKey: string; visit: OrderAccessVisit }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<OrderStatus>();
   const [queue, setQueue] = useState<OrderQueue>();
@@ -155,26 +166,32 @@ function WorkspaceOrdersContent({
       : undefined;
   const search = exactNumber ? undefined : submitted;
   const query = useOrderList(
-    userId,
+    scopeKey,
     workspaceId,
-    permissions,
     { limit: 25, status, ...queue?.filters, orderNumber: exactNumber },
     !selected,
+    visit,
     search
   );
-  const refused = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
-  useLayoutEffect(() => {
-    if (refused) onListAccessLost();
-  }, [refused, onListAccessLost]);
-  if (refused) return <OrdersAccessRefusal />;
+  /** The detail reports no status, so it only refreshes permissions; its own screen already fails closed. */
+  function refreshWorkspaces() {
+    if (visit.isCurrent()) void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+  }
+  /** Opens a detail only while this authorization visit is live. */
+  function openOrder(orderId: string) {
+    if (visit.isCurrent()) setSelected(orderId);
+  }
+  // Fail closed in the render that sees a real refusal, before the visit latch has re-rendered.
+  if (visit.refused || isOrderReadRefusal(query.error)) return <OrdersAccessRefusal />;
   const orders = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (selected)
     return (
       <OrderDetailScreen
         workspace={{ userId, workspaceId, permissions }}
         orderId={selected}
-        onAccessLost={() => void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY })}
+        onAccessLost={refreshWorkspaces}
         onBack={() => {
+          if (!visit.isCurrent()) return;
           setSelected(undefined);
           void query.refetch();
         }}
@@ -281,7 +298,7 @@ function WorkspaceOrdersContent({
             <OrderRow
               order={item}
               scope={{ userId, workspaceId, permissions }}
-              onOpen={setSelected}
+              onOpen={openOrder}
             />
           )}
           contentContainerClassName="pb-24"
@@ -315,30 +332,48 @@ function WorkspaceOrdersContent({
   );
 }
 
-/** Uses the shell's active workspace and signed-in user; no fetch starts before both are ready. */
+/** Placeholder while the session, workspace selection or transport is not yet ready. */
+function LoadingOrders() {
+  return (
+    <View className="p-4">
+      <Text>Loading orders…</Text>
+    </View>
+  );
+}
+
+/** Uses a session-, client-, workspace- and permission-bound visit; no private read starts or survives without them. */
 export function OrdersScreen() {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const { data } = authClient.useSession();
-  if (!isSelectionReady || !data?.user.id || !selectedWorkspace) {
-    return (
-      <View className="p-4">
-        <Text>Loading orders…</Text>
-      </View>
-    );
-  }
-  if (!selectedWorkspace.permissions.includes('orders.read')) {
-    return (
+  const { data, isPending, error } = authClient.useSession();
+  const client = useApiClient();
+  const [binding, setBinding] = useState({ client, revision: 0 });
+  const revision = binding.client === client ? binding.revision : binding.revision + 1;
+  if (binding.client !== client) setBinding({ client, revision });
+  const ready = !isPending && !error && isSelectionReady;
+  if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingOrders />;
+  const { id: workspaceId, permissions } = selectedWorkspace;
+  if (!permissions.includes('orders.read')) {
+    return ready ? (
       <View className="p-4">
         <Text accessibilityRole="alert">You do not have access to orders in this workspace.</Text>
       </View>
+    ) : (
+      <LoadingOrders />
     );
   }
+  const scopeKey = JSON.stringify([
+    data.user.id,
+    data.session.id,
+    revision,
+    workspaceId,
+    [...permissions].sort(),
+  ]);
   return (
-    <WorkspaceOrders
-      key={`${data.user.id}:${selectedWorkspace.id}:${[...selectedWorkspace.permissions].sort().join(',')}`}
-      userId={data.user.id}
-      workspaceId={selectedWorkspace.id}
-      permissions={selectedWorkspace.permissions}
+    <ScopedOrders
+      key={scopeKey}
+      scope={{ userId: data.user.id, workspaceId, permissions }}
+      scopeKey={scopeKey}
+      ready={ready}
     />
   );
 }

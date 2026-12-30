@@ -39,12 +39,24 @@ let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
 }));
+type MockSession = {
+  data: { user: { id: string }; session: { id: string } } | null;
+  isPending: boolean;
+  error: Error | null;
+};
+const readySession = (sessionId = 'test-session'): MockSession => ({
+  data: { user: { id: 'test-user' }, session: { id: sessionId } },
+  isPending: false,
+  error: null,
+});
+let mockSession: MockSession = readySession();
+let mockTransport = {};
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => ({ data: { user: { id: 'test-user' } } }) },
+  authClient: { useSession: () => mockSession },
 }));
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
-  useApiClient: () => ({}),
+  useApiClient: () => mockTransport,
   listOrders: (...args: unknown[]) => mockList(...args),
   searchOrders: (...args: unknown[]) => mockSearch(...args),
   getOrderDetail: (...args: unknown[]) => mockDetail(...args),
@@ -120,6 +132,8 @@ beforeEach(() => {
   mockStatusMenus.length = 0;
   Dimensions.set(buildWindow(390));
   mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
+  mockSession = readySession();
+  mockTransport = {};
   mockList.mockResolvedValue({ items: [row], nextCursor: null });
   mockSearch.mockResolvedValue({ items: [], nextCursor: null });
   mockDetail.mockResolvedValue(detail);
@@ -451,4 +465,229 @@ it('ignores retained status menu callbacks from another filter or workspace visi
   await screen.findByRole('button', { name: STATUS_TRIGGER });
   await act(async () => oldScopeMenu());
   expect(mockDetail).not.toHaveBeenCalled();
+});
+
+/** A list request the test settles later, standing in for a real in-flight network call. */
+function deferListRequest() {
+  const settle: { resolve: (page: unknown) => void; reject: (reason: unknown) => void } = {
+    resolve: () => undefined,
+    reject: () => undefined,
+  };
+  mockList.mockImplementationOnce(
+    () =>
+      new Promise((resolve, reject) => {
+        settle.resolve = resolve;
+        settle.reject = reject;
+      })
+  );
+  return settle;
+}
+
+const REFUSAL_TEXT = 'Order access changed. Reopen the workspace and try again.';
+const OPEN_ROW = { name: 'Open order ORD-000001' };
+const refusal = (status = 403) => new ApiError(status, 'refused', 'Private text');
+
+it.each([401, 403, 404])(
+  'treats a late real %i from a retired filter as a refusal for the same visit',
+  async (status) => {
+    const filterA = deferListRequest();
+    await render(<OrdersRoute />, { wrapper: Wrapper });
+    await waitFor(() => expect(mockList).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirmed' }));
+    expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+    await act(async () => filterA.reject(refusal(status)));
+    expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL_TEXT);
+    expect(screen.queryByRole('button', OPEN_ROW)).toBeNull();
+    expect(screen.queryByLabelText('Search orders')).toBeNull();
+    expect(screen.queryByText('Private text')).toBeNull();
+  }
+);
+
+it('closes an open detail on a late real 403 from an in-flight page and never shows it again', async () => {
+  mockList.mockResolvedValueOnce({ items: [row], nextCursor: 'test-page' });
+  const nextPage = deferListRequest();
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Load more orders' }));
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+  await fireEvent.press(screen.getByRole('button', OPEN_ROW));
+  expect(await screen.findByText('TEST-ONLY Recipient')).toBeOnTheScreen();
+  await act(async () => nextPage.reject(refusal()));
+  expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL_TEXT);
+  expect(screen.queryByText('TEST-ONLY Recipient')).toBeNull();
+});
+
+it('ignores a late refusal from a retired session scope', async () => {
+  const oldScope = deferListRequest();
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(1));
+  mockSession = readySession('test-session-2');
+  await view.rerender(<OrdersRoute />);
+  expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  await act(async () => oldScope.reject(refusal()));
+  expect(screen.getByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('ignores an ordinary transient failure from a retired filter', async () => {
+  const filterA = deferListRequest();
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(1));
+  await fireEvent.press(screen.getByRole('button', { name: 'Confirmed' }));
+  expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  await act(async () => filterA.reject(new Error('TEST-ONLY aborted')));
+  expect(screen.getByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  expect(screen.queryByText(REFUSAL_TEXT)).toBeNull();
+});
+
+it.each([
+  ['session', () => (mockSession = readySession('test-session-2'))],
+  ['transport', () => (mockTransport = {})],
+  ['workspace', () => (mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] })],
+  [
+    'permissions',
+    () => (mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'inbox.read'] }),
+  ],
+])('retires a latched refusal when the %s genuinely changes', async (_label, change) => {
+  mockList.mockRejectedValueOnce(refusal());
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL_TEXT);
+  change();
+  await view.rerender(<OrdersRoute />);
+  expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  expect(screen.queryByText(REFUSAL_TEXT)).toBeNull();
+});
+
+it.each([
+  ['pending', { isPending: true }],
+  ['errored', { error: new Error('TEST-ONLY session error') }],
+])(
+  'hides rows, menu and detail while the retained session is %s, then restores a fresh list',
+  async (_label, outage) => {
+    mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read', 'orders.create'] };
+    const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+    await fireEvent.press(await screen.findByRole('button', { name: STATUS_TRIGGER }));
+    const retained = retainStatusDetail();
+    mockSession = { ...readySession(), ...outage };
+    await view.rerender(<OrdersRoute />);
+    expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', OPEN_ROW)).toBeNull();
+    expect(screen.queryByLabelText('Search orders')).toBeNull();
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    await act(async () => retained());
+    expect(mockDetail).not.toHaveBeenCalled();
+    mockSession = readySession();
+    await view.rerender(<OrdersRoute />);
+    expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  }
+);
+
+it('shows the permission alert only once the session is ready', async () => {
+  mockWorkspace = { id: 'workspace-test-1', permissions: [] };
+  mockSession = { ...readySession(), isPending: true };
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+  mockSession = readySession();
+  await view.rerender(<OrdersRoute />);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'You do not have access to orders in this workspace.'
+  );
+  expect(mockList).not.toHaveBeenCalled();
+});
+
+it('does not start a read without a session id or a signed-in user', async () => {
+  mockSession = {
+    data: { user: { id: 'test-user' }, session: undefined as never },
+    isPending: false,
+    error: null,
+  };
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+  mockSession = { data: null, isPending: false, error: null };
+  await view.rerender(<OrdersRoute />);
+  expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+  expect(mockList).not.toHaveBeenCalled();
+});
+
+it('keeps the refusal latch through a same-identity readiness outage without another read', async () => {
+  mockList.mockRejectedValueOnce(refusal());
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL_TEXT);
+  mockSession = { ...readySession(), isPending: true };
+  await view.rerender(<OrdersRoute />);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+  mockSession = readySession();
+  await view.rerender(<OrdersRoute />);
+  expect(screen.getByRole('alert')).toHaveTextContent(REFUSAL_TEXT);
+  expect(screen.queryByRole('button', OPEN_ROW)).toBeNull();
+  expect(mockList).toHaveBeenCalledTimes(1);
+});
+
+it('latches a real 403 that lands during a same-identity readiness outage', async () => {
+  const inFlight = deferListRequest();
+  const view = await render(<OrdersRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(1));
+  mockSession = { ...readySession(), error: new Error('TEST-ONLY session error') };
+  await view.rerender(<OrdersRoute />);
+  await act(async () => inFlight.reject(refusal()));
+  mockSession = readySession();
+  await view.rerender(<OrdersRoute />);
+  expect(screen.getByRole('alert')).toHaveTextContent(REFUSAL_TEXT);
+  expect(screen.queryByRole('button', OPEN_ROW)).toBeNull();
+  expect(mockList).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the list when one order detail is gone, instead of latching the whole list as refused', async () => {
+  mockDetail.mockRejectedValue(new ApiError(404, 'not_found', 'Private text'));
+  await render(<OrdersRoute />, { wrapper: Wrapper });
+  await fireEvent.press(await screen.findByRole('button', OPEN_ROW));
+  expect(await screen.findByTestId('order-detail-read-error')).toBeOnTheScreen();
+  expect(screen.queryByText(REFUSAL_TEXT)).toBeNull();
+  mockDetail.mockResolvedValue(detail);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to orders' }));
+  expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+  expect(screen.queryByText(REFUSAL_TEXT)).toBeNull();
+});
+
+/** Uses the default cache lifetime, unlike Wrapper, so a retired detail would linger if it were not removed. */
+function renderWithRetainingCache() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } });
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    </ThemeModeProvider>
+  );
+  return { client, wrapper };
+}
+
+const privateOrderQueries = (client: QueryClient, kind: string) =>
+  client.getQueryCache().findAll({ queryKey: ['orders', kind] });
+
+it.each([
+  ['a session outage', () => (mockSession = { ...readySession(), isPending: true })],
+  ['a session change', () => (mockSession = readySession('test-session-2'))],
+  ['a transport change', () => (mockTransport = {})],
+])('removes cached order details and payment history on %s', async (_label, change) => {
+  const { client, wrapper } = renderWithRetainingCache();
+  try {
+    const view = await render(<OrdersRoute />, { wrapper });
+    await fireEvent.press(await screen.findByRole('button', OPEN_ROW));
+    expect(await screen.findByText('TEST-ONLY Recipient')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to orders' }));
+    expect(await screen.findByRole('button', OPEN_ROW)).toBeOnTheScreen();
+    expect(privateOrderQueries(client, 'detail').length).toBeGreaterThan(0);
+    change();
+    await view.rerender(<OrdersRoute />);
+    expect(privateOrderQueries(client, 'detail')).toHaveLength(0);
+    expect(privateOrderQueries(client, 'payment-history')).toHaveLength(0);
+    mockSession = readySession(mockSession.data?.session.id);
+    await view.rerender(<OrdersRoute />);
+    mockDetail.mockImplementation(() => new Promise(() => undefined));
+    await fireEvent.press(await screen.findByRole('button', OPEN_ROW));
+    expect(screen.queryByText('TEST-ONLY Recipient')).toBeNull();
+  } finally {
+    await act(async () => cleanup());
+    client.clear();
+  }
 });

@@ -18,3 +18,6 @@ export const ORDER_QUEUES = [
 }[];
 
 export type OrderQueue = (typeof ORDER_QUEUES)[number];
+
+/** Statuses that mean the server refused the private read, as opposed to a transient failure. */
+export const ORDER_READ_REFUSAL_STATUSES: readonly number[] = [401, 403, 404];
