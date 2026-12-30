@@ -259,3 +259,18 @@ export const RESTOCK_FORM_STRINGS = {
   body: 'Enter how many units of each line passed inspection and should go back on the shelf.',
   submit: 'Restock goods',
 } as const;
+
+/** Payment history is loaded only on demand and paged by the server. */
+export const PAYMENT_HISTORY_PAGE_SIZE = 25;
+export const PAYMENT_HISTORY_STRINGS = {
+  show: 'View payment history',
+  hide: 'Hide payment history',
+  heading: 'Payment history',
+  loading: 'Loading payment history…',
+  empty: 'No payments or refunds recorded.',
+  payment: 'Payment',
+  refund: 'Refund',
+  member: 'Member',
+  loadingMore: 'Loading…',
+  loadMore: 'Load more entries',
+} as const;

@@ -28,6 +28,6 @@ export function useRecordLedgerEntry(kind: LedgerEntryKind, target: OrderTarget)
     retry: false,
     networkMode: 'always',
     onMutate: () => guard.begin(),
-    onSettled: (_data, _error, _variables, start) => guard.finish(start),
+    onSettled: (_data, _error, _variables, start) => guard.finish(start, true),
   });
 }

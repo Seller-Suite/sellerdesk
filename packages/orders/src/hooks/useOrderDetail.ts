@@ -39,7 +39,7 @@ type AccessLoss = { scopeKey: string; error: ApiError };
  * order at once, removes the matching caches and stops further reads, so cached data and its actions never outlive access.
  * Answers cached under another user, workspace or role are removed whenever the scope changes.
  */
-export function useOrderDetail(target: OrderTarget): OrderDetailRead {
+export function useOrderDetail(target: OrderTarget, historyRefusal?: ApiError): OrderDetailRead {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const { workspaceId, orderId } = target;
@@ -52,9 +52,9 @@ export function useOrderDetail(target: OrderTarget): OrderDetailRead {
   const query = useQuery({
     queryKey: orderDetailQueryKey(target),
     queryFn: ({ signal }) => getOrderDetail(client, { workspaceId, orderId }, { signal }),
-    enabled: mayRead && latchedLoss === null,
+    enabled: mayRead && latchedLoss === null && !historyRefusal,
   });
-  const refusedRead = isAccessLostError(query.error) ? query.error : null;
+  const refusedRead = historyRefusal ?? (isAccessLostError(query.error) ? query.error : null);
   const lostError = !mayRead ? createNoReadAccessError() : (latchedLoss ?? refusedRead);
 
   // Drops answers cached under any other user, workspace or role as soon as the scope changes.

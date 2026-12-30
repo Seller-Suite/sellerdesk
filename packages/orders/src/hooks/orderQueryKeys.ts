@@ -21,7 +21,13 @@ export function orderDetailQueryKey({ workspaceId, userId, permissions, orderId 
   ] as const;
 }
 
-/** Removes every cached order detail that was fetched under another user, workspace or permission set than the target's. */
+/** A separate, nonpersistent payment history cache, with the same access scope. */
+export function paymentHistoryQueryKey(target: OrderTarget) {
+  const [, , ...scope] = orderDetailQueryKey(target);
+  return ['orders', 'payment-history', ...scope] as const;
+}
+
+/** Removes every cached order detail or history fetched under another user, workspace or permission set than the target's. */
 export async function removeOrderDetailsOutsideScope(
   queryClient: QueryClient,
   target: OrderTarget
@@ -29,7 +35,7 @@ export async function removeOrderDetailsOutsideScope(
   const current = orderDetailQueryKey(target);
   const isOutsideScope = (queryKey: readonly unknown[]) =>
     queryKey[0] === 'orders' &&
-    queryKey[1] === 'detail' &&
+    (queryKey[1] === 'detail' || queryKey[1] === 'payment-history') &&
     ORDER_DETAIL_KEY_INDEX.scope.some((index) => queryKey[index] !== current[index]);
 
   await queryClient.cancelQueries({ predicate: (query) => isOutsideScope(query.queryKey) });
@@ -50,7 +56,10 @@ export async function removeCachesAfterAccessLoss(
     if (status === 401) return true;
     if (queryKey[ORDER_DETAIL_KEY_INDEX.workspace] !== target.workspaceId) return false;
     if (status === 403) return true;
-    return queryKey[1] === 'detail' && queryKey[queryKey.length - 1] === target.orderId;
+    return (
+      (queryKey[1] === 'detail' || queryKey[1] === 'payment-history') &&
+      queryKey[queryKey.length - 1] === target.orderId
+    );
   };
 
   await queryClient.cancelQueries({ predicate: (query) => isAffected(query.queryKey) });

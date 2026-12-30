@@ -269,6 +269,39 @@ describe('OrderDetailScreen', () => {
       expect(screen.queryByText(/ORD-000123/)).toBeNull();
     });
 
+    it('clears and closes history when the access scope changes', async () => {
+      const api = createFakeApi((request) =>
+        request.path.endsWith('/payment-history')
+          ? jsonResponse({
+              items: [
+                {
+                  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                  kind: 'payment',
+                  amountMinor: 5000,
+                  method: 'upi',
+                  recordedByMemberId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                  recordedAt: '2026-12-01T10:00:00.000Z',
+                },
+              ],
+              nextCursor: null,
+            })
+          : jsonResponse({ order: buildOrderDetail() })
+      );
+      const view = await renderReplaceable(api);
+      await waitFor(() => expect(screen.getByText('View payment history')).toBeOnTheScreen());
+      await fireEvent.press(screen.getByText('View payment history'));
+      await waitFor(() => expect(screen.getByText('Payment · UPI')).toBeOnTheScreen());
+      await view.switchTo({ ...WORKSPACE, userId: SECOND_USER_ID });
+      await waitFor(() => expect(screen.getByText('View payment history')).toBeOnTheScreen());
+      expect(screen.queryByTestId('payment-history')).toBeNull();
+      expect(
+        view.queryClient.getQueryCache().findAll({ queryKey: ['orders', 'payment-history'] })
+      ).toHaveLength(0);
+      expect(
+        api.requests.filter((request) => request.path.endsWith('/payment-history'))
+      ).toHaveLength(1);
+    });
+
     it('shows nothing from an earlier session after a reload on a fresh client that is refused', async () => {
       const api = createFakeApi(() => errorResponse(403, 'forbidden', 'No.'));
 
@@ -279,5 +312,103 @@ describe('OrderDetailScreen', () => {
       );
       expect(screen.queryByTestId('order-items')).toBeNull();
     });
+  });
+});
+
+describe('payment history on the actual order detail', () => {
+  const first = {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    kind: 'payment',
+    amountMinor: 5000,
+    method: 'upi',
+    recordedByMemberId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    recordedAt: '2026-12-01T10:00:00.000Z',
+  };
+  const second = {
+    ...first,
+    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    kind: 'refund',
+    amountMinor: 1000,
+    method: 'cash',
+  };
+
+  it('fetches history only on demand, shows actual entries and loads the next page', async () => {
+    let pages = 0;
+    const api = createFakeApi((request) => {
+      if (request.path.endsWith('/payment-history')) {
+        return jsonResponse(
+          ++pages === 1
+            ? { items: [first], nextCursor: first.id }
+            : { items: [second], nextCursor: null }
+        );
+      }
+      return jsonResponse({ order: buildOrderDetail() });
+    });
+    await renderWithApi(<OrderDetailScreen orderId={ORDER_ID} workspace={WORKSPACE} />, api);
+    await waitFor(() => expect(screen.getByText('View payment history')).toBeOnTheScreen());
+    expect(pages).toBe(0);
+    await fireEvent.press(screen.getByText('View payment history'));
+    await waitFor(() => expect(screen.getByText('Payment · UPI')).toBeOnTheScreen());
+    expect(screen.getByTestId('payment-history')).toHaveTextContent(/₹50\.00/);
+    await fireEvent.press(screen.getByText('Load more entries'));
+    await waitFor(() => expect(screen.getByText('Refund · Cash')).toBeOnTheScreen());
+    expect(screen.getByTestId('payment-history')).toHaveTextContent(/₹10\.00/);
+    expect(pages).toBe(2);
+    expect(screen.queryByText('Load more entries')).toBeNull();
+    await fireEvent.press(screen.getByText('Hide payment history'));
+    expect(screen.queryByTestId('payment-history')).toBeNull();
+  });
+
+  it('does not confuse a failed read with an empty ledger and safely retries', async () => {
+    let calls = 0;
+    const api = createFakeApi((request) => {
+      if (request.path.endsWith('/payment-history')) {
+        if (++calls === 1) throw new TypeError('Network request failed');
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+      return jsonResponse({ order: buildOrderDetail() });
+    });
+    await renderWithApi(<OrderDetailScreen orderId={ORDER_ID} workspace={WORKSPACE} />, api);
+    await waitFor(() => expect(screen.getByText('View payment history')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByText('View payment history'));
+    await waitFor(() => expect(screen.getByTestId('payment-history-error')).toBeOnTheScreen());
+    expect(screen.queryByText('No payments or refunds recorded.')).toBeNull();
+    await fireEvent.press(screen.getByText(ORDER_DETAIL_STRINGS.retryLabel));
+    await waitFor(() =>
+      expect(screen.getByText('No payments or refunds recorded.')).toBeOnTheScreen()
+    );
+  });
+
+  it('hides the entire stale order when a history read proves access was lost', async () => {
+    let pages = 0;
+    const api = createFakeApi((request) => {
+      if (request.path.endsWith('/payment-history')) {
+        return ++pages === 1
+          ? jsonResponse({ items: [first], nextCursor: first.id })
+          : errorResponse(403, 'forbidden');
+      }
+      return jsonResponse({ order: buildOrderDetail() });
+    });
+    const lost = jest.fn();
+    const view = await renderWithApi(
+      <OrderDetailScreen orderId={ORDER_ID} workspace={WORKSPACE} onAccessLost={lost} />,
+      api
+    );
+    await waitFor(() => expect(screen.getByText('View payment history')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByText('View payment history'));
+    await waitFor(() => expect(screen.getByText('Payment · UPI')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByText('Load more entries'));
+    await waitFor(() =>
+      expect(screen.getByText(ORDER_DETAIL_STRINGS.forbiddenTitle)).toBeOnTheScreen()
+    );
+    expect(screen.queryByTestId('payment-history')).toBeNull();
+    expect(screen.queryByTestId('order-payment')).toBeNull();
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(
+      view.queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ['orders'] })
+        .filter((query) => query.state.data !== undefined)
+    ).toHaveLength(0);
   });
 });
