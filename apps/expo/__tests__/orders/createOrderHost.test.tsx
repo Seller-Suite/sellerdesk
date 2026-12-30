@@ -12,6 +12,7 @@ import { CreateOrderHost } from '@/orders/createOrderHost';
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '22222222-2222-4222-8222-222222222222';
 const CUSTOMER = '33333333-3333-4333-8333-333333333333';
+const OTHER_CUSTOMER = '66666666-6666-4666-8666-666666666666';
 const VARIANT = '44444444-4444-4444-8444-444444444444';
 const PERMISSIONS: Permission[] = ['orders.read', 'orders.create', 'inbox.read', 'products.read'];
 const GRANT: WorkspaceWriteCapabilities = {
@@ -86,7 +87,10 @@ async function setup(
     if (path === PREFIX + '/write-capabilities' && method === 'GET') return read(++reads);
     if (path === PREFIX + '/order-customers/search' && method === 'POST')
       return Response.json({
-        items: [{ customerId: CUSTOMER, displayName: 'TEST-ONLY Customer', phoneLast4: null }],
+        items: [
+          { customerId: CUSTOMER, displayName: 'TEST-ONLY Customer', phoneLast4: null },
+          { customerId: OTHER_CUSTOMER, displayName: 'TEST-ONLY Other', phoneLast4: null },
+        ],
         hasMore: false,
       });
     if (path === PREFIX + '/products/variants' && method === 'GET')
@@ -126,6 +130,8 @@ async function setup(
   const result = await render(view());
   return {
     requests,
+    coordinator,
+    client,
     onAccessLost,
     change: (id = 'visit') => result.rerender(view(id)),
     replaceClient: () =>
@@ -271,4 +277,91 @@ it('does not deliver an old visit grant after opening a replacement', async () =
   await act(async () => pending.finish(Response.json(GRANT)));
   expect(screen.queryByTestId('manual-order-draft')).toBeNull();
   expect(requests).toHaveLength(2);
+});
+
+// Search and choose a saved customer through the visible picker.
+async function chooseCustomer(customerId: string) {
+  await fireEvent.changeText(await screen.findByTestId('customer-picker-input'), 'Test');
+  await fireEvent.press(screen.getByTestId('customer-picker-submit'));
+  await fireEvent.press(await screen.findByTestId('customer-picker-result-' + customerId));
+}
+
+// Lose and regain readiness for the same caller opening, as after a pending or errored session.
+async function remountSameOpening(change: () => Promise<void>) {
+  mockPending = true;
+  await change();
+  expect(screen.queryByTestId('manual-order-draft')).toBeNull();
+  mockPending = false;
+  await change();
+}
+
+// Leave an unknown first order attempt for the first customer, then lose host readiness.
+async function leaveUnknownAttempt() {
+  const write = jest.fn(async () => {
+    throw new Error('TEST-ONLY lost response');
+  });
+  const harness = await setup(() => Response.json(GRANT), write);
+  await review();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  await screen.findByTestId('draft-retry');
+  await remountSameOpening(harness.change);
+  return { ...harness, write };
+}
+
+// Open the original customer's recovery visit in the same opening, as the verifying owner would.
+function openOriginalCustomer(harness: Awaited<ReturnType<typeof leaveUnknownAttempt>>) {
+  return harness.coordinator.open(
+    harness.client,
+    {
+      sessionId: 'session',
+      userId: 'user',
+      workspaceId: WORKSPACE,
+      openId: 'visit',
+      permissions: PERMISSIONS,
+      customerId: CUSTOMER,
+      selectionId: 'verify',
+      writeAccess: true,
+    },
+    () => 'TEST-ONLY-verifier-key'
+  );
+}
+
+it('blocks another customer after readiness is lost and regained with an unknown order', async () => {
+  const harness = await leaveUnknownAttempt();
+  await chooseCustomer(OTHER_CUSTOMER);
+  expect(await screen.findByText(/Verify the previous order/)).toBeOnTheScreen();
+  expect(screen.queryByTestId('draft-create')).toBeNull();
+  expect(harness.write).toHaveBeenCalledTimes(1);
+  expect(harness.requests.filter((request) => request.path.endsWith('/orders'))).toHaveLength(1);
+});
+
+it('allows a new explicit order only after the original customer verifies nothing was created', async () => {
+  const harness = await leaveUnknownAttempt();
+  await chooseCustomer(OTHER_CUSTOMER);
+  expect(await screen.findByText(/Verify the previous order/)).toBeOnTheScreen();
+  await remountSameOpening(harness.change);
+  openOriginalCustomer(harness).reconcile('verifiedNotCreated');
+  expect(harness.write).toHaveBeenCalledTimes(1);
+  await remountSameOpening(harness.change);
+  await review();
+  expect(harness.write).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  await waitFor(() => expect(harness.write).toHaveBeenCalledTimes(2));
+  const keys = harness.requests.filter((r) => r.path.endsWith('/orders')).map((r) => r.key);
+  expect(keys[1]).toBeTruthy();
+  expect(keys[1]).not.toBe(keys[0]);
+});
+
+it('blocks every customer in the opening after the original outcome is verified created', async () => {
+  const harness = await leaveUnknownAttempt();
+  openOriginalCustomer(harness).reconcile('verifiedCreated');
+  for (const customerId of [OTHER_CUSTOMER, CUSTOMER]) {
+    await remountSameOpening(harness.change);
+    await chooseCustomer(customerId);
+    expect(
+      await screen.findByText(/order was already created from this opening/i)
+    ).toBeOnTheScreen();
+    expect(screen.queryByTestId('draft-create')).toBeNull();
+  }
+  expect(harness.write).toHaveBeenCalledTimes(1);
 });
