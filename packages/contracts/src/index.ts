@@ -222,3 +222,5 @@ export * from './workspaceWriteCapabilities';
 export * from './orders/stockAdjustment';
 
 export * from './customerDirectory';
+
+export * from './workspaceMembers';
