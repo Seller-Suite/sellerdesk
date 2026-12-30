@@ -21,6 +21,8 @@ import {
   rejectReturn,
   requestReturn,
 } from './modules/orders/returnOrder';
+import { getCustomerDirectoryDetail, listCustomerDirectory } from './modules/customers/directory';
+import { createCustomerDirectoryRoutes } from './modules/customers/routes';
 import { createOrderCustomerRoutes } from './modules/orderCustomers/routes';
 import { searchOrderCustomers } from './modules/orderCustomers/searchCustomers';
 import { createOrderRoutes } from './modules/orders/routes';
@@ -139,6 +141,13 @@ const orderCustomerRoutes = createOrderCustomerRoutes({
   searchCustomers: (request) => searchOrderCustomers(db, request),
   createEnabled: writeGates.orderCreateEnabled,
 });
+// Read-only and gated only by the existing inbox.read permission, so it needs no feature flag.
+const customerDirectoryRoutes = createCustomerDirectoryRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  listCustomers: (request) => listCustomerDirectory(db, request),
+  readCustomer: (request) => getCustomerDirectoryDetail(db, request),
+});
 const orderRoutes = createOrderRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
@@ -196,6 +205,7 @@ const app = createApp({
   workspaceRoutes,
   orderRoutes,
   orderCustomerRoutes,
+  customerDirectoryRoutes,
   orderPaymentRoutes,
   inventoryRoutes,
 });
