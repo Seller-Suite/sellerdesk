@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { authClient } from '@/lib/authClient';
 import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 import { AccountSettingsScreen } from '@/screens/accountSettings/accountSettingsScreen';
+import { clearAllUnresolvedVerifications } from '@/screens/accountSettings/unresolvedVerifications';
 
 type SessionUser = { id: string; email: string; emailVerified: boolean };
 type MockSession = {
@@ -87,6 +88,7 @@ const press = (name: string) => fireEvent.press(screen.getByRole('button', { nam
 describe('Account Settings email verification', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    clearAllUnresolvedVerifications();
     Object.keys(mockPressHandlers).forEach((label) => delete mockPressHandlers[label]);
     setSession({}, { refetch: jest.fn().mockResolvedValue(undefined) });
   });
@@ -889,6 +891,246 @@ describe('Account Settings email verification', () => {
       await press('Send verification code');
       expect(await screen.findByRole('alert')).toBeOnTheScreen();
       expect(screen.getByRole('button', { name: 'Send verification code' })).toBeEnabled();
+    });
+  });
+
+  describe('unresolved verification outliving the flow and the route', () => {
+    // Starts a verify of the current address that stays pending, so its outcome is unknown when auth is lost.
+    async function startPendingVerify() {
+      const pendingVerify = deferred<never>();
+      otp.sendVerificationOtp.mockResolvedValue(OK);
+      otp.verifyEmail.mockReturnValueOnce(pendingVerify.promise);
+      await render(<AccountSettingsScreen />);
+      await press('Send verification code');
+      await fireEvent.changeText(screen.getByLabelText('Verification code'), '123456');
+      await press('Verify email');
+      return pendingVerify;
+    }
+
+    // Asserts the screen offers no way to start a new write.
+    function expectBlocked() {
+      expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm/i);
+      for (const label of [
+        'Verify email',
+        'Resend code',
+        'Edit email address',
+        'Send verification code',
+      ]) {
+        expect(screen.queryByRole('button', { name: label })).toBeNull();
+      }
+      expect(screen.queryByLabelText('Verification code')).toBeNull();
+      expect(screen.queryByLabelText('Email address')).toBeNull();
+    }
+
+    it.each([
+      ['no session data', (data: MockSession) => ({ ...data, data: null })],
+      [
+        'an incoherent session',
+        (data: MockSession) => ({
+          ...data,
+          data: { ...data.data!, session: { ...data.data!.session, userId: 'someone-else' } },
+        }),
+      ],
+    ])(
+      'stays blocked when the same session returns after %s during a verify',
+      async (_name, lose) => {
+        const pendingVerify = await startPendingVerify();
+        const { refetch } = mockSession.current;
+        const original = mockSession.current;
+
+        mockSession.current = lose(original);
+        await screen.rerender(<AccountSettingsScreen />);
+        expect(screen.queryByLabelText('Verification code')).toBeNull();
+
+        mockSession.current = original;
+        await screen.rerender(<AccountSettingsScreen />);
+        expectBlocked();
+
+        // The orphaned request finishing in any way changes nothing and starts nothing.
+        await act(async () => {
+          pendingVerify.resolve(OK);
+          await pendingVerify.promise;
+        });
+        expectBlocked();
+        expect(refetch).not.toHaveBeenCalled();
+        expect(otp.verifyEmail).toHaveBeenCalledTimes(1);
+        expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('does not let an orphaned definitive refusal unlock the restored identity', async () => {
+      const pendingVerify = await startPendingVerify();
+      const original = mockSession.current;
+      mockSession.current = { ...original, data: null };
+      await screen.rerender(<AccountSettingsScreen />);
+      mockSession.current = original;
+      await screen.rerender(<AccountSettingsScreen />);
+
+      await act(async () => {
+        pendingVerify.resolve({
+          data: null,
+          error: {
+            error: { code: 'invalid_code', message: 'Nope.' },
+            status: 400,
+            statusText: 'x',
+          },
+        } as never);
+        await pendingVerify.promise;
+      });
+      expectBlocked();
+    });
+
+    it('stays blocked when the UNCONFIRMED screen is left and reopened, until the session proves it', async () => {
+      jest.useFakeTimers();
+      otp.sendVerificationOtp.mockResolvedValue(OK);
+      otp.verifyEmail.mockRejectedValueOnce(new Error('connection reset'));
+      const { refetch } = mockSession.current;
+      await render(<AccountSettingsScreen />);
+      await press('Send verification code');
+      await fireEvent.changeText(screen.getByLabelText('Verification code'), '123456');
+      await press('Verify email');
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SESSION_CONFIRMATION_TIMEOUT_MS);
+      });
+      expectBlocked();
+
+      await screen.unmount();
+      await render(<AccountSettingsScreen />);
+      expectBlocked();
+      await press('Check again');
+      expect(refetch).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Confirming your email address…')).toBeOnTheScreen();
+      expect(screen.queryByLabelText('Verification code')).toBeNull();
+      expect(screen.queryByLabelText('Email address')).toBeNull();
+      expect(otp.verifyEmail).toHaveBeenCalledTimes(1);
+      expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(1);
+
+      // Only a settled session showing the address verified ends the block.
+      setSession({ emailVerified: true }, { refetch });
+      await screen.rerender(<AccountSettingsScreen />);
+      expect(screen.getByText('current@example.com · Verified')).toBeOnTheScreen();
+    });
+
+    it('keeps blocking while the restored session is unsettled and offers no form', async () => {
+      await startPendingVerify();
+      const original = mockSession.current;
+      mockSession.current = { ...original, data: null };
+      await screen.rerender(<AccountSettingsScreen />);
+      mockSession.current = { ...original, isRefetching: true };
+      await screen.rerender(<AccountSettingsScreen />);
+      expect(screen.queryByLabelText('Verification code')).toBeNull();
+      mockSession.current = original;
+      await screen.rerender(<AccountSettingsScreen />);
+      expectBlocked();
+    });
+
+    it('blocks a second co-mounted instance of the screen once any instance has a verify outstanding', async () => {
+      const pendingVerify = deferred<never>();
+      otp.sendVerificationOtp.mockResolvedValue(OK);
+      otp.verifyEmail.mockReturnValueOnce(pendingVerify.promise);
+      await render(
+        <>
+          <AccountSettingsScreen />
+          <AccountSettingsScreen />
+        </>
+      );
+      const pressAt = (name: string, index: number) =>
+        fireEvent.press(screen.getAllByRole('button', { name })[index]);
+      // Each press moves one instance to its code step, so the next instance is again the first send button.
+      await pressAt('Send verification code', 0);
+      await pressAt('Send verification code', 0);
+      for (const index of [0, 1]) {
+        await fireEvent.changeText(screen.getAllByLabelText('Verification code')[index], '123456');
+      }
+      expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(2);
+
+      await pressAt('Verify email', 0);
+      expect(otp.verifyEmail).toHaveBeenCalledTimes(1);
+
+      await pressAt('Verify email', 1);
+      await pressAt('Resend code', 1);
+      expect(otp.verifyEmail).toHaveBeenCalledTimes(1);
+      expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(2);
+      expect(otp.requestEmailChange).not.toHaveBeenCalled();
+
+      await pressAt('Edit email address', 1);
+      await pressAt('Send verification code', 0);
+      expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(2);
+      expect(otp.verifyEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it("isolates a truly new session id and ignores the old flow's callbacks", async () => {
+      const pendingVerify = await startPendingVerify();
+      const retainedVerify = handlerOf('Verify email');
+      const original = mockSession.current;
+      mockSession.current = { ...original, data: null };
+      await screen.rerender(<AccountSettingsScreen />);
+
+      setSession({}, { sessionId: 'session-2' });
+      await screen.rerender(<AccountSettingsScreen />);
+      expect(screen.getByLabelText('Email address')).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      await act(async () => {
+        pendingVerify.resolve(OK);
+        await pendingVerify.promise;
+      });
+      await fire(retainedVerify);
+      expect(otp.verifyEmail).toHaveBeenCalledTimes(1);
+      expect(mockSession.current.refetch).not.toHaveBeenCalled();
+
+      await press('Send verification code');
+      expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(2);
+    });
+
+    it('isolates a different account without reusing the earlier block', async () => {
+      await startPendingVerify();
+      mockSession.current = { ...mockSession.current, data: null };
+      await screen.rerender(<AccountSettingsScreen />);
+      setSession({ id: 'user-2', email: 'second@example.com' }, { sessionId: 'session-9' });
+      await screen.rerender(<AccountSettingsScreen />);
+      expect(screen.getByLabelText('Email address')).toHaveProp('value', 'second@example.com');
+      expect(screen.getByRole('button', { name: 'Send verification code' })).toBeEnabled();
+    });
+
+    it('releases a definitive refusal from the live flow so the reopened screen can retry', async () => {
+      otp.sendVerificationOtp.mockResolvedValue(OK);
+      otp.verifyEmail.mockResolvedValueOnce({
+        data: null,
+        error: { error: { code: 'invalid_code', message: 'Nope.' }, status: 400, statusText: 'x' },
+      } as never);
+      await render(<AccountSettingsScreen />);
+      await press('Send verification code');
+      await fireEvent.changeText(screen.getByLabelText('Verification code'), '123456');
+      await press('Verify email');
+      expect(await screen.findByText('Nope.')).toBeOnTheScreen();
+
+      await screen.unmount();
+      await render(<AccountSettingsScreen />);
+      expect(screen.getByLabelText('Email address')).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Send verification code' })).toBeEnabled();
+    });
+
+    it('ends the block when the session address changes, and does not carry it back to the old address', async () => {
+      jest.useFakeTimers();
+      otp.requestEmailChange.mockResolvedValue(OK);
+      otp.confirmEmailChange.mockRejectedValueOnce(new Error('connection reset'));
+      const { refetch } = mockSession.current;
+      await render(<AccountSettingsScreen />);
+      await fireEvent.changeText(screen.getByLabelText('Email address'), 'b@example.com');
+      await press('Send verification code');
+      await fireEvent.changeText(screen.getByLabelText('Verification code'), '123456');
+      await press('Verify email');
+      expect(screen.getByText('Confirming your email address…')).toBeOnTheScreen();
+
+      setSession({ email: 'b@example.com', emailVerified: true }, { refetch });
+      await screen.rerender(<AccountSettingsScreen />);
+      expect(screen.getByText('b@example.com · Verified')).toBeOnTheScreen();
+
+      // The same session later reads as the first address again: the earlier unknown outcome is long settled.
+      setSession({ email: 'current@example.com' }, { refetch });
+      await screen.rerender(<AccountSettingsScreen />);
+      expect(screen.getByLabelText('Email address')).toBeEnabled();
     });
   });
 

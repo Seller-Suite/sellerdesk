@@ -14,15 +14,21 @@ import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 import { ACCOUNT_EMAIL_STRINGS, FLOW_PHASE, RECONCILING_PHASES } from './constants';
 import type { FlowPhase, ResendLock } from './types';
 import {
+  clearVerificationUnresolved,
+  isVerificationUnresolved,
+  markVerificationUnresolved,
+  settleVerificationFromSession,
+} from './unresolvedVerifications';
+import {
   buildFlowScopeKey,
   isDefinitiveRejection,
   normalizeEmail,
   resolveSessionIdentity,
 } from './utils';
+import type { SessionIdentity } from './utils';
 
 type EmailVerificationFlowProps = {
-  currentEmail: string;
-  isEmailVerified: boolean;
+  identity: SessionIdentity;
   isSettled: boolean;
   hasSessionError: boolean;
   refetchSession: () => Promise<unknown>;
@@ -54,8 +60,7 @@ export function AccountSettingsScreen() {
   return (
     <EmailVerificationFlow
       key={buildFlowScopeKey(identity)}
-      currentEmail={identity.email}
-      isEmailVerified={identity.isEmailVerified}
+      identity={identity}
       isSettled={isSettled}
       hasSessionError={Boolean(session.error)}
       refetchSession={session.refetch}
@@ -65,22 +70,26 @@ export function AccountSettingsScreen() {
 
 /** Lets a signed-in seller verify their current address or replace an unverified address. */
 function EmailVerificationFlow({
-  currentEmail,
-  isEmailVerified,
+  identity,
   isSettled,
   hasSessionError,
   refetchSession,
 }: EmailVerificationFlowProps) {
+  const { userId, sessionId, email: currentEmail, isEmailVerified } = identity;
   const sessionEmail = normalizeEmail(currentEmail);
   const initialAddress = isUndeliverableEmail(currentEmail) ? '' : currentEmail;
   const [address, setAddress] = useState<string>();
   const [recipient, setRecipient] = useState<string>();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
-  const [phase, setPhase] = useState<FlowPhase>(FLOW_PHASE.IDLE);
+  // A verify left unresolved for this exact session and address by an earlier flow keeps this one blocked from the start.
+  const [startingPhase] = useState<FlowPhase>(() =>
+    isVerificationUnresolved(identity) ? FLOW_PHASE.UNCONFIRMED : FLOW_PHASE.IDLE
+  );
+  const [phase, setPhase] = useState<FlowPhase>(startingPhase);
   const [resendLock, setResendLock] = useState<ResendLock>();
   const generation = useRef(0);
-  const phaseRef = useRef<FlowPhase>(FLOW_PHASE.IDLE);
+  const phaseRef = useRef<FlowPhase>(startingPhase);
   const registration = useRef<object | undefined>(undefined);
   const nextLockId = useRef(0);
   const renderToken = {};
@@ -104,6 +113,13 @@ function EmailVerificationFlow({
     },
     []
   );
+
+  // Only a settled, coherent session can prove the outcome of an earlier verify, so the record is ended there and nowhere else.
+  useLayoutEffect(() => {
+    if (isSettled) {
+      settleVerificationFromSession({ userId, sessionId, email: currentEmail, isEmailVerified });
+    }
+  }, [isSettled, userId, sessionId, currentEmail, isEmailVerified]);
 
   /** Moves to a phase synchronously for handlers and through state for rendering. */
   const enterPhase = useCallback((next: FlowPhase) => {
@@ -148,7 +164,12 @@ function EmailVerificationFlow({
 
   /** A new write needs the live render, a settled session and no step already running or awaiting the session. */
   function canStartWrite() {
-    return isLiveRender() && isSettled && phaseRef.current === FLOW_PHASE.IDLE;
+    return (
+      isLiveRender() &&
+      isSettled &&
+      phaseRef.current === FLOW_PHASE.IDLE &&
+      !isVerificationUnresolved(identity)
+    );
   }
 
   /** Starts a request and returns the generation token its result must still match. */
@@ -207,6 +228,8 @@ function EmailVerificationFlow({
       return;
     }
 
+    // The record is made before the request leaves so a lost, late or orphaned outcome can never be mistaken for "nothing happened".
+    markVerificationUnresolved(identity);
     const token = beginRequest(FLOW_PHASE.VERIFYING);
     const input = { email: recipient, code: parsed.data };
     let httpStatus: number | undefined;
@@ -222,6 +245,7 @@ function EmailVerificationFlow({
 
     // Only a definitive refusal proves nothing was applied; a lost, 5xx or unknown outcome may have committed.
     if (!result.ok && isDefinitiveRejection(result.error.code, httpStatus)) {
+      clearVerificationUnresolved(identity);
       enterPhase(FLOW_PHASE.IDLE);
       setError(result.error.message);
       return;
