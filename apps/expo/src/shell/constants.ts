@@ -76,6 +76,14 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     href: '/products',
   },
   {
+    key: 'inventory',
+    label: shellStrings.navInventory,
+    icon: 'package',
+    mobileTab: 'more',
+    isBuilt: true,
+    href: '/inventory',
+  },
+  {
     key: 'customers',
     label: shellStrings.navCustomers,
     icon: 'users',
