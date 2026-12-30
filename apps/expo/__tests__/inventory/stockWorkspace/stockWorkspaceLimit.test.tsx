@@ -21,7 +21,9 @@ jest.mock('@/shell/workspaceContext', () => ({
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({ data: { user: { id: 'test-user' }, session: { id: 'test-session' } } }),
+    useSession: () => ({
+      data: { user: { id: 'test-user' }, session: { id: 'test-session', userId: 'test-user' } },
+    }),
   },
 }));
 jest.mock('@repo/api-client', () => ({

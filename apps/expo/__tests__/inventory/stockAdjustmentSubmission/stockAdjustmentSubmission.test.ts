@@ -4,7 +4,16 @@ import {
   validateStockAdjustmentDraft,
 } from '@/inventory/stockAdjustmentDraft';
 import { createStockAdjustmentSubmission } from '@/inventory/stockAdjustmentSubmission/stockAdjustmentSubmission';
+import {
+  createStockAdjustmentMarkerKey,
+  stockAdjustmentUncertainty,
+} from '@/inventory/stockAdjustmentSubmission/uncertainty';
 import type { StockAdjustmentSubmissionContext } from '@/inventory/stockAdjustmentSubmission/types';
+import { resetUncertaintyDouble } from '../../utils/stockAdjustmentUncertaintyDouble';
+
+jest.mock('@/inventory/stockAdjustmentSubmission/uncertainty', () =>
+  jest.requireActual('../../utils/stockAdjustmentUncertaintyDouble').uncertaintyModuleDouble()
+);
 
 jest.mock('@repo/api-client', () => ({
   ApiError: jest.requireActual('@repo/api-client').ApiError,
@@ -61,6 +70,7 @@ const outcome: AdjustStockOutcome = {
   replayed: false,
 };
 beforeEach(() => {
+  resetUncertaintyDouble(stockAdjustmentUncertainty);
   request.mockReset();
   request.mockResolvedValue(outcome);
 });
@@ -314,4 +324,87 @@ it('uses the real typed HTTP client and treats malformed success as unknown unti
     expect(init?.cache).toBe('no-store');
     expect(init?.signal).toBeTruthy();
   }
+});
+
+/** A fully consistent context for a different session, opening, variant or account. */
+function replaced(patch: Partial<typeof scope>) {
+  const ctx = context();
+  Object.assign(ctx.scope, patch);
+  Object.assign(ctx.stock!, patch);
+  Object.assign(ctx.capability!, patch);
+  return ctx;
+}
+
+describe('runtime uncertainty marker', () => {
+  const markerKey = () => createStockAdjustmentMarkerKey(scope);
+
+  it('is opaque, set when the key is committed, and cleared only by a definitive answer', async () => {
+    const owner = createStockAdjustmentSubmission();
+    const actions = owner.sync(context())!;
+    request.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(actions.submit(draft(), key)).resolves.toEqual({ status: 'ambiguous' });
+    expect(stockAdjustmentUncertainty.has(markerKey())).toBe(true);
+    expect(markerKey()).toBe(JSON.stringify([scope.userId, scope.workspaceId, scope.variantId]));
+    request.mockResolvedValueOnce(outcome);
+    await expect(actions.retry()).resolves.toMatchObject({ status: 'confirmed' });
+    expect(stockAdjustmentUncertainty.has(markerKey())).toBe(false);
+  });
+
+  it('clears the marker after a definitive refusal of the first send', async () => {
+    const owner = createStockAdjustmentSubmission();
+    const actions = owner.sync(context())!;
+    request.mockRejectedValueOnce(new ApiError(409, 'stock_conflict', 'private'));
+    await expect(actions.submit(draft(), key)).resolves.toEqual({ status: 'stockConflict' });
+    expect(stockAdjustmentUncertainty.has(markerKey())).toBe(false);
+  });
+
+  it('marks an attempt while it is in flight, before any answer', async () => {
+    const owner = createStockAdjustmentSubmission();
+    const actions = owner.sync(context())!;
+    request.mockImplementationOnce(() => new Promise(() => undefined));
+    void actions.submit(draft(), key);
+    expect(stockAdjustmentUncertainty.has(markerKey())).toBe(true);
+    actions.close();
+    expect(stockAdjustmentUncertainty.has(markerKey())).toBe(true);
+  });
+
+  it.each(['session', 'transport', 'open', 'owner'] as const)(
+    'still blocks a fresh adjustment of that variant after a %s replacement and sends nothing',
+    async (replacement) => {
+      const first = createStockAdjustmentSubmission();
+      request.mockRejectedValueOnce(new Error('connection lost'));
+      await expect(first.sync(context())!.submit(draft(), key)).resolves.toEqual({
+        status: 'ambiguous',
+      });
+      const next =
+        replacement === 'session'
+          ? replaced({ sessionId: 'replacement-session' })
+          : replacement === 'open'
+            ? replaced({ openId: 'replacement-open' })
+            : context();
+      if (replacement === 'transport') next.client = {} as ApiClient;
+      const owner = replacement === 'owner' ? createStockAdjustmentSubmission() : first;
+      const actions = owner.sync(next)!;
+      expect(owner.needsReconciliation(next.scope)).toBe(true);
+      await expect(actions.submit(draft(next), 'test-stock-adjust-0002')).resolves.toEqual({
+        status: 'reconcile',
+      });
+      await expect(actions.retry()).resolves.toEqual({ status: 'reconcile' });
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('does not block another variant or another account', async () => {
+    const first = createStockAdjustmentSubmission();
+    request.mockRejectedValueOnce(new Error('connection lost'));
+    await first.sync(context())!.submit(draft(), key);
+    const otherVariant = replaced({ variantId: '00000000-0000-4000-8000-000000000006' });
+    const owner = createStockAdjustmentSubmission();
+    expect(owner.needsReconciliation(otherVariant.scope)).toBe(false);
+    await expect(
+      owner.sync(otherVariant)!.submit(draft(otherVariant), 'test-stock-adjust-0003')
+    ).resolves.toMatchObject({ status: 'confirmed' });
+    const otherAccount = replaced({ userId: 'other-account' });
+    expect(owner.needsReconciliation(otherAccount.scope)).toBe(false);
+  });
 });
