@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 
-import { WorkspaceRole } from '@repo/contracts';
+import { createProductInputSchema, WorkspaceRole } from '@repo/contracts';
 import { Hono } from 'hono';
 
+import { createApiClient } from '../../../../../packages/api-client/src/client';
+import { createProduct as createProductClient } from '../../../../../packages/api-client/src/createProduct';
 import { createApp } from '../../../src/app';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import { ProductRequestError } from '../../../src/modules/productManagement/errors';
+import { toPublicProduct } from '../../../src/modules/productManagement/utils';
 import type {
   CreateProductRequest,
   ProductCreator,
@@ -97,6 +100,103 @@ function post(
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
+
+describe('typed client against the composed product route', () => {
+  const now = new Date('2026-12-30T10:00:00.000Z');
+  const id = randomUUID();
+  const product = toPublicProduct(
+    {
+      id,
+      workspaceId: WORKSPACE_ID,
+      name: 'Cotton kurta',
+      description: null,
+      category: null,
+      status: 'active',
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    },
+    [
+      {
+        id: randomUUID(),
+        productId: id,
+        workspaceId: WORKSPACE_ID,
+        sku: 'KUR-1',
+        label: null,
+        salePriceMinor: 129900,
+        purchasePriceMinor: 70000,
+        taxBasisPoints: 0,
+        status: 'active',
+        onHand: 0,
+        reserved: 0,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    'INR'
+  );
+  const input = { name: '  Cotton kurta  ', variants: BODY.variants };
+
+  function clientFor(app: ReturnType<typeof buildApp>['app']) {
+    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+      app.request(url instanceof Request ? url : String(url), init)
+    );
+    return { client: createApiClient('http://api.test', { fetch: fetchMock }), fetchMock };
+  }
+
+  it('uses the real gate, auth, validation, projection and 201/200 statuses with the injected service outcomes', async () => {
+    const creator = jest
+      .fn<ReturnType<ProductCreator>, Parameters<ProductCreator>>()
+      .mockResolvedValueOnce({ product, replayed: false })
+      .mockResolvedValueOnce({ product, replayed: true });
+    const { app } = buildApp({ createProduct: creator });
+    const { client, fetchMock } = clientFor(app);
+    const signal = new AbortController().signal;
+    await expect(
+      createProductClient(client, WORKSPACE_ID, input, { idempotencyKey: KEY, signal })
+    ).resolves.toEqual({ product, replayed: false });
+    await expect(
+      createProductClient(client, WORKSPACE_ID, input, { idempotencyKey: KEY })
+    ).resolves.toEqual({ product, replayed: true });
+    expect(creator).toHaveBeenCalledTimes(2);
+    expect(creator.mock.calls).toEqual(
+      Array.from({ length: 2 }, () => [
+        {
+          actor: { workspaceId: WORKSPACE_ID, memberId: MEMBER_ID, userId: USER_ID },
+          idempotencyKey: KEY,
+          input: createProductInputSchema.parse(input),
+        },
+      ])
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ signal, cache: 'no-store' });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual(input);
+  });
+
+  it('preserves the real gate denial and field-level 409 without retry', async () => {
+    const gatedCreator = jest.fn<ReturnType<ProductCreator>, Parameters<ProductCreator>>();
+    const gated = clientFor(buildApp({ createProduct: gatedCreator, createEnabled: false }).app);
+    await expect(
+      createProductClient(gated.client, WORKSPACE_ID, input, { idempotencyKey: KEY })
+    ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
+    expect(gated.fetchMock).toHaveBeenCalledTimes(1);
+    expect(gatedCreator).not.toHaveBeenCalled();
+    const conflictCreator = jest
+      .fn<ReturnType<ProductCreator>, Parameters<ProductCreator>>()
+      .mockRejectedValue(new ProductRequestError('sku_conflict', { 'variants.0.sku': 'Taken' }));
+    const conflict = clientFor(buildApp({ createProduct: conflictCreator }).app);
+    await expect(
+      createProductClient(conflict.client, WORKSPACE_ID, input, { idempotencyKey: KEY })
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'sku_conflict',
+      fields: { 'variants.0.sku': 'Taken' },
+    });
+    expect(conflict.fetchMock).toHaveBeenCalledTimes(1);
+    expect(conflictCreator).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('POST /api/workspaces/:workspaceId/products', () => {
   describe('access', () => {

@@ -1,5 +1,6 @@
 import {
   PAYMENT_METHODS,
+  type FulfilmentMethod,
   type OrderFulfilmentStatus,
   type OrderPaymentStatus,
   type OrderReturnStatus,
@@ -39,6 +40,28 @@ export const FULFILMENT_STATUS_LABELS: Record<OrderFulfilmentStatus, string> = {
   delivered: 'Delivered',
   rto: 'Returned to origin',
 };
+
+/** Labels of the fulfilment methods, as the seller reads how the order reaches the customer. */
+export const FULFILMENT_METHOD_LABELS: Record<FulfilmentMethod, string> = {
+  courier: 'Courier',
+  local_delivery: 'Local delivery',
+  pickup: 'Customer pickup',
+  counter: 'Counter sale',
+};
+
+/**
+ * Fulfilment labels for pickup and counter orders, which are handed over in person and never packed into a
+ * parcel. Only the states that read wrongly for a handover are replaced; `shipped` and `rto` keep the
+ * recorded label so no status is invented. Not handed over is the default, and only `delivered` says it was.
+ */
+export const IN_PERSON_FULFILMENT_STATUS_LABELS: Partial<Record<OrderFulfilmentStatus, string>> = {
+  unfulfilled: 'Not ready for handover',
+  packed: 'Ready for handover',
+  delivered: 'Handed over',
+};
+
+/** Shown when a stored state or method is not one this app knows (a newer server, a legacy value); nothing is guessed. */
+export const UNRECORDED_STATE_LABEL = 'Not recorded';
 
 /** Labels of the return status values. */
 export const RETURN_STATUS_LABELS: Record<OrderReturnStatus, string> = {
@@ -169,7 +192,7 @@ export const ORDER_DETAIL_STRINGS = {
   versionConflictBody: 'Someone else updated this order. Reload it and try again.',
   reloadLabel: 'Reload order',
   unauthorizedBody: 'Your session has ended. Sign in again to continue.',
-  networkBody: 'We could not reach SellerDesk. Check your connection and try again.',
+  networkBody: 'We could not reach SellerSet. Check your connection and try again.',
   unknownBody: 'Something went wrong. Try again.',
   noActions: 'No further steps are available for this order.',
   terminalNote: 'This order is closed. Money already received can still be refunded.',
@@ -182,6 +205,8 @@ export const ORDER_DETAIL_STRINGS = {
   statusSummaryHeading: 'Status summary',
   statusSummaryNote: 'Current state only. Order history events are not available yet.',
   trackingNote: 'Tracking and carrier details are not available yet.',
+  pendingHandoverNote: 'Handover is in person, so there is no tracking or carrier.',
+  handedOverInPersonNote: 'Handed over in person. There is no tracking or carrier.',
   returnStatusNote: 'Restocking is a separate step after the goods are inspected.',
   noRestockHistory:
     'Restock history is not shown yet. A line that was already restocked is refused.',
