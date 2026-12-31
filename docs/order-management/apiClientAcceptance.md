@@ -19,7 +19,7 @@ in process, over a real Postgres. No socket is opened and no provider, payment o
   picker and directory (masked phone and email), order list, search, detail and payment history, stock history.
 - Lifecycle: product and stock seeded through the wrappers, then create, confirm, advance and balance payments, process,
   pack, ship, deliver, return request, approve, receive, partial restock, close, admin refund, with the four states
-  asserted after every step and stock checked straight from the table. A cancelled path, return to origin and a rejected
+  asserted after every step and stock checked straight from the table. A cancelled path, return to origin (fulfilment status `rto`, order status unchanged, read back through `getOrderDetail`) and a rejected
   return.
 - Idempotency: replayed and conflicting product, stock-adjustment, order and payment keys (`replayed` flag, 409 code),
   five parallel creates, confirms and payments, an overpayment race, a stale pack version, restock replay, conflict and
@@ -36,8 +36,7 @@ in process, over a real Postgres. No socket is opened and no provider, payment o
 - Refusals: no session (401, session hook called), another workspace (404, no id or customer data in the error),
   another workspace's ids from inside a workspace of its own, agent role (403), removed member (404), all three write gates
   off (503) while reads still work, malformed order id equal to a missing one. The no-session, other-workspace, own-workspace
-  foreign-id, agent-role, removed-member, gates-off and packed-cancel cases compare a snapshot of the orders, items,
-  variants, products, stock movements, payment entries, both idempotency-key tables and audit events before and after. The malformed-id case, the journey's
+  foreign-id, agent-role, removed-member, gates-off and packed-cancel cases compare a snapshot, taken with the shared `snapshotWorld` helper in the harness (orders, order counters, order items, variants, products, the four catalog variant-detail tables for option names, option values, variant details and variant options, stock movements, payment entries, both idempotency-key tables and audit events), before and after. The malformed-id case, the journey's
   overpayment and late-payment refusals and the pre-receive restock refusal assert the error (and, for restock, the
   stock movements) but not a full snapshot.
 
@@ -49,13 +48,13 @@ ignores the requested workspace (each failed one case), the stock route gate tak
 
 Owner test: [`apiClientRollbackAcceptance.test.ts`](../../apps/api/__tests__/db/apiClientRollbackAcceptance.test.ts)
 (same harness, own cases). Each case makes a write fail on purpose through the real wrappers, then checks a full
-snapshot (orders, items, variants, products, stock movements, payment entries, both idempotency-key tables, audit events)
-is unchanged, that the refused key was not burned, and that the corrected retry succeeds exactly once.
+snapshot (the shared `snapshotWorld` helper in the harness (orders, order counters, order items, variants, products, the four catalog variant-detail tables for option names, option values, variant details and variant options, stock movements, payment entries, both idempotency-key tables and audit events)) is unchanged, that the refused key was not burned, and that the corrected retry succeeds exactly once.
 
 - Confirm with one of two lines short: 422 naming only that line, nothing reserved, status still new; after a stock
   top-up through the stock wrapper the same confirm reserves both lines once, and a repeat writes nothing.
 - Overpayment and refund above the net paid: 422 on `amountMinor`, no ledger row; the same keys then record the corrected
-  amounts once, replay as replays, and the refused body under a now-bound key is a 409.
+  amounts once. For payments only, the corrected key then replays as a replay and the refused body under that
+  now-bound key is a 409; the refund case asserts the refusal, no write and the corrected retry, not a refund replay.
 - Order create whose second line is another workspace's variant: 422, no order, no sequence consumed; a zero quantity
   never leaves the client; the same key corrected creates order sequence 1.
 - Stock removal below the reservation: 409 `stock_conflict`, no movement or key row, stock history unchanged; the same key
@@ -89,11 +88,17 @@ suite, so the default `pnpm test:api` run excludes it.
 
 ## Staged limits (reported, not mocked)
 
-1. **Relative import of the client source.** `apps/api` does not depend on `@repo/api-client`, and adding the
-   dependency or a Jest/TypeScript path mapping would change a manifest or shared config. The harness imports the
-   individual wrapper modules by relative path (never the package index, which pulls in React) from test code only. The
-   client's `@repo/api` import is type-only, so there is no runtime cycle. A clean `@repo/api-client` import needs a
-   deliberate devDependency or mapping decision.
+1. **Relative import of the client source (test-only, deferred for a root decision).** `AGENTS.md` bars importing
+   another package's private internals by relative path, and this suite does exactly that in test code. No acyclic
+   public entry exists today: `@repo/api-client` exports only its index, which includes the React provider, and
+   `@repo/api-client` already depends on `@repo/api` (type-only `AppType`), so adding `@repo/api-client` to `apps/api`
+   would make the workspace graph cyclic. For the same reason a new subpath export would not remove the cycle. The suite
+   therefore imports individual wrapper modules (never the index), the client's `@repo/api` import stays type-only, and
+   no manifest, lockfile, config or runtime code changes. Alternatives for a decision, each a manifest or config
+   change: (a) keep this documented test-only exception; (b) host the suite in `packages/api-client/__tests__`, which
+   already depends on `@repo/api`, adding devDependencies on `@repo/database`, `drizzle-orm` and the Postgres driver and
+   moving the database fixtures out of `apps/api/__tests__/utils` into a shared test-only package that depends only on
+   `@repo/database` and `@repo/contracts`.
 2. **Not covered by this suite:** the package index and `ApiClientProvider`, the React hooks and screens in
    `packages/orders` and `apps/expo`, browser cookie mode (`usesBrowserCookies: true`), and the member-management and
    workspace-create wrappers.

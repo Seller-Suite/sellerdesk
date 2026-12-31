@@ -1,5 +1,10 @@
 import {
   auditEvents,
+  catalogOptionNames,
+  catalogOptionValues,
+  catalogVariantDetails,
+  catalogVariantOptions,
+  orderCounters,
   orderItems,
   orderPaymentEntries,
   orders,
@@ -214,13 +219,28 @@ export function createClientHarness(db: Database, gates: HarnessGates): ClientHa
   return { app, clientFor };
 }
 
-/** Every table the supported write routes may touch, in a stable order, for proving a refused or rolled-back call wrote nothing. */
+/** Every table the supported write routes may touch (including order counters and the four catalog variant-detail tables), in a stable order, for proving a refused or rolled-back call wrote nothing. */
 export async function snapshotWorld(db: Database) {
   return {
     products: await db.select().from(products).orderBy(asc(products.id)),
     orders: await db.select().from(orders).orderBy(asc(orders.orderSequence)),
+    orderCounters: await db.select().from(orderCounters).orderBy(asc(orderCounters.workspaceId)),
     items: await db.select().from(orderItems).orderBy(asc(orderItems.id)),
     variants: await db.select().from(productVariants).orderBy(asc(productVariants.id)),
+    optionNames: await db.select().from(catalogOptionNames).orderBy(asc(catalogOptionNames.id)),
+    optionValues: await db.select().from(catalogOptionValues).orderBy(asc(catalogOptionValues.id)),
+    variantDetails: await db
+      .select()
+      .from(catalogVariantDetails)
+      .orderBy(asc(catalogVariantDetails.variantId)),
+    variantOptions: await db
+      .select()
+      .from(catalogVariantOptions)
+      .orderBy(
+        asc(catalogVariantOptions.workspaceId),
+        asc(catalogVariantOptions.variantId),
+        asc(catalogVariantOptions.optionNameId)
+      ),
     movements: await db.select().from(stockMovements).orderBy(asc(stockMovements.id)),
     payments: await db.select().from(orderPaymentEntries).orderBy(asc(orderPaymentEntries.id)),
     productCreateKeys: await db

@@ -7,15 +7,11 @@ import {
   calculateOrderTotals,
 } from '@repo/contracts';
 import {
-  auditEvents,
   customers,
-  orderItems,
   orderPaymentEntries,
   orders,
-  productCreateRequests,
   productVariants,
   products,
-  stockAdjustmentRequests,
   stockMovements,
   workspaceMembers,
   type Database,
@@ -70,6 +66,7 @@ import type { ApiClient } from '../../../../packages/api-client/src/client';
 import {
   HARNESS_SESSION_COOKIE,
   createClientHarness,
+  snapshotWorld,
   type ClientHarness,
   type HarnessGates,
 } from '../utils/apiClientHarness';
@@ -244,27 +241,6 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
   async function movements() {
     const rows = await db.select().from(stockMovements).orderBy(asc(stockMovements.createdAt));
     return rows.map((row) => `${row.kind}:${row.quantity}`).sort();
-  }
-
-  /** Everything the API may write, for proving a refused call wrote nothing. */
-  async function worldSnapshot() {
-    return {
-      products: await db.select().from(products).orderBy(asc(products.id)),
-      orders: await db.select().from(orders).orderBy(asc(orders.orderSequence)),
-      items: await db.select().from(orderItems).orderBy(asc(orderItems.id)),
-      variants: await db.select().from(productVariants).orderBy(asc(productVariants.id)),
-      movements: await db.select().from(stockMovements).orderBy(asc(stockMovements.id)),
-      payments: await db.select().from(orderPaymentEntries).orderBy(asc(orderPaymentEntries.id)),
-      productCreateKeys: await db
-        .select()
-        .from(productCreateRequests)
-        .orderBy(asc(productCreateRequests.idempotencyKey)),
-      stockAdjustmentKeys: await db
-        .select()
-        .from(stockAdjustmentRequests)
-        .orderBy(asc(stockAdjustmentRequests.idempotencyKey)),
-      audit: await db.select().from(auditEvents).orderBy(asc(auditEvents.id)),
-    };
   }
 
   /** Runs a wrapper call that must be refused, and returns the ApiError it threw after checking status and optional code. */
@@ -463,9 +439,9 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       timeline.push(states('packed', await packOrder(agentSide.client, scope, beforePack.version)));
 
       // Cancelling a packed order is refused and writes nothing; stock stays reserved.
-      const packedSnapshot = await worldSnapshot();
+      const packedSnapshot = await snapshotWorld(db);
       await expectApiError(cancelOrder(agentSide.client, scope), 422);
-      expect(await worldSnapshot()).toEqual(packedSnapshot);
+      expect(await snapshotWorld(db)).toEqual(packedSnapshot);
 
       timeline.push(states('shipped', await shipOrder(agentSide.client, scope)));
       expect(await stockLevel(shop.variantId)).toEqual({ onHand: 8, reserved: 0 });
@@ -593,9 +569,9 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       const packed = await packOrder(agentSide.client, scope, detail.version);
       expect(packed.fulfilmentStatus).toBe('packed');
 
-      const packedSnapshot = await worldSnapshot();
+      const packedSnapshot = await snapshotWorld(db);
       await expectApiError(cancelOrder(agentSide.client, scope), 422);
-      expect(await worldSnapshot()).toEqual(packedSnapshot);
+      expect(await snapshotWorld(db)).toEqual(packedSnapshot);
 
       const unpacked = await unpackOrder(agentSide.client, scope, packed.version);
       expect(unpacked.fulfilmentStatus).not.toBe('packed');
@@ -605,9 +581,9 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       expect(await movements()).toEqual(['adjustment:10', 'release:3', 'reserve:3']);
 
       // A second cancel is a replay: same answer, nothing written.
-      const settled = await worldSnapshot();
+      const settled = await snapshotWorld(db);
       expect(await cancelOrder(agentSide.client, scope)).toEqual(cancelled);
-      expect(await worldSnapshot()).toEqual(settled);
+      expect(await snapshotWorld(db)).toEqual(settled);
 
       const terminal = await getOrderDetail(agentSide.client, scope);
       expect(terminal.payment).toMatchObject({
@@ -645,7 +621,14 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       await packOrder(agentSide.client, rtoScope, rtoDetail.version);
       const shipped = await shipOrder(agentSide.client, rtoScope);
       const returned = await returnOrderToOrigin(agentSide.client, rtoScope);
+      // Return to origin moves the parcel, not the order status, and the read model agrees with the response.
+      expect(returned.fulfilmentStatus).toBe('rto');
       expect(returned.status).toBe(shipped.status);
+      const persisted = await getOrderDetail(agentSide.client, rtoScope);
+      expect(persisted).toMatchObject({
+        fulfilmentStatus: 'rto',
+        status: shipped.status,
+      });
 
       const delivered = await createConfirmedOrder(agentSide, shop, 1);
       const deliveredScope = scopeOf(delivered.id);
@@ -827,9 +810,9 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       );
       expect((await getOrderDetail(agentSide.client, scope)).fulfilmentStatus).not.toBe('packed');
       const packed = await packOrder(agentSide.client, scope, processed.version);
-      const packedSnapshot = await worldSnapshot();
+      const packedSnapshot = await snapshotWorld(db);
       expect(await packOrder(agentSide.client, scope, processed.version)).toEqual(packed);
-      expect(await worldSnapshot()).toEqual(packedSnapshot);
+      expect(await snapshotWorld(db)).toEqual(packedSnapshot);
 
       await shipOrder(agentSide.client, scope);
       await deliverOrder(agentSide.client, scope);
@@ -854,9 +837,9 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         reserved: 0,
       });
 
-      const settled = await worldSnapshot();
+      const settled = await snapshotWorld(db);
       await restockOrderReturn(agentSide.client, scope, [{ orderItemId: lineId, quantity: 2 }]);
-      expect(await worldSnapshot()).toEqual(settled);
+      expect(await snapshotWorld(db)).toEqual(settled);
       await expectApiError(
         restockOrderReturn(agentSide.client, scope, [{ orderItemId: lineId, quantity: 1 }]),
         409,
@@ -867,7 +850,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         422,
         API_ERROR_CODES.VALIDATION_FAILED
       );
-      expect(await worldSnapshot()).toEqual(settled);
+      expect(await snapshotWorld(db)).toEqual(settled);
       expect(await movements()).toEqual(['adjustment:10', 'deduct:3', 'reserve:3', 'restock:2']);
     });
   });
@@ -885,7 +868,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       const caps = await getWorkspaceWriteCapabilities(admin.client, seller.workspaceId);
       expect(caps).toMatchObject({ canCreateProduct: true, canAdjustStock: false });
 
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
       const refused = await expectApiError(
         adjustStock(
           admin.client,
@@ -897,7 +880,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         API_ERROR_CODES.SERVICE_UNAVAILABLE
       );
       expect(refused.message).toBeTruthy();
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
       expect(await stockLevel(variantId)).toEqual({ onHand: 0, reserved: 0 });
       expect(await movements()).toEqual([]);
       expect((await getStockHistory(admin.client, seller.workspaceId)).items).toEqual([]);
@@ -911,7 +894,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       const caps = await getWorkspaceWriteCapabilities(admin.client, seller.workspaceId);
       expect(caps).toMatchObject({ canCreateProduct: false, canAdjustStock: true });
 
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
       await expectApiError(
         createProduct(admin.client, seller.workspaceId, productInput(), {
           idempotencyKey: createIdempotencyKey(),
@@ -919,7 +902,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         503,
         API_ERROR_CODES.SERVICE_UNAVAILABLE
       );
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
       expect(await db.select().from(products)).toHaveLength(1);
 
       // The gate is not enough on its own: the agent role still lacks products.write.
@@ -933,7 +916,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         403,
         API_ERROR_CODES.FORBIDDEN
       );
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
 
       const scope = { workspaceId: seller.workspaceId, variantId: shop.variantId };
       const adjusted = await adjustStock(
@@ -962,7 +945,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       const open = setup();
       const shop = await seedShop(open.admin);
       const { admin, agentSide } = setup({ orders: true, catalog: false, stock: false });
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
 
       await expectApiError(
         createProduct(admin.client, seller.workspaceId, productInput(), {
@@ -979,7 +962,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         ),
         503
       );
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
 
       const { order, replayed } = await placeOrder(agentSide, shop, 1);
       expect(replayed).toBe(false);
@@ -1018,7 +1001,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       const shop = await seedShop(admin);
       const order = await createConfirmedOrder(agentSide, shop, 1);
       const scope = scopeOf(order.id);
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
       const client: ApiClient = anonymous.client;
       const ws = seller.workspaceId;
       const key = createIdempotencyKey();
@@ -1070,14 +1053,14 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         expect([label, error instanceof ApiError && error.status]).toEqual([label, 401]);
       }
       expect(anonymous.unauthorizedCalls()).toBe(calls.length);
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
     });
 
     it('answers a member of another workspace with ApiError 404 on every wrapper, leaking neither ids nor customer data, and writes nothing', async () => {
       const { admin, agentSide, rivalSide } = setup();
       const shop = await seedShop(admin);
       const order = await createConfirmedOrder(agentSide, shop, 1);
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
       const client = rivalSide.client;
       const ws = seller.workspaceId;
       const scope = scopeOf(order.id);
@@ -1138,21 +1121,21 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         expect(serialised).not.toContain(CUSTOMER_NAME);
         expect(serialised).not.toContain(order.id);
       }
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
     });
 
     it('treats another workspace’s order, customer and variant ids as nonexistent from inside a workspace of its own', async () => {
       const { admin, agentSide, rivalSide } = setup();
       const shop = await seedShop(admin);
       const order = await createConfirmedOrder(agentSide, shop, 1);
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
       const rivalWs = rival.workspaceId;
       const rivalScope = scopeOf(order.id, rivalWs);
       const rivalCustomer = await seedCustomer(rivalWs, {
         displayName: 'TEST-ONLY Rival Customer',
         phoneE164: '+12025550177',
       });
-      const afterRivalSeed = await worldSnapshot();
+      const afterRivalSeed = await snapshotWorld(db);
 
       await expectApiError(getOrderDetail(rivalSide.client, rivalScope), 404);
       await expectApiError(confirmOrder(rivalSide.client, rivalScope), 404);
@@ -1215,7 +1198,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         422
       );
       expect(crossVariant.code).toBe(API_ERROR_CODES.VALIDATION_FAILED);
-      expect(await worldSnapshot()).toEqual(afterRivalSeed);
+      expect(await snapshotWorld(db)).toEqual(afterRivalSeed);
       expect(afterRivalSeed).toEqual(before);
     });
 
@@ -1231,7 +1214,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         'role-pay'
       );
       expect(paid.replayed).toBe(false);
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
 
       await expectApiError(
         recordOrderRefund(
@@ -1260,7 +1243,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         403,
         API_ERROR_CODES.FORBIDDEN
       );
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
       expect(await stockLevel(shop.variantId)).toEqual({ onHand: OPENING_STOCK, reserved: 1 });
     });
 
@@ -1273,7 +1256,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         .update(workspaceMembers)
         .set({ removedAt: new Date() })
         .where(eq(workspaceMembers.id, agent.memberId));
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
 
       await expectApiError(getOrderDetail(agentSide.client, scope), 404);
       await expectApiError(cancelOrder(agentSide.client, scope), 404);
@@ -1286,7 +1269,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         ),
         404
       );
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
       expect(await stockLevel(shop.variantId)).toEqual({ onHand: OPENING_STOCK, reserved: 2 });
     });
 
@@ -1294,7 +1277,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       const open = setup();
       const shop = await seedShop(open.admin);
       const order = await createConfirmedOrder(open.agentSide, shop, 1);
-      const before = await worldSnapshot();
+      const before = await snapshotWorld(db);
       const closed = createClientHarness(db, ALL_GATES_CLOSED);
       const closedAdmin = closed.clientFor(seller);
       const closedAgent = closed.clientFor(agent);
@@ -1341,7 +1324,7 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
       expect(
         (await getPaymentHistory(closedAgent.client, scope, { limit: LIST_LIMIT })).items
       ).toEqual([]);
-      expect(await worldSnapshot()).toEqual(before);
+      expect(await snapshotWorld(db)).toEqual(before);
     });
 
     it('answers a malformed order id with the same 404 as a missing one, so ids reveal nothing', async () => {
