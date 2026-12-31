@@ -8,8 +8,16 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
+
+import { refreshInboxFirstPage } from '../lifecycle/firstPage';
+import {
+  useInboxRefreshActive,
+  useInboxRefreshCoordinator,
+  useInboxRefreshOnline,
+  useInboxRefreshTarget,
+} from '../lifecycle/inboxRefreshBoundary';
 
 import { getInboxConversation, listInboxTimeline, markInboxConversationRead } from './api';
 import { INBOX_QUERY_ROOT, TIMELINE_PAGE_SIZE } from './constants';
@@ -35,44 +43,162 @@ export const inboxKeys = {
     [...inboxKeys.scope(scope), 'timeline', conversationId] as const,
 };
 
-// Reads one conversation's detail; it is skipped until a conversation is selected.
-export function useInboxConversation(scope: InboxScope, conversationId: string | undefined) {
+// Ties a detail or timeline reader to its exact committed visit, client and subject registration.
+function useThreadRead(
+  scope: InboxScope,
+  conversationId: string | undefined,
+  kind: 'conversation' | 'timeline'
+) {
   const client = useApiClient();
   const visit = useInboxVisit();
   const denied = useVisitDenied();
-  return useQuery({
-    queryKey: inboxKeys.conversation(scope, conversationId ?? ''),
-    queryFn: ({ signal }) =>
-      runInVisit(visit, () =>
-        getInboxConversation(client, scope.workspaceId, conversationId ?? '', { signal })
+  const lifecycle = useInboxRefreshCoordinator();
+  const active = useInboxRefreshActive();
+  const queryClient = useQueryClient();
+  const { userId, workspaceId, visitId } = scope;
+  const key = useMemo(
+    () =>
+      inboxKeys[kind](
+        { userId, workspaceId, visitId, timezone: scope.timezone, canMarkRead: scope.canMarkRead },
+        conversationId ?? ''
       ),
-    enabled: Boolean(conversationId) && !denied,
+    [userId, workspaceId, visitId, scope.timezone, scope.canMarkRead, conversationId, kind]
+  );
+  // Include the actual client and visit in the registration, even if the subject's id happens to repeat.
+  const identity = useMemo(() => ({ key, client, visit }), [key, client, visit]);
+  const current = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    current.current = identity;
+    return () => {
+      current.current = undefined;
+      if (lifecycle) {
+        void queryClient.cancelQueries({ queryKey: key, exact: true });
+        queryClient.removeQueries({ queryKey: key, exact: true });
+      }
+    };
+  }, [identity, lifecycle, queryClient, key]);
+  const isCurrent = () =>
+    Boolean(conversationId) &&
+    current.current === identity &&
+    visit.isOpen() &&
+    (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline()));
+  return {
+    client,
+    visit,
+    lifecycle,
+    active,
+    queryClient,
+    queryKey: key,
+    identity,
+    isCurrent,
+    enabled: Boolean(conversationId) && !denied && active,
+  };
+}
+
+// Reads one conversation's detail; it is skipped until a conversation is selected.
+export function useInboxConversation(scope: InboxScope, conversationId: string | undefined) {
+  const { client, visit, lifecycle, queryClient, queryKey, identity, isCurrent, enabled } =
+    useThreadRead(scope, conversationId, 'conversation');
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) =>
+      runInVisit(visit, async () => {
+        if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
+        const data = await getInboxConversation(client, scope.workspaceId, conversationId ?? '', {
+          signal,
+        });
+        if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
+        return data;
+      }),
+    enabled,
     gcTime: 0,
+    ...(lifecycle
+      ? {
+          staleTime: Infinity,
+          retry: false,
+          networkMode: 'always' as const,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+        }
+      : {}),
   });
+  useInboxRefreshTarget(identity, {
+    refresh: async (requestedAt) => {
+      const state = queryClient.getQueryState(queryKey);
+      if (
+        isCurrent() &&
+        state?.fetchStatus === 'idle' &&
+        (requestedAt === null || state.status !== 'success' || state.dataUpdatedAt < requestedAt)
+      )
+        await query.refetch({ cancelRefetch: false });
+    },
+    cancel: () => {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+    },
+  });
+  return {
+    ...query,
+    refetch: lifecycle
+      ? () => (isCurrent() ? query.refetch({ cancelRefetch: false }) : Promise.resolve(query))
+      : query.refetch,
+  };
 }
 
 // Pages a conversation's messages newest-first; older pages load only when the seller asks for them.
 export function useInboxTimeline(scope: InboxScope, conversationId: string | undefined) {
-  const client = useApiClient();
-  const visit = useInboxVisit();
-  const denied = useVisitDenied();
-  return useInfiniteQuery({
-    queryKey: inboxKeys.timeline(scope, conversationId ?? ''),
+  const { client, visit, lifecycle, queryClient, queryKey, identity, isCurrent, enabled } =
+    useThreadRead(scope, conversationId, 'timeline');
+  // The same scoped typed transport serves initial reads, older pages and the head refresh.
+  const readPage = (pageParam: string | undefined, signal: AbortSignal) =>
+    runInVisit(visit, async () => {
+      if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
+      const data = await listInboxTimeline(
+        client,
+        scope.workspaceId,
+        conversationId ?? '',
+        { cursor: pageParam, limit: TIMELINE_PAGE_SIZE },
+        { signal }
+      );
+      if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
+      return data;
+    });
+  const next = (page: TimelinePage) => page.cursor ?? undefined;
+  const query = useInfiniteQuery({
+    queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) =>
-      runInVisit(visit, () =>
-        listInboxTimeline(
-          client,
-          scope.workspaceId,
-          conversationId ?? '',
-          { cursor: pageParam, limit: TIMELINE_PAGE_SIZE },
-          { signal }
-        )
-      ),
-    getNextPageParam: (page) => page.cursor ?? undefined,
-    enabled: Boolean(conversationId) && !denied,
+    queryFn: ({ pageParam, signal }) => readPage(pageParam, signal),
+    getNextPageParam: next,
+    enabled,
     gcTime: 0,
+    ...(lifecycle
+      ? {
+          staleTime: Infinity,
+          retry: false,
+          networkMode: 'always' as const,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+        }
+      : {}),
   });
+  // Managed retries also read only the head; older pages remain an explicit pagination action.
+  const refreshHead = (requestedAt: number | null = null) =>
+    refreshInboxFirstPage({ queryClient, queryKey, read: readPage, next, isCurrent, requestedAt });
+  useInboxRefreshTarget(identity, {
+    refresh: refreshHead,
+    cancel: () => {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+    },
+  });
+  return {
+    ...query,
+    refetch: lifecycle ? () => refreshHead().catch(() => undefined) : query.refetch,
+    fetchNextPage: lifecycle
+      ? () =>
+          isCurrent() && queryClient.getQueryState(queryKey)?.fetchStatus === 'idle'
+            ? query.fetchNextPage({ cancelRefetch: false })
+            : Promise.resolve(query)
+      : query.fetchNextPage,
+  };
 }
 
 // Tells whether this visit was refused; it re-renders the caller the moment a refusal latches and never goes back.
@@ -96,11 +222,13 @@ export function useInboxListVisit(): InboxReadVisit {
 // The state is only as good as the source feeding onlineManager: the browser's online and offline events on web, and on
 // native nothing in this app yet, so there it only turns false through code that sets it; a failed request still shows as an error.
 export function useOnline(): boolean {
-  return useSyncExternalStore(
+  const managedOnline = useInboxRefreshOnline();
+  const queryOnline = useSyncExternalStore(
     (onChange) => onlineManager.subscribe(onChange),
     () => onlineManager.isOnline(),
     () => true
   );
+  return managedOnline && queryOnline;
 }
 
 // Tells whether the app is in the foreground; reading a thread in the background must not mark it read.
@@ -149,12 +277,14 @@ export function useMarkConversationRead(
   const client = useApiClient();
   const visit = useInboxVisit();
   const queryClient = useQueryClient();
+  const lifecycle = useInboxRefreshCoordinator();
   return useMutation({
     retry: false,
     networkMode: 'always',
     mutationFn: (request: MarkReadRequest) =>
       runInVisit(visit, async () => {
-        if (!isCurrent(request)) throw new InboxVisitClosedError();
+        if ((lifecycle && !lifecycle.isActive()) || !isCurrent(request))
+          throw new InboxVisitClosedError();
         if (!hasFreshReadProof(queryClient, scope, conversationId, request.throughMessageId))
           throw new InboxVisitClosedError();
         await markInboxConversationRead(client, scope.workspaceId, conversationId, {
@@ -163,6 +293,10 @@ export function useMarkConversationRead(
       }),
     onSuccess: () => {
       if (!visit.isOpen()) return;
+      if (lifecycle) {
+        lifecycle.requestRefresh();
+        return;
+      }
       void queryClient.invalidateQueries({
         queryKey: [...inboxKeys.scope(scope), 'conversations'],
       });
