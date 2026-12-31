@@ -1,3 +1,5 @@
+import { AccessibilityInfo, Platform } from 'react-native';
+
 import { DEFINITIVE_REJECTION_CODES } from './constants';
 
 /** Normalises an address so session and typed values compare equal regardless of case or padding. */
@@ -45,4 +47,24 @@ export function isDefinitiveRejection(code: string, httpStatus: number | undefin
     httpStatus >= 400 &&
     httpStatus < 500
   );
+}
+
+/** Announces a result on iOS, which ignores live-region props; Android and web announce through the region on the text itself. */
+export function announceOnIos(message: string) {
+  if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
+}
+
+/** Reports whether a ref target exposes a focus method, so focus is only attempted on inputs that can take it. */
+function hasFocusMethod(target: unknown): target is { focus: () => void } {
+  return (
+    typeof target === 'object' &&
+    target !== null &&
+    'focus' in target &&
+    typeof target.focus === 'function'
+  );
+}
+
+/** Moves focus to an input when the platform input exposes a focus method; otherwise leaves focus where it is. */
+export function focusInput(input: unknown) {
+  if (hasFocusMethod(input)) input.focus();
 }
