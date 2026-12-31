@@ -55,3 +55,4 @@ export function createApp({
 
 export type { AppType } from './types';
 export type { InboxAssignmentAppType } from './modules/inboxAssignment/routes';
+export type { InboxAttachmentsAppType } from './modules/inboxAttachments/routes';
