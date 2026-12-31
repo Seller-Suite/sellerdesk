@@ -1,7 +1,7 @@
 import { ROLE_PERMISSIONS, WorkspaceRole, type Permission } from '@repo/contracts';
 import { Hono } from 'hono';
 
-import { OrderRequestError } from '../../../src/modules/orders/errors';
+import { OrderReadAccessError, OrderRequestError } from '../../../src/modules/orders/errors';
 import { createOrderRoutes } from '../../../src/modules/orders/routes';
 import type {
   CancelOrderRequest,
@@ -368,6 +368,96 @@ describe('final original request actor check', () => {
         expect(response.headers.get('cache-control')).toBe('private, no-store');
         expect(await response.text()).not.toContain(ORDER_ID);
       }
+    }
+  );
+});
+
+describe('legacy write preflight preserves admitted-actor refusal semantics', () => {
+  const cancelPath = `${PATH}/${ORDER_ID}/cancel`;
+
+  function legacyApp(
+    change: 'reader-retired' | 'membership-retired' | 'session-retired' | 'cross-tenant' | 'missing'
+  ) {
+    let lookups = 0;
+    let session: typeof TEST_USER | null = TEST_USER;
+    const readOrder = jest.fn(async () => {
+      if (change === 'reader-retired') throw new OrderReadAccessError('workspace_not_found');
+      return null;
+    });
+    const cancelOrder = jest.fn(async () => {
+      throw new OrderRequestError('not_found');
+    });
+    const routes = new Hono().route(
+      '/',
+      createOrderRoutes({
+        ...UNUSED_FULFILMENT_STEPS,
+        getSessionUser: async () => session,
+        findMembership: async () => {
+          lookups += 1;
+          if (change === 'cross-tenant' || (change === 'membership-retired' && lookups === 2)) {
+            return null;
+          }
+          if (change === 'session-retired' && lookups === 2) session = null;
+          return { memberId: MEMBER_ID, role: WorkspaceRole.OWNER };
+        },
+        createOrder: jest.fn(),
+        createEnabled: true,
+        manualCreateEnabled: false,
+        listOrders: jest.fn(),
+        readOrder,
+        confirmOrder: jest.fn(),
+        cancelOrder,
+      })
+    );
+    return { routes, readOrder, cancelOrder };
+  }
+
+  it.each(['reader-retired', 'membership-retired'] as const)(
+    'answers existing 403 without calling mutation when the admitted actor is %s',
+    async (change) => {
+      const { routes, readOrder, cancelOrder } = legacyApp(change);
+      const response = await routes.request(cancelPath, { method: 'POST' });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: 'forbidden' } });
+      expect(readOrder).toHaveBeenCalledTimes(1);
+      expect(cancelOrder).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps initial cross-tenant access 404 and never reads or mutates the order', async () => {
+    const { routes, readOrder, cancelOrder } = legacyApp('cross-tenant');
+    const response = await routes.request(cancelPath, { method: 'POST' });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: 'workspace_not_found' } });
+    expect(readOrder).not.toHaveBeenCalled();
+    expect(cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it('keeps a genuinely missing order 404 from the authorized lifecycle service', async () => {
+    const { routes, readOrder, cancelOrder } = legacyApp('missing');
+    const response = await routes.request(cancelPath, { method: 'POST' });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: 'not_found' } });
+    expect(readOrder).toHaveBeenCalledTimes(1);
+    expect(cancelOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the retired original session 401 without a mutation', async () => {
+    const { routes, cancelOrder } = legacyApp('session-retired');
+    const response = await routes.request(cancelPath, { method: 'POST' });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: 'unauthorized' } });
+    expect(cancelOrder).not.toHaveBeenCalled();
+  });
+
+  it.each(['reader-retired', 'membership-retired'] as const)(
+    'keeps the same retired actor a private detail-read 404, not a write 403: %s',
+    async (change) => {
+      const { routes, cancelOrder } = legacyApp(change);
+      const response = await routes.request(`${PATH}/${ORDER_ID}`);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ error: { code: 'workspace_not_found' } });
+      expect(cancelOrder).not.toHaveBeenCalled();
     }
   );
 });

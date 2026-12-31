@@ -237,15 +237,25 @@ export function createOrderRoutes({
     const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
     if (!wantsFulfilmentContract(c) && orderId.success) {
       const { workspaceId, memberId, permissions } = c.get('workspace');
-      const order = await readOrder({
-        workspaceId,
-        permissions,
-        actor: { userId: c.get('user').id, memberId },
-        orderId: orderId.data.toLowerCase(),
-      });
-      await revalidateReadActor(c);
-      if (order && !isLegacyRepresentable(order)) {
-        return refuseUnsupportedClient(c);
+      try {
+        const order = await readOrder({
+          workspaceId,
+          permissions,
+          actor: { userId: c.get('user').id, memberId },
+          orderId: orderId.data.toLowerCase(),
+        });
+        await revalidateReadActor(c);
+        if (order && !isLegacyRepresentable(order)) {
+          return refuseUnsupportedClient(c);
+        }
+      } catch (error) {
+        // This write preflight runs only after the workspace middleware admitted the actor.
+        // Retirement now is the existing mutation forbidden response, not a new workspace lookup.
+        // A null order is not this error; normal missing-order and initial cross-tenant 404s stay unchanged.
+        if (error instanceof OrderReadAccessError && error.kind === 'workspace_not_found') {
+          throw new OrderRequestError('forbidden');
+        }
+        throw error;
       }
     }
     await next();
