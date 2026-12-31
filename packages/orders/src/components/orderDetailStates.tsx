@@ -2,18 +2,37 @@ import { Box, Button, Card, SkeletonRow, Text } from '@repo/ui';
 
 import { ORDER_DETAIL_STRINGS } from '../constants';
 
-/** Placeholder rows shown while the order loads, announced as one busy region. */
-export function OrderDetailLoading() {
+export type OrderDetailLoadingProps = {
+  /** Returns to where the seller came from; shown beside the placeholder so a slow read never traps them. */
+  onBack?: () => void;
+};
+
+/** Placeholder rows shown while the order loads, announced as one busy region, with a way back when one is given. */
+export function OrderDetailLoading({ onBack }: OrderDetailLoadingProps) {
   return (
-    <Box
-      accessibilityLabel={ORDER_DETAIL_STRINGS.loading}
-      accessibilityRole="progressbar"
-      className="gap-4"
-      testID="order-detail-loading"
-    >
-      <SkeletonRow />
-      <SkeletonRow />
-      <SkeletonRow />
+    <Box className="gap-4">
+      {onBack ? (
+        <Box className="flex-row">
+          <Button
+            label={ORDER_DETAIL_STRINGS.backLabel}
+            onPress={onBack}
+            size="sm"
+            testID="order-detail-loading-back"
+            variant="secondary"
+          />
+        </Box>
+      ) : null}
+      <Box
+        accessible
+        accessibilityLabel={ORDER_DETAIL_STRINGS.loading}
+        accessibilityRole="progressbar"
+        className="gap-4"
+        testID="order-detail-loading"
+      >
+        <SkeletonRow />
+        <SkeletonRow />
+        <SkeletonRow />
+      </Box>
     </Box>
   );
 }

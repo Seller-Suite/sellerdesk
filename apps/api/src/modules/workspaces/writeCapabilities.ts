@@ -10,6 +10,8 @@ import type { WorkspaceAccess } from '../../middleware/types';
 /** The same immutable startup gate values passed to the existing write routers. */
 export type WorkspaceWriteGates = Readonly<{
   orderCreateEnabled: boolean;
+  /** Independent and default-off: the shared order-write gate alone never opens manual order creation. */
+  manualOrderCreateEnabled: boolean;
   catalogWritesEnabled: boolean;
   stockAdjustEnabled: boolean;
 }>;
@@ -17,9 +19,15 @@ export type WorkspaceWriteGates = Readonly<{
 /** A caller that does not inject the runtime gates cannot advertise live writes. */
 export const WRITE_GATES_DISABLED: WorkspaceWriteGates = {
   orderCreateEnabled: false,
+  manualOrderCreateEnabled: false,
   catalogWritesEnabled: false,
   stockAdjustEnabled: false,
 };
+
+/** Manual order creation needs its own gate and the shared order-write gate; either one off closes it. */
+export function isManualOrderCreateOpen(gates: WorkspaceWriteGates): boolean {
+  return gates.manualOrderCreateEnabled === true && gates.orderCreateEnabled === true;
+}
 
 /**
  * Reports endpoint-level availability for an already verified workspace membership, not a guarantee
@@ -44,7 +52,7 @@ export function getWorkspaceWriteCapabilities(
     currency: validCurrency ? currency.data : null,
     permissions: workspace.permissions,
     canCreateOrder:
-      gates.orderCreateEnabled === true &&
+      isManualOrderCreateOpen(gates) &&
       supportsMonetaryCreate &&
       workspace.permissions.includes('orders.create'),
     canCreateProduct: canWriteCatalog && supportsMonetaryCreate,

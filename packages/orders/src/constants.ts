@@ -208,8 +208,6 @@ export const ORDER_DETAIL_STRINGS = {
   pendingHandoverNote: 'Handover is in person, so there is no tracking or carrier.',
   handedOverInPersonNote: 'Handed over in person. There is no tracking or carrier.',
   returnStatusNote: 'Restocking is a separate step after the goods are inspected.',
-  noRestockHistory:
-    'Restock history is not shown yet. A line that was already restocked is refused.',
   paymentNote: 'Payments and refunds are recorded by hand. No payment gateway is connected.',
   noConversation: 'Not linked to a conversation.',
   customerRecord: 'Customer record',
@@ -281,8 +279,59 @@ export const CANCEL_DIALOG_STRINGS = {
 /** Copy for the restock form. */
 export const RESTOCK_FORM_STRINGS = {
   title: 'Restock inspected goods',
-  body: 'Enter how many units of each line passed inspection and should go back on the shelf.',
-  submit: 'Restock goods',
+  body: 'Enter how many units of each line passed inspection and should go back on the shelf. Each line can be restocked only once, so check the quantity before you confirm.',
+  review: 'Review restock',
+  confirmTitle: 'Confirm restock',
+  confirmBody:
+    'This puts the units below back on the shelf and cannot be undone. A line cannot be restocked again.',
+  confirm: 'Confirm restock',
+  back: 'Back',
+  noLinesToRestock: 'Every line that shipped already has a restock recorded.',
+  checking: 'Checking the stock record…',
+  proofFailed:
+    'The stock record could not be checked, so nothing was restocked. Retry the check above, then review the lines again.',
+  changed:
+    'The stock record changed, so nothing was restocked. Review the lines and quantities again.',
+  preconditionFailed: {
+    permission: 'Your role cannot restock, so nothing was sent.',
+    stale:
+      'The stock record is being refreshed, so nothing was sent. Confirm again once it has loaded.',
+    closed: 'A restock is no longer open for this return, so nothing was sent.',
+    lineChanged:
+      'The stock record changed, so nothing was sent. Review the lines and quantities again.',
+    retired: 'This review was closed or replaced, so nothing was sent. Review the lines again.',
+    offline:
+      'You are offline, so nothing was sent. Reconnect, then review the lines and confirm again.',
+  },
+  hiddenWhileRefreshing: 'The restock is hidden while the stock record updates.',
+} as const;
+
+/** Copy for the return stock record: what shipment deducted and what a restock put back, from the server's own records. */
+export const RETURN_POSITION_STRINGS = {
+  heading: 'Stock record',
+  loading: 'Loading the stock record…',
+  refreshing: 'Updating the stock record…',
+  hiddenWhileRefreshing: 'Updating the stock record…',
+  unavailable: 'The stock record could not be confirmed. Reload the order to try again.',
+  shippedLabel: 'Shipped',
+  restockedLabel: 'Restocked',
+  notRestocked: 'No restock recorded',
+  notShipped: 'Nothing shipped',
+  restockedOf: (restocked: number, shipped: number) =>
+    `${restocked} of ${shipped} back on the shelf`,
+  inconsistent:
+    'The stock record for this order does not match its lines, so restocking is not offered. It needs review before anything is put back.',
+  rtoNote:
+    'The parcel came back to origin. Its stock stays deducted until a received return is inspected and restocked.',
+  closeFirstNote:
+    'Closing this return before restocking ends the chance to restock it. Units without a restock record are not put back on the shelf.',
+  allRestockedNote: 'Every line that shipped has a restock recorded.',
+  closedNote:
+    'This return is closed. Units without a restock record were not put back on the shelf.',
+  rejectedNote: 'This return was rejected. Nothing is restocked.',
+  noRefundNote:
+    'Restocking and returns never refund money. Refunds are recorded in the payment ledger.',
+  notAvailableHere: 'The stock record and restock are not available in this view yet.',
 } as const;
 
 /** Payment history is loaded only on demand and paged by the server. */

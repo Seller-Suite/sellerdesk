@@ -70,8 +70,12 @@ export const HARNESS_BASE_URL = 'http://api-client-acceptance.test';
 /** The stand-in session cookie name: the only part of Better Auth this harness replaces. */
 export const HARNESS_SESSION_COOKIE = 'sd_test_session';
 
-/** The three independent runtime write gates the production entry point reads from its environment; every one must be chosen explicitly. */
-export type HarnessGates = { orders: boolean; catalog: boolean; stock: boolean };
+/**
+ * The independent runtime write gates the production entry point reads from its environment. `orders`, `catalog` and
+ * `stock` must be chosen explicitly; `manual` is the separate manual order create gate and stays false unless a
+ * test names it, so no fixture opens manual creation by accident.
+ */
+export type HarnessGates = { orders: boolean; catalog: boolean; stock: boolean; manual?: boolean };
 
 /** One request as the real client sent it, recorded after its wrappers ran and before the route saw it. */
 export type RecordedRequest = {
@@ -117,6 +121,7 @@ export function composeClientApp(db: Database, gates: HarnessGates) {
       ...dependencies,
       writeGates: {
         orderCreateEnabled: gates.orders,
+        manualOrderCreateEnabled: gates.manual === true,
         catalogWritesEnabled: gates.catalog,
         stockAdjustEnabled: gates.stock,
       },
@@ -134,7 +139,7 @@ export function composeClientApp(db: Database, gates: HarnessGates) {
       getSessionUser,
       findMembership,
       searchCustomers: (request) => searchOrderCustomers(db, request),
-      createEnabled: gates.orders,
+      createEnabled: gates.manual === true && gates.orders,
     }),
     customerDirectoryRoutes: createCustomerDirectoryRoutes({
       getSessionUser,
@@ -147,6 +152,7 @@ export function composeClientApp(db: Database, gates: HarnessGates) {
       findMembership,
       createOrder: (request) => createManualOrder(db, request),
       createEnabled: gates.orders,
+      manualCreateEnabled: gates.manual === true,
       listOrders: (request) => listOrders(db, request),
       readOrder: (request) => getOrder(db, request),
       confirmOrder: (request) => confirmOrder(db, request),

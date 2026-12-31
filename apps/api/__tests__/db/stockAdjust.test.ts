@@ -586,6 +586,7 @@ describe('stock adjustment over HTTP (real Postgres)', () => {
         },
         ...UNUSED_FULFILMENT_STEPS,
         createEnabled: gates.orders ?? false,
+        manualCreateEnabled: gates.orders ?? false,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
       }),

@@ -80,6 +80,8 @@ type Dependencies = {
   createOrder: OrderCreator;
   /** Off by default: while retention and erasure for order data are not built, no order is created or confirmed. */
   createEnabled: boolean;
+  /** Independent and off by default: POST create stays closed until this is on as well, so enabling lifecycle writes never opens manual creation. */
+  manualCreateEnabled: boolean;
   listOrders: OrderLister;
   readOrder: OrderReader;
   confirmOrder: OrderConfirmer;
@@ -164,6 +166,7 @@ export function createOrderRoutes({
   findMembership,
   createOrder,
   createEnabled,
+  manualCreateEnabled,
   listOrders,
   readOrder,
   confirmOrder,
@@ -185,6 +188,19 @@ export function createOrderRoutes({
   const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
     if (!createEnabled) {
       return jsonError(c, 503, API_ERROR_CODES.SERVICE_UNAVAILABLE, ORDER_MESSAGES.WRITES_DISABLED);
+    }
+    await next();
+    return undefined;
+  });
+  /** Refuses with 503 before reading a body or reaching the creator unless both the manual-create gate and the shared order-write gate are on. */
+  const requireManualCreateEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
+    if (!manualCreateEnabled || !createEnabled) {
+      return jsonError(
+        c,
+        503,
+        API_ERROR_CODES.SERVICE_UNAVAILABLE,
+        ORDER_MESSAGES.MANUAL_CREATE_DISABLED
+      );
     }
     await next();
     return undefined;
@@ -325,7 +341,7 @@ export function createOrderRoutes({
     .post(
       '/',
       requirePermission('orders.create'),
-      requireWritesEnabled,
+      requireManualCreateEnabled,
       requireJsonBody,
       zValidator('json', createManualOrderInputSchema, (result, c) => {
         if (!result.success) {

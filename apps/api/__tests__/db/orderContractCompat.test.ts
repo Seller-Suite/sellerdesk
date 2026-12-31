@@ -120,6 +120,7 @@ describe('order response contract compatibility over HTTP (real Postgres)', () =
             : null,
         createOrder: (request) => createManualOrder(db, request),
         createEnabled: ordersEnabled,
+        manualCreateEnabled: ordersEnabled,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
         confirmOrder: (request) => confirmOrder(db, request),

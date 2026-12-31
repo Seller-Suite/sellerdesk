@@ -1,5 +1,5 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { OrderTarget } from '../api/orderRequests';
 import {
@@ -9,7 +9,11 @@ import {
   isOrderTargetComplete,
 } from '../utils';
 
-import { orderDetailQueryKey, paymentHistoryQueryKey } from './orderQueryKeys';
+import {
+  orderDetailQueryKey,
+  paymentHistoryQueryKey,
+  returnPositionQueryKey,
+} from './orderQueryKeys';
 
 /** The access scope each query client last served, so an answer that belongs to an earlier scope can be told apart. */
 const activeAccessScopeByClient = new WeakMap<QueryClient, string>();
@@ -20,6 +24,7 @@ export type OrderMutationStart = {
   registration: object;
   detailQueryKey: ReturnType<typeof orderDetailQueryKey>;
   historyQueryKey: ReturnType<typeof paymentHistoryQueryKey>;
+  returnPositionQueryKey: ReturnType<typeof returnPositionQueryKey>;
 };
 
 /** Start and finish checks that keep an order mutation inside the user, workspace and role that sent it. */
@@ -44,10 +49,12 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
   const canSend = isOrderTargetComplete(target) && canReadOrders(target.permissions);
   const detailQueryKey = orderDetailQueryKey(target);
   const historyQueryKey = paymentHistoryQueryKey(target);
+  const returnPositionKey = returnPositionQueryKey(target);
   const registration = useMemo(() => ({ accessScope }), [accessScope]);
   const mountedRegistration = useRef<object | null>(null);
 
-  useEffect(() => {
+  // Registered in a layout effect so the scope is live before any passive effect or request of the same commit.
+  useLayoutEffect(() => {
     activeAccessScopeByClient.set(queryClient, accessScope);
     mountedRegistration.current = registration;
     return () => {
@@ -63,8 +70,22 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
     ) {
       throw createNoReadAccessError();
     }
-    return { accessScope, detailQueryKey, historyQueryKey, registration };
-  }, [canSend, queryClient, accessScope, detailQueryKey, historyQueryKey, registration]);
+    return {
+      accessScope,
+      detailQueryKey,
+      historyQueryKey,
+      returnPositionQueryKey: returnPositionKey,
+      registration,
+    };
+  }, [
+    canSend,
+    queryClient,
+    accessScope,
+    detailQueryKey,
+    historyQueryKey,
+    returnPositionKey,
+    registration,
+  ]);
 
   const finish = useCallback(
     (start: OrderMutationStart | undefined, refreshHistory = false) => {
@@ -75,7 +96,11 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
       ) {
         return undefined;
       }
-      const detail = queryClient.invalidateQueries({ queryKey: start.detailQueryKey });
+      // The order and its return position are refreshed together: a restock changes the position, not the order.
+      const detail = Promise.all([
+        queryClient.invalidateQueries({ queryKey: start.detailQueryKey }),
+        queryClient.invalidateQueries({ queryKey: start.returnPositionQueryKey }),
+      ]).then(() => undefined);
       if (!refreshHistory) return detail;
       return Promise.all([
         detail,

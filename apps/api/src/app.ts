@@ -25,6 +25,7 @@ export function createApp({
   receiptHealthRoutes = new Hono<WorkspaceContext>(),
   workspaceMemberRoutes = new Hono<WorkspaceContext>(),
   inventoryRoutes = new Hono<WorkspaceContext>(),
+  orderReturnRoutes = new Hono<WorkspaceContext>(),
   aiAgentRoutes = new Hono<WorkspaceContext>(),
   webhookRoutes = new Hono<RequestContext>(),
 }: AppDependencies) {
@@ -47,6 +48,7 @@ export function createApp({
     .route('/', businessSettingsRoutes)
     .route('/', workspaceMemberRoutes)
     .route('/', inventoryRoutes)
+    .route('/', orderReturnRoutes)
     .route('/', aiAgentRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }

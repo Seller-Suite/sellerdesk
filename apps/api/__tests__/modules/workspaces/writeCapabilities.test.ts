@@ -4,14 +4,25 @@ import { Hono } from 'hono';
 import { createWorkspaceRoutes } from '../../../src/modules/workspaces/routes';
 import {
   getWorkspaceWriteCapabilities,
+  isManualOrderCreateOpen,
   type WorkspaceWriteGates,
 } from '../../../src/modules/workspaces/writeCapabilities';
 import type { WorkspacesDependencies } from '../../../src/modules/workspaces/types';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 
 const OTHER_WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
-const both = { orderCreateEnabled: true, catalogWritesEnabled: true, stockAdjustEnabled: true };
-const off = { orderCreateEnabled: false, catalogWritesEnabled: false, stockAdjustEnabled: false };
+const both = {
+  orderCreateEnabled: true,
+  manualOrderCreateEnabled: true,
+  catalogWritesEnabled: true,
+  stockAdjustEnabled: true,
+};
+const off = {
+  orderCreateEnabled: false,
+  manualOrderCreateEnabled: false,
+  catalogWritesEnabled: false,
+  stockAdjustEnabled: false,
+};
 const disabled = { canCreateOrder: false, canCreateProduct: false, canAdjustStock: false };
 
 /** Mounts the real workspace router and authorization middleware; all records are disposable stubs. */
@@ -59,8 +70,11 @@ describe('authenticated workspace write capabilities', () => {
   it.each([
     [undefined, WorkspaceRole.OWNER, disabled],
     [off, WorkspaceRole.ADMIN, disabled],
+    // The shared order-write gate alone, which also opens lifecycle and payment writes, never advertises manual create.
+    [{ ...off, orderCreateEnabled: true }, WorkspaceRole.OWNER, disabled],
+    [{ ...off, manualOrderCreateEnabled: true }, WorkspaceRole.OWNER, disabled],
     [
-      { ...off, orderCreateEnabled: true },
+      { ...off, orderCreateEnabled: true, manualOrderCreateEnabled: true },
       WorkspaceRole.OWNER,
       { ...disabled, canCreateOrder: true },
     ],
@@ -135,6 +149,7 @@ describe('authenticated workspace write capabilities', () => {
     const { app } = setup({
       gates: {
         orderCreateEnabled: 'true',
+        manualOrderCreateEnabled: 'true',
         catalogWritesEnabled: 'true',
         stockAdjustEnabled: 'true',
       } as unknown as WorkspaceWriteGates,
@@ -197,4 +212,20 @@ describe('authenticated workspace write capabilities', () => {
       )
     ).toMatchObject(disabled);
   });
+});
+
+describe('manual order creation gate', () => {
+  it.each([
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [true, true, true],
+  ])(
+    'opens only when the shared gate %s and the manual gate %s agree: %s',
+    (orderCreateEnabled, manualOrderCreateEnabled, expected) => {
+      expect(
+        isManualOrderCreateOpen({ ...off, orderCreateEnabled, manualOrderCreateEnabled })
+      ).toBe(expected);
+    }
+  );
 });

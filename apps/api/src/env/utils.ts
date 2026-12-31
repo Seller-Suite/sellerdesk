@@ -30,6 +30,11 @@ export function isOrderCreateEnabled(env: Pick<Env, 'ORDERS_CREATE_ENABLED'>) {
   return env.ORDERS_CREATE_ENABLED;
 }
 
+/** Reports whether manual order creation is explicitly on; it is off unless ORDERS_MANUAL_CREATE_ENABLED=true, whatever the shared order-write gate says. */
+export function isManualOrderCreateEnabled(env: Pick<Env, 'ORDERS_MANUAL_CREATE_ENABLED'>) {
+  return env.ORDERS_MANUAL_CREATE_ENABLED;
+}
+
 /** Reports whether live product creation is explicitly on; it is off unless CATALOG_WRITES_ENABLED=true. */
 export function isCatalogWritesEnabled(env: Pick<Env, 'CATALOG_WRITES_ENABLED'>) {
   return env.CATALOG_WRITES_ENABLED;
