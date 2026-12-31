@@ -376,19 +376,28 @@ describe('InboxSetupRoute', () => {
     await render(<FixturePage />, { wrapper: Wrapper });
     await screen.findByText('Local checks passed');
     const oldRefresh = latestPressHandler('Refresh');
+    if (!oldRefresh) throw new Error('Missing retained refresh control');
     mockProofReady = false;
     await act(async () => {
       queryClient.setQueryData(['synthetic-current-proof'], 'retired');
-      oldRefresh?.();
+      oldRefresh();
+      // The imperative proof must block dispatch even before the batched cache notification commits.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
-    expect(screen.queryByText('Local checks passed')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(
-      queryClient
-        .getQueryCache()
-        .findAll({ queryKey: ['inbox', 'setup'] })
-        .every((query) => query.state.data === undefined)
-    ).toBe(true);
+    // Wait for actual batched observer retirement, not a timer or forced rerender.
+    await waitFor(() => {
+      expect(screen.queryByText('Local checks passed')).toBeNull();
+      expect(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey: ['inbox', 'setup'] })
+          .every((query) => query.state.data === undefined)
+      ).toBe(true);
+    });
+    await act(async () => oldRefresh());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Local checks passed')).toBeNull();
   });
 
   it('drops an earlier private result when fresh proof replaces the same member in one render', async () => {
