@@ -14,6 +14,7 @@ type Props = {
   failure: CustomerSegmentFailureKind | null;
   items: readonly Member[];
   hasMore: boolean;
+  limited: boolean;
   loadingMore: boolean;
   onRetry: () => void;
   onLoadMore: () => void;
@@ -26,6 +27,7 @@ export function SegmentMemberList({
   failure,
   items,
   hasMore,
+  limited,
   loadingMore,
   onRetry,
   onLoadMore,
@@ -78,6 +80,11 @@ export function SegmentMemberList({
               failedMessage={CUSTOMER_SEGMENT_MESSAGES.membersFailed}
               onRetry={onLoadMore}
             />
+          ) : null}
+          {limited && !failure ? (
+            <Text accessibilityLiveRegion="polite" variant="caption">
+              {CUSTOMER_SEGMENT_MESSAGES.limited}
+            </Text>
           ) : null}
           {hasMore && !failure ? (
             <Button

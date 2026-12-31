@@ -77,6 +77,7 @@ describe('visit identity', () => {
       3,
       'workspace-test-1',
       'inbox.read,orders.read',
+      TEST_SEGMENT_SCOPE.memberId,
     ]);
   });
 });

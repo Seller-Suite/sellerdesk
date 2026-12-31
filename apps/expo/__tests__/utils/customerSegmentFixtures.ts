@@ -10,6 +10,7 @@ export const TEST_SEGMENT_SCOPE: CustomerSegmentScope = {
   sessionId: 'test-session',
   clientRevision: 0,
   workspaceId: 'workspace-test-1',
+  memberId: '00000000-0000-4000-8000-000000000900',
   permissions: ['inbox.read'],
 };
 

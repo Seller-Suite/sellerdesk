@@ -54,6 +54,7 @@ function segments(
       scope={scope}
       ready={options.ready ?? true}
       reader={reader}
+      access={{ epoch: 0, isCurrent: () => true }}
       onAccessLost={options.onAccessLost}
     />
   );
@@ -147,7 +148,7 @@ describe('tag picker', () => {
     expect(screen.getByRole('button', WHOLESALE_ROW)).toBeTruthy();
     expect(listTags).toHaveBeenCalledWith(
       TEST_SEGMENT_SCOPE.workspaceId,
-      {},
+      { expectedMemberId: TEST_SEGMENT_SCOPE.memberId },
       expect.objectContaining({ signal: expect.anything() })
     );
   });
@@ -189,7 +190,10 @@ describe('tag picker', () => {
     expect(
       await screen.findByRole('button', { name: 'TEST-ONLY Retail, 0 customers' })
     ).toBeTruthy();
-    expect(listTags.mock.calls.at(-1)?.[1]).toEqual({ cursor: 'tags_1' });
+    expect(listTags.mock.calls.at(-1)?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
+      cursor: 'tags_1',
+    });
     expect(screen.getAllByRole('button', VIP_ROW)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Load more tags' })).toBeNull();
   });
@@ -229,7 +233,7 @@ describe('members and exact counts', () => {
     expect(screen.getByText('TEST-ONLY Ravi Buyer')).toBeTruthy();
     expect(searchSegment).toHaveBeenCalledWith(
       TEST_SEGMENT_SCOPE.workspaceId,
-      { tagId: TEST_TAG_ID },
+      { expectedMemberId: TEST_SEGMENT_SCOPE.memberId, tagId: TEST_TAG_ID },
       expect.objectContaining({ signal: expect.anything() })
     );
   });
@@ -291,6 +295,7 @@ describe('members and exact counts', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Load more customers' }));
     expect(await screen.findByText('TEST-ONLY Zoya')).toBeTruthy();
     expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
       tagId: TEST_TAG_ID,
       cursor: 'members_1',
     });
@@ -321,7 +326,11 @@ describe('explicit search', () => {
     expect(searchSegment).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(searchSegment).toHaveBeenCalledTimes(1));
-    expect(searchSegment.mock.calls[0]?.[1]).toEqual({ tagId: TEST_TAG_ID, search: 'Asha' });
+    expect(searchSegment.mock.calls[0]?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
+      tagId: TEST_TAG_ID,
+      search: 'Asha',
+    });
   });
 
   it('submits from the keyboard search action', async () => {
@@ -332,7 +341,11 @@ describe('explicit search', () => {
     await fireEvent.changeText(screen.getByLabelText('Search segment customers'), ' Ravi ');
     await fireEvent(screen.getByLabelText('Search segment customers'), 'submitEditing');
     await waitFor(() => expect(searchSegment).toHaveBeenCalledTimes(1));
-    expect(searchSegment.mock.calls[0]?.[1]).toEqual({ tagId: TEST_TAG_ID, search: 'Ravi' });
+    expect(searchSegment.mock.calls[0]?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
+      tagId: TEST_TAG_ID,
+      search: 'Ravi',
+    });
   });
 
   it('rejects an invalid term locally without a request', async () => {
@@ -354,7 +367,10 @@ describe('explicit search', () => {
     expect(await screen.findByText('No matching customers')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
     expect(await screen.findByText('TEST-ONLY Asha Buyer')).toBeTruthy();
-    expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({ tagId: TEST_TAG_ID });
+    expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
+      tagId: TEST_TAG_ID,
+    });
   });
 });
 
@@ -369,7 +385,10 @@ describe('tag and search changes reset the list', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Back to tags' }));
     await pickTag(WHOLESALE_ROW);
     expect(await screen.findByRole('header', { name: 'TEST-ONLY Wholesale 🛍️' })).toBeTruthy();
-    expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({ tagId: TEST_OTHER_TAG_ID });
+    expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
+      tagId: TEST_OTHER_TAG_ID,
+    });
   });
 
   it('a new search drops the cursor of the previous search', async () => {
@@ -383,7 +402,11 @@ describe('tag and search changes reset the list', () => {
     });
     await searchFor('Ravi');
     expect(await screen.findByText('TEST-ONLY Ravi Buyer')).toBeTruthy();
-    expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({ tagId: TEST_TAG_ID, search: 'Ravi' });
+    expect(searchSegment.mock.calls.at(-1)?.[1]).toEqual({
+      expectedMemberId: TEST_SEGMENT_SCOPE.memberId,
+      tagId: TEST_TAG_ID,
+      search: 'Ravi',
+    });
   });
 });
 
@@ -427,7 +450,7 @@ describe('privacy and isolation', () => {
     await waitFor(() => expect(cachedMemberReads()).toHaveLength(0));
   });
 
-  it('keys every cached read by user, session, client revision, workspace and permission set', async () => {
+  it('uses one opaque visit partition without private login or search strings in cache keys', async () => {
     await renderSegments();
     await pickTag(VIP_ROW);
     await screen.findByText('TEST-ONLY Asha Buyer');
@@ -438,15 +461,11 @@ describe('privacy and isolation', () => {
       .getAll()
       .map((query) => query.queryKey);
     expect(keys.length).toBeGreaterThan(0);
-    for (const key of keys)
-      expect(key.slice(0, 6)).toEqual([
-        'customer-segments',
-        'test-user',
-        'test-session',
-        0,
-        'workspace-test-1',
-        'inbox.read',
-      ]);
+    for (const key of keys) {
+      expect(key[0]).toBe('customer-segments');
+      expect(typeof key[1]).toBe('number');
+      expect(JSON.stringify(key)).not.toMatch(/test-user|test-session|workspace-test-1|Asha/);
+    }
   });
 
   it('drops the old identity entirely when the workspace, user, session, revision or permissions change', async () => {
@@ -530,4 +549,17 @@ describe('responsive layout', () => {
     expect(screen.getByRole('button', VIP_ROW)).toBeTruthy();
     expect(screen.getByRole('button', WHOLESALE_ROW)).toBeTruthy();
   });
+});
+
+it('announces an incomplete set only when a repeated cursor prevents further paging', async () => {
+  listTags.mockResolvedValue({ ...TEST_TAGS_PAGE, nextCursor: 'same_cursor' });
+  await renderSegments();
+  await screen.findByRole('button', VIP_ROW);
+  expect(screen.queryByText('Showing a limited set; more matching results may exist.')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Load more tags' }));
+  expect(
+    await screen.findByText('Showing a limited set; more matching results may exist.')
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Load more tags' })).toBeNull();
+  expect(listTags).toHaveBeenCalledTimes(2);
 });

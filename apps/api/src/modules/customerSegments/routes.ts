@@ -44,7 +44,7 @@ export function createCustomerSegmentRoutes({
   listTags,
   searchSegment,
 }: Dependencies) {
-  // Refuses a non-JSON content type, because an all-optional body schema would otherwise accept it as an empty request.
+  // Both private reads require a validated JSON body, including the expected current membership.
   const requireJsonContentType = async (
     c: Parameters<typeof jsonError>[0],
     next: () => Promise<void>
@@ -107,13 +107,17 @@ export function createCustomerSegmentRoutes({
       zValidator('json', customerSegmentTagsBodySchema, invalidBody),
       async (c) => {
         const { workspaceId, memberId, permissions } = c.get('workspace');
+        const body = c.req.valid('json');
+        // The claim is only a constraint: authentication and middleware still own the actual actor.
+        if (body.expectedMemberId.toLowerCase() !== memberId.toLowerCase())
+          throw new CustomerSegmentError('forbidden');
         return c.json(
           await listTags({
             workspaceId,
             memberId,
             userId: c.get('user').id,
             permissions,
-            body: c.req.valid('json'),
+            body,
           })
         );
       }
@@ -126,13 +130,17 @@ export function createCustomerSegmentRoutes({
       zValidator('json', customerSegmentSearchBodySchema, invalidBody),
       async (c) => {
         const { workspaceId, memberId, permissions } = c.get('workspace');
+        const body = c.req.valid('json');
+        // The claim is only a constraint: authentication and middleware still own the actual actor.
+        if (body.expectedMemberId.toLowerCase() !== memberId.toLowerCase())
+          throw new CustomerSegmentError('forbidden');
         return c.json(
           await searchSegment({
             workspaceId,
             memberId,
             userId: c.get('user').id,
             permissions,
-            body: c.req.valid('json'),
+            body,
           })
         );
       }

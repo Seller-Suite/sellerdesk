@@ -39,6 +39,7 @@ export type CustomerSegmentScope = {
   sessionId: string;
   clientRevision: number;
   workspaceId: string;
+  memberId: string;
   permissions: readonly string[];
 };
 

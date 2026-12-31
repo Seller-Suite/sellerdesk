@@ -47,7 +47,10 @@ function send(
   return routes.request(url, {
     method: 'POST',
     headers: contentType ? { 'content-type': contentType } : {},
-    body: typeof body === 'string' ? body : JSON.stringify(body),
+    body:
+      typeof body === 'string'
+        ? body
+        : JSON.stringify({ expectedMemberId: MEMBER_ID, ...(body as Record<string, unknown>) }),
   });
 }
 
@@ -65,7 +68,10 @@ describe('customer segmentation routes', () => {
     expect(tags.status).toBe(200);
     expect(tags.headers.get('Cache-Control')).toBe('private, no-store');
     expect(await tags.json()).toEqual(tagsResult);
-    expect(listTags).toHaveBeenCalledWith({ ...caller, body: { cursor: 'abc_-1' } });
+    expect(listTags).toHaveBeenCalledWith({
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID, cursor: 'abc_-1' },
+    });
 
     const search = await send(routes, 'search', { tagId: TAG_ID, search: '  Test  ' });
     expect(search.status).toBe(200);
@@ -73,8 +79,23 @@ describe('customer segmentation routes', () => {
     expect(await search.json()).toEqual(searchResult);
     expect(searchSegment).toHaveBeenCalledWith({
       ...caller,
-      body: { tagId: TAG_ID, search: 'Test' },
+      body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID, search: 'Test' },
     });
+  });
+
+  it('requires an exact previously proved member and refuses a mismatched current actor before either service', async () => {
+    const { routes, listTags, searchSegment } = setup();
+    for (const path of ['tags', 'search'] as const) {
+      const body = path === 'tags' ? {} : { tagId: TAG_ID };
+      const missing = await send(routes, path, { ...body, expectedMemberId: undefined });
+      expect(missing.status).toBe(422);
+      const changed = await send(routes, path, { ...body, expectedMemberId: TAG_ID });
+      expect(changed.status).toBe(403);
+      expect(changed.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(JSON.stringify(await changed.json())).not.toContain(TAG_ID);
+    }
+    expect(listTags).not.toHaveBeenCalled();
+    expect(searchSegment).not.toHaveBeenCalled();
   });
 
   it('refuses an unauthenticated caller and a non-member before any service call', async () => {

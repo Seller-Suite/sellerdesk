@@ -61,7 +61,7 @@ async function postSegmentBody(
   return response.json();
 }
 
-/** Lists one page of the workspace's existing tags with exact current-customer counts; the cursor travels in the body. */
+/** Lists one page of existing tags; the expected current member and cursor travel only in the strict POST body. */
 export async function listCustomerSegmentTags(
   client: CustomerSegmentClient,
   workspaceId: string,
@@ -79,7 +79,7 @@ export async function listCustomerSegmentTags(
   );
 }
 
-/** Searches one selected tag's members; the tag id, search text and cursor travel only in the body. */
+/** Searches one selected tag's members; expected member, tag, search and cursor travel only in the strict body. */
 export async function searchCustomerSegment(
   client: CustomerSegmentClient,
   workspaceId: string,

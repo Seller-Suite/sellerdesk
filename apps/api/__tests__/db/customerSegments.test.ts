@@ -134,7 +134,7 @@ describe('customer segmentation (real Postgres)', () => {
     return server.request(`${BASE(workspaceId)}/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ expectedMemberId: tenant.memberId, ...body }),
     });
   }
 
@@ -337,6 +337,40 @@ describe('customer segmentation (real Postgres)', () => {
         .where(eq(workspaces.id, tenant.workspaceId));
       expect((await post(retained, 'tags', {})).status).toBe(403);
       expect((await post(retained, 'search', { tagId: vipTagId })).status).toBe(403);
+    });
+
+    it('refuses a retained original member proof after the same user acquires a replacement active membership', async () => {
+      const original = tenant.memberId;
+      expect((await post(app(), 'tags', {})).status).toBe(200);
+      await db
+        .update(workspaceMembers)
+        .set({ removedAt: new Date() })
+        .where(eq(workspaceMembers.id, original));
+      const [replacement] = await db
+        .insert(workspaceMembers)
+        .values({
+          workspaceId: tenant.workspaceId,
+          userId: tenant.userId,
+          displayName: 'TEST-ONLY Replacement',
+          role: WorkspaceRole.AGENT,
+        })
+        .returning({ id: workspaceMembers.id });
+      if (!replacement) throw new Error('Replacement member fixture missing.');
+      const current = app({ memberId: replacement.id });
+      for (const path of ['tags', 'search'] as const) {
+        const body = path === 'tags' ? {} : { tagId: vipTagId };
+        const refused = await post(current, path, body);
+        expect(refused.status).toBe(403);
+        expect(refused.headers.get('Cache-Control')).toBe('private, no-store');
+        const text = JSON.stringify(await refused.json());
+        expect(text).not.toMatch(/TEST-ONLY Alice|TEST-ONLY VIP/);
+        // A stale middleware claim for the removed original member is also refused by the RR recheck.
+        expect((await post(app({ memberId: original }), path, body)).status).toBe(403);
+        // A genuinely new current proof may read, with current actor still verified by the database.
+        expect(
+          (await post(current, path, { ...body, expectedMemberId: replacement.id })).status
+        ).toBe(200);
+      }
     });
 
     it('refuses when the live role no longer grants the read permission despite a stale claim', async () => {

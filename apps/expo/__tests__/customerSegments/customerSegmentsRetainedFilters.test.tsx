@@ -106,6 +106,7 @@ async function renderSegments(onAccessLost?: () => void) {
       scope={TEST_SEGMENT_SCOPE}
       ready
       reader={reader}
+      access={{ epoch: 0, isCurrent: () => true }}
       onAccessLost={onAccessLost}
     />,
     { wrapper: Wrapper }
