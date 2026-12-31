@@ -29,11 +29,32 @@ export type WorkspaceSelectionStorage = {
   write: (storageKey: string, workspaceId: string) => Promise<void>;
 };
 
-// The selection as loaded for one user; isLoaded is false until the stored id has been read.
+// What the host (the root layout) knows about the current sign-in beyond the user: the session record and the api client in use.
+// A session or client replacement for the same user is a new sign-in for the selection. A missing sessionId means the session
+// is not coherent with the user, and the selection stays closed.
+export type SelectionHostBinding = {
+  sessionId: string | undefined;
+  client: object | undefined;
+};
+
+// The selection as loaded for one sign-in; isLoaded is false until the stored id has been read.
+// generation counts sign-in changes (a new user, session or client), so a callback kept from an earlier sign-in of the same user is still stale.
 export type SelectionState = {
   userId: string | undefined;
+  sessionId: string | undefined;
+  client: object | undefined;
+  generation: number;
   workspaceId: string | null;
   isLoaded: boolean;
+};
+
+// Selection storage whose writes of one key run in call order; a guarded write is skipped when it is no longer current as its turn comes.
+export type SerializedSelectionStorage = WorkspaceSelectionStorage & {
+  writeIfCurrent: (
+    storageKey: string,
+    workspaceId: string,
+    isCurrent: () => boolean
+  ) => Promise<boolean>;
 };
 
 // What the workspace context exposes to the shell and to the screens inside it.

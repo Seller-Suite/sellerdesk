@@ -7,7 +7,14 @@ import {
   SWITCHER_CREATE_BUSINESS_KEY,
 } from './constants';
 import { shellStrings } from './strings';
-import type { BuiltShellModule, ShellModule } from './types';
+import type {
+  BuiltShellModule,
+  SelectionHostBinding,
+  SelectionState,
+  SerializedSelectionStorage,
+  ShellModule,
+  WorkspaceSelectionStorage,
+} from './types';
 
 // Encodes one key segment so that distinct user ids always produce distinct, SecureStore-safe keys (underscore is escaped too).
 export function encodeStorageSegment(value: string): string {
@@ -21,6 +28,98 @@ export function encodeStorageSegment(value: string): string {
 // Builds the key under which one user's selected business is saved, so users on the same device never share it.
 export function buildSelectedWorkspaceStorageKey(userId: string): string {
   return `${SELECTED_WORKSPACE_STORAGE_PREFIX}.${encodeStorageSegment(userId)}`;
+}
+
+// Accepts a stored or chosen business id only when it is a non-empty string, so a corrupt value is treated as nothing saved.
+export function normalizeWorkspaceId(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+// Names the session only when it is coherent with the user: both records exist and the session belongs to that user.
+export function resolveCoherentSessionId(
+  data:
+    | { user?: { id?: string } | null; session?: { id?: string; userId?: string } | null }
+    | null
+    | undefined
+): string | undefined {
+  const userId = data?.user?.id;
+  const session = data?.session;
+  if (!userId || !session?.id || session.userId !== userId) return undefined;
+  return session.id;
+}
+
+// Tells whether the auth client has an answered session: not loading, refreshing or failed. A session in doubt retires the
+// workspace list, the selection's readiness and its dispatch, without changing which sign-in the selection belongs to.
+export function isSessionSettled(session: {
+  isPending?: boolean;
+  isRefetching?: boolean;
+  error?: unknown;
+}): boolean {
+  return !session.isPending && !session.isRefetching && !session.error;
+}
+
+// Tells whether a selection state still belongs to this user, session and client, so any of the three changing retires it.
+export function isSelectionForSignIn(
+  selection: SelectionState,
+  userId: string | undefined,
+  host: SelectionHostBinding | null
+): boolean {
+  return (
+    selection.userId === userId &&
+    selection.sessionId === host?.sessionId &&
+    selection.client === host?.client
+  );
+}
+
+// Serialised views already created, so every caller of one storage shares one queue per key.
+const serializedStorages = new WeakMap<WorkspaceSelectionStorage, SerializedSelectionStorage>();
+
+// Wraps a selection storage so the writes of one key run strictly in call order, and the last write always lands last.
+// A read waits only for the writes made before it, never for another read, so one slow read cannot block the next.
+// A guarded write checks its guard again when its turn comes, so a write queued by a sign-in that has since ended never reaches storage.
+// The key and the stored value (the raw business id) are passed through unchanged.
+export function serializeSelectionStorage(
+  storage: WorkspaceSelectionStorage
+): SerializedSelectionStorage {
+  const existing = serializedStorages.get(storage);
+  if (existing) return existing;
+
+  const writeTails = new Map<string, Promise<void>>();
+  // Resolves once every write queued so far on the key has settled, whether it succeeded or failed.
+  function settledWrites(storageKey: string): Promise<void> {
+    return writeTails.get(storageKey) ?? Promise.resolve();
+  }
+  // Queues one write after the earlier writes of its key; resolves true when it reached storage and false when the guard skipped it.
+  function queueWrite(
+    storageKey: string,
+    workspaceId: string,
+    isCurrent: () => boolean
+  ): Promise<boolean> {
+    const run = settledWrites(storageKey).then(async () => {
+      if (!isCurrent()) return false;
+      await storage.write(storageKey, workspaceId);
+      return true;
+    });
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    writeTails.set(storageKey, tail);
+    void tail.then(() => {
+      if (writeTails.get(storageKey) === tail) writeTails.delete(storageKey);
+    });
+    return run;
+  }
+
+  const serialized: SerializedSelectionStorage = {
+    read: (storageKey) => settledWrites(storageKey).then(async () => storage.read(storageKey)),
+    write: async (storageKey, workspaceId) => {
+      await queueWrite(storageKey, workspaceId, () => true);
+    },
+    writeIfCurrent: queueWrite,
+  };
+  serializedStorages.set(storage, serialized);
+  return serialized;
 }
 
 // Chooses the business to show: the preferred one while it is still listed, otherwise the first listed one.

@@ -20,7 +20,11 @@ export type CreateWorkspaceOutcome = {
   replayed: boolean;
 };
 
-/** Lists the workspaces the signed-in user belongs to; failures throw an ApiError. */
+/**
+ * Lists the workspaces the signed-in user belongs to; failures throw an ApiError. Only a 200 with a body that matches the
+ * contract and names each workspace once is accepted, and a read whose signal was aborted while the body was arriving throws
+ * instead of returning, so a retired read can never hand its list to a newer owner.
+ */
 export async function listWorkspaces(
   client: ApiClient,
   { signal }: { signal?: AbortSignal } = {}
@@ -29,7 +33,17 @@ export async function listWorkspaces(
   if (!response.ok) {
     throw await toApiError(response);
   }
+  if (response.status !== 200) {
+    throw new Error('Unexpected workspace list response.');
+  }
   const { workspaces } = listWorkspacesResponseSchema.parse(await response.json());
+  // Some native AbortSignal implementations lack throwIfAborted, so the check is spelled out.
+  if (signal?.aborted) {
+    throw Object.assign(new Error('The workspace list read was aborted.'), { name: 'AbortError' });
+  }
+  if (new Set(workspaces.map(({ id }) => id)).size !== workspaces.length) {
+    throw new Error('Unexpected workspace list response.');
+  }
   return workspaces;
 }
 

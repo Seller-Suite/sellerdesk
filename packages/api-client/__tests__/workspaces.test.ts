@@ -96,6 +96,43 @@ describe('listWorkspaces', () => {
     await expect(listWorkspaces(client)).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('rejects a success status other than 200, even with a valid body', async () => {
+    const { client } = createClient(Response.json({ workspaces: [WORKSPACE] }, { status: 203 }));
+    await expect(listWorkspaces(client)).rejects.toThrow('Unexpected workspace list response.');
+  });
+
+  it('rejects a list that names a workspace twice', async () => {
+    const { client } = createClient(Response.json({ workspaces: [WORKSPACE, WORKSPACE] }));
+    await expect(listWorkspaces(client)).rejects.toThrow('Unexpected workspace list response.');
+  });
+
+  it('passes its signal to the request and throws, instead of returning, when aborted while the body arrives', async () => {
+    const controller = new AbortController();
+    const fetchMock = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeDefined();
+      const response = Response.json({ workspaces: [WORKSPACE] });
+      const json = response.json.bind(response);
+      response.json = async () => {
+        const body = await json();
+        controller.abort();
+        return body;
+      };
+      return response;
+    });
+    const client = createApiClient('http://api.test', { fetch: fetchMock });
+
+    await expect(listWorkspaces(client, { signal: controller.signal })).rejects.toThrow();
+  });
+
+  it('turns a 401 and a 403 into ApiErrors the caller can tell apart from a failure that may pass', async () => {
+    for (const status of [401, 403]) {
+      const { client } = createClient(
+        Response.json({ error: { code: 'unauthorized', message: 'No.' } }, { status })
+      );
+      await expect(listWorkspaces(client)).rejects.toMatchObject({ status });
+    }
+  });
+
   it('rejects a body that is not a workspace list', async () => {
     const { client } = createClient(Response.json({ workspaces: [{ id: 1 }] }));
     await expect(listWorkspaces(client)).rejects.toThrow();

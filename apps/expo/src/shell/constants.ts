@@ -16,7 +16,8 @@ export const SWITCHER_CREATE_BUSINESS_KEY = 'create-business';
 // Key of the sign-out row in the account menu.
 export const ACCOUNT_SIGN_OUT_KEY = 'sign-out';
 
-// Stable empty list for the provider while the workspaces are still loading, so it does not change identity on each render.
+// Stable empty list the host passes while no list is available (loading, refused or inactive), so it does not change identity on each render.
+// By identity it means "list unavailable": it never retires a business, while any other list, even an empty one, is the authoritative membership.
 export const NO_WORKSPACES: readonly WorkspaceListItem[] = [];
 
 // Width of the desktop sidebar when it is open and when it is collapsed to its icon rail.
