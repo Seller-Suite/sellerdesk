@@ -5,6 +5,7 @@ import type {
   SessionUserReader,
   WorkspaceMembershipFinder,
 } from '../../middleware/types';
+import type { WriteCapabilitySnapshotReader } from './readWriteCapabilitySnapshot';
 
 export type CreateWorkspaceCommand = CreateWorkspaceInput & {
   user: SessionUser;
@@ -26,6 +27,8 @@ export type CreateWorkspaceResult =
 export type WorkspacesDependencies = {
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
+  /** Optional single-statement snapshot for write capabilities; absent callers re-read through findMembership. */
+  readWriteCapabilitySnapshot?: WriteCapabilitySnapshotReader;
   listWorkspaces: (userId: string) => Promise<WorkspaceListItem[]>;
   createWorkspace: (command: CreateWorkspaceCommand) => Promise<CreateWorkspaceResult>;
   listMembers: (workspaceId: string) => Promise<WorkspaceMember[]>;
