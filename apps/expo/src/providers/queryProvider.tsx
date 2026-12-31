@@ -4,17 +4,25 @@ import {
   QueryClientProvider,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { Button, Screen, Text } from '@repo/ui';
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { QUERY_STALE_TIME_MS } from './constants';
+import { useConnectivityGate } from './connectivity';
+import type { ConnectivityPort } from './types';
 import { shouldRetryQuery } from './utils';
 
-// Builds the one query client for an app session: bounded query retries, no mutation retries.
-export function createQueryClient() {
+// Builds the one query client for an app session: bounded query retries; mutations never retry and never wait for the network,
+// so native mutations never pause and replay on reconnect. This is not an authorization or transport guarantee;
+// guarded actions must still validate live online proof immediately before dispatch. Web keeps its existing defaults.
+export function createQueryClient(withConnectivity = false) {
   return new QueryClient({
     defaultOptions: {
-      mutations: { retry: false },
+      mutations:
+        withConnectivity && Platform.OS !== 'web'
+          ? { networkMode: 'always', retry: false }
+          : { retry: false },
       queries: { retry: shouldRetryQuery, staleTime: QUERY_STALE_TIME_MS },
     },
   });
@@ -53,16 +61,54 @@ function QueryEnvironment({ userId }: { userId: string | undefined }) {
   return null;
 }
 
-type QueryProviderProps = PropsWithChildren<{ userId?: string }>;
+// Shown instead of the app while the native startup connectivity check has not confirmed a connection.
+function ConnectivityWaitScreen({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Screen>
+      <Text accessibilityRole="alert">
+        Waiting for a connection. SellerSet opens once you are online.
+      </Text>
+      <Button label="Try again" onPress={onRetry} />
+    </Screen>
+  );
+}
 
-// Provides the session's query client and the policies that keep it correct across focus and sign-out.
-export function QueryProvider({ children, userId }: QueryProviderProps) {
-  const [queryClient] = useState(createQueryClient);
+type QueryProviderProps = PropsWithChildren<{
+  userId?: string;
+  // Native network source, fixed for the entire provider mount (remount to change it). Unknown, offline or a failed
+  // read keep the app closed until the first proof. Ignored on web, which keeps the browser's own online and offline events.
+  connectivity?: ConnectivityPort;
+  // Replaces the default waiting screen while startup is blocked.
+  connectivityFallback?: ReactNode;
+}>;
+
+// Provides the session's query client and the policies that keep it correct across focus, connectivity and sign-out.
+export function QueryProvider({
+  children,
+  userId,
+  connectivity,
+  connectivityFallback,
+}: QueryProviderProps) {
+  const source = Platform.OS === 'web' ? undefined : connectivity;
+  const [binding] = useState(() => ({
+    source,
+    queryClient: createQueryClient(!!source),
+  }));
+  // A QueryClient's mutation policy is fixed for its lifetime: a late native source
+  // must never turn its old online-only mutation queue into a reconnect replay. The
+  // caller must remount the provider with a new client instead of changing the source.
+  const gate = useConnectivityGate(binding.source);
+  if (source !== binding.source) {
+    throw new Error('QueryProvider connectivity cannot change during a mount.');
+  }
+  const { queryClient } = binding;
 
   return (
     <QueryClientProvider client={queryClient}>
       <QueryEnvironment userId={userId} />
-      {children}
+      {gate.isOpen
+        ? children
+        : (connectivityFallback ?? <ConnectivityWaitScreen onRetry={gate.retry} />)}
     </QueryClientProvider>
   );
 }
