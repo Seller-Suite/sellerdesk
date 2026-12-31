@@ -2,12 +2,13 @@ import { AUTH_ERROR_CODES } from '@repo/contracts';
 
 /** Visible copy for the account email verification flow. */
 export const ACCOUNT_EMAIL_STRINGS = {
-  title: 'Email address',
+  title: 'Account email',
   invalidEmail: 'Enter a valid email address.',
   signedOut: 'Sign in to manage your email address.',
   sessionUnavailable: 'Could not check your session.',
   checkingSession: 'Checking your session…',
   confirming: 'Confirming your email address…',
+  verifiedAnnouncement: 'Your email address is verified.',
   unconfirmed: 'We could not confirm the update yet. Check again to refresh your account.',
 } as const;
 

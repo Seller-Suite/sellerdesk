@@ -60,6 +60,8 @@ export {
   type CreatedProduct,
 } from './createProduct';
 
+export { listApprovedTemplates, type TemplateChooserFilters } from './templateChooser';
+
 export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
 
 export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';
@@ -71,6 +73,8 @@ export {
   type MemberChangeOptions,
   type WorkspaceMemberScope,
 } from './workspaceMembers';
+
+export { AiProposalScopeError, requestAiProposal } from './aiCopilot';
 
 export {
   ASSIGNMENT_RESPONSE_MISMATCH_MESSAGE,

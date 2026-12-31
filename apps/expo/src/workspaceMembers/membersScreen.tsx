@@ -3,10 +3,12 @@ import type { ManagedMember, WorkspaceRole } from '@repo/contracts';
 import { Banner, Box, Button, EmptyState, Screen, SkeletonRow, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
+import type { View } from 'react-native';
 
 import { usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { NoticeDialog } from '@/workspaces/noticeDialog';
+import { focusStepHeading } from '@/workspaces/utils';
 
 import { MEMBERS_COPY, ROLE_LABELS, ROLE_SUMMARIES } from './constants';
 import { useMemberChange } from './hooks/useMemberChange';
@@ -69,17 +71,24 @@ function MembersDenied() {
   );
 }
 
-/** The title and loading skeleton shown while no roster may be displayed. */
-function MembersLoading() {
+/** The loading placeholder; its rows are hidden from assistive technology and announced once as a single busy element. */
+function MembersLoadingBody() {
   return (
-    <Screen>
-      <Text accessibilityRole="header" variant="heading">
-        {MEMBERS_COPY.title}
-      </Text>
+    <Box
+      accessibilityLabel={MEMBERS_COPY.loadingLabel}
+      accessibilityRole="progressbar"
+      accessibilityState={{ busy: true }}
+      accessible
+    >
       {[0, 1, 2].map((index) => (
-        <SkeletonRow accessibilityLabel={MEMBERS_COPY.loadingLabel} key={index} />
+        <SkeletonRow
+          accessibilityElementsHidden
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          key={index}
+        />
       ))}
-    </Screen>
+    </Box>
   );
 }
 
@@ -96,6 +105,7 @@ export function MembersScreen({
   onLeftWorkspace,
 }: MembersScreenProps) {
   const queryClient = useQueryClient();
+  const headingRef = useRef<View>(null);
   const [pending, setPending] = useState<PendingMemberAction | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -184,41 +194,54 @@ export function MembersScreen({
     );
   }
 
-  if (!ready) {
-    return <MembersLoading />;
-  }
-
   // A refusal wins over anything fetched earlier, so a removed member never keeps seeing the team.
-  if (visit.refused) {
+  if (ready && visit.refused) {
     return <MembersDenied />;
   }
 
-  // Only a settled, successful roster is shown: while loading, reloading or after a failed reload no names remain.
-  const data = query.isSuccess && !query.isFetching ? query.data : undefined;
+  // Only a settled, successful roster of a ready visit is shown: while loading, reloading or after a failed reload no names remain.
+  const data = ready && query.isSuccess && !query.isFetching ? query.data : undefined;
   // A confirmation opened from an earlier roster cannot outlive it.
   if (!data && pending) setPending(null);
+  const hasLoadFailed = ready && !data && query.isError;
+  // The root screen and heading box stay mounted across loading, error and roster, so a focused heading survives a retry.
+  const heading = (
+    <Box className="gap-1" ref={headingRef} tabIndex={-1}>
+      <Text accessibilityRole="header" variant="heading">
+        {MEMBERS_COPY.title}
+      </Text>
+      {data ? <Text className="text-muted-foreground">{MEMBERS_COPY.subtitle}</Text> : null}
+    </Box>
+  );
+
   if (!data) {
-    if (query.isError) {
-      return (
-        <Screen>
-          <Text accessibilityRole="header" variant="heading">
-            {MEMBERS_COPY.title}
-          </Text>
-          {notice ? <Banner tone={notice.tone}>{notice.message}</Banner> : null}
-          <Banner tone="error">
-            {query.error instanceof ApiError ? MEMBERS_COPY.loadFailed : MEMBERS_COPY.networkFailed}
-          </Banner>
-          <Button
-            label={MEMBERS_COPY.retry}
-            onPress={() => {
-              if (roster.isActive()) void query.refetch();
-            }}
-            variant="secondary"
-          />
-        </Screen>
-      );
-    }
-    return <MembersLoading />;
+    return (
+      <Screen>
+        {heading}
+        {hasLoadFailed ? (
+          <>
+            {notice ? <Banner tone={notice.tone}>{notice.message}</Banner> : null}
+            <Banner tone="error">
+              {query.error instanceof ApiError
+                ? MEMBERS_COPY.loadFailed
+                : MEMBERS_COPY.networkFailed}
+            </Banner>
+            <Button
+              label={MEMBERS_COPY.retry}
+              onPress={() => {
+                if (!roster.isActive()) return;
+                // The button disappears while the list reloads, so focus moves to the heading first.
+                focusStepHeading(headingRef.current, MEMBERS_COPY.loadingLabel);
+                void query.refetch();
+              }}
+              variant="secondary"
+            />
+          </>
+        ) : (
+          <MembersLoadingBody />
+        )}
+      </Screen>
+    );
   }
 
   const { members, writesEnabled } = data;
@@ -227,13 +250,18 @@ export function MembersScreen({
 
   return (
     <Screen>
-      <Box className="gap-1">
-        <Text accessibilityRole="header" variant="heading">
-          {MEMBERS_COPY.title}
-        </Text>
-        <Text className="text-muted-foreground">{MEMBERS_COPY.subtitle}</Text>
-      </Box>
-      {notice ? <Banner tone={notice.tone}>{notice.message}</Banner> : null}
+      {heading}
+      {notice ? (
+        <Banner
+          accessibilityLiveRegion={notice.tone === 'error' ? undefined : 'polite'}
+          tone={notice.tone}
+        >
+          {notice.message}
+        </Banner>
+      ) : null}
+      {members.length === 0 ? (
+        <EmptyState description={MEMBERS_COPY.emptyDescription} title={MEMBERS_COPY.emptyTitle} />
+      ) : null}
       <Box className="gap-3">
         {members.map((member) => (
           <MemberRow
@@ -246,7 +274,7 @@ export function MembersScreen({
           />
         ))}
       </Box>
-      {hasAnyAction(writesEnabled, members) ? null : (
+      {members.length === 0 || hasAnyAction(writesEnabled, members) ? null : (
         <Text className="text-muted-foreground" variant="caption">
           {writesEnabled ? MEMBERS_COPY.readOnlyHint : MEMBERS_COPY.writesDisabledHint}
         </Text>
