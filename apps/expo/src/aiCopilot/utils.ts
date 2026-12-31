@@ -17,6 +17,29 @@ export class AiCopilotRetiredError extends Error {
   }
 }
 
+/** The device is offline, so nothing was requested; a request is never queued to run when it comes back. */
+export class AiCopilotOfflineError extends Error {
+  /** Creates the error with a fixed message; nothing from the request is carried along. */
+  constructor() {
+    super('The assistant request was not sent because the device is offline.');
+    this.name = 'AiCopilotOfflineError';
+  }
+}
+
+const clientIds = new WeakMap<object, number>();
+let nextClientId = 1;
+
+/** Gives each API client object its own stable number, so a changed client makes a different identity everywhere. */
+export function getClientIdentity(client: object): number {
+  let id = clientIds.get(client);
+  if (id === undefined) {
+    id = nextClientId;
+    nextClientId += 1;
+    clientIds.set(client, id);
+  }
+  return id;
+}
+
 /** Reports whether the member's permissions allow requesting a draft; no request is made otherwise. */
 export function canUseAiCopilot(permissions: readonly Permission[]): boolean {
   return AI_COPILOT_REQUIRED_PERMISSIONS.every((permission) => permissions.includes(permission));
@@ -26,6 +49,9 @@ export function canUseAiCopilot(permissions: readonly Permission[]): boolean {
 export function describeProposalFailure(error: unknown): AiCopilotFailure {
   if (error instanceof AiCopilotRetiredError) {
     return { message: AI_COPILOT_ERROR_MESSAGES.RETIRED, retryable: true };
+  }
+  if (error instanceof AiCopilotOfflineError) {
+    return { message: AI_COPILOT_ERROR_MESSAGES.OFFLINE, retryable: true };
   }
   if (error instanceof AiProposalScopeError) {
     return { message: AI_COPILOT_ERROR_MESSAGES.SCOPE, retryable: true };

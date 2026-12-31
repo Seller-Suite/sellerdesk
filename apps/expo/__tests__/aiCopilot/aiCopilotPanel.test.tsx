@@ -1,10 +1,12 @@
 import { ApiError, AiProposalScopeError } from '@repo/api-client';
+import { workspaceWriteCapabilitiesSchema } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useState, type PropsWithChildren } from 'react';
 
 import { AiCopilotPanel } from '@/aiCopilot';
+import type { AiCopilotActorProof } from '@/aiCopilot/types';
 import { DRAFT_STALE_AFTER_MS } from '@/aiCopilot/constants';
 
 const mockRequest = jest.fn();
@@ -20,6 +22,9 @@ type MockSession = {
 let mockWorkspace: { id: string; permissions: string[] };
 let mockSelectionReady: boolean;
 let mockSession: MockSession;
+let mockMemberId: string;
+let mockProofAvailable: boolean;
+let mockProofCurrent: boolean;
 let mockClient: object;
 
 jest.mock('@/shell/workspaceContext', () => ({
@@ -129,8 +134,39 @@ function Wrapper({ children }: PropsWithChildren) {
   );
 }
 
+const MEMBER_A = 'e1111111-1111-4111-8111-111111111111';
+const MEMBER_B = 'e2222222-2222-4222-8222-222222222222';
+
+/** Synthetic fixture with the real canonical capability schema, never a fabricated workspace-list member. */
+function actorProof(): AiCopilotActorProof {
+  const capability =
+    mockWorkspace && mockProofAvailable
+      ? workspaceWriteCapabilitiesSchema.parse({
+          workspaceId: mockWorkspace.id,
+          memberId: mockMemberId,
+          currency: 'INR',
+          permissions: mockWorkspace.permissions,
+          canCreateOrder: false,
+          canCreateProduct: false,
+          canAdjustStock: false,
+        })
+      : null;
+  return {
+    capability,
+    isCurrent: (proof) =>
+      mockProofAvailable &&
+      mockProofCurrent &&
+      proof !== null &&
+      proof === capability &&
+      proof.memberId === mockMemberId &&
+      proof.workspaceId === mockWorkspace?.id &&
+      proof.permissions.slice().sort().join(',') ===
+        mockWorkspace.permissions.slice().sort().join(','),
+  };
+}
+
 const panel = (conversationId = CONVERSATION_ID) => (
-  <AiCopilotPanel conversationId={conversationId} />
+  <AiCopilotPanel conversationId={conversationId} actorProof={actorProof()} />
 );
 
 /** Opens the panel and asks for a draft the way a seller does. */
@@ -171,6 +207,9 @@ beforeEach(() => {
   mockWorkspace = { id: WORKSPACE_ID, permissions: [...ALL_PERMISSIONS] };
   mockSelectionReady = true;
   mockSession = sessionFor();
+  mockMemberId = MEMBER_A;
+  mockProofAvailable = true;
+  mockProofCurrent = true;
   mockClient = {};
   mockSetString.mockResolvedValue(true);
   invalidateSpy = jest.spyOn(QueryClient.prototype, 'invalidateQueries');
@@ -196,6 +235,18 @@ describe('AiCopilotPanel', () => {
     expect(mockRequest).toHaveBeenCalledTimes(1);
     expect(mockRequest.mock.calls[0]?.[1]).toEqual(scopeIds);
     expect(mockRequest.mock.calls[0]?.[2]).toEqual({ signal: expect.any(AbortSignal) });
+  });
+
+  it('drops the old draft and callbacks on a same-session membership rebind', async () => {
+    mockRequest.mockResolvedValue(reply());
+    const view = await askForDraft();
+    expect(await screen.findByLabelText(REPLY_LABEL)).toBeOnTheScreen();
+    const oldCopy = retainPress('Copy reply');
+    mockMemberId = MEMBER_B;
+    await view.rerender(panel());
+    expect(screen.queryByLabelText(REPLY_LABEL)).toBeNull();
+    await act(async () => oldCopy());
+    expect(mockSetString).not.toHaveBeenCalled();
   });
 
   describe('identity and readiness', () => {
@@ -927,5 +978,32 @@ describe('AiCopilotPanel', () => {
     await askForDraft();
     await screen.findByText(/Draft only/);
     expect(buttonNames()).not.toMatch(FORBIDDEN_CONTROLS);
+  });
+});
+
+describe('AiCopilotPanel offline asking', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+  });
+
+  it('sends nothing while offline, says so, and does not fire a queued request on reconnect', async () => {
+    onlineManager.setOnline(false);
+    await askForDraft();
+    expect(await screen.findByText(/You are offline, so nothing was requested/i)).toBeOnTheScreen();
+    expect(mockRequest).not.toHaveBeenCalled();
+    await act(async () => onlineManager.setOnline(true));
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(REPLY_LABEL)).toBeNull();
+  });
+
+  it("asks again only on the seller's own press once online", async () => {
+    mockRequest.mockResolvedValue(reply());
+    onlineManager.setOnline(false);
+    await askForDraft();
+    await screen.findByText(/You are offline/i);
+    onlineManager.setOnline(true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText(REPLY_LABEL)).toBeOnTheScreen();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
   });
 });

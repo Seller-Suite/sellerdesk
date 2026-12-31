@@ -1,15 +1,17 @@
 import { requestAiProposal, useApiClient } from '@repo/api-client';
-import { useMutation } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
 
-import { AiCopilotRetiredError } from './utils';
+import { AiCopilotOfflineError, AiCopilotRetiredError } from './utils';
+
+let nextProposalVisitId = 0;
 
 type UseAiProposalOptions = {
   workspaceId: string;
   conversationId: string;
-  /** Identifies the authenticated scope; part of the mutation key so nothing is shared across scopes. */
+  /** Identifies the authenticated scope for late refusal reporting; never stored in the opaque mutation key. */
   scopeKey: string;
   /** Reads the live scope at call time: true only while this visit is current and its scope is still the actual one. */
   isLive: () => boolean;
@@ -17,6 +19,8 @@ type UseAiProposalOptions = {
   isAttemptCurrent: (attempt: number) => boolean;
   /** Called when the server refuses the request; the visit latches the refusal. */
   onRefusal: () => void;
+  /** Told with the scope key the request ran under, even after the panel is gone, when the server refuses it. */
+  onDenied?: (scopeKey: string) => void;
 };
 
 /**
@@ -33,29 +37,62 @@ export function useAiProposal({
   isLive,
   isAttemptCurrent,
   onRefusal,
+  onDenied,
 }: UseAiProposalOptions) {
   const client = useApiClient();
+  const queryClient = useQueryClient();
+  const [visitId] = useState(() => ++nextProposalVisitId);
+  // Opaque exact opening partition; no session/member/conversation or draft data in the cache key.
+  const mutationKey = useMemo(() => ['ai-copilot', 'proposal', visitId] as const, [visitId]);
+  const purge = useCallback(() => {
+    const cache = queryClient.getMutationCache();
+    for (const entry of cache.findAll({ mutationKey, exact: true })) cache.remove(entry);
+  }, [queryClient, mutationKey]);
   const controllerRef = useRef<AbortController | null>(null);
 
-  // Aborts the request in flight when the panel unmounts.
-  useEffect(() => () => controllerRef.current?.abort(), []);
+  // Abort and purge exact privately owned entries on retirement, before any successor can render.
+  useLayoutEffect(
+    () => () => {
+      controllerRef.current?.abort();
+      purge();
+    },
+    [purge]
+  );
 
   const mutation = useMutation({
-    mutationKey: ['ai-copilot', 'proposal', scopeKey],
+    mutationKey,
     retry: false,
     gcTime: 0,
+    // Never paused or queued: an offline request is refused below and does not run when the device reconnects.
+    networkMode: 'always',
     mutationFn: async (attempt: number) => {
       if (!isLive() || !isAttemptCurrent(attempt)) {
         throw new AiCopilotRetiredError();
       }
+      if (!onlineManager.isOnline()) {
+        throw new AiCopilotOfflineError();
+      }
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
-      const response = await requestAiProposal(
-        client,
-        { workspaceId, conversationId },
-        { signal: controller.signal }
-      );
+      let response;
+      try {
+        if (!isLive() || !isAttemptCurrent(attempt) || controller.signal.aborted) {
+          throw new AiCopilotRetiredError();
+        }
+        if (!onlineManager.isOnline()) throw new AiCopilotOfflineError();
+        response = await requestAiProposal(
+          client,
+          { workspaceId, conversationId },
+          { signal: controller.signal }
+        );
+      } catch (error) {
+        // Reported from here, not from the observer, so a refusal that arrives after the panel is gone still counts.
+        if (isPrivateReadRefusal(error)) {
+          onDenied?.(scopeKey);
+        }
+        throw error;
+      }
       // Accept the answer only for the same live visit, the newest attempt, and one nobody aborted.
       if (!isLive() || !isAttemptCurrent(attempt) || controller.signal.aborted) {
         throw new AiCopilotRetiredError();
@@ -68,7 +105,11 @@ export function useAiProposal({
       }
     },
   });
-  const { reset } = mutation;
+  const { reset: resetMutation } = mutation;
+  const reset = useCallback(() => {
+    resetMutation();
+    purge();
+  }, [resetMutation, purge]);
 
   /** Aborts the request in flight and clears the result, so nothing from it is shown later. */
   const cancel = useCallback(() => {
@@ -76,5 +117,5 @@ export function useAiProposal({
     reset();
   }, [reset]);
 
-  return { ...mutation, cancel };
+  return { ...mutation, reset, cancel };
 }
