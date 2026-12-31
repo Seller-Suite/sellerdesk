@@ -46,9 +46,19 @@ export const AI_COPILOT_ERROR_MESSAGES = {
   NO_ACCESS: 'You do not have access to the assistant for this conversation.',
   GONE: 'This conversation is no longer available.',
   NO_MESSAGES: 'This conversation has no messages the assistant can read yet.',
+  OFFLINE: 'You are offline, so nothing was requested. Reconnect and ask again.',
   RATE_LIMITED: 'Too many requests. Wait a moment and try again.',
   RETIRED:
     'The request was canceled because the conversation or your session changed. Nothing was drafted.',
   SCOPE: 'The draft was for a different conversation and was discarded. Please ask again.',
   GENERIC: 'Could not prepare a draft. Check your connection and try again.',
+} as const;
+
+/** Fixed text of the host that opens the panel from a conversation. */
+export const AI_COPILOT_HOST_STRINGS = {
+  OPEN: 'Assistant',
+  OPEN_HINT:
+    'Opens a draft-only assistant for this conversation. It never sends or creates anything.',
+  DIALOG_TITLE: 'Assistant',
+  CLOSE: 'Close assistant',
 } as const;

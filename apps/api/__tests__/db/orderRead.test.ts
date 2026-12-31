@@ -8,6 +8,7 @@ import {
   orders,
   productVariants,
   products,
+  workspaceMembers,
   type Database,
 } from '@repo/database';
 import { eq, sql } from 'drizzle-orm';
@@ -70,7 +71,7 @@ describe('order read API (real Postgres)', () => {
   function appFor(
     member: OrderTenant | null = tenant,
     role = WorkspaceRole.AGENT,
-    userId = tenant.memberId,
+    userId = tenant.userId,
     signedIn = true
   ) {
     return new Hono().route(
@@ -230,16 +231,21 @@ describe('order read API (real Postgres)', () => {
             appFor(tenant, WorkspaceRole.AGENT, randomUUID())
           )
         ).status
-      ).toBe(422);
+      ).toBe(404);
       expect(
         (
           await search(
             { search: 'cotton', status: 'new', limit: 1, cursor },
-            appFor(other),
+            appFor(other, WorkspaceRole.AGENT, other.userId),
             other.workspaceId
           )
         ).status
       ).toBe(422);
+      // The member's current stored role decides, so a promotion after the cursor was issued ends that cursor.
+      await db
+        .update(workspaceMembers)
+        .set({ role: WorkspaceRole.OWNER })
+        .where(eq(workspaceMembers.id, tenant.memberId));
       expect(
         (
           await search(
@@ -982,7 +988,15 @@ describe('order read API (real Postgres)', () => {
       const viaForeignPath = await detail(foreign.order.id, appFor(tenant), other.workspaceId);
       expect(viaForeignPath.status).toBe(404);
       expect(viaForeignPath.body.error.code).toBe('workspace_not_found');
-      expect((await detail(foreign.order.id, appFor(other), other.workspaceId)).status).toBe(200);
+      expect(
+        (
+          await detail(
+            foreign.order.id,
+            appFor(other, WorkspaceRole.AGENT, other.userId),
+            other.workspaceId
+          )
+        ).status
+      ).toBe(200);
     });
 
     it('rejects an order id that belongs to the right workspace only by sequence', async () => {

@@ -18,6 +18,7 @@ const request: ConfirmOrderRequest = {
   orderId,
   permissions: permissionsForRole(WorkspaceRole.AGENT),
 };
+const workspace = [{ id: workspaceId }];
 const actor = [{ role: WorkspaceRole.AGENT }];
 const stamp = new Date('2026-12-01T00:00:00.000Z');
 const order = {
@@ -106,21 +107,22 @@ describe('confirmOrder transaction', () => {
   it.each([[[]], [[{ role: 'unknown-test-role' }]]])(
     'denies stale or invalid actor before reading order',
     async (members) => {
-      const { db, calls } = createFakeDatabase([members]);
+      const { db, calls } = createFakeDatabase([workspace, members]);
       await expect(confirmOrder(db, request)).rejects.toMatchObject({ kind: 'forbidden' });
-      expect(argsOf(calls, 'for')).toHaveLength(1);
+      expect(argsOf(calls, 'for')).toHaveLength(2);
       expect(argsOf(calls, 'insert')).toEqual([]);
     }
   );
 
   it('returns not found after locking the actor and looking up the scoped order', async () => {
-    const { db, calls } = createFakeDatabase([actor, []]);
+    const { db, calls } = createFakeDatabase([workspace, actor, []]);
     await expect(confirmOrder(db, request)).rejects.toMatchObject({ kind: 'not_found' });
-    expect(argsOf(calls, 'for').map(([mode]) => mode)).toEqual(['share', 'update']);
+    expect(argsOf(calls, 'for').map(([mode]) => mode)).toEqual(['share', 'share', 'update']);
   });
 
   it('writes one reservation per line and one update per variant, then confirms', async () => {
     const { db, calls } = createFakeDatabase([
+      workspace,
       actor,
       [order],
       items,
@@ -150,6 +152,7 @@ describe('confirmOrder transaction', () => {
     expect(argsOf(calls, 'update')).toEqual([[productVariants], [orders]]);
     expect(argsOf(calls, 'for').map(([mode]) => mode)).toEqual([
       'share',
+      'share',
       'update',
       'share',
       'update',
@@ -157,7 +160,7 @@ describe('confirmOrder transaction', () => {
   });
 
   it('replays only a confirmed order with exactly matching per-line reservations and redacts inbox link', async () => {
-    const { db, calls } = createFakeDatabase([actor, [confirmed], items, reservations]);
+    const { db, calls } = createFakeDatabase([workspace, actor, [confirmed], items, reservations]);
     const result = await confirmOrder(db, {
       ...request,
       permissions: request.permissions.filter((p) => p !== 'inbox.read'),
@@ -173,17 +176,22 @@ describe('confirmOrder transaction', () => {
 
   it('rejects missing or mismatched reservation records instead of replaying a corrupt order', async () => {
     for (const recorded of [[], [{ ...reservations[0], quantity: 99 }, reservations[1]]]) {
-      const { db, calls } = createFakeDatabase([actor, [confirmed], items, recorded]);
+      const { db, calls } = createFakeDatabase([workspace, actor, [confirmed], items, recorded]);
       await expect(confirmOrder(db, request)).rejects.toThrow('order_reservation_missing');
       expect(argsOf(calls, 'update')).toEqual([]);
     }
   });
 
   it('rejects a cancelled order without touching variants', async () => {
-    const { db, calls } = createFakeDatabase([actor, [{ ...order, status: 'cancelled' }], items]);
+    const { db, calls } = createFakeDatabase([
+      workspace,
+      actor,
+      [{ ...order, status: 'cancelled' }],
+      items,
+    ]);
     await expect(confirmOrder(db, request)).rejects.toMatchObject({ kind: 'validation_failed' });
     expect(argsOf(calls, 'update')).toEqual([]);
-    expect(argsOf(calls, 'for')).toHaveLength(2);
+    expect(argsOf(calls, 'for')).toHaveLength(3);
   });
 
   it.each([
@@ -191,22 +199,31 @@ describe('confirmOrder transaction', () => {
     [[{ id: productId, status: 'archived' }], [level]],
     [product, [{ ...level, reserved: 8 }]],
   ])('rejects unavailable or insufficient stock before any write', async (products, variants) => {
-    const { db, calls } = createFakeDatabase([actor, [order], items, parent, products, variants]);
+    const { db, calls } = createFakeDatabase([
+      workspace,
+      actor,
+      [order],
+      items,
+      parent,
+      products,
+      variants,
+    ]);
     await expect(confirmOrder(db, request)).rejects.toMatchObject({ kind: 'validation_failed' });
     expect(argsOf(calls, 'insert')).toEqual([]);
     expect(argsOf(calls, 'update')).toEqual([]);
   });
 
   it('fails closed when variants or parent products disappear', async () => {
-    const missing = createFakeDatabase([actor, [order], items, [], []]);
+    const missing = createFakeDatabase([workspace, actor, [order], items, [], []]);
     await expect(confirmOrder(missing.db, request)).rejects.toThrow('order_variant_missing');
-    const changed = createFakeDatabase([actor, [order], items, parent, [], [level]]);
+    const changed = createFakeDatabase([workspace, actor, [order], items, parent, [], [level]]);
     await expect(confirmOrder(changed.db, request)).rejects.toThrow('order_product_changed');
     expect(argsOf(changed.calls, 'insert')).toEqual([]);
   });
 
   it('propagates a failed final state write instead of reporting success', async () => {
     const { db } = createFakeDatabase([
+      workspace,
       actor,
       [order],
       items,

@@ -276,32 +276,46 @@ export async function lockVariantLevels(
 
 /**
  * Confirms, inside the open transaction and before any order is read, that the acting member is still an
- * active member of this active workspace and that their stored role grants the permission. The member row
- * is share-locked until the transaction ends, so a concurrent removal waits for this write. Returns whether
- * the stored role may read the inbox, which the request's own claim can only narrow.
+ * active member of this active workspace and that their stored role grants the permission. The workspace
+ * row is share-locked first and the member row second (the one lock order every actor check uses), both until
+ * the transaction ends, so a deletion, removal, demotion or reassignment completed first is seen and one
+ * started later waits for this write. When the request carries the session's `userId`, the member row must
+ * belong to exactly that account, so a membership reassigned to someone else after sign-in is refused.
+ * Returns whether the stored role may read the inbox, which the request's own claim can only narrow.
  */
 export async function authorizeOrderActor(
   tx: Tx,
-  actor: { workspaceId: string; memberId: string },
+  actor: { workspaceId: string; memberId: string; userId?: string },
   permission: Permission
 ): Promise<boolean> {
-  const { workspaceId, memberId } = actor;
-  if (!actorIdSchema.safeParse(workspaceId).success || !actorIdSchema.safeParse(memberId).success) {
+  const { workspaceId, memberId, userId } = actor;
+  if (
+    !actorIdSchema.safeParse(workspaceId).success ||
+    !actorIdSchema.safeParse(memberId).success ||
+    (userId !== undefined && !actorIdSchema.safeParse(userId).success)
+  ) {
+    throw new OrderRequestError('forbidden');
+  }
+  const [workspace] = await tx
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.status, WorkspaceStatus.ACTIVE)))
+    .for('share');
+  if (!workspace) {
     throw new OrderRequestError('forbidden');
   }
   const [member] = await tx
     .select({ role: workspaceMembers.role })
     .from(workspaceMembers)
-    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
     .where(
       and(
         eq(workspaceMembers.workspaceId, workspaceId),
         eq(workspaceMembers.id, memberId),
-        isNull(workspaceMembers.removedAt),
-        eq(workspaces.status, WorkspaceStatus.ACTIVE)
+        userId === undefined ? undefined : eq(workspaceMembers.userId, userId),
+        isNull(workspaceMembers.removedAt)
       )
     )
-    .for('share', { of: workspaceMembers });
+    .for('share');
   if (!member || !isWorkspaceRole(member.role) || !roleHasPermission(member.role, permission)) {
     throw new OrderRequestError('forbidden');
   }

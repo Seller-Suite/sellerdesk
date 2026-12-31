@@ -26,6 +26,8 @@ export const CUSTOMER_SEGMENT_MESSAGES = {
   noTags: 'No tags yet',
   noTagsHint: 'Tags on your customers appear here, with how many customers carry each one.',
   tagsFailed: 'Could not load tags.',
+  tagUnavailable:
+    'This tag is no longer available. Try again to refresh access and load the current tags.',
   loadMoreTags: 'Load more tags',
   chooseTag: 'Choose a tag to see the customers who carry it.',
   backToTags: 'Back to tags',

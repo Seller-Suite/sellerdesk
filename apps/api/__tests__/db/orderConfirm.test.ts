@@ -772,8 +772,9 @@ describe('order confirmation and stock reservation (real Postgres)', () => {
         '/',
         createOrderRoutes({
           ...UNUSED_FULFILMENT_STEPS,
+          // The signed-in account is the one the member row belongs to, as the route now binds it.
           getSessionUser: async () => ({
-            id: randomUUID(),
+            id: member?.userId ?? randomUUID(),
             name: 'Seller',
             role: 'user',
           }),

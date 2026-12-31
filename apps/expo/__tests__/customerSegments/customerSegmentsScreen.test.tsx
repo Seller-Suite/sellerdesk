@@ -198,6 +198,32 @@ describe('tag picker', () => {
     expect(screen.queryByRole('button', { name: 'Load more tags' })).toBeNull();
   });
 
+  it('selects a currently loaded tag while its next tag page is still loading', async () => {
+    listTags.mockResolvedValueOnce({ ...TEST_TAGS_PAGE, nextCursor: 'tags_1' });
+    const waiting = deferRead();
+    await renderSegments();
+    await screen.findByRole('button', VIP_ROW);
+    listTags.mockReturnValueOnce(waiting.promise);
+    await fireEvent.press(screen.getByRole('button', { name: 'Load more tags' }));
+    await waitFor(() => expect(listTags).toHaveBeenCalledTimes(2));
+    await pickTag(VIP_ROW);
+    expect(await screen.findByText('TEST-ONLY Asha Buyer')).toBeOnTheScreen();
+    expect(searchSegment).toHaveBeenCalledTimes(1);
+    await act(async () => waiting.resolve({ items: [], nextCursor: null }));
+  });
+
+  it('selects a currently loaded tag despite a transient later tag-page failure', async () => {
+    listTags.mockResolvedValueOnce({ ...TEST_TAGS_PAGE, nextCursor: 'tags_1' });
+    await renderSegments();
+    await screen.findByRole('button', VIP_ROW);
+    listTags.mockRejectedValueOnce(new Error('TEST-ONLY detail'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Load more tags' }));
+    expect(await screen.findByText('Could not load tags.')).toBeOnTheScreen();
+    await pickTag(VIP_ROW);
+    expect(await screen.findByText('TEST-ONLY Asha Buyer')).toBeOnTheScreen();
+    expect(searchSegment).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps loaded tags and offers a retry when a later tag page fails transiently', async () => {
     listTags.mockResolvedValueOnce({ ...TEST_TAGS_PAGE, nextCursor: 'tags_1' });
     await renderSegments();

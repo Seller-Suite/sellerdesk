@@ -49,7 +49,12 @@ type Props = {
   ready: boolean;
   reader: CustomerSegmentReader;
   /** Exact current host proof: absence is unavailable, never a default-true native assumption. */
-  access?: { isCurrent: () => boolean; epoch: number; latch?: SegmentLatch };
+  access?: {
+    isCurrent: () => boolean;
+    epoch: number;
+    latch?: SegmentLatch;
+    onOpeningLost?: () => void;
+  };
   /** Called once per visit when the server refuses a read, so the caller can refresh the current authorization. */
   onAccessLost?: () => void;
 };
@@ -127,6 +132,14 @@ function SegmentReads({
     [queryClient, visitKey]
   );
 
+  // An opening-local refusal closes its partition too, even before an outer route unmounts.
+  useLayoutEffect(() => {
+    if (accessLost) {
+      void queryClient.cancelQueries({ queryKey: visitKey });
+      queryClient.removeQueries({ queryKey: visitKey });
+    }
+  }, [accessLost, queryClient, visitKey]);
+
   /** Moves to a new exact tag and search with the next generation; an unchanged filter keeps its generation. */
   const commitFilter = (tagId: string | null, nextSearch: string | null) => {
     const previous = latestFilter.current;
@@ -145,10 +158,23 @@ function SegmentReads({
     const live = queryClient.getQueryState<
       InfiniteData<Awaited<ReturnType<CustomerSegmentReader['listTags']>>>
     >(tags.queryKey);
+    // The observer flags can lag between an event and render. Consult the actual cache fetch metadata.
+    const fetchMore =
+      live?.fetchMeta && 'fetchMore' in live.fetchMeta ? live.fetchMeta.fetchMore : null;
+    const forward =
+      typeof fetchMore === 'object' &&
+      fetchMore !== null &&
+      'direction' in fetchMore &&
+      fetchMore.direction === 'forward';
+    const settled = live?.fetchStatus === 'idle' && live.status === 'success';
+    const laterPage =
+      forward &&
+      (live?.fetchStatus === 'fetching' ||
+        (live?.fetchStatus === 'idle' && live.status === 'error')) &&
+      !isPrivateReadRefusal(live?.error);
     if (
-      live?.fetchStatus !== 'idle' ||
-      live.status !== 'success' ||
-      !live.data?.pages.some((page) => page.items.some((item) => item.tagId === tagId))
+      (!settled && !laterPage) ||
+      !live?.data?.pages.some((page) => page.items.some((item) => item.tagId === tagId))
     )
       return;
     commitFilter(tagId, null);
@@ -288,7 +314,8 @@ function ActiveSegmentReads({
   const visit = useSegmentReadVisit(
     latch,
     () => access.isCurrent() && onlineManager.isOnline(),
-    identity
+    identity,
+    access.onOpeningLost
   );
   return <SegmentReads scope={scope} reader={reader} visit={visit} />;
 }

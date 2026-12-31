@@ -14,6 +14,7 @@ import {
   toLegacyPublicOrder,
   searchOrdersBodySchema,
   orderVersionPreconditionSchema,
+  permissionsForRole,
   restockReturnInputSchema,
   type FulfilmentMethod,
   type OrderDetail,
@@ -24,6 +25,7 @@ import { createMiddleware } from 'hono/factory';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 
+import { AUTH_MESSAGES } from '../../middleware/constants';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
 import { requirePermission } from '../../middleware/requirePermission';
@@ -53,7 +55,7 @@ import {
   ORDER_UNPACK_PERMISSION,
   ORDERS_ROUTE_SEGMENT,
 } from './constants';
-import { OrderRequestError } from './errors';
+import { OrderReadAccessError, OrderRequestError } from './errors';
 import type {
   OrderCanceller,
   OrderConfirmer,
@@ -109,7 +111,13 @@ function readFulfilmentRequest(c: Context<WorkspaceContext>) {
     return null;
   }
   const { workspaceId, memberId, permissions } = c.get('workspace');
-  return { workspaceId, memberId, permissions, orderId: orderId.data.toLowerCase() };
+  return {
+    userId: c.get('user').id,
+    workspaceId,
+    memberId,
+    permissions,
+    orderId: orderId.data.toLowerCase(),
+  };
 }
 
 /** Reports whether the caller asked, in `Accept`, for the contract that carries the fulfilment method and a null address. */
@@ -205,18 +213,49 @@ export function createOrderRoutes({
     await next();
     return undefined;
   });
+  /** Refuses a slow read if the validated session or exact workspace grant changed before its response. */
+  async function revalidateReadActor(c: Context<WorkspaceContext>) {
+    const { workspaceId, memberId, permissions } = c.get('workspace');
+    const userId = c.get('user').id;
+    const user = await getSessionUser(c.req.raw.headers);
+    if (user?.id !== userId) throw new OrderReadAccessError('unauthorized');
+    const membership = await findMembership(workspaceId, userId);
+    if (membership?.memberId !== memberId) throw new OrderReadAccessError('workspace_not_found');
+    const grants = permissionsForRole(membership.role);
+    if (
+      !grants.includes('orders.read') ||
+      [...grants].sort().join(',') !== [...permissions].sort().join(',')
+    ) {
+      throw new OrderReadAccessError('forbidden');
+    }
+    const finalUser = await getSessionUser(c.req.raw.headers);
+    if (finalUser?.id !== userId) throw new OrderReadAccessError('unauthorized');
+  }
+
   /** Refuses a legacy-contract caller before any write to an order it cannot represent, so no change is made behind a response it could not read. */
   const requireLegacyOrderSupport = createMiddleware<WorkspaceContext>(async (c, next) => {
     const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
     if (!wantsFulfilmentContract(c) && orderId.success) {
-      const { workspaceId, permissions } = c.get('workspace');
-      const order = await readOrder({
-        workspaceId,
-        permissions,
-        orderId: orderId.data.toLowerCase(),
-      });
-      if (order && !isLegacyRepresentable(order)) {
-        return refuseUnsupportedClient(c);
+      const { workspaceId, memberId, permissions } = c.get('workspace');
+      try {
+        const order = await readOrder({
+          workspaceId,
+          permissions,
+          actor: { userId: c.get('user').id, memberId },
+          orderId: orderId.data.toLowerCase(),
+        });
+        await revalidateReadActor(c);
+        if (order && !isLegacyRepresentable(order)) {
+          return refuseUnsupportedClient(c);
+        }
+      } catch (error) {
+        // This write preflight runs only after the workspace middleware admitted the actor.
+        // Retirement now is the existing mutation forbidden response, not a new workspace lookup.
+        // A null order is not this error; normal missing-order and initial cross-tenant 404s stay unchanged.
+        if (error instanceof OrderReadAccessError && error.kind === 'workspace_not_found') {
+          throw new OrderRequestError('forbidden');
+        }
+        throw error;
       }
     }
     await next();
@@ -225,6 +264,20 @@ export function createOrderRoutes({
   return new Hono<WorkspaceContext>()
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/${ORDERS_ROUTE_SEGMENT}`)
     .onError((error, c) => {
+      // A read whose actor no longer holds in its own snapshot answers like the workspace middleware does.
+      if (error instanceof OrderReadAccessError) {
+        if (error.kind === 'unauthorized') {
+          return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+        }
+        return error.kind === 'forbidden'
+          ? jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, 'You cannot do that in this workspace.')
+          : jsonError(
+              c,
+              404,
+              API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+              AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+            );
+      }
       if (!(error instanceof OrderRequestError)) {
         throw error;
       }
@@ -284,8 +337,15 @@ export function createOrderRoutes({
         return undefined;
       }),
       async (c) => {
-        const { workspaceId, permissions } = c.get('workspace');
-        return c.json(await listOrders({ workspaceId, permissions, query: c.req.valid('query') }));
+        const { workspaceId, memberId, permissions } = c.get('workspace');
+        const result = await listOrders({
+          workspaceId,
+          permissions,
+          actor: { userId: c.get('user').id, memberId },
+          query: c.req.valid('query'),
+        });
+        await revalidateReadActor(c);
+        return c.json(result);
       }
     )
     .post(
@@ -316,23 +376,30 @@ export function createOrderRoutes({
       async (c) => {
         const { workspaceId, memberId, permissions } = c.get('workspace');
         const { search, ...query } = c.req.valid('json');
-        return c.json(
-          await listOrders({
-            workspaceId,
-            permissions,
-            query,
-            search: { text: search, memberId, userId: c.get('user').id },
-          })
-        );
+        const result = await listOrders({
+          workspaceId,
+          permissions,
+          actor: { userId: c.get('user').id, memberId },
+          query,
+          search: { text: search, memberId, userId: c.get('user').id },
+        });
+        await revalidateReadActor(c);
+        return c.json(result);
       }
     )
     .get('/:orderId', requirePermission('orders.read'), async (c) => {
       // A malformed id is the same 404 as a missing or cross-workspace one, so ids reveal nothing.
       const orderId = orderIdSchema.safeParse(c.req.param('orderId'));
-      const { workspaceId, permissions } = c.get('workspace');
+      const { workspaceId, memberId, permissions } = c.get('workspace');
       const order = orderId.success
-        ? await readOrder({ workspaceId, permissions, orderId: orderId.data.toLowerCase() })
+        ? await readOrder({
+            workspaceId,
+            permissions,
+            actor: { userId: c.get('user').id, memberId },
+            orderId: orderId.data.toLowerCase(),
+          })
         : null;
+      if (orderId.success) await revalidateReadActor(c);
       if (!order) {
         return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, ORDER_MESSAGES.ORDER_NOT_FOUND);
       }
@@ -396,6 +463,7 @@ export function createOrderRoutes({
         }
         const { workspaceId, memberId, permissions } = c.get('workspace');
         const result = await confirmOrder({
+          userId: c.get('user').id,
           workspaceId,
           memberId,
           permissions,
@@ -616,6 +684,7 @@ export function createOrderRoutes({
         }
         const { workspaceId, memberId, permissions } = c.get('workspace');
         const result = await cancelOrder({
+          userId: c.get('user').id,
           workspaceId,
           memberId,
           permissions,

@@ -1,3 +1,5 @@
+import { ApiError } from '@repo/api-client';
+import { API_ERROR_CODES } from '@repo/contracts';
 import {
   onlineManager,
   useInfiniteQuery,
@@ -18,7 +20,7 @@ import type {
 import { parseSegmentMembersPage, parseSegmentTagsPage, StaleSegmentRead } from './utils';
 
 /** The mounted reader has a unique opaque partition; test-only readers can omit it and receive one locally. */
-export type SegmentReadVisit = PrivateReadVisit & { id?: number };
+export type SegmentReadVisit = PrivateReadVisit & { id?: number; refuseOpening?: () => void };
 
 /** Stops at the server end, a repeated cursor, or the bounded page limit. Never guesses an opaque cursor. */
 export function nextSegmentPage(
@@ -54,14 +56,15 @@ const TAGS_ALWAYS_LATEST: CustomerSegmentFilterGuard = { generation: 0, isLatest
 /**
  * Runs one read under the live visit. Before the request and again after it, a read whose request was aborted,
  * whose visit was retired or refused, or whose filter was superseded is thrown away as stale, so it never stores or
- * shows a success. A real 401, 403 or 404 still latches the visit when it arrives late, whatever state the read is in,
- * because it proves the same authentication was refused; a retired visit ignores it by itself.
+ * shows a success. A real late 401, 403 or 404 always latches shared authorization. Only an explicitly typed current
+ * segment-search missing tag closes its opening instead; ambiguous or retired errors remain conservative.
  */
 async function readUnderVisit<Page>(
-  visit: PrivateReadVisit,
+  visit: SegmentReadVisit,
   guard: CustomerSegmentFilterGuard,
   signal: AbortSignal,
-  read: () => Promise<Page>
+  read: () => Promise<Page>,
+  allowMissingTag = false
 ): Promise<Page> {
   const superseded = () =>
     signal.aborted || !onlineManager.isOnline() || !visit.isCurrent() || !guard.isLatest();
@@ -70,7 +73,22 @@ async function readUnderVisit<Page>(
   try {
     page = await read();
   } catch (error) {
-    if (isPrivateReadRefusal(error)) visit.refuse();
+    if (isPrivateReadRefusal(error)) {
+      // Only the live, explicitly typed missing-tag SEARCH response is opening-local.
+      // A retired or sanitized/ambiguous 404 still closes the shared authenticated identity.
+      if (
+        allowMissingTag &&
+        !superseded() &&
+        error instanceof ApiError &&
+        error.status === 404 &&
+        error.code === API_ERROR_CODES.NOT_FOUND &&
+        visit.refuseOpening
+      ) {
+        visit.refuseOpening();
+      } else {
+        visit.refuse();
+      }
+    }
     throw error;
   }
   if (superseded()) throw new StaleSegmentRead();
@@ -157,8 +175,8 @@ export function useSegmentTags(
  * Loads the members of one selected tag, optionally narrowed by one explicitly submitted search, a page at a time.
  * The tag, search and filter generation are all part of the key, so a change starts a fresh list. The visit, abort
  * and filter guard are checked before and after the request, so a superseded filter reads nothing and its success is
- * discarded. A page for another tag is a plain failure, and any 401, 403 or 404 latches the whole visit, even from a
- * superseded filter.
+ * discarded. A page for another tag is a plain failure. Only a live explicit missing-tag response closes the opening;
+ * a late or ambiguous refusal always closes the shared authorization identity.
  */
 export function useSegmentMembers(
   scope: CustomerSegmentScope,
@@ -183,20 +201,25 @@ export function useSegmentMembers(
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => {
       const selectedTagId = tagId ?? '';
-      return readUnderVisit(visit, guard, signal, async () =>
-        parseSegmentMembersPage(
-          await reader.searchSegment(
-            scope.workspaceId,
-            {
-              expectedMemberId: scope.memberId,
-              tagId: selectedTagId,
-              ...(search === null ? {} : { search }),
-              ...(pageParam ? { cursor: pageParam } : {}),
-            },
-            { signal }
+      return readUnderVisit(
+        visit,
+        guard,
+        signal,
+        async () =>
+          parseSegmentMembersPage(
+            await reader.searchSegment(
+              scope.workspaceId,
+              {
+                expectedMemberId: scope.memberId,
+                tagId: selectedTagId,
+                ...(search === null ? {} : { search }),
+                ...(pageParam ? { cursor: pageParam } : {}),
+              },
+              { signal }
+            ),
+            selectedTagId
           ),
-          selectedTagId
-        )
+        true
       );
     },
     getNextPageParam: nextSegmentPage,

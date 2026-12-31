@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { onlineManager } from '@tanstack/react-query';
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { CustomerSegmentScope } from './types';
 
@@ -109,11 +109,14 @@ export function nextSegmentVisitId() {
 export function useSegmentReadVisit(
   latch: SegmentLatch,
   isAuthorizedNow: () => boolean,
-  identity: object
+  identity: object,
+  onOpeningLost?: () => void
 ) {
   const instance = useMemo(() => ({ id: nextSegmentVisitId(), identity }), [identity]);
   const current = useRef<object | null>(null);
-  const refused = useSegmentRefusal(latch);
+  const sharedRefused = useSegmentRefusal(latch);
+  const [openingLatch] = useState(createSegmentLatch);
+  const openingRefused = useSegmentRefusal(openingLatch);
   useLayoutEffect(() => {
     current.current = instance;
     return () => {
@@ -122,9 +125,28 @@ export function useSegmentReadVisit(
   }, [instance]);
   return {
     id: instance.id,
-    refused,
+    refused: sharedRefused || openingRefused,
     refuse: latch.refuse,
-    isCurrent: () => current.current === instance && !latch.isRefused() && isAuthorizedNow(),
+    refuseOpening: onOpeningLost
+      ? () => {
+          if (
+            current.current !== instance ||
+            latch.isRefused() ||
+            openingLatch.isRefused() ||
+            !isAuthorizedNow()
+          ) {
+            latch.refuse();
+            return;
+          }
+          openingLatch.refuse();
+          onOpeningLost();
+        }
+      : undefined,
+    isCurrent: () =>
+      current.current === instance &&
+      !latch.isRefused() &&
+      !openingLatch.isRefused() &&
+      isAuthorizedNow(),
   };
 }
 

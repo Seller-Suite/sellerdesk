@@ -208,31 +208,73 @@ describe('refusal and authorization refresh', () => {
     ).toHaveLength(1);
   });
 
-  it('latches on a 404 member read and reads nothing again for that visit', async () => {
+  it('closes and purges a live missing-tag search opening, then explicitly reacquires proof and tags', async () => {
     await render(<CustomerSegmentsRoute client={segmentClient} onlineProof={verifiedOnline} />, {
       wrapper: Wrapper,
     });
     await fireEvent.press(await screen.findByRole('button', VIP_ROW));
+    await screen.findByText('TEST-ONLY Asha Buyer');
     mockSearch.mockRejectedValueOnce(new ApiError(404, 'not_found', 'TEST-ONLY'));
     const invalidate = jest.spyOn(client, 'invalidateQueries');
     await fireEvent.changeText(screen.getByLabelText('Search segment customers'), 'Asha');
     await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL);
-    await waitFor(() =>
-      expect(invalidate).toHaveBeenCalledWith({
-        queryKey: ['workspaces', 'test-user'],
-        exact: true,
-      })
-    );
-    mockTags.mockClear();
-    mockSearch.mockClear();
-    await act(async () => {
-      await client.refetchQueries({ queryKey: ['customer-segments'] });
-    });
-    expect(mockTags).not.toHaveBeenCalled();
-    expect(mockSearch).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(REFUSAL);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/This tag is no longer available/);
+    expect(screen.queryByText('TEST-ONLY Asha Buyer')).toBeNull();
+    expect(screen.queryByRole('button', VIP_ROW)).toBeNull();
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(client.getQueryCache().findAll({ queryKey: ['customer-segments'] })).toEqual([]);
+    expect(mockCapability).toHaveBeenCalledTimes(1);
+    expect(mockTags).toHaveBeenCalledTimes(1);
+    const before = mockSearch.mock.calls.length;
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', VIP_ROW)).toBeOnTheScreen();
+    expect(mockCapability).toHaveBeenCalledTimes(2);
+    expect(mockTags).toHaveBeenCalledTimes(2);
+    expect(mockSearch).toHaveBeenCalledTimes(before);
   });
+
+  it.each(['workspace_not_found', 'unknown_error'])(
+    'latches a current ambiguous or authorization 404 (%s) for the shared identity',
+    async (code) => {
+      await render(<CustomerSegmentsRoute client={segmentClient} onlineProof={verifiedOnline} />, {
+        wrapper: Wrapper,
+      });
+      mockSearch.mockRejectedValueOnce(new ApiError(404, code, 'TEST-ONLY'));
+      await fireEvent.press(await screen.findByRole('button', VIP_ROW));
+      expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL);
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(mockCapability).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['unknown_error', 'not_found'])(
+    'latches a late retired 404 (%s), including a sanitized refusal, across the same-auth gap',
+    async (code) => {
+      const slow = deferRead();
+      mockSearch.mockReturnValueOnce(slow.promise);
+      const view = await render(
+        <CustomerSegmentsRoute client={segmentClient} onlineProof={verifiedOnline} />,
+        {
+          wrapper: Wrapper,
+        }
+      );
+      await fireEvent.press(await screen.findByRole('button', VIP_ROW));
+      await waitFor(() => expect(mockSearch).toHaveBeenCalledTimes(1));
+      mockPending = true;
+      await view.rerender(
+        <CustomerSegmentsRoute client={segmentClient} onlineProof={verifiedOnline} />
+      );
+      await act(async () => slow.reject(new ApiError(404, code, 'Request failed')));
+      mockPending = false;
+      await view.rerender(
+        <CustomerSegmentsRoute client={segmentClient} onlineProof={verifiedOnline} />
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent(REFUSAL);
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(mockTags).toHaveBeenCalledTimes(1);
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+    }
+  );
 });
 
 describe('current authorization and identity', () => {

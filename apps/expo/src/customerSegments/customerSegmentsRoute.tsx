@@ -79,7 +79,10 @@ function AuthorizedSegmentOpening({
 }) {
   const api = useApiClient();
   const queryClient = useQueryClient();
-  const [id] = useState(nextSegmentVisitId);
+  const [id, setId] = useState(nextSegmentVisitId);
+  const activeId = useRef(id);
+  const [closed, setClosed] = useState(false);
+  const closedNow = useRef(false);
   const key = useMemo(() => ['customer-segment-actor-proof', id] as const, [id]);
   const alive = useRef(false);
   const denied = useSegmentRefusal(latch, onAccessLost);
@@ -98,10 +101,40 @@ function AuthorizedSegmentOpening({
     };
   }, [queryClient, key]);
   // This guard is consulted immediately before actual transport and after a deferred reply, not only in render.
-  const isLive = () => alive.current && !latch.isRefused() && onlineCurrent();
+  const isLive = () =>
+    alive.current &&
+    activeId.current === id &&
+    !closedNow.current &&
+    !latch.isRefused() &&
+    onlineCurrent();
+  const closeMissingTag = () => {
+    if (!isLive()) {
+      latch.refuse();
+      return;
+    }
+    closedNow.current = true;
+    setClosed(true);
+    void queryClient.cancelQueries({ queryKey: key, exact: true });
+    queryClient.removeQueries({ queryKey: key, exact: true });
+  };
+  const reopen = () => {
+    if (
+      !alive.current ||
+      !closedNow.current ||
+      activeId.current !== id ||
+      latch.isRefused() ||
+      !onlineCurrent()
+    )
+      return;
+    const nextId = nextSegmentVisitId();
+    activeId.current = nextId;
+    closedNow.current = false;
+    setId(nextId);
+    setClosed(false);
+  };
   const query = useQuery({
     queryKey: key,
-    enabled: !denied,
+    enabled: !denied && !closed,
     retry: false,
     gcTime: 0,
     staleTime: 0,
@@ -131,6 +164,8 @@ function AuthorizedSegmentOpening({
   });
   if (denied || latch.isRefused())
     return <SegmentRouteNotice message={CUSTOMER_SEGMENT_MESSAGES.forbidden} />;
+  if (closed)
+    return <SegmentRouteNotice message={CUSTOMER_SEGMENT_MESSAGES.tagUnavailable} retry={reopen} />;
   if (query.isError)
     return (
       <SegmentRouteNotice
@@ -160,7 +195,7 @@ function AuthorizedSegmentOpening({
       scope={{ ...scope, memberId: proof.capability.memberId }}
       ready
       reader={reader}
-      access={{ latch, epoch: proof.epoch, isCurrent: current }}
+      access={{ latch, epoch: proof.epoch, isCurrent: current, onOpeningLost: closeMissingTag }}
       onAccessLost={onAccessLost}
     />
   );
