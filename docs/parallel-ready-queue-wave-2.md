@@ -172,3 +172,134 @@ acceptance and blocked prerequisites. If a real independent module is blocked, p
 resolve the specific dependency and move another ready module forward. Policy/provider/durable migration items remain
 held, not reimplemented with invented assumptions. Explicitly flag if fewer than 20 real independent modules remain;
 never report queued tabs as active. Keep roadmap current as main moves, not repetitive logs.
+
+## Wave 3 — complete authoritative workflows and integration (planned)
+
+This extends the W19–W32 execution plan in #134, not a new product specification or a claim that these workers are running.
+Start from the actual current main and reuse the exact reviewed staged artifacts. Each packet below is a complete vertical
+delivery scope with one feature owner and explicit shared-path ownership; a queued packet remains queued until prerequisites
+resolve. Plan/provider/retention/metric decisions, live gates, real sends, payments, credentials and deployment remain separately
+authorized. Do not create substitute tasks merely to reach a worker count.
+
+**W33 Authoritative workspace capability read — ready after current route owner releases.** Own
+`apps/api/src/modules/workspaces/writeCapabilities.ts`, its workspace route/dependency slice, focused API/DB tests; coordinate
+with W19–W32 workspace owner, no new capability or gate. Existing projection consumes middleware `WorkspaceAccess`; re-read
+active workspace currency and exact live member/user, intersect current role with claimed grants in one private read-only
+repeatable-read snapshot before returning the existing strict capability shape.
+
+Acceptance: disposable PG actor rebind, missing/removed member, demotion, inactive workspace, currency change/unsupported
+currency, permission intersection and independent manual/shared/catalog/stock gate matrix; actual Hono/typed client no-store
+and refusal, mounted capability hook rejects stale proof. No runtime flag change, no claiming capability is authorization.
+
+**W34 Authoritative order lifecycle from mounted detail — queued until W22/current mutable owner and W33.** Coordinate W22
+order read owner and one mutable order-route/type owner: existing `orders/utils.ts` `authorizeOrderActor`, `routes.ts`,
+transition request types and existing cancel/confirm/fulfil/return/restock services;
+`packages/orders/src/components/orderActionsPanel.tsx`, cancel dialog, `hooks/useOrderStep.ts` and targeted tests. Bind actual
+session user to current active workspace, workspace-before-member lock order, live role intersect claim; preserve exact existing
+transition/stock/payment semantics and server version/CAS. Mounted explicit action and fresh settled detail/current
+capability/proof, exact actor/order/visit, synchronous one-flight and no stale confirmation.
+
+Acceptance: real PG rebind/demotion/removal/inactive workspace, CAS/concurrency, retry/idempotency, stock reservation/deduction/
+restock invariants and rollback; actual API wrappers and mounted 320/390/1280 tests for stale/retired callback, selected order/
+session/client/ABA, error/unknown → authoritative read and explicit fresh decision. No automatic retry, new transition,
+implicit restock or newly enabled gate. Coordinate restock/settlement owners, do not rewrite their workflows.
+
+**W35 Serial durable write recovery and host integration — queued behind W33/W34, approved durable retention/PII policy, native
+connectivity semantics and central migration order.** Reuse reviewed staged manual-order/product-create/stock-adjust/settlement
+coordinators and exact receipt boundaries; a single recovery/migration/host integration owner (journal currently through 0024;
+variant draft0025 is not approved). Define reviewed operation-scoped durable key/receipt and atomic claim/reconcile across tabs,
+devices and restarts using existing contracts, with explicit unknown and expired outcomes; preserve irreversible state and
+server-side idempotency. Integrate actual guarded hosts only after durable proofs.
+
+Acceptance: no schema allocation, migration execution or gate change until exact approval. Real disposable fresh/upgrade PG,
+same-key concurrent requests and restart recovery, client-scope/actor change, expiry/purge, unknown/confirmed/no-op, retained
+presses and offline no replay; mounted actual forms with fresh proof and authorized receipt, no duplicate stock/payment/order.
+No local-only marker presented as recovery.
+
+**W36 Serial invoice/customer/variant legal-retention integration — queued until owner-approved legal/GST/deletion/retention
+and central migration sequence.** Reuse staged invoice/private PDF/share, named customer/create/guest boundary, variant archives
+and customer privacy foundations; single schema/migration owner coordinates W35 and current journal, invoice/variant/customer
+feature owners own their separate files. Implement only explicit approved consent, retention/erasure/redaction/FK and
+invoice/GST/number/version/source policy, preserving historical order/finance snapshots; no invented legal values, guest
+identity, tax, balance, or payment evidence.
+
+Acceptance: real disposable fresh+upgrade PG, concurrent numbering and rollback, erasure impact and lawful retention/redaction
+tests, private storage authorization and strict typed API, stale/actor-scoped UI review. No live invoice issuance/PDF sharing,
+customer erasure, archival or production activation; staged read-only counts remain valid.
+
+**W37 Actual read-only billing account/entitlement review — queued behind explicit owner/permission/data disclosure policy and
+Settings owner.** Existing `packages/database/src/schema/billing.ts`, `apps/api/src/modules/entitlements/utils.ts` current
+account/subscription snapshot and plan contracts, new entitlement-specific read service/contract/client and Settings UI; central
+route/barrels only by integration owner. Return only approved owner/member-facing active subscription facts and actual limits,
+not static catalogue or inferred active plan. Separate workspace membership and billing-account ownership; `plan.view` alone
+does not establish what another billing owner may see.
+
+Acceptance: real PG owner/membership, suspended/missing/unknown plan or invalid snapshot, account isolation, permission removal
+and no-write proof; typed no-store and mounted loading/empty/forbidden/error state. No account auto-create, upgrade/purchase,
+payment, provider, subscription mutation or new plan entitlement.
+
+**W38 Activate the draft-only seller assist host (synthetic only) — queued until canonical Inbox and W39 shared contract review.**
+Existing `apps/expo/src/aiCopilot/*` and typed `POST .../ai-copilot/.../proposals`; new host adapter and tests, one central
+Inbox seam after canonical owner. Explicit request on selected current conversation, editable-copy/reject/handoff, draft-order
+non-executable preview; current `agent:null` remains unavailable/503 with no fake suggestion, no provider sends or
+order/stock/payment writes.
+
+Acceptance: mounted actual selected-conversation/session/client/workspace/grant/opening proof, stale callback and cancellation/
+late result, workspace refusal, synthetic typed transport; real backend actor/scope tests and W39 fixtures. No hosted provider
+until approved model, rate limit, actual server session-id binding and audit/retention policy. W38+W39 are one vertical AI
+program, not two conflicting host owners.
+
+**W39 AI provider-port reliability and data minimization — ready after AI owner checks existing coverage; combine with W38 rather
+than duplicate covered cases.** Existing `apps/api/src/modules/aiAgent/{proposeAction,repository,routes}.ts`, provider-neutral
+contracts and synthetic harness. Own agent-specific server tests and reviewed narrowly needed corrections, no host files.
+Validate message/context bounds, no private/deleted/failed content, untrusted input cannot request execution/extra scope, fresh
+catalog truth, strict proposal/handoff and no leaking provider error/customer text.
+
+Acceptance: synthetic injected provider only, real disposable PG tenant/actor/current membership before and after proposal,
+timeout/malformed/unavailable/stale catalogue, no execution/stock/payment or real network. Provider authorization and
+audit/retention remain separate; no automated reply or customer-confirmed execution.
+
+**W40 Provider-independent setup/operational readiness — queued behind W19–32 setup/Settings owner and current channel work.**
+Existing `apps/expo/src/inboxSetup/inboxSetupRoute.tsx`, `packages/inbox-readiness` host and private receipt-health service;
+own actual route/diagnostic UI and tests, central Settings link. Display only stored/readiness facts and explicit unknown/
+not-ready; no credential/provider data, actual live connectivity claim, replay or connect.
+
+Acceptance: disposable PG receipt states/dead/unbound/tenant isolation and read-only assertions, actual Hono/typed client no-store,
+exact actor/readiness, offline concealed stale result and retained refresh, mounted responsive/keyboard tests. No live provider
+credentials, migration, replay, send or gate activation.
+
+**W41 Product to per-variant stock ledger journey — queued until catalog and Inventory owners release.** Existing
+`catalog/catalogScreen.tsx` product-specific variants and Inventory `stockWorkspace/stockVariantDetail`, `stockHistory`; own
+new `catalog/variantStockLink/*` and isolated tests, central minimal navigation handoff only. Navigate from authorized actual
+variant to exact matching ledger, typed workspace/variant id only, not customer/SKU/name in URL or cache. Preserve independent
+optional ledger-field masks and return to same catalog search/focus.
+
+Acceptance: real PG wrong tenant/missing/archived variant and ledger field masking, actual typed client, narrow/wide mounted flow,
+stale link/refusal/scope and back/focus. No new endpoint unless contract gap verified, no stock edit, fabricated balance or
+aggregation.
+
+**W42 Integrated canonical release restart/rollback acceptance — queued until relevant actual main and W33–41 acceptance; may
+prepare isolated test plan now, not rerun existing suites for appearance.** Separate test-only `apps/api/__tests__/db`, fixture
+and actual Expo route acceptance owners. Reuse #129, #130, #132, #133 and later merged flows; synthetic in-process API and
+disposable local PG only. Cross-surface restart/replay, current actor/session/client and readiness transitions, no stale PII
+or accidental default-off gate, no duplicated mutation on unknown results, actual rollback/fresh read.
+
+Acceptance: require actual complete supported journey, strict response/zero-write snapshots, isolated fresh+upgrade PG, mobile/
+web responsive evidence and exact CI. Explicitly mark held invoice/share/provider/AI or recovery parts as withheld, never
+simulate success. No deployment or live data.
+
+### Sequencing and ownership
+
+- W33 before W34 and any W35 guarded host. W22 read path and W34 mutable path are separate; the central order owner serializes
+  shared routes/types and exact context changes. W35 and W36 share one migration queue; no provisional slot enters main without
+  exact schema/snapshot/journal and disposable fresh/upgrade validation. W37 is a permission-policy-dependent read-only feature,
+  not plan checkout.
+- W38 and W39 share one contract program; only W38 edits the host. W40 waits for the current setup owner, W41 for catalog/Inventory
+  ownership, W42 consumes verified actual main and owns new tests only. Keep each worktree/PR independent and preserve current main
+  when reconciling exports. Recheck actual running tasks/files/credits before assignment; queued or blocked packets are not active
+  workers.
+- Reports/Overview KPI definitions remain a product decision (P1-06); do not invent revenue, order/stock aggregates, timezone
+  bucketing, currency conversion or customer balance. Use only already approved actual read-only facts while the owner decides.
+  Each delivered packet requires exact-head independent review, all required CI (including real PG where applicable), immediate
+  `@coderabbitai full review` on new code PRs, normal merge, and no production activation. A merged staged packet is not a
+  released capability.
