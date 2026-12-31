@@ -28,6 +28,36 @@ function mergeRequestHeaders(input: RequestInfo | URL, init?: RequestInit): Head
   return headers;
 }
 
+/** Reports cancellation without depending on native AbortSignal.reason or throwIfAborted support. */
+function requestAborted(): Error {
+  const error = new Error('Request aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+/** Retains only the authoritative HTTP refusal status when a caller has retired. */
+function retiredRefusal(response: Response): Response {
+  return new Response(null, { status: response.status });
+}
+
+/** Checks the effective request signal before reading credentials or dispatching a request. */
+function requireActiveRequest(signal?: AbortSignal | null) {
+  if (signal?.aborted) throw requestAborted();
+}
+
+/** Lets an abandoned request stop waiting even if a credential lookup or transport ignores cancellation. */
+function waitForRequest<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return work;
+  let onAbort: () => void = () => undefined;
+  return new Promise<T>((resolve, reject) => {
+    onAbort = () => reject(requestAborted());
+    signal.addEventListener('abort', onAbort, { once: true });
+    // Observe both outcomes even after cancellation, so a late rejection is never unhandled.
+    work.then(resolve, reject);
+    if (signal.aborted) onAbort();
+  }).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
 // Wraps fetch so web sends browser cookies, native sends the stored session cookie, and a 401 re-checks the session once at a time.
 export function createAuthenticatedFetch(
   options: ApiAuthOptions,
@@ -54,22 +84,62 @@ export function createAuthenticatedFetch(
     return pendingSessionCheck;
   };
 
-  // Sends the request with the right credentials for the platform and reacts to a 401 without replaying it.
+  // Sends only current session credentials, bypasses caches and reacts to a current 401 without replaying it.
   const authenticatedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    let response: Response;
-
-    if (options.usesBrowserCookies) {
-      response = await baseFetch(input, { ...init, credentials: 'include' });
-    } else {
-      const headers = mergeRequestHeaders(input, init);
-      const cookie = await options.getCookie?.();
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    requireActiveRequest(signal);
+    const headers = mergeRequestHeaders(input, init);
+    // A reused Request or caller-supplied init must not carry an earlier account's Cookie.
+    // Web uses the browser cookie jar; native attaches only the current value from the host.
+    headers.delete('Cookie');
+    if (!options.usesBrowserCookies) {
+      const cookie = await waitForRequest(Promise.resolve(options.getCookie?.()), signal);
+      requireActiveRequest(signal);
       if (cookie) headers.set('Cookie', cookie);
-      response = await baseFetch(input, { ...init, headers, credentials: 'omit' });
     }
 
-    if (response.status === 401) await checkSessionOnce();
-
-    return response;
+    requireActiveRequest(signal);
+    let response: Response;
+    try {
+      // Do not race the dispatched transport against abort: a real late access refusal
+      // must still reach the caller's current-authorization-visit latch.
+      response = await baseFetch(input, {
+        ...init,
+        headers,
+        signal,
+        cache: 'no-store',
+        credentials: options.usesBrowserCookies ? 'include' : 'omit',
+      });
+    } catch (error) {
+      // Preserve an actual transport cancellation. An unrelated late error does not
+      // become a new error in a retired caller.
+      if (
+        signal?.aborted &&
+        !(
+          typeof error === 'object' &&
+          error !== null &&
+          'name' in error &&
+          error.name === 'AbortError'
+        )
+      )
+        throw requestAborted();
+      throw error;
+    }
+    const refusal = response.status === 401 || response.status === 403 || response.status === 404;
+    if (signal?.aborted) {
+      if (refusal) return retiredRefusal(response);
+      throw requestAborted();
+    }
+    // An already-started recheck is shared with other requests. Cancellation stops
+    // only this wait, without erasing the concrete 401 or starting a fresh recheck.
+    if (response.status === 401) {
+      try {
+        await waitForRequest(checkSessionOnce(), signal);
+      } catch (error) {
+        if (!signal?.aborted) throw error;
+      }
+    }
+    return signal?.aborted ? retiredRefusal(response) : response;
   };
 
   return authenticatedFetch as typeof fetch;

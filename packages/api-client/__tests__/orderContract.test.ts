@@ -82,6 +82,24 @@ describe('the typed client names the order contract it understands', () => {
     expect(requests[1]!.headers.get('accept')).toBe('application/json');
   });
 
+  it('keeps the typed order media contract without forwarding a caller-supplied retired Cookie', async () => {
+    const { requests, fetch } = recordingFetch(() =>
+      Response.json({ order: { ...COURIER, payment } })
+    );
+    const client = createApiClient('http://api.test', {
+      fetch,
+      auth: { usesBrowserCookies: false, getCookie: () => null },
+    });
+    await client.api.workspaces[':workspaceId'].orders[':orderId'].$get(
+      { param: scope },
+      { headers: { Cookie: 'retired=TEST-ONLY' } }
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.headers.get('accept')).toBe(ORDER_CONTRACT_ACCEPT_VALUE);
+    expect(requests[0]!.headers.has('cookie')).toBe(false);
+    expect(requests[0]!.cache).toBe('no-store');
+  });
+
   it('uses the global fetch when none is given', async () => {
     const original = globalThis.fetch;
     const calls: string[] = [];

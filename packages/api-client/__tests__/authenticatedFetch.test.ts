@@ -284,3 +284,176 @@ describe('createApiClient with auth options', () => {
     expect(baseFetch.mock.calls[0]?.[1]?.credentials).toBe('include');
   });
 });
+
+describe('private authenticated transport boundary', () => {
+  it.each([true, false])(
+    'retires caller cookies and cache options (web=%s)',
+    async (usesBrowserCookies) => {
+      const baseFetch = createFetchMock();
+      const getCookie = jest.fn(() => null);
+      const authenticatedFetch = createAuthenticatedFetch(
+        { usesBrowserCookies, getCookie },
+        baseFetch
+      );
+      await authenticatedFetch(
+        new Request('http://api.test/private', {
+          headers: { Cookie: 'retired=secret', 'X-Keep': 'request' },
+        }),
+        { headers: { Cookie: 'another=retired', 'X-Init': 'init' }, cache: 'force-cache' }
+      );
+      const init = baseFetch.mock.calls[0]![1];
+      expect(new Headers(init?.headers).has('Cookie')).toBe(false);
+      expect(new Headers(init?.headers).get('X-Keep')).toBe('request');
+      expect(new Headers(init?.headers).get('X-Init')).toBe('init');
+      expect(init?.cache).toBe('no-store');
+      expect(init?.credentials).toBe(usesBrowserCookies ? 'include' : 'omit');
+      expect(getCookie).toHaveBeenCalledTimes(usesBrowserCookies ? 0 : 1);
+    }
+  );
+
+  it('pre-aborted Request never reads credentials or dispatches', async () => {
+    const controller = new AbortController();
+    const baseFetch = createFetchMock();
+    const getCookie = jest.fn(() => 'current=1');
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: false, getCookie },
+      baseFetch
+    );
+    controller.abort();
+    await expect(
+      authenticatedFetch(new Request('http://api.test/private', { signal: controller.signal }))
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getCookie).not.toHaveBeenCalled();
+    expect(baseFetch).not.toHaveBeenCalled();
+  });
+
+  it('retires a pending native cookie lookup promptly without dispatching its late result', async () => {
+    const controller = new AbortController();
+    const baseFetch = createFetchMock();
+    let finish!: (cookie: string) => void;
+    const getCookie = jest.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: false, getCookie },
+      baseFetch
+    );
+    const pending = authenticatedFetch('http://api.test/private', { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    finish('retired=secret');
+    await Promise.resolve();
+    expect(baseFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404])(
+    'preserves a real late refusal %s without starting a retired session recheck',
+    async (status) => {
+      const controller = new AbortController();
+      let finish!: (response: Response) => void;
+      const baseFetch = jest.fn<Promise<Response>, FetchArgs>(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const onUnauthorized = jest.fn();
+      const authenticatedFetch = createAuthenticatedFetch(
+        { usesBrowserCookies: true, onUnauthorized },
+        baseFetch
+      );
+      const pending = authenticatedFetch('http://api.test/private', { signal: controller.signal });
+      expect(baseFetch).toHaveBeenCalledTimes(1);
+      controller.abort();
+      finish(
+        new Response('TEST-ONLY retired private body', {
+          status,
+          headers: { 'X-Private': 'TEST-ONLY' },
+        })
+      );
+      const refusal = await pending;
+      expect(refusal.status).toBe(status);
+      expect(await refusal.text()).toBe('');
+      expect(refusal.headers.has('X-Private')).toBe(false);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(baseFetch).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('suppresses a successful private response from an abort-ignoring transport', async () => {
+    const controller = new AbortController();
+    let finish!: (response: Response) => void;
+    const baseFetch = jest.fn<Promise<Response>, FetchArgs>(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const authenticatedFetch = createAuthenticatedFetch({ usesBrowserCookies: true }, baseFetch);
+    const pending = authenticatedFetch('http://api.test/private', { signal: controller.signal });
+    controller.abort();
+    finish(Response.json({ private: 'TEST-ONLY' }));
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('does not surface an unrelated late transport failure after cancellation', async () => {
+    const controller = new AbortController();
+    let fail!: (error: Error) => void;
+    const baseFetch = jest.fn<Promise<Response>, FetchArgs>(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        })
+    );
+    const authenticatedFetch = createAuthenticatedFetch({ usesBrowserCookies: true }, baseFetch);
+    const pending = authenticatedFetch('http://api.test/private', { signal: controller.signal });
+    controller.abort();
+    fail(new Error('TEST-ONLY late private failure'));
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError', message: 'Request aborted' });
+  });
+
+  it('cancels one caller waiting on a shared 401 recheck without replaying either', async () => {
+    const controller = new AbortController();
+    const baseFetch = jest.fn<Promise<Response>, FetchArgs>(
+      async () =>
+        new Response('TEST-ONLY active refusal details', {
+          status: 401,
+          headers: { 'X-Safe-Active': '1' },
+        })
+    );
+    let finish!: () => void;
+    let started!: () => void;
+    const checking = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const onUnauthorized = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+          started();
+        })
+    );
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: true, onUnauthorized },
+      baseFetch
+    );
+    const first = authenticatedFetch('http://api.test/a', { signal: controller.signal });
+    const second = authenticatedFetch('http://api.test/b');
+    await checking;
+    controller.abort();
+    const retired = await first;
+    expect(retired.status).toBe(401);
+    expect(await retired.text()).toBe('');
+    expect(retired.headers.has('X-Safe-Active')).toBe(false);
+    finish();
+    const active = await second;
+    expect(active.status).toBe(401);
+    expect(await active.text()).toBe('TEST-ONLY active refusal details');
+    expect(active.headers.get('X-Safe-Active')).toBe('1');
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(baseFetch).toHaveBeenCalledTimes(2);
+  });
+});
