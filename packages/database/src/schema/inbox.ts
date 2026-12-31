@@ -17,6 +17,7 @@ import {
   check,
   primaryKey,
 } from 'drizzle-orm/pg-core';
+import { users } from './auth';
 import { workspaces, workspaceMembers } from './workspaces';
 import { inList } from './utils';
 export const inboxItemSeq = pgSequence('inbox_item_seq');
@@ -789,6 +790,8 @@ export const inboxConnectAttempts = pgTable(
       .notNull()
       .references(() => workspaces.id),
     memberId: uuid('member_id').notNull(),
+    // The signed-in user who started the attempt; null for rows written before it was recorded, which never authorize a completion.
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
     channelType: text('channel_type', { enum: domain.INBOX_CHANNEL_TYPES }).notNull(),
     reconnectChannelId: uuid('reconnect_channel_id'),
     ticketHash: text('ticket_hash').notNull(),
