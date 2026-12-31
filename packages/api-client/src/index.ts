@@ -98,3 +98,5 @@ export {
   type ConversationScope,
   type InboxAssignmentClient,
 } from './inboxAssignment';
+
+export { listInboxChannelRoster } from './inboxChannelRoster';

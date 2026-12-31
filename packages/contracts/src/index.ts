@@ -235,3 +235,5 @@ export * from './aiCopilot/proposal';
 export * from './inboxAssignment';
 
 export * from './receiptHealth';
+
+export * from './inboxChannelRoster';

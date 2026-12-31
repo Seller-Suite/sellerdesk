@@ -32,6 +32,7 @@ import { jsonError } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
 import { InboxError } from './errors';
 import { decodeCursor, encodeCursor } from './cursor';
+import { createInboxChannelRosterRoutes } from './channelRoster/routes';
 import { command } from './commands';
 import { countsForMember, detail, list, timeline } from './queries';
 import type { Command, Message, OutboundService, Send, SendActor } from './types';
@@ -311,6 +312,9 @@ export function createInboxRoutes({
             throw error;
         }
       })
+      // The read-only channel roster guards itself (no-store, session, workspace member, inbox.read, then a fresh actor check in its
+      // own snapshot), so it is mounted ahead of the shared middleware below and adds none of its own to a sibling route.
+      .route('/', createInboxChannelRosterRoutes({ db, getSessionUser, findMembership }))
       // Private search: nothing cacheable, and the search text lives only in the body, so any query string is refused unread. This runs
       // before authentication so even a refusal carries no-store and no URL ever has a search term worth keeping.
       .use('/search', async (c, next) => {
