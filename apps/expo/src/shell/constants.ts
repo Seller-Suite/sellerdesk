@@ -88,7 +88,8 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     label: shellStrings.navCustomers,
     icon: 'users',
     mobileTab: 'primary',
-    isBuilt: false,
+    isBuilt: true,
+    href: '/customers',
   },
   {
     key: 'invoices',
