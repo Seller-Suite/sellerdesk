@@ -32,10 +32,11 @@ function withOrderContract(baseFetch?: typeof fetch): typeof fetch {
 
 // Builds the typed Hono client, wrapping fetch with the order contract and, when auth options are given, the session transport.
 export function createApiClient(baseUrl: string, options: ApiClientOptions = {}): ApiClient {
-  const orderAwareFetch = withOrderContract(options.fetch);
-  const fetchImplementation = options.auth
-    ? createAuthenticatedFetch(options.auth, orderAwareFetch)
-    : orderAwareFetch;
+  // Add the order contract before the authenticated wrapper so no downstream header
+  // merge can restore a caller's retired Cookie from the original Request.
+  const sessionFetch = options.auth
+    ? createAuthenticatedFetch(options.auth, options.fetch)
+    : options.fetch;
 
-  return hc<AppType>(baseUrl, { fetch: fetchImplementation });
+  return hc<AppType>(baseUrl, { fetch: withOrderContract(sessionFetch) });
 }

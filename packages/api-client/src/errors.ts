@@ -31,7 +31,24 @@ type ErrorResponse = {
 
 /** Reads the shared error envelope from a failed response; a body outside that envelope becomes an unknown_error ApiError. */
 export async function toApiError(response: ErrorResponse): Promise<ApiError> {
-  const body = await response.json().catch(() => null);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    // Even if an aborted body cannot be read, a concrete access-refusal status
+    // remains authoritative to the caller's scope latch. Other aborted reads are cancellation.
+    const refusal = response.status === 401 || response.status === 403 || response.status === 404;
+    if (
+      !refusal &&
+      typeof error === 'object' &&
+      error !== null &&
+      'name' in error &&
+      error.name === 'AbortError'
+    ) {
+      throw error;
+    }
+    body = null;
+  }
   const parsed = apiErrorSchema.safeParse(body);
 
   if (parsed.success) {

@@ -8,5 +8,10 @@ export const requestIdMiddleware = createMiddleware<RequestContext>(async (c, ne
   const id = crypto.randomUUID();
   c.set('requestId', id);
   c.header(REQUEST_ID_HEADER, id);
-  await next();
+  try {
+    await next();
+  } finally {
+    // A final raw response or downstream header must not replace the generated correlation id.
+    c.header(REQUEST_ID_HEADER, id);
+  }
 });
