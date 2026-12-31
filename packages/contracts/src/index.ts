@@ -224,6 +224,7 @@ export * from './customerPrivacy';
 export * from './orders/stockAdjustment';
 
 export * from './customerDirectory';
+export * from './customerSegmentation';
 
 export * from './workspaceMembers';
 
