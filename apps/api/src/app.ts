@@ -23,6 +23,7 @@ export function createApp({
   customerPrivacyRoutes = new Hono<WorkspaceContext>(),
   workspaceMemberRoutes = new Hono<WorkspaceContext>(),
   inventoryRoutes = new Hono<WorkspaceContext>(),
+  aiAgentRoutes = new Hono<WorkspaceContext>(),
   webhookRoutes = new Hono<RequestContext>(),
 }: AppDependencies) {
   return new Hono<RequestContext>()
@@ -42,6 +43,7 @@ export function createApp({
     .route('/', customerPrivacyRoutes)
     .route('/', workspaceMemberRoutes)
     .route('/', inventoryRoutes)
+    .route('/', aiAgentRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }
 

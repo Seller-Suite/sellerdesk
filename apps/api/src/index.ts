@@ -34,6 +34,8 @@ import { createProductRoutes } from './modules/products/routes';
 import { createCustomerPrivacyRoutes, readCustomerErasureImpact } from './modules/customerPrivacy';
 import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
+import { createAiAgentRoutes } from './modules/aiAgent/routes';
+import { createAgentConversationAccess } from './modules/aiAgent/repository';
 import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import { changeMemberRole } from './modules/workspaceMembers/changeMemberRole';
 import { readMemberRoster } from './modules/workspaceMembers/readMemberRoster';
@@ -215,6 +217,13 @@ const workspaceMemberRoutes = createWorkspaceMemberRoutes({
   removeMember: (request) => removeMember(db, request),
   writesEnabled: false,
 });
+// The copilot is draft-only and has no approved provider yet, so `agent` stays null and the route answers 503.
+const aiAgentRoutes = createAiAgentRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  conversationAccess: createAgentConversationAccess(db),
+  agent: null,
+});
 // Read-only: a counts-only erasure impact preview. It has no write gate because it writes nothing.
 const customerPrivacyRoutes = createCustomerPrivacyRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
@@ -240,6 +249,7 @@ const app = createApp({
   customerPrivacyRoutes,
   workspaceMemberRoutes,
   inventoryRoutes,
+  aiAgentRoutes,
 });
 
 const server = Bun.serve({

@@ -75,3 +75,5 @@ export {
   type MemberChangeOptions,
   type WorkspaceMemberScope,
 } from './workspaceMembers';
+
+export { AiProposalScopeError, requestAiProposal } from './aiCopilot';
