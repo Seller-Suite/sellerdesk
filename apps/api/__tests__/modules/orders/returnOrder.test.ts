@@ -4,6 +4,7 @@ import {
   orders,
   stockMovements,
   workspaceMembers,
+  workspaces,
   type Database,
 } from '@repo/database';
 
@@ -107,6 +108,7 @@ function fakeDatabase(fixture: Fixture): { db: Database; recorded: Recorded } {
     if (table === orders) return order ? [order] : [];
     if (table === orderItems) return [LINE];
     if (table === stockMovements) return fixture.movements ?? DEDUCTED;
+    if (table === workspaces) return [{ id: WORKSPACE_ID }];
     if (table === workspaceMembers) return fixture.members ?? [{ role: WorkspaceRole.AGENT }];
     return [];
   };

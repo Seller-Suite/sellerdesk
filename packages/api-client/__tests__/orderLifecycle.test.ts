@@ -90,6 +90,46 @@ describe.each(BODYLESS_STEPS)('%s', (_name, step, segment) => {
   });
 });
 
+/** Builds a client whose fetch always rejects, as a dropped connection does. */
+function createDroppedClient() {
+  const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () => {
+    throw new TypeError('Network request failed');
+  });
+  return { client: createApiClient('http://api.test', { fetch: fetchMock }), fetchMock };
+}
+
+describe.each([
+  ...BODYLESS_STEPS.map(
+    ([name, step]) =>
+      [name, (client: ReturnType<typeof createApiClient>) => step(client, SCOPE)] as const
+  ),
+  ['packOrder', (client: ReturnType<typeof createApiClient>) => packOrder(client, SCOPE, 3)],
+  ['unpackOrder', (client: ReturnType<typeof createApiClient>) => unpackOrder(client, SCOPE, 3)],
+  [
+    'restockOrderReturn',
+    (client: ReturnType<typeof createApiClient>) =>
+      restockOrderReturn(client, SCOPE, [{ orderItemId: LINE_ID, quantity: 1 }]),
+  ],
+] as const)('%s is never sent twice by the transport', (_name, send) => {
+  it('sends once and rejects with the connection error when the connection drops', async () => {
+    const { client, fetchMock } = createDroppedClient();
+
+    await expect(send(client)).rejects.toBeInstanceOf(TypeError);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([500, 502, 503])('sends once and surfaces a %i without retrying', async (status) => {
+    const { client, fetchMock } = createClient(errorResponse(status, 'internal_error'));
+
+    await expect(send(client)).rejects.toMatchObject({ status });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('pack and unpack', () => {
   it.each([
     ['packOrder', packOrder, 'pack'],
