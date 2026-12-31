@@ -23,34 +23,33 @@ function Products({
   visit: PrivateReadVisit;
 }) {
   const [search, setSearch] = useState('');
-  return <ProductPage key={search} {...{ scope, workspaceId, onOpen, visit, search, setSearch }} />;
-}
-
-/** A new applied filter retires the previous query, search controls and row callbacks. */
-function ProductPage({
-  scope,
-  workspaceId,
-  search,
-  setSearch,
-  onOpen,
-  visit,
-}: React.ComponentProps<typeof Products> & { search: string; setSearch: (value: string) => void }) {
-  const { query, current, products, isActive } = useCatalogProducts(
-    scope,
-    workspaceId,
-    search,
-    visit
-  );
   return (
     <>
       <CatalogSearch
         label="Search products or SKU"
         search={search}
         onSearch={(value) => {
-          if (isActive()) setSearch(value);
+          if (visit.isCurrent()) setSearch(value);
         }}
       />
+      <ProductPage key={search} {...{ scope, workspaceId, onOpen, visit, search }} />
+    </>
+  );
+}
+
+/** A new applied filter retires the previous query and row callbacks; the search controls persist. */
+function ProductPage({
+  scope,
+  workspaceId,
+  search,
+  onOpen,
+  visit,
+}: React.ComponentProps<typeof Products> & { search: string }) {
+  const { query, current, products } = useCatalogProducts(scope, workspaceId, search, visit);
+  return (
+    <>
       <CatalogResults
+        label="Products"
         items={Array.from(products.values())}
         pending={query.isPending}
         failed={query.isError}
@@ -97,22 +96,31 @@ function ProductVariants({
 }) {
   const [search, setSearch] = useState('');
   return (
-    <VariantPage key={search} {...{ scope, workspaceId, product, visit, search, setSearch }} />
+    <>
+      <CatalogSearch
+        label="Search variants or SKU"
+        search={search}
+        onSearch={(value) => {
+          if (visit.isCurrent()) setSearch(value);
+        }}
+      />
+      <Text className="mb-2 text-muted-foreground">
+        Stock reflects the latest loaded inventory snapshot.
+      </Text>
+      <VariantPage key={search} {...{ scope, workspaceId, product, visit, search }} />
+    </>
   );
 }
 
+/** A new applied filter retires the previous variant query and callbacks; the search controls persist. */
 function VariantPage({
   scope,
   workspaceId,
   product,
   visit,
   search,
-  setSearch,
-}: React.ComponentProps<typeof ProductVariants> & {
-  search: string;
-  setSearch: (value: string) => void;
-}) {
-  const { query, current, variants, isActive } = useCatalogVariants(
+}: React.ComponentProps<typeof ProductVariants> & { search: string }) {
+  const { query, current, variants } = useCatalogVariants(
     scope,
     workspaceId,
     search,
@@ -121,17 +129,8 @@ function VariantPage({
   );
   return (
     <>
-      <CatalogSearch
-        label="Search variants or SKU"
-        search={search}
-        onSearch={(value) => {
-          if (isActive()) setSearch(value);
-        }}
-      />
-      <Text className="mb-2 text-muted-foreground">
-        Stock reflects the latest loaded inventory snapshot.
-      </Text>
       <CatalogResults
+        label="Variants"
         items={Array.from(variants.values())}
         pending={query.isPending}
         failed={query.isError}
@@ -240,7 +239,13 @@ export function CatalogScreen() {
 function LoadingCatalog() {
   return (
     <View className="p-4">
-      <Text>Loading catalog…</Text>
+      <Text
+        accessibilityRole="progressbar"
+        accessibilityState={{ busy: true }}
+        accessibilityLiveRegion="polite"
+      >
+        Loading catalog…
+      </Text>
     </View>
   );
 }
@@ -249,7 +254,9 @@ function LoadingCatalog() {
 function AccessDenied() {
   return (
     <View className="p-4">
-      <Text accessibilityRole="alert">You do not have access to products in this workspace.</Text>
+      <Text accessibilityRole="alert" accessibilityLiveRegion="assertive">
+        You do not have access to products in this workspace.
+      </Text>
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
 import { createInventoryRoutes, readStockHistory } from './modules/inventory';
 import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
@@ -142,6 +143,11 @@ const inboxRoutes = createInboxRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
+const templateChooserRoutes = createTemplateChooserRoutes({
+  db,
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+});
 const orderCustomerRoutes = createOrderCustomerRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
@@ -224,6 +230,7 @@ const app = createApp({
   corsOrigins,
   authHandler: authRouter,
   inboxRoutes,
+  templateChooserRoutes,
   productRoutes,
   workspaceRoutes,
   orderRoutes,

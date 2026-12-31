@@ -47,3 +47,29 @@ it('validates the search before network', async () => {
   ).rejects.toThrow();
   expect(fetchMock).not.toHaveBeenCalled();
 });
+it('sends 120 emoji or Malayalam code points, accepts matching long names, and refuses 121 or a lone surrogate before network', async () => {
+  const emoji = '\u{1F600}'.repeat(120);
+  const malayalam = 'മ'.repeat(120);
+  const longItem = { ...item, displayName: emoji };
+  const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () =>
+    Response.json({ items: [longItem], hasMore: false })
+  );
+  const client = createApiClient('http://api.test', { fetch: fetchMock });
+  await expect(searchOrderCustomers(client, WORKSPACE_ID, { search: emoji })).resolves.toEqual({
+    items: [longItem],
+    hasMore: false,
+  });
+  await searchOrderCustomers(client, WORKSPACE_ID, { search: malayalam });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({ search: malayalam });
+  const sent = fetchMock.mock.calls.length;
+  for (const search of ['\u{1F600}'.repeat(121), 'abc\ud83d', 'abc\ude00']) {
+    await expect(searchOrderCustomers(client, WORKSPACE_ID, { search })).rejects.toThrow();
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(sent);
+  const tooLong = setup(
+    Response.json({ items: [{ ...item, displayName: '\u{1F600}'.repeat(121) }], hasMore: false })
+  );
+  await expect(
+    searchOrderCustomers(tooLong.client, WORKSPACE_ID, { search: 'TEST' })
+  ).rejects.toThrow();
+});
