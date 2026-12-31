@@ -424,7 +424,8 @@ describe('POST /api/workspaces/:workspaceId/products', () => {
       const { app, requests, orderCreate, orderConfirm } = buildApp({
         role: WorkspaceRole.AGENT,
         createEnabled: true,
-        results: [[]],
+        // The catalog GET's actor re-check comes first, then its (empty) page.
+        results: [[{ role: WorkspaceRole.AGENT }], []],
       });
       const orderResponse = await app.request('/api/workspaces/' + WORKSPACE_ID + '/orders', {
         method: 'POST',

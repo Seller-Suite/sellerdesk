@@ -47,9 +47,7 @@ describe('active tenant catalog HTTP reads', () => {
       createProductRoutes({
         db,
         getSessionUser: async (headers) =>
-          headers.has('x-test-auth')
-            ? { id: 'synthetic-user', name: 'Seller', role: 'user' }
-            : null,
+          headers.has('x-test-auth') ? { id: own.userId, name: 'Seller', role: 'user' } : null,
         findMembership: async (id) =>
           id === own.workspaceId ? { memberId: own.memberId, role: WorkspaceRole.AGENT } : null,
         createProduct: async () => {

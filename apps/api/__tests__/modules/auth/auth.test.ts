@@ -47,11 +47,18 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
       memberId ? { id: inboxActorUserId, name: 'Seller', role: 'user' } : null,
     findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
   });
-  const productDb = createFakeDatabase([[], []]);
+  // Each catalog GET first re-checks the actor (a member row), then reads its page.
+  const productDb = createFakeDatabase([
+    [{ role: WorkspaceRole.AGENT }],
+    [],
+    [{ role: WorkspaceRole.AGENT }],
+    [],
+  ]);
   const createProduct = jest.fn();
   const productRoutes = createProductRoutes({
     db: productDb.db,
-    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    getSessionUser: async () =>
+      memberId ? { id: inboxActorUserId, name: 'Seller', role: 'user' } : null,
     findMembership: async (workspaceId) =>
       memberId && workspaceId === productWorkspaceId ? { memberId, role } : null,
     createProduct,
