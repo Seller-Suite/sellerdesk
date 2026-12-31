@@ -1,10 +1,12 @@
 import { Button, Text } from '@repo/ui';
+import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 
 import { CUSTOMER_MESSAGES, NOT_PROVIDED } from './constants';
 import { CustomerFailureNotice } from './customerNotice';
 import type { CustomerDetail, CustomerFailureKind } from './types';
 import {
+  focusCustomerTarget,
   formatChannel,
   formatCustomerDate,
   formatCustomerLabel,
@@ -28,15 +30,31 @@ type Props = {
   pending: boolean;
   failure: CustomerFailureKind | null;
   customer: CustomerDetail | undefined;
+  /** True when this profile replaced the list, so focus must move here instead of being lost with the list. */
+  focusOnOpen: boolean;
   onRetry: () => void;
   onBack: () => void;
 };
 
 /** Read-only customer profile with loading, failure and refusal states and a clear way back to the list. */
-export function CustomerDetailPanel({ pending, failure, customer, onRetry, onBack }: Props) {
+export function CustomerDetailPanel({
+  pending,
+  failure,
+  customer,
+  focusOnOpen,
+  onRetry,
+  onBack,
+}: Props) {
+  const backRef = useRef<View>(null);
+
+  // Moves focus to the first control of the profile when it replaces the list, which unmounts the focused row.
+  useEffect(() => {
+    if (focusOnOpen) focusCustomerTarget(backRef.current, CUSTOMER_MESSAGES.profileOpened);
+  }, [focusOnOpen]);
+
   return (
     <View className="gap-3">
-      <Button label="Back to customers" variant="secondary" onPress={onBack} />
+      <Button ref={backRef} label="Back to customers" variant="secondary" onPress={onBack} />
       {failure ? (
         <CustomerFailureNotice
           kind={failure}
@@ -44,7 +62,9 @@ export function CustomerDetailPanel({ pending, failure, customer, onRetry, onBac
           onRetry={onRetry}
         />
       ) : pending || !customer ? (
-        <Text accessibilityRole="text">Loading customer…</Text>
+        <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+          {CUSTOMER_MESSAGES.loadingProfile}
+        </Text>
       ) : (
         <View className="gap-3 rounded-lg border border-border bg-card p-4">
           <Text accessibilityRole="header" variant="title" numberOfLines={2}>

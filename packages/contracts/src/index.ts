@@ -195,6 +195,7 @@ export { COUNTRIES, type CountryCode } from './countries';
 export { CURRENCIES, type CurrencyCode } from './currencies';
 export { COUNTRY_DEFAULT_CURRENCY } from './countryCurrencies';
 export * from './inbox/constants';
+export * from './inbox/templateChooser';
 export * from './orders/constants';
 export * from './orders/types';
 export { OrderDomainError } from './orders/errors';
@@ -224,3 +225,6 @@ export * from './orders/stockAdjustment';
 export * from './customerDirectory';
 
 export * from './workspaceMembers';
+
+export * from './aiCopilot/constants';
+export * from './aiCopilot/proposal';

@@ -6,13 +6,14 @@ import {
 } from '@repo/contracts';
 import { Button, FormField, LoadingScreen, Screen, Text, TextInput } from '@repo/ui';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { TextInput as NativeTextInput } from 'react-native';
 
 import { runAuthRequest } from '@/auth/authActions';
 import { authClient } from '@/lib/authClient';
 import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 
 import { ACCOUNT_EMAIL_STRINGS, FLOW_PHASE, RECONCILING_PHASES } from './constants';
-import type { FlowPhase, ResendLock } from './types';
+import type { FlowError, FlowPhase, FocusTarget, ResendLock } from './types';
 import {
   clearVerificationUnresolved,
   isVerificationUnresolved,
@@ -20,7 +21,9 @@ import {
   settleVerificationFromSession,
 } from './unresolvedVerifications';
 import {
+  announceOnIos,
   buildFlowScopeKey,
+  focusInput,
   isDefinitiveRejection,
   normalizeEmail,
   resolveSessionIdentity,
@@ -34,6 +37,15 @@ type EmailVerificationFlowProps = {
   refetchSession: () => Promise<unknown>;
 };
 
+/** The screen heading; the field label below it is a different string so the two are never announced as the same thing. */
+function EmailHeading() {
+  return (
+    <Text accessibilityRole="header" variant="title">
+      {ACCOUNT_EMAIL_STRINGS.title}
+    </Text>
+  );
+}
+
 /** Binds the email flow to one coherent, settled session; anything else fails closed before the flow renders or dispatches. */
 export function AccountSettingsScreen() {
   const session = authClient.useSession();
@@ -45,7 +57,7 @@ export function AccountSettingsScreen() {
     const isUnavailable = Boolean(session.error || session.data);
     return (
       <Screen className="mx-auto w-full max-w-lg">
-        <Text variant="title">{ACCOUNT_EMAIL_STRINGS.title}</Text>
+        <EmailHeading />
         <Text accessibilityRole={isUnavailable ? 'alert' : undefined}>
           {isUnavailable
             ? ACCOUNT_EMAIL_STRINGS.sessionUnavailable
@@ -81,7 +93,7 @@ function EmailVerificationFlow({
   const [address, setAddress] = useState<string>();
   const [recipient, setRecipient] = useState<string>();
   const [code, setCode] = useState('');
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<FlowError>();
   // A verify left unresolved for this exact session and address by an earlier flow keeps this one blocked from the start.
   const [startingPhase] = useState<FlowPhase>(() =>
     isVerificationUnresolved(identity) ? FLOW_PHASE.UNCONFIRMED : FLOW_PHASE.IDLE
@@ -89,6 +101,10 @@ function EmailVerificationFlow({
   const [phase, setPhase] = useState<FlowPhase>(startingPhase);
   const [resendLock, setResendLock] = useState<ResendLock>();
   const generation = useRef(0);
+  const addressInputRef = useRef<NativeTextInput>(null);
+  const codeInputRef = useRef<NativeTextInput>(null);
+  const pendingFocus = useRef<FocusTarget | undefined>(undefined);
+  const wasVerified = useRef(isEmailVerified);
   const phaseRef = useRef<FlowPhase>(startingPhase);
   const registration = useRef<object | undefined>(undefined);
   const nextLockId = useRef(0);
@@ -120,6 +136,21 @@ function EmailVerificationFlow({
       settleVerificationFromSession({ userId, sessionId, email: currentEmail, isEmailVerified });
     }
   }, [isSettled, userId, sessionId, currentEmail, isEmailVerified]);
+
+  // Moves focus once, after the render that mounted or re-enabled the requested input; a target that is not on screen is dropped, never carried to a later step.
+  useEffect(() => {
+    const target = pendingFocus.current;
+    pendingFocus.current = undefined;
+    if (target) focusInput((target === 'code' ? codeInputRef : addressInputRef).current);
+  });
+
+  // Tells the seller when the settled session first reports the address as verified; a visit that starts verified announces nothing.
+  useEffect(() => {
+    if (isSettled && isEmailVerified && !wasVerified.current) {
+      announceOnIos(ACCOUNT_EMAIL_STRINGS.verifiedAnnouncement);
+    }
+    if (isSettled) wasVerified.current = isEmailVerified;
+  }, [isSettled, isEmailVerified]);
 
   /** Moves to a phase synchronously for handlers and through state for rendering. */
   const enterPhase = useCallback((next: FlowPhase) => {
@@ -192,7 +223,8 @@ function EmailVerificationFlow({
   async function sendCode() {
     if (!canStartWrite()) return;
     if (!targetParsed.success) {
-      setError(ACCOUNT_EMAIL_STRINGS.invalidEmail);
+      setError({ message: ACCOUNT_EMAIL_STRINGS.invalidEmail, field: 'address' });
+      pendingFocus.current = 'address';
       return;
     }
     if (isResendLocked) return;
@@ -210,9 +242,10 @@ function EmailVerificationFlow({
     if (result.ok) {
       setRecipient(email);
       setCode('');
+      pendingFocus.current = 'code';
       return;
     }
-    setError(result.error.message);
+    setError({ message: result.error.message });
     if (result.error.retryAfterSeconds) {
       nextLockId.current += 1;
       setResendLock({ email, seconds: result.error.retryAfterSeconds, id: nextLockId.current });
@@ -224,7 +257,8 @@ function EmailVerificationFlow({
     if (!canStartWrite() || !recipient) return;
     const parsed = verificationCodeSchema.safeParse(code);
     if (!parsed.success) {
-      setError(`Enter the ${OTP_LENGTH}-digit code.`);
+      setError({ message: `Enter the ${OTP_LENGTH}-digit code.`, field: 'code' });
+      pendingFocus.current = 'code';
       return;
     }
 
@@ -247,7 +281,8 @@ function EmailVerificationFlow({
     if (!result.ok && isDefinitiveRejection(result.error.code, httpStatus)) {
       clearVerificationUnresolved(identity);
       enterPhase(FLOW_PHASE.IDLE);
-      setError(result.error.message);
+      setError({ message: result.error.message, field: 'code' });
+      pendingFocus.current = 'code';
       return;
     }
     setCode('');
@@ -269,19 +304,23 @@ function EmailVerificationFlow({
     retireStep();
     setAddress(recipient);
     setRecipient(undefined);
+    pendingFocus.current = 'address';
   }
 
   /** Abandons a send that is still running and keeps the address as typed. */
   function cancelSending() {
     if (!isLiveRender() || phaseRef.current !== FLOW_PHASE.SENDING) return;
     retireStep();
+    pendingFocus.current = 'address';
   }
 
   return (
     <Screen className="mx-auto w-full max-w-lg">
-      <Text variant="title">{ACCOUNT_EMAIL_STRINGS.title}</Text>
+      <EmailHeading />
       {isSettled && isEmailVerified ? (
-        <Text selectable>{currentEmail} · Verified</Text>
+        <Text accessibilityLiveRegion="polite" selectable>
+          {currentEmail} · Verified
+        </Text>
       ) : !isSettled ? (
         <>
           <Text
@@ -289,6 +328,7 @@ function EmailVerificationFlow({
               hasSessionError && phase !== FLOW_PHASE.CONFIRMING ? 'alert' : 'progressbar'
             }
             accessibilityLiveRegion="polite"
+            accessibilityState={{ busy: !(hasSessionError && phase !== FLOW_PHASE.CONFIRMING) }}
           >
             {phase === FLOW_PHASE.CONFIRMING
               ? ACCOUNT_EMAIL_STRINGS.confirming
@@ -301,7 +341,11 @@ function EmailVerificationFlow({
           ) : null}
         </>
       ) : phase === FLOW_PHASE.CONFIRMING ? (
-        <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+        <Text
+          accessibilityRole="progressbar"
+          accessibilityLiveRegion="polite"
+          accessibilityState={{ busy: true }}
+        >
           {ACCOUNT_EMAIL_STRINGS.confirming}
         </Text>
       ) : phase === FLOW_PHASE.UNCONFIRMED ? (
@@ -311,8 +355,13 @@ function EmailVerificationFlow({
         </>
       ) : recipient ? (
         <>
-          <FormField label="Verification code" hint={`Enter the code sent to ${recipient}.`}>
+          <FormField
+            label="Verification code"
+            hint={`Enter the code sent to ${recipient}.`}
+            error={error?.field === 'code' ? error.message : undefined}
+          >
             <TextInput
+              ref={codeInputRef}
               value={code}
               onChangeText={setCode}
               inputMode="numeric"
@@ -342,8 +391,12 @@ function EmailVerificationFlow({
         </>
       ) : (
         <>
-          <FormField label="Email address">
+          <FormField
+            label="Email address"
+            error={error?.field === 'address' ? error.message : undefined}
+          >
             <TextInput
+              ref={addressInputRef}
               value={address ?? initialAddress}
               onChangeText={setAddress}
               inputMode="email"
@@ -363,7 +416,7 @@ function EmailVerificationFlow({
           ) : null}
         </>
       )}
-      {error ? <Text accessibilityRole="alert">{error}</Text> : null}
+      {error && !error.field ? <Text accessibilityRole="alert">{error.message}</Text> : null}
     </Screen>
   );
 }
