@@ -19,7 +19,7 @@ describe('Inbox HTTP routes', () => {
   // Run synthetic receipts through the production projection before reading through Hono.
   async function fixture() {
     const { db } = test;
-    const { workspaceId, channelId, memberId } = await inboxTenant(db);
+    const { workspaceId, channelId, memberId, userId } = await inboxTenant(db);
     const onChange = jest.fn();
     const app = new Hono().route(
       '/',
@@ -27,7 +27,7 @@ describe('Inbox HTTP routes', () => {
         db,
         outbound: createOutbound(true),
         onChange,
-        getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+        getSessionUser: async () => ({ id: userId, name: 'Seller', role: 'user' }),
         findMembership: async (id) =>
           id === workspaceId ? { memberId, role: WorkspaceRole.AGENT } : null,
       })

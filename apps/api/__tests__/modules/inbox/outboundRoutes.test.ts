@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { WorkspaceRole } from '@repo/contracts';
+import { WorkspaceRole, permissionsForRole } from '@repo/contracts';
 import { Hono } from 'hono';
 import { InboxError } from '../../../src/modules/inbox/errors';
+import { errorHandler } from '../../../src/middleware/errorHandler';
+import type { RequestContext } from '../../../src/middleware/types';
 import { createInboxRoutes } from '../../../src/modules/inbox/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
 
@@ -12,6 +14,9 @@ const workspaceId = randomUUID();
 const conversationId = randomUUID();
 const memberId = randomUUID();
 const messageId = randomUUID();
+const sessionUserId = randomUUID();
+const agentPermissions = permissionsForRole(WorkspaceRole.AGENT);
+const actor = { memberId, actorUserId: sessionUserId, permissions: agentPermissions };
 const clientMessageId = randomUUID();
 const thread = `/api/workspaces/${workspaceId}/inbox/conversations/${conversationId}`;
 const { db } = createFakeDatabase([]);
@@ -20,7 +25,7 @@ const app = new Hono().route(
   createInboxRoutes({
     db,
     outbound: { providerSends: true, sendMessage: sendMock, retryMessage: retryMock },
-    getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+    getSessionUser: async () => ({ id: sessionUserId, name: 'Seller', role: 'user' }),
     findMembership: async (id) =>
       id === workspaceId ? { memberId, role: WorkspaceRole.AGENT } : null,
   })
@@ -54,6 +59,7 @@ describe('POST messages', () => {
     expect(await accepted.json()).toEqual({
       id: messageId,
       conversationId,
+      isPrivate: false,
       deliveryStatus: 'pending',
       retryEligible: false,
       partialDelivery: false,
@@ -61,20 +67,42 @@ describe('POST messages', () => {
     });
     expect(sendMock).toHaveBeenCalledWith(workspaceId, db, {
       conversationId,
-      memberId,
+      ...actor,
       clientMessageId,
       kind: 'text',
       content: 'Hello',
       isPrivate: false,
     });
+    const note = { ...message, isPrivate: true, deliveryStatus: null };
     sendMock.mockResolvedValueOnce({
-      message: { ...message, isPrivate: true },
+      message: note,
       replayed: false,
       retryEligible: false,
     } as never);
-    expect(
-      (await post('/messages', { clientMessageId, text: 'Note', isPrivate: true })).status
-    ).toBe(201);
+    const created = await post('/messages', { clientMessageId, text: 'Note', isPrivate: true });
+    expect(created.status).toBe(201);
+    expect(await created.json()).toEqual({
+      id: messageId,
+      conversationId,
+      isPrivate: true,
+      deliveryStatus: null,
+      retryEligible: false,
+      partialDelivery: false,
+      sendAbandoned: false,
+    });
+    // A replayed note answers 200 like any replay, so isPrivate, not the status, tells it apart.
+    sendMock.mockResolvedValueOnce({ message: note, replayed: true, retryEligible: true } as never);
+    const replayedNote = await post('/messages', {
+      clientMessageId,
+      text: 'Note',
+      isPrivate: true,
+    });
+    expect(replayedNote.status).toBe(200);
+    expect(await replayedNote.json()).toMatchObject({
+      isPrivate: true,
+      deliveryStatus: null,
+      retryEligible: false,
+    });
     sendMock.mockResolvedValueOnce({ message, replayed: true, retryEligible: true } as never);
     const replay = await post('/messages', { clientMessageId, text: 'Hello' });
     expect(replay.status).toBe(200);
@@ -86,7 +114,7 @@ describe('POST messages', () => {
     await post('/messages', { clientMessageId, template: { name: 'welcome', language: 'en' } });
     expect(sendMock.mock.calls[0]![2]).toEqual({
       conversationId,
-      memberId,
+      ...actor,
       clientMessageId,
       kind: 'template',
       content: '',
@@ -117,6 +145,8 @@ describe('POST messages', () => {
     ['template_not_approved', 422, 'template_not_approved'],
     ['template_params_invalid', 422, 'template_params_invalid'],
     ['not_found', 404, 'conversation_not_found'],
+    ['workspace_not_found', 404, 'workspace_not_found'],
+    ['forbidden', 403, 'forbidden'],
   ])('maps %s to %i', async (failure, status, code) => {
     sendMock.mockRejectedValueOnce(new Error(failure));
     const response = await post('/messages', { clientMessageId, text: 'Hello' });
@@ -148,7 +178,7 @@ describe('POST messages/:messageId/retry', () => {
     expect(retryMock.mock.calls[0]![2]).toEqual({
       conversationId,
       messageId,
-      memberId,
+      ...actor,
       acknowledgeDuplicate: false,
       content: undefined,
     });
@@ -195,5 +225,112 @@ describe('POST messages/:messageId/retry', () => {
     );
     expect(other.status).toBe(404);
     expect(sendMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('private, uncached answers', () => {
+  const cacheControl = 'private, no-store';
+  const unauthenticated = new Hono().route(
+    '/',
+    createInboxRoutes({
+      db,
+      outbound: { providerSends: true, sendMessage: sendMock, retryMessage: retryMock },
+      getSessionUser: async () => null,
+      findMembership: async () => null,
+    })
+  );
+  const failingSession = new Hono<RequestContext>().onError(errorHandler).route(
+    '/',
+    createInboxRoutes({
+      db,
+      outbound: { providerSends: true, sendMessage: sendMock, retryMessage: retryMock },
+      getSessionUser: async () => {
+        throw new Error('SYNTHETIC_session_store_down');
+      },
+      findMembership: async () => null,
+    })
+  );
+  const body = JSON.stringify({ clientMessageId, text: 'Hello' });
+  const send = (target: Pick<Hono, 'request'>, path = thread, id = workspaceId) =>
+    target.request(path.replace(workspaceId, id) + '/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+
+  it('marks a refused, unauthenticated request before any session lookup result is used', async () => {
+    const response = await send(unauthenticated);
+    expect(response.status).toBe(401);
+    expect(response.headers.get('cache-control')).toBe(cacheControl);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it('marks the answer even when reading the session itself fails', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await send(failingSession);
+    expect(response.status).toBe(500);
+    expect(response.headers.get('cache-control')).toBe(cacheControl);
+    expect(await response.text()).not.toContain('SYNTHETIC_session_store_down');
+    quiet.mockRestore();
+  });
+
+  it('marks a non-member answer and every outcome of a send', async () => {
+    const stranger = await send(app, thread, randomUUID());
+    expect(stranger.status).toBe(404);
+    expect(stranger.headers.get('cache-control')).toBe(cacheControl);
+
+    const note = { ...message, isPrivate: true, deliveryStatus: null };
+    const outcomes: [string, () => void, number][] = [
+      [
+        'accepted',
+        () =>
+          sendMock.mockResolvedValueOnce({
+            message,
+            replayed: false,
+            retryEligible: false,
+          } as never),
+        202,
+      ],
+      [
+        'a note',
+        () =>
+          sendMock.mockResolvedValueOnce({
+            message: note,
+            replayed: false,
+            retryEligible: false,
+          } as never),
+        201,
+      ],
+      [
+        'a replay',
+        () =>
+          sendMock.mockResolvedValueOnce({
+            message,
+            replayed: true,
+            retryEligible: false,
+          } as never),
+        200,
+      ],
+      ['a conflict', () => sendMock.mockRejectedValueOnce(new Error('idempotency_conflict')), 409],
+      ['a lost authority', () => sendMock.mockRejectedValueOnce(new Error('forbidden')), 403],
+      [
+        'a removed member',
+        () => sendMock.mockRejectedValueOnce(new Error('workspace_not_found')),
+        404,
+      ],
+      ['no sender', () => sendMock.mockRejectedValueOnce(new Error('service_unavailable')), 503],
+    ];
+    for (const [, arrange, status] of outcomes) {
+      arrange();
+      const response = await send(app);
+      expect(response.status).toBe(status);
+      expect(response.headers.get('cache-control')).toBe(cacheControl);
+    }
+    const invalid = await app.request(thread + '/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{',
+    });
+    expect(invalid.headers.get('cache-control')).toBe(cacheControl);
   });
 });
