@@ -19,7 +19,7 @@ export const PATHS = {
 // Placeholder addresses sit under the reserved undeliverable suffix, so they can never receive mail.
 export const FACEBOOK_PLACEHOLDER_EMAIL_DOMAIN = `facebook${UNDELIVERABLE_EMAIL_SUFFIX}`;
 export const AUTH_CLIENT_IP_HEADER = 'x-sellerdesk-client-ip';
-export const AUTH_APP_NAME = 'SellerDesk';
+export const AUTH_APP_NAME = 'SellerSet';
 
 /** Endpoints SellerDesk does not offer: retired password flows and unused OTP or link endpoints. */
 export const DISABLED_AUTH_PATHS = [

@@ -24,7 +24,7 @@ describe('parseEnv', () => {
       APP_SCHEME: 'expo-turbo-starter',
       API_PORT: 3001,
       REDIS_RATE_LIMIT_PREFIX: 'sellerdesk:rate-limit',
-      MAIL_FROM_NAME: 'SellerDesk',
+      MAIL_FROM_NAME: 'SellerSet',
       CORS_ORIGIN: 'http://localhost:8081',
       INBOX_LOOPS_ENABLED: false,
       INBOX_OUTBOUND_SENDER_ENABLED: false,
