@@ -2,8 +2,29 @@ import {
   INBOX_REQUIRED_FOR_SENDER,
   INBOX_REQUIRED_TOGETHER,
   INBOX_REQUIRED_WHEN_ENABLED,
+  LEGACY_WEB_URL_ENV_NAME,
+  WEB_URL_ENV_NAME,
 } from './constants';
 import type { Env } from './types';
+
+/**
+ * Maps the canonical and legacy web URL names to one value: either name alone fills both, equal values pass,
+ * and different values fail closed. The error names the variables only, never the URLs.
+ */
+export function resolveWebUrlAliases(values: {
+  SELLERSET_WEB_URL?: string | undefined;
+  SELLERDESK_WEB_URL?: string | undefined;
+}): { SELLERSET_WEB_URL?: string; SELLERDESK_WEB_URL?: string } {
+  const canonical = values[WEB_URL_ENV_NAME];
+  const legacy = values[LEGACY_WEB_URL_ENV_NAME];
+  if (canonical && legacy && canonical !== legacy) {
+    throw new Error(
+      `${WEB_URL_ENV_NAME} and ${LEGACY_WEB_URL_ENV_NAME} are both set to different values. Keep ${WEB_URL_ENV_NAME} and remove ${LEGACY_WEB_URL_ENV_NAME}.`
+    );
+  }
+  const resolved = canonical ?? legacy;
+  return resolved ? { [WEB_URL_ENV_NAME]: resolved, [LEGACY_WEB_URL_ENV_NAME]: resolved } : {};
+}
 
 /** Splits the configured list into non-empty browser origins. */
 export function parseCorsOrigins(value: string): string[] {

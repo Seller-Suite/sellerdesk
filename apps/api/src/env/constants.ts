@@ -47,8 +47,15 @@ export const INBOX_OPTIONAL_NAMES = [
   'INBOX_SIGNED_URL_TTL_SECONDS',
   'INBOX_SIGNED_UPLOAD_URL_TTL_SECONDS',
   'PUBLIC_API_URL',
+  'SELLERSET_WEB_URL',
   'SELLERDESK_WEB_URL',
 ] as const;
+
+/** Canonical name of the public web app URL after the SellerSet rebrand. */
+export const WEB_URL_ENV_NAME = 'SELLERSET_WEB_URL';
+
+/** Legacy name of the public web app URL; still accepted so existing deployments keep working. */
+export const LEGACY_WEB_URL_ENV_NAME = 'SELLERDESK_WEB_URL';
 
 /** Names that must all be set once the inbox background loops are switched on. */
 export const INBOX_REQUIRED_WHEN_ENABLED = [
@@ -100,7 +107,7 @@ export const ENV_SCHEMA = z.object({
     .default('expo-turbo-starter'),
   MAILEROO_SENDING_KEY: OPTIONAL_CREDENTIAL,
   MAIL_FROM_EMAIL: z.email().optional(),
-  MAIL_FROM_NAME: z.string().trim().min(1).default('SellerDesk'),
+  MAIL_FROM_NAME: z.string().trim().min(1).default('SellerSet'),
   GOOGLE_CLIENT_ID: OPTIONAL_CREDENTIAL,
   GOOGLE_CLIENT_SECRET: OPTIONAL_CREDENTIAL,
   FACEBOOK_CLIENT_ID: OPTIONAL_CREDENTIAL,
@@ -147,5 +154,6 @@ export const ENV_SCHEMA = z.object({
   INBOX_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   INBOX_SIGNED_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().default(600),
   PUBLIC_API_URL: OPTIONAL_URL,
+  SELLERSET_WEB_URL: OPTIONAL_URL,
   SELLERDESK_WEB_URL: OPTIONAL_URL,
 });

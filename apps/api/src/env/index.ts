@@ -5,18 +5,20 @@ import {
   SOCIAL_PROVIDER_PREFIXES,
 } from './constants';
 import type { Env } from './types';
-import { assertInboxEnv } from './utils';
+import { assertInboxEnv, resolveWebUrlAliases } from './utils';
 
 /** Validates and normalizes the API environment at startup. */
 export function parseEnv(source: Record<string, string | undefined>): Env {
+  const trimmed = Object.fromEntries(
+    [...CREDENTIAL_NAMES, ...INBOX_OPTIONAL_NAMES].map((name) => [
+      name,
+      source[name]?.trim() || undefined,
+    ])
+  );
   const env = ENV_SCHEMA.parse({
     ...source,
-    ...Object.fromEntries(
-      [...CREDENTIAL_NAMES, ...INBOX_OPTIONAL_NAMES].map((name) => [
-        name,
-        source[name]?.trim() || undefined,
-      ])
-    ),
+    ...trimmed,
+    ...resolveWebUrlAliases(trimmed),
   });
   for (const provider of SOCIAL_PROVIDER_PREFIXES) {
     if (Boolean(env[`${provider}_CLIENT_ID`]) !== Boolean(env[`${provider}_CLIENT_SECRET`])) {
