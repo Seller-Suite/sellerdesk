@@ -3,6 +3,7 @@ import type { RequestContext } from './middleware/types';
 import type { createCustomerDirectoryRoutes } from './modules/customers/routes';
 import type { createOrderCustomerRoutes } from './modules/orderCustomers/routes';
 import type { createOrderRoutes } from './modules/orders/routes';
+import type { createAiAgentRoutes } from './modules/aiAgent/routes';
 import type { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
 import type { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
@@ -27,6 +28,7 @@ export type AppDependencies = {
   orderPaymentRoutes?: ReturnType<typeof createOrderPaymentRoutes>;
   workspaceMemberRoutes?: ReturnType<typeof createWorkspaceMemberRoutes>;
   inventoryRoutes?: ReturnType<typeof createInventoryRoutes>;
+  aiAgentRoutes?: ReturnType<typeof createAiAgentRoutes>;
 };
 
 export type AppType = ReturnType<typeof createApp>;

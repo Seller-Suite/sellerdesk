@@ -203,3 +203,6 @@ export * from './orders/stockAdjustment';
 export * from './customerDirectory';
 
 export * from './workspaceMembers';
+
+export * from './aiCopilot/constants';
+export * from './aiCopilot/proposal';

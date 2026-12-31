@@ -33,6 +33,8 @@ import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
 import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
+import { createAiAgentRoutes } from './modules/aiAgent/routes';
+import { createAgentConversationAccess } from './modules/aiAgent/repository';
 import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import { changeMemberRole } from './modules/workspaceMembers/changeMemberRole';
 import { readMemberRoster } from './modules/workspaceMembers/readMemberRoster';
@@ -214,6 +216,13 @@ const workspaceMemberRoutes = createWorkspaceMemberRoutes({
   removeMember: (request) => removeMember(db, request),
   writesEnabled: false,
 });
+// The copilot is draft-only and has no approved provider yet, so `agent` stays null and the route answers 503.
+const aiAgentRoutes = createAiAgentRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  conversationAccess: createAgentConversationAccess(db),
+  agent: null,
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -232,6 +241,7 @@ const app = createApp({
   orderPaymentRoutes,
   workspaceMemberRoutes,
   inventoryRoutes,
+  aiAgentRoutes,
 });
 
 const server = Bun.serve({
