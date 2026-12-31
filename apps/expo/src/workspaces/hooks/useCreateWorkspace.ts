@@ -39,6 +39,8 @@ function isOpeningLive(opening: CreateOpening) {
 // What this seller has asked the server to create and has not yet settled. It outlives openings on purpose: a create
 // that may have committed must be repeated with the same key and the same details, whatever session or screen repeats it.
 type CreateIntent = {
+  // The complete request body as first claimed, frozen. Every repeat of this intent sends exactly this body under exactly this key.
+  input: Readonly<CreateWorkspaceRequest>;
   fingerprint: string;
   key: string;
   // Requests actually handed to the network for this key. Only the first request can be answered definitively.
@@ -47,7 +49,7 @@ type CreateIntent = {
 };
 
 type CreateWorkspaceSubmission = {
-  input: CreateWorkspaceRequest;
+  input: Readonly<CreateWorkspaceRequest>;
   idempotencyKey: string;
   opening: CreateOpening;
   intent: CreateIntent;
@@ -82,11 +84,15 @@ const DEFINITIVE_FIRST_REJECTIONS: readonly { status: number; code: string }[] =
 // Unsettled creates by seller. In memory only, never persisted, and shared by every screen of this app session.
 const createIntentsByUser = new Map<string, CreateIntent>();
 
-/** Turns the create details into one string whatever order their keys were written in, so equal details compare equal. */
+/**
+ * Turns the seller-entered create details into one string whatever order their keys were written in, so equal details compare
+ * equal. The timezone is sampled from the device, not entered by the seller, so it is left out: a changed device timezone
+ * never makes the same business look different (the original body, timezone included, is what is repeated).
+ */
 function fingerprintInput(input: CreateWorkspaceRequest) {
   return JSON.stringify(
     Object.entries(input)
-      .filter(([, value]) => value !== undefined)
+      .filter(([field, value]) => field !== 'timezone' && value !== undefined)
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
   );
 }
@@ -183,7 +189,8 @@ export function useCreateWorkspace(
       void queryClient.invalidateQueries({ queryKey, exact: true });
     },
   });
-  const { mutateAsync, reset } = mutation;
+  const { mutate: rawMutate, mutateAsync, reset, ...mutationState } = mutation;
+  void rawMutate;
 
   // Makes this opening live, and retires it when the seller, session or client changes or the screen unmounts: its request is aborted and its result dropped.
   // A layout effect, so the swap happens in the same commit as the change, before any queued dispatch can run.
@@ -223,7 +230,12 @@ export function useCreateWorkspace(
       const intent =
         existing && existing.fingerprint === fingerprint
           ? existing
-          : { fingerprint, key: createIdempotencyKey(), attempts: 0 };
+          : {
+              input: Object.freeze({ ...input }),
+              fingerprint,
+              key: createIdempotencyKey(),
+              attempts: 0,
+            };
       intent.flightOpening = claimingOpening;
       createIntentsByUser.set(sellerId, intent);
       return { intent, claimedOpening: claimingOpening };
@@ -237,7 +249,7 @@ export function useCreateWorkspace(
       const { intent, claimedOpening: submittedOpening } = claimSubmission(opening, input);
       try {
         const outcome = await mutateAsync(
-          { input, idempotencyKey: intent.key, opening: submittedOpening, intent },
+          { input: intent.input, idempotencyKey: intent.key, opening: submittedOpening, intent },
           options
         );
         // The receipt is real, but it must not be reported to a seller, session or client that is no longer the one asking.
@@ -254,13 +266,6 @@ export function useCreateWorkspace(
     [claimSubmission, mutateAsync, opening]
   );
 
-  /** Same as submitCreateWorkspaceAsync, for callers that read the result from the mutation state; a refusal is left to that state. */
-  const submitCreateWorkspace = useCallback(
-    (input: CreateWorkspaceRequest, options?: Parameters<typeof mutateAsync>[1]) => {
-      void submitCreateWorkspaceAsync(input, options).catch(() => undefined);
-    },
-    [submitCreateWorkspaceAsync]
-  );
-
-  return { ...mutation, mutate: submitCreateWorkspace, mutateAsync: submitCreateWorkspaceAsync };
+  // The raw mutate is left out on purpose: it would send without the claim above. Only the guarded mutateAsync is offered.
+  return { ...mutationState, reset, mutateAsync: submitCreateWorkspaceAsync };
 }

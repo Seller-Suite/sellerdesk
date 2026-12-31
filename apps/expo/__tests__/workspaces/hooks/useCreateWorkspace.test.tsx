@@ -844,7 +844,7 @@ describe('useCreateWorkspace', () => {
     });
   });
 
-  it('runs a create through the callback form, leaving refusals to the caller', async () => {
+  it('offers only the guarded mutateAsync: no raw mutation callback that could send without a claim', async () => {
     const synthetic = createSyntheticFetch(created());
     const { result } = await renderCreate({
       userId: freshSeller(),
@@ -852,11 +852,73 @@ describe('useCreateWorkspace', () => {
       client: synthetic.client,
     });
 
-    await act(async () => {
-      result.current.mutate(INPUT);
-    });
+    expect(result.current).not.toHaveProperty('mutate');
+    expect(await press(result.current.mutateAsync)).toMatchObject({ ok: true });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(synthetic.requests()).toHaveLength(1);
+  });
+
+  it('does not dispatch an offline press, and reports the refusal to the caller instead of dropping it', async () => {
+    const synthetic = createSyntheticFetch(created());
+    const { result } = await renderCreate({
+      userId: freshSeller(),
+      sessionId: null,
+      client: synthetic.client,
+    });
+    onlineManager.setOnline(false);
+
+    expectRefused(await press(result.current.mutateAsync), 'offline');
+
+    expect(synthetic.requests()).toHaveLength(0);
+  });
+
+  describe('a device timezone that changes between an unconfirmed create and its repeat', () => {
+    const IST_INPUT: CreateWorkspaceRequest = { ...INPUT, timezone: 'Asia/Kolkata' };
+    const NEW_YORK_INPUT: CreateWorkspaceRequest = { ...INPUT, timezone: 'America/New_York' };
+
+    it('repeats the original complete body under the original key, never the changed timezone', async () => {
+      const synthetic = createSyntheticFetch(new TypeError('Network request failed'), replayed());
+      const userId = freshSeller();
+      const { result, moveTo } = await renderCreate({
+        userId,
+        sessionId: 'session-1',
+        client: synthetic.client,
+      });
+      expect((await press(result.current.mutateAsync, IST_INPUT)).ok).toBe(false);
+
+      // Same seller, new session: the screen is reopened and samples the timezone again.
+      await moveTo({ userId, sessionId: 'session-2', client: synthetic.client });
+      expect(await press(result.current.mutateAsync, NEW_YORK_INPUT)).toMatchObject({ ok: true });
+
+      const [first, second] = synthetic.requests();
+      expect(synthetic.requests()).toHaveLength(2);
+      expect(second?.key).toBe(first?.key);
+      expect(second?.body).toEqual(first?.body);
+      expect(second?.body.timezone).toBe('Asia/Kolkata');
+    });
+
+    it('still halts changed business details, whatever the timezone', async () => {
+      const synthetic = createSyntheticFetch(new TypeError('Network request failed'), created());
+      const userId = freshSeller();
+      const { result, moveTo } = await renderCreate({
+        userId,
+        sessionId: 'session-1',
+        client: synthetic.client,
+      });
+      expect((await press(result.current.mutateAsync, IST_INPUT)).ok).toBe(false);
+      await moveTo({ userId, sessionId: 'session-2', client: synthetic.client });
+
+      expectRefused(
+        await press(result.current.mutateAsync, { ...NEW_YORK_INPUT, name: OTHER_INPUT.name }),
+        'halted'
+      );
+      expectRefused(
+        await press(result.current.mutateAsync, { ...IST_INPUT, name: OTHER_INPUT.name }),
+        'halted'
+      );
+
+      expect(synthetic.requests()).toHaveLength(1);
+    });
   });
 });
