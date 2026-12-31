@@ -9,6 +9,7 @@ import type { createAiAgentRoutes } from './modules/aiAgent/routes';
 import type { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
 import type { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
+import type { createReceiptHealthRoutes } from './modules/inbox/readiness';
 import type { createInventoryRoutes } from './modules/inventory/routes';
 import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
@@ -30,6 +31,7 @@ export type AppDependencies = {
   orderRoutes?: ReturnType<typeof createOrderRoutes>;
   orderPaymentRoutes?: ReturnType<typeof createOrderPaymentRoutes>;
   customerPrivacyRoutes?: ReturnType<typeof createCustomerPrivacyRoutes>;
+  receiptHealthRoutes?: ReturnType<typeof createReceiptHealthRoutes>;
   workspaceMemberRoutes?: ReturnType<typeof createWorkspaceMemberRoutes>;
   inventoryRoutes?: ReturnType<typeof createInventoryRoutes>;
   aiAgentRoutes?: ReturnType<typeof createAiAgentRoutes>;

@@ -47,6 +47,11 @@ import { createWorkspaceMemberRoutes } from './modules/workspaceMembers/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
+import {
+  createReceiptHealthRoutes,
+  readReceiptHealth,
+  readinessConfigFromEnv,
+} from './modules/inbox/readiness';
 import { startOutboxSender } from './modules/inbox/loops/outboxSender';
 import {
   GRAPH_CHANNEL_LIMIT_PER_MINUTE,
@@ -153,6 +158,12 @@ const templateChooserRoutes = createTemplateChooserRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
+// Setup readiness reads presence flags only; it never receives a secret value or calls Meta.
+const receiptHealthRoutes = createReceiptHealthRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readReceiptHealth: (actor) => readReceiptHealth(db, actor, readinessConfigFromEnv(env)),
+});
 const orderCustomerRoutes = createOrderCustomerRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
@@ -250,6 +261,7 @@ const app = createApp({
   authHandler: authRouter,
   inboxRoutes,
   templateChooserRoutes,
+  receiptHealthRoutes,
   productRoutes,
   workspaceRoutes,
   businessSettingsRoutes,
