@@ -12,6 +12,7 @@ import {
   CUSTOMER_TWO_PANE_MIN_WIDTH,
 } from './constants';
 import { CustomerDetailPanel } from './customerDetailPanel';
+import { CustomerErasureReview } from './customerErasureReview';
 import { CustomerInfoNotice } from './customerNotice';
 import { CustomerResults } from './customerResults';
 import { CustomerSearchForm } from './customerSearchForm';
@@ -82,16 +83,20 @@ function CustomerSignedOut() {
 /** Search, selection, list and detail state for one visit; remounting resets all of it and drops its cached reads. */
 function CustomerDirectoryReads({
   scope,
+  ready,
   reader,
   visit,
 }: {
   scope: CustomerDirectoryScope;
+  ready: boolean;
   reader: CustomerDirectoryReader;
   visit: PrivateReadVisit;
 }) {
   const [search, setSearch] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Counts each time a profile is opened, so every opening gets its own erasure impact review and reads.
+  const [opening, setOpening] = useState(0);
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null);
   const headingRef = useRef<View>(null);
   const [visitKey] = useState(() => customerScopeKey(scope));
@@ -168,6 +173,7 @@ function CustomerDirectoryReads({
               }}
               onSelect={(customerId) => {
                 if (!isCurrent()) return;
+                setOpening((current) => current + 1);
                 setReturnFocusId(null);
                 setSelectedId(customerId);
               }}
@@ -190,6 +196,19 @@ function CustomerDirectoryReads({
                 setSelectedId(null);
               }}
             />
+            {/* Counts belong only to a profile that loaded for the selected customer and is not being re-read. */}
+            {selectedId !== null &&
+            detail.isSuccess &&
+            !detail.isFetching &&
+            detail.data.customerId === selectedId ? (
+              <CustomerErasureReview
+                key={opening}
+                scope={scope}
+                customerId={selectedId}
+                ready={ready}
+                visit={visit}
+              />
+            ) : null}
           </ScrollView>
         ) : null}
       </View>
@@ -211,7 +230,7 @@ function ScopedCustomerDirectory({
   const visit = usePrivateReadVisit(onAccessLost);
   if (!ready) return <CustomerLoading />;
   if (visit.refused) return <CustomerAccessRefused />;
-  return <CustomerDirectoryReads scope={scope} reader={reader} visit={visit} />;
+  return <CustomerDirectoryReads scope={scope} ready={ready} reader={reader} visit={visit} />;
 }
 
 /** Fails closed: not ready, no session or workspace, or no permission renders a notice and reads nothing. */

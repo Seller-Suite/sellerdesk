@@ -5,8 +5,9 @@ import { useEffect, type PropsWithChildren } from 'react';
 import * as ReactNative from 'react-native';
 
 import CustomersRoute from '@/app/(workspace)/customers';
+import { customerScopeKey } from '@/customers/utils';
 
-import { TEST_DETAIL, TEST_LIST_PAGE } from '../utils/customerFixtures';
+import { TEST_DETAIL, TEST_LIST_PAGE, TEST_SCOPE } from '../utils/customerFixtures';
 
 // Deliver query notifications synchronously so no timer-driven update lands between tests outside act.
 notifyManager.setScheduler((callback) => callback());
@@ -164,16 +165,7 @@ describe.each([320, 390])('narrow mounted route at %i wide', (width) => {
     await screen.findByRole('header', { name: 'TEST-ONLY Asha Buyer' });
     await act(async () => {
       client.setQueryData(
-        [
-          'customer-directory',
-          'test-user',
-          'test-session',
-          0,
-          'workspace-test-1',
-          'inbox.read',
-          'list',
-          null,
-        ],
+        [...customerScopeKey({ ...TEST_SCOPE, workspaceId: 'workspace-test-1' }), 'list', null],
         { pages: [{ items: [TEST_LIST_PAGE.items[1]], nextCursor: null }], pageParams: [undefined] }
       );
     });

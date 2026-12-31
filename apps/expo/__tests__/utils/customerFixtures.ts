@@ -5,6 +5,7 @@ import type { CustomerDetail, CustomerDirectoryScope, CustomerListPage } from '@
 export const TEST_SCOPE: CustomerDirectoryScope = {
   userId: 'test-user',
   sessionId: 'test-session',
+  sessionUserId: 'test-user',
   clientRevision: 0,
   workspaceId: 'workspace-test-1',
   permissions: ['inbox.read'],

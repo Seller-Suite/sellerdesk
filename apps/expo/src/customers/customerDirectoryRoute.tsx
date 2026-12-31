@@ -40,10 +40,11 @@ export function CustomerDirectoryRoute() {
     [queryClient]
   );
   const scope: CustomerDirectoryScope | null =
-    coherent && userId && sessionId && selectedWorkspace
+    coherent && userId && sessionId && sessionUserId && selectedWorkspace
       ? {
           userId,
           sessionId,
+          sessionUserId,
           clientRevision,
           workspaceId: selectedWorkspace.id,
           permissions: selectedWorkspace.permissions,

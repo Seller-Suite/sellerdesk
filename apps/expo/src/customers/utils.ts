@@ -42,12 +42,13 @@ export function classifyCustomerFailure(error: unknown): CustomerFailureKind {
   return isPrivateReadRefusal(error) ? 'forbidden' : 'failed';
 }
 
-/** The identity of one authenticated visit: user, session, client, workspace and the exact permission set. */
+/** The identity of one authenticated visit: user, session and its user, client, workspace and the exact permission set. */
 export function customerScopeKey(scope: CustomerDirectoryScope) {
   return [
     CUSTOMER_DIRECTORY_QUERY_KEY,
     scope.userId,
     scope.sessionId,
+    scope.sessionUserId,
     scope.clientRevision,
     scope.workspaceId,
     [...scope.permissions].sort().join(','),

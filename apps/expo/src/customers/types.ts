@@ -4,6 +4,7 @@ import type {
   CustomerDirectoryListBody,
   CustomerDirectoryListResponse,
   CustomerDirectoryOrder,
+  Permission,
 } from '@repo/contracts';
 
 export type CustomerListItem = CustomerDirectoryItem;
@@ -42,9 +43,11 @@ export type CustomerDirectoryReader = {
 export type CustomerDirectoryScope = {
   userId: string;
   sessionId: string;
+  /** The user the actual session belongs to; the route builds a scope only when it equals `userId`. */
+  sessionUserId: string;
   clientRevision: number;
   workspaceId: string;
-  permissions: readonly string[];
+  permissions: readonly Permission[];
 };
 
 /** A refusal (401, 403 or 404) closes the directory; anything else is a transient, retryable failure. */
