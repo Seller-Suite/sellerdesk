@@ -40,13 +40,16 @@ jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
 }));
 type MockSession = {
-  data: { user: { id: string }; session: { id: string } } | null;
+  data: { user: { id: string }; session: { id: string; userId: string } } | null;
   isPending: boolean;
+  isRefetching: boolean;
   error: Error | null;
 };
+// A coherent session: the user and the session record name the same account and nothing is revalidating.
 const readySession = (sessionId = 'test-session'): MockSession => ({
-  data: { user: { id: 'test-user' }, session: { id: sessionId } },
+  data: { user: { id: 'test-user' }, session: { id: sessionId, userId: 'test-user' } },
   isPending: false,
+  isRefetching: false,
   error: null,
 });
 let mockSession: MockSession = readySession();
@@ -599,11 +602,12 @@ it('does not start a read without a session id or a signed-in user', async () =>
   mockSession = {
     data: { user: { id: 'test-user' }, session: undefined as never },
     isPending: false,
+    isRefetching: false,
     error: null,
   };
   const view = await render(<OrdersRoute />, { wrapper: Wrapper });
   expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
-  mockSession = { data: null, isPending: false, error: null };
+  mockSession = { data: null, isPending: false, isRefetching: false, error: null };
   await view.rerender(<OrdersRoute />);
   expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
   expect(mockList).not.toHaveBeenCalled();

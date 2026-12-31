@@ -65,6 +65,7 @@ function buildApp(options: Options = {}) {
       cancelOrder: jest.fn(),
       ...UNUSED_FULFILMENT_STEPS,
       createEnabled: true,
+      manualCreateEnabled: true,
       listOrders: async () => ({ items: [], nextCursor: null }),
       readOrder: async () => null,
     }),

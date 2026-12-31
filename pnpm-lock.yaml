@@ -167,6 +167,9 @@ importers:
       '@repo/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@repo/inbox-readiness':
+        specifier: workspace:*
+        version: link:../../packages/inbox-readiness
       '@repo/orders':
         specifier: workspace:*
         version: link:../../packages/orders

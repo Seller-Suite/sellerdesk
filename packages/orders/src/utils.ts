@@ -1,5 +1,11 @@
 import { ApiError } from '@repo/api-client';
-import { API_ERROR_CODES, MAX_MINOR_UNITS, type Permission } from '@repo/contracts';
+import {
+  API_ERROR_CODES,
+  MAX_MINOR_UNITS,
+  type Permission,
+  type ReturnPositionLine,
+  type ReturnPositionResponse,
+} from '@repo/contracts';
 
 import type { OrderTarget } from './api/orderRequests';
 import {
@@ -160,4 +166,79 @@ export function buildOrderScopeKey(target: OrderTarget): string {
 /** The refusal shown, without a request, when the member has no permission to read orders. */
 export function createNoReadAccessError(): ApiError {
   return new ApiError(403, API_ERROR_CODES.FORBIDDEN, ORDER_DETAIL_STRINGS.forbiddenBody);
+}
+
+/** True when the stock record was read for the same version and return status the order shows, so the two never disagree on screen. */
+export function isReturnPositionCurrent(
+  order: { version: number; returnStatus: string },
+  position: Pick<ReturnPositionResponse, 'orderVersion' | 'returnStatus'>
+): boolean {
+  return position.orderVersion === order.version && position.returnStatus === order.returnStatus;
+}
+
+/** The lines a restock can still name: shipped units and no restock recorded yet (a line is restocked once). */
+export function listRestockableLines(lines: readonly ReturnPositionLine[]): ReturnPositionLine[] {
+  return lines.filter((line) => line.deductedQuantity > 0 && line.restockedQuantity === null);
+}
+
+/** One reviewed restock line: the line, the units to put back and the shipped cap that was shown when it was reviewed. */
+export type ReviewedRestockLine = { orderItemId: string; quantity: number; cap: number };
+
+/** Why a reviewed restock may not be sent now; none of them is a server refusal, nothing was sent. */
+export type RestockPreconditionReason =
+  'permission' | 'stale' | 'closed' | 'lineChanged' | 'retired' | 'offline';
+
+/** The refusal raised at dispatch when the reviewed restock no longer matches the verified stock record. */
+export class RestockPreconditionError extends Error {
+  readonly reason: RestockPreconditionReason;
+
+  constructor(reason: RestockPreconditionReason) {
+    super(`restock_precondition_${reason}`);
+    this.name = 'RestockPreconditionError';
+    this.reason = reason;
+  }
+}
+
+/**
+ * Checks, with no I/O, that a reviewed restock can be sent against the verified stock record: the member may
+ * restock, the record was read for this order version and is not being refreshed, a restock is open, the lines
+ * to send are exactly the reviewed ones, and every line is still open with the same shipped cap and a quantity
+ * within it. Returns the first reason it cannot, or null.
+ */
+export function checkRestockPrecondition({
+  position,
+  order,
+  permitted,
+  refreshing,
+  reviewed,
+  sent,
+}: {
+  position: ReturnPositionResponse | undefined;
+  order: { version: number; returnStatus: string };
+  permitted: boolean;
+  refreshing: boolean;
+  reviewed: readonly ReviewedRestockLine[];
+  sent: readonly { orderItemId: string; quantity: number }[];
+}): RestockPreconditionReason | null {
+  if (!permitted) return 'permission';
+  if (!position || refreshing || !isReturnPositionCurrent(order, position)) return 'stale';
+  if (!position.restockOpen) return 'closed';
+  const open = listRestockableLines(position.lines);
+  const sameLines =
+    reviewed.length > 0 &&
+    sent.length === reviewed.length &&
+    reviewed.every((line) =>
+      sent.some((item) => item.orderItemId === line.orderItemId && item.quantity === line.quantity)
+    );
+  const withinCaps = reviewed.every((line) => {
+    const current = open.find((candidate) => candidate.orderItemId === line.orderItemId);
+    return (
+      current !== undefined &&
+      current.deductedQuantity === line.cap &&
+      Number.isInteger(line.quantity) &&
+      line.quantity >= 1 &&
+      line.quantity <= current.deductedQuantity
+    );
+  });
+  return sameLines && withinCaps ? null : 'lineChanged';
 }

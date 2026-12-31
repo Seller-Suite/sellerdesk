@@ -3,7 +3,7 @@ import type { ListOrdersQuery } from '@repo/contracts';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-import { isOrderReadRefusal } from './utils';
+import { isOrderReadRefusal, StaleOrdersReadError } from './utils';
 
 /** One refusal latch per authorization visit, independent of the filters and views that come and go inside it. */
 export function useOrderAccessVisit(onDenied?: () => void) {
@@ -34,13 +34,42 @@ export function useOrderAccessVisit(onDenied?: () => void) {
 
 export type OrderAccessVisit = ReturnType<typeof useOrderAccessVisit>;
 
-/** Keeps pages isolated by the authorization visit key and filters; a real refusal reaches the visit from any filter. */
+/** Reports whether this exact component instance is still mounted; a retained callback from a retired instance sees false. */
+export function useMountedGate() {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return useCallback(() => mounted.current, []);
+}
+
+const clientIds = new WeakMap<object, number>();
+let nextClientId = 0;
+
+/** Distinguish replacement transports without putting a client or credentials in a key. */
+export function useOrderClientId() {
+  const client = useApiClient();
+  if (!clientIds.has(client)) clientIds.set(client, ++nextClientId);
+  return clientIds.get(client);
+}
+
+/**
+ * Keeps pages isolated by the authorization visit key and filters; a real refusal reaches the visit from any filter.
+ * `generation` is the render's monotonic applied-filter generation, captured by the read itself and checked through
+ * `isLive` before dispatch and again before a page is delivered, so a read, retry or page that belongs to an earlier
+ * filter sends and delivers nothing, even if that filter later returns.
+ */
 export function useOrderList(
   scopeKey: string,
   workspaceId: string,
   query: ListOrdersQuery,
   enabled: boolean,
   visit: OrderAccessVisit,
+  isLive: (generation: number) => boolean,
+  generation: number,
   search?: string
 ) {
   const client = useApiClient();
@@ -50,8 +79,10 @@ export function useOrderList(
     enabled: enabled && !visit.refused,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
+      // Dispatch only for the current instance and authorization visit; a retained query sends nothing.
+      if (!isLive(generation)) throw new StaleOrdersReadError();
       try {
-        return search
+        const page = search
           ? await searchOrders(
               client,
               workspaceId,
@@ -59,6 +90,9 @@ export function useOrderList(
               { signal }
             )
           : await listOrders(client, workspaceId, { ...query, cursor: pageParam }, { signal });
+        // A result that returns after its instance or visit was retired is dropped, never delivered.
+        if (!isLive(generation)) throw new StaleOrdersReadError();
+        return page;
       } catch (error) {
         // A retired filter can still receive a real refusal for the same authorization visit.
         if (isOrderReadRefusal(error)) visit.refuse();

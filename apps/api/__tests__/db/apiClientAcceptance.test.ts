@@ -81,9 +81,15 @@ const CUSTOMER_NAME = 'TEST-ONLY Asha Acceptance';
 const CUSTOMER_PHONE = '+12025550142';
 const CUSTOMER_EMAIL = 'asha.acceptance@example.test';
 const LIST_LIMIT = 25;
-// The three write gates are independent and chosen explicitly: orders, catalog (product create) and stock adjustment.
-const ALL_GATES_OPEN: HarnessGates = { orders: true, catalog: true, stock: true };
-const ALL_GATES_CLOSED: HarnessGates = { orders: false, catalog: false, stock: false };
+// The write gates are independent and chosen explicitly: the shared order-write gate, the separate manual order create
+// gate, catalog (product create) and stock adjustment. Only fixtures that must create an order open `manual`.
+const ALL_GATES_OPEN: HarnessGates = { orders: true, manual: true, catalog: true, stock: true };
+const ALL_GATES_CLOSED: HarnessGates = {
+  orders: false,
+  manual: false,
+  catalog: false,
+  stock: false,
+};
 const SHIPPING_ADDRESS = {
   recipientName: 'TEST-ONLY Recipient',
   phone: '+12025550100',
@@ -292,16 +298,35 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
         canAdjustStock: false,
       });
 
-      // Each gate switches exactly one capability on; stock adjustment is never inferred from the catalog gate.
+      // Each gate switches exactly one capability on; stock adjustment is never inferred from the catalog gate, and
+      // manual order creation needs its own gate on top of the shared order-write gate (either alone leaves it off).
       const gateMatrix: [string, HarnessGates, [boolean, boolean, boolean]][] = [
         ['all closed', ALL_GATES_CLOSED, [false, false, false]],
-        ['orders only', { orders: true, catalog: false, stock: false }, [true, false, false]],
+        [
+          'shared order-write gate only',
+          { orders: true, manual: false, catalog: false, stock: false },
+          [false, false, false],
+        ],
+        [
+          'manual create gate only',
+          { orders: false, manual: true, catalog: false, stock: false },
+          [false, false, false],
+        ],
+        [
+          'shared order-write and manual create gates',
+          { orders: true, manual: true, catalog: false, stock: false },
+          [true, false, false],
+        ],
         [
           'product create only',
-          { orders: false, catalog: true, stock: false },
+          { orders: false, manual: false, catalog: true, stock: false },
           [false, true, false],
         ],
-        ['stock adjust only', { orders: false, catalog: false, stock: true }, [false, false, true]],
+        [
+          'stock adjust only',
+          { orders: false, manual: false, catalog: false, stock: true },
+          [false, false, true],
+        ],
       ];
       for (const [label, gates, [order, product, stock]] of gateMatrix) {
         const gated = createClientHarness(db, gates).clientFor(seller);
@@ -856,6 +881,27 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
   });
 
   describe('independent write gates', () => {
+    it('manual-create-closed: with only the shared order-write gate on, manual create answers 503 with zero writes while the order lifecycle stays open', async () => {
+      const open = setup();
+      const shop = await seedShop(open.admin);
+      const { order: existing } = await placeOrder(open.admin, shop, 1, 'manual-gate-existing');
+      const { admin } = setup({ orders: true, manual: false, catalog: false, stock: false });
+
+      expect(await getWorkspaceWriteCapabilities(admin.client, seller.workspaceId)).toMatchObject({
+        canCreateOrder: false,
+      });
+      const before = await snapshotWorld(db);
+      await expectApiError(
+        placeOrder(admin, shop, 1, 'manual-gate-closed'),
+        503,
+        API_ERROR_CODES.SERVICE_UNAVAILABLE
+      );
+      expect(await snapshotWorld(db)).toEqual(before);
+
+      // The other order writes are not touched by the manual gate.
+      expect((await confirmOrder(admin.client, scopeOf(existing.id))).status).toBe('confirmed');
+    });
+
     it('product-only: creates a product through the wrapper but refuses stock adjustment with 503 and zero writes, and the capability says so', async () => {
       const { admin } = setup({ orders: false, catalog: true, stock: false });
       const created = await createProduct(admin.client, seller.workspaceId, productInput(), {
@@ -944,7 +990,13 @@ describe('typed @repo/api-client wrappers through the real Hono routes over a re
     it('orders-only: creates an order but neither product create nor stock adjustment, each refused with 503 and zero writes', async () => {
       const open = setup();
       const shop = await seedShop(open.admin);
-      const { admin, agentSide } = setup({ orders: true, catalog: false, stock: false });
+      // This fixture supports a successful manual create, so it opens the separate manual gate explicitly.
+      const { admin, agentSide } = setup({
+        orders: true,
+        manual: true,
+        catalog: false,
+        stock: false,
+      });
       const before = await snapshotWorld(db);
 
       await expectApiError(

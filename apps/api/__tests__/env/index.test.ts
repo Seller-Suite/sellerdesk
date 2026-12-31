@@ -4,6 +4,7 @@ import {
   isCatalogWritesEnabled,
   isStockAdjustEnabled,
   isInboxEnabled,
+  isManualOrderCreateEnabled,
   isOrderCreateEnabled,
   isOutboundSenderEnabled,
   parseCorsOrigins,
@@ -28,6 +29,7 @@ describe('parseEnv', () => {
       INBOX_LOOPS_ENABLED: false,
       INBOX_OUTBOUND_SENDER_ENABLED: false,
       ORDERS_CREATE_ENABLED: false,
+      ORDERS_MANUAL_CREATE_ENABLED: false,
       CATALOG_WRITES_ENABLED: false,
       STOCK_ADJUST_ENABLED: false,
       INBOX_WINDOW_SAFETY_MARGIN_SECONDS: 300,
@@ -139,6 +141,25 @@ describe('parseEnv inbox names', () => {
       true
     );
     expect(() => parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'yes' })).toThrow();
+  });
+
+  it('keeps manual order creation off unless ORDERS_MANUAL_CREATE_ENABLED is explicitly true, independent of ORDERS_CREATE_ENABLED', () => {
+    expect(isManualOrderCreateEnabled(parseEnv(requiredEnv))).toBe(false);
+    expect(
+      isManualOrderCreateEnabled(parseEnv({ ...requiredEnv, ORDERS_MANUAL_CREATE_ENABLED: '' }))
+    ).toBe(false);
+    expect(
+      isManualOrderCreateEnabled(
+        parseEnv({ ...requiredEnv, ORDERS_MANUAL_CREATE_ENABLED: 'false' })
+      )
+    ).toBe(false);
+    const shared = parseEnv({ ...requiredEnv, ORDERS_CREATE_ENABLED: 'true' });
+    expect(isOrderCreateEnabled(shared)).toBe(true);
+    expect(isManualOrderCreateEnabled(shared)).toBe(false);
+    const manual = parseEnv({ ...requiredEnv, ORDERS_MANUAL_CREATE_ENABLED: 'true' });
+    expect(isManualOrderCreateEnabled(manual)).toBe(true);
+    expect(isOrderCreateEnabled(manual)).toBe(false);
+    expect(() => parseEnv({ ...requiredEnv, ORDERS_MANUAL_CREATE_ENABLED: 'yes' })).toThrow();
   });
 
   it('keeps stock adjustment gated off unless STOCK_ADJUST_ENABLED is explicitly true, independent of product creation', () => {

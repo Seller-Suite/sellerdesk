@@ -44,6 +44,8 @@ import { changeMemberRole } from './modules/workspaceMembers/changeMemberRole';
 import { readMemberRoster } from './modules/workspaceMembers/readMemberRoster';
 import { removeMember } from './modules/workspaceMembers/removeMember';
 import { createWorkspaceMemberRoutes } from './modules/workspaceMembers/routes';
+import { readReturnPosition } from './modules/orderReturns/readReturnPosition';
+import { createOrderReturnRoutes } from './modules/orderReturns/routes';
 import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifier';
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
@@ -68,6 +70,7 @@ import { createApp } from './app';
 import { parseEnv } from './env';
 import {
   isCatalogWritesEnabled,
+  isManualOrderCreateEnabled,
   isStockAdjustEnabled,
   isOrderCreateEnabled,
   isOutboundSenderEnabled,
@@ -77,6 +80,7 @@ import { createAuthHandler } from './modules/auth/authHandler';
 import { createSessionUserReader, withAuthClientIp } from './modules/auth/utils';
 import { initializeMail } from './modules/mail';
 import { createWorkspaceRoutes } from './modules/workspaces/routes';
+import { isManualOrderCreateOpen } from './modules/workspaces/writeCapabilities';
 import { createWorkspacesDependencies } from './modules/workspaces/utils';
 import { createRateLimiter } from './rateLimit/utils';
 import { createShutdown } from './shutdown';
@@ -118,6 +122,7 @@ const workspaceDependencies = createWorkspacesDependencies(
 // One snapshot of the parsed, default-off runtime gates is shared by the read signal and all existing write routers.
 const writeGates = {
   orderCreateEnabled: isOrderCreateEnabled(env),
+  manualOrderCreateEnabled: isManualOrderCreateEnabled(env),
   catalogWritesEnabled: isCatalogWritesEnabled(env),
   stockAdjustEnabled: isStockAdjustEnabled(env),
 };
@@ -168,7 +173,8 @@ const orderCustomerRoutes = createOrderCustomerRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
   searchCustomers: (request) => searchOrderCustomers(db, request),
-  createEnabled: writeGates.orderCreateEnabled,
+  // The picker only serves manual creation, so it follows the same two gates as the endpoint.
+  createEnabled: isManualOrderCreateOpen(writeGates),
 });
 // Read-only and gated only by the existing inbox.read permission, so it needs no feature flag.
 const customerDirectoryRoutes = createCustomerDirectoryRoutes({
@@ -182,6 +188,7 @@ const orderRoutes = createOrderRoutes({
   findMembership: workspaceDependencies.findMembership,
   createOrder: (request) => createManualOrder(db, request),
   createEnabled: writeGates.orderCreateEnabled,
+  manualCreateEnabled: writeGates.manualOrderCreateEnabled,
   listOrders: (request) => listOrders(db, request),
   readOrder: (request) => getOrder(db, request),
   confirmOrder: (request) => confirmOrder(db, request),
@@ -231,6 +238,12 @@ const workspaceMemberRoutes = createWorkspaceMemberRoutes({
   removeMember: (request) => removeMember(db, request),
   writesEnabled: false,
 });
+// The return and restock position is a read; it writes nothing and needs no write gate.
+const orderReturnRoutes = createOrderReturnRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readReturnPosition: (request) => readReturnPosition(db, request),
+});
 // The copilot is draft-only and has no approved provider yet, so `agent` stays null and the route answers 503.
 const aiAgentRoutes = createAiAgentRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
@@ -272,6 +285,7 @@ const app = createApp({
   customerPrivacyRoutes,
   workspaceMemberRoutes,
   inventoryRoutes,
+  orderReturnRoutes,
   aiAgentRoutes,
 });
 

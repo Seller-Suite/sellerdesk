@@ -601,6 +601,7 @@ describe('conditional fulfilment method and address (real Postgres)', () => {
             workspaceId === tenant.workspaceId ? { memberId: tenant.memberId, role } : null,
           createOrder: (created) => createManualOrder(db, created),
           createEnabled,
+          manualCreateEnabled: createEnabled,
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
           confirmOrder: (confirmed) => confirmOrder(db, confirmed),

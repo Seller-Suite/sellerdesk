@@ -102,6 +102,7 @@ function buildApp(
       findMembership: async () => ({ memberId: MEMBER_ID, role: WorkspaceRole.AGENT }),
       createOrder,
       createEnabled: true,
+      manualCreateEnabled: true,
       listOrders: jest.fn(),
       readOrder,
       confirmOrder: step,

@@ -93,6 +93,7 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
   const calls: RecordedCall[] = [];
   const failures = new Map<string, Injected>();
   const holds = new Map<string, Promise<void>>();
+  const forcedCursors = new Map<string, string>();
 
   // Makes the next calls of one kind answer with a status and error code, like the real routes do.
   function failNext(kind: string, count = 1, status = 404, code = 'not_found') {
@@ -107,6 +108,10 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     let release = () => {};
     holds.set(kind, new Promise<void>((resolve) => (release = resolve)));
     return release;
+  }
+  // Makes every later page of one kind that has more rows carry this cursor, as a looping server would.
+  function forceCursor(kind: string, cursor: string) {
+    forcedCursors.set(kind, cursor);
   }
   // Applies a hold and an injected failure to a call; a returned response replaces the real answer.
   async function intercept(kind: string) {
@@ -153,7 +158,7 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
   };
 
   // Answers one page of a workspace's conversations for a list or a search, filtered by tab, plain dates and any search term.
-  function pageOf(workspaceId: string, query: ListQuery) {
+  function pageOf(workspaceId: string, query: ListQuery, kind: string) {
     const records = workspaces.get(workspaceId);
     if (!records) return failure(404, 'workspace_not_found');
     const matches = records
@@ -175,7 +180,8 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     const start = query.cursor ? Number(query.cursor) : 0;
     const limit = Math.min(Number(query.limit ?? 25), pageSize ?? Infinity);
     const page = matches.slice(start, start + limit);
-    const next = start + limit < matches.length ? String(start + limit) : null;
+    const natural = start + limit < matches.length ? String(start + limit) : null;
+    const next = natural && (forcedCursors.get(kind) ?? natural);
     return reply(200, { items: page.map((r) => r.item), cursor: next, counts: countsFor(records) });
   }
 
@@ -190,7 +196,7 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     calls.push({ kind: 'list', workspaceId, ...query });
     const injected = await intercept('list');
     if (injected) return injected;
-    return pageOf(workspaceId, query);
+    return pageOf(workspaceId, query, 'list');
   };
 
   // The private search: the term arrives only in the JSON body, and the call is recorded with that body.
@@ -205,7 +211,7 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     calls.push({ kind: 'search', workspaceId, ...json });
     const injected = await intercept('search');
     if (injected) return injected;
-    return pageOf(workspaceId, json);
+    return pageOf(workspaceId, json, 'search');
   };
 
   const getConversation = async ({
@@ -306,6 +312,7 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     workspaces,
     addConversation,
     failNext,
+    forceCursor,
     networkFailNext,
     hold,
     callsOf: (kind: string) => calls.filter((call) => call.kind === kind),

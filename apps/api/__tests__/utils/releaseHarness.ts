@@ -81,7 +81,10 @@ import { removeMember } from '../../src/modules/workspaceMembers/removeMember';
 import { createWorkspaceMemberRoutes } from '../../src/modules/workspaceMembers/routes';
 import { createWorkspaceRoutes } from '../../src/modules/workspaces/routes';
 import { createWorkspacesDependencies } from '../../src/modules/workspaces/utils';
-import type { WorkspaceWriteGates } from '../../src/modules/workspaces/writeCapabilities';
+import {
+  isManualOrderCreateOpen,
+  type WorkspaceWriteGates,
+} from '../../src/modules/workspaces/writeCapabilities';
 import type { CatalogActor } from './productFixtures';
 
 /** The synthetic origin the in-process transport pretends to call; no socket is ever opened. */
@@ -90,19 +93,29 @@ export const RELEASE_BASE_URL = 'http://release-regression.test';
 /** The stand-in session cookie name: the only part of Better Auth this harness replaces. */
 export const RELEASE_SESSION_COOKIE = 'sd_release_session';
 
-/** The independent write gates exactly as the workspace routes and the write routers receive them. */
-export type ReleaseGates = WorkspaceWriteGates;
+/**
+ * The independent write gates as the production entry point reads them. The order, catalog and stock gates must be
+ * chosen explicitly; `manualOrderCreateEnabled` is the separate manual order create gate and, like production, is
+ * false unless a test names it, so no fixture opens manual creation by accident.
+ */
+export type ReleaseGates = Omit<WorkspaceWriteGates, 'manualOrderCreateEnabled'> & {
+  manualOrderCreateEnabled?: boolean;
+};
 
-/** Every gate open. */
+/** Every shared gate open; manual order creation stays closed (the secure default). */
 export const GATES_OPEN: ReleaseGates = {
   orderCreateEnabled: true,
   catalogWritesEnabled: true,
   stockAdjustEnabled: true,
 };
 
+/** Every shared gate open and manual order creation explicitly open: only for cases that positively create orders. */
+export const GATES_OPEN_MANUAL: ReleaseGates = { ...GATES_OPEN, manualOrderCreateEnabled: true };
+
 /** Every gate closed. */
 export const GATES_CLOSED: ReleaseGates = {
   orderCreateEnabled: false,
+  manualOrderCreateEnabled: false,
   catalogWritesEnabled: false,
   stockAdjustEnabled: false,
 };
@@ -120,6 +133,10 @@ export type ReleaseSide = {
  * application here, as that module's own comment directs.
  */
 export function composeReleaseApp(db: Database, gates: ReleaseGates) {
+  const writeGates: WorkspaceWriteGates = {
+    ...gates,
+    manualOrderCreateEnabled: gates.manualOrderCreateEnabled === true,
+  };
   const dependencies = createWorkspacesDependencies(db, async (headers: Headers) => {
     const cookie = headers.get('cookie') ?? '';
     const match = cookie
@@ -134,7 +151,7 @@ export function composeReleaseApp(db: Database, gates: ReleaseGates) {
     corsOrigins: [],
     authHandler: new Hono() as never,
     inboxRoutes: new Hono() as never,
-    workspaceRoutes: createWorkspaceRoutes({ ...dependencies, writeGates: gates }),
+    workspaceRoutes: createWorkspaceRoutes({ ...dependencies, writeGates }),
     businessSettingsRoutes: createBusinessSettingsRoutes({
       getSessionUser,
       findMembership,
@@ -147,14 +164,15 @@ export function composeReleaseApp(db: Database, gates: ReleaseGates) {
       findMembership,
       createProduct: (request) => createProduct(db, request, catalogWritePolicy),
       adjustStock: (request) => adjustStock(db, request, catalogWritePolicy),
-      createEnabled: gates.catalogWritesEnabled,
-      stockAdjustEnabled: gates.stockAdjustEnabled,
+      createEnabled: writeGates.catalogWritesEnabled,
+      stockAdjustEnabled: writeGates.stockAdjustEnabled,
     }),
     orderCustomerRoutes: createOrderCustomerRoutes({
       getSessionUser,
       findMembership,
       searchCustomers: (request) => searchOrderCustomers(db, request),
-      createEnabled: gates.orderCreateEnabled,
+      // The picker only serves manual creation, so it follows the same two gates as the endpoint.
+      createEnabled: isManualOrderCreateOpen(writeGates),
     }),
     customerDirectoryRoutes: createCustomerDirectoryRoutes({
       getSessionUser,
@@ -171,7 +189,8 @@ export function composeReleaseApp(db: Database, gates: ReleaseGates) {
       getSessionUser,
       findMembership,
       createOrder: (request) => createManualOrder(db, request),
-      createEnabled: gates.orderCreateEnabled,
+      createEnabled: writeGates.orderCreateEnabled,
+      manualCreateEnabled: writeGates.manualOrderCreateEnabled,
       listOrders: (request) => listOrders(db, request),
       readOrder: (request) => getOrder(db, request),
       confirmOrder: (request) => confirmOrder(db, request),
@@ -194,7 +213,7 @@ export function composeReleaseApp(db: Database, gates: ReleaseGates) {
       findMembership,
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
-      writesEnabled: gates.orderCreateEnabled,
+      writesEnabled: writeGates.orderCreateEnabled,
     }),
     workspaceMemberRoutes: createWorkspaceMemberRoutes({
       getSessionUser,

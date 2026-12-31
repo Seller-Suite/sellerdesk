@@ -1,4 +1,4 @@
-import type { Permission } from '@repo/contracts';
+import type { Permission, ReturnPositionLine, ReturnPositionResponse } from '@repo/contracts';
 
 import type { OrderTarget } from '../../src/api/orderRequests';
 import type { OrderDetailView } from '../../src/types';
@@ -128,5 +128,35 @@ export function buildRestockResult(quantity = 1) {
   return {
     order: buildPublicOrder({ returnStatus: 'received', version: 5 }),
     restocked: [{ orderItemId: LINE_ID, quantity }],
+  };
+}
+
+/** One line of a return position: shipped units and no restock recorded, unless overridden. */
+export function buildReturnPositionLine(
+  overrides: Partial<ReturnPositionLine> = {}
+): ReturnPositionLine {
+  return {
+    orderItemId: LINE_ID,
+    orderedQuantity: 2,
+    deductedQuantity: 2,
+    restockedQuantity: null,
+    ...overrides,
+  };
+}
+
+/** A return position as the server reads it for a received return with one open line; overrides replace any field. */
+export function buildReturnPosition(
+  overrides: Partial<ReturnPositionResponse> = {}
+): ReturnPositionResponse {
+  return {
+    orderId: ORDER_ID,
+    orderVersion: 3,
+    status: 'delivered',
+    fulfilmentStatus: 'delivered',
+    returnStatus: 'received',
+    ledger: 'deducted',
+    restockOpen: true,
+    lines: [buildReturnPositionLine()],
+    ...overrides,
   };
 }

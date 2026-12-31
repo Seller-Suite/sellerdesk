@@ -92,6 +92,7 @@ describe('order read API (real Postgres)', () => {
         },
         // Reads must work with the write gate at its default: off.
         createEnabled: false,
+        manualCreateEnabled: false,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
         confirmOrder: async () => {
@@ -649,6 +650,7 @@ describe('order read API (real Postgres)', () => {
             throw new Error('Not used.');
           },
           createEnabled: false,
+          manualCreateEnabled: false,
           listOrders: (request) => listOrders(db, request),
           readOrder: (request) => getOrder(db, request),
           confirmOrder: async () => {

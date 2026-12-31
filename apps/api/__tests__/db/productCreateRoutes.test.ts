@@ -91,6 +91,7 @@ describe('product creation over HTTP (real Postgres)', () => {
           throw new Error('orders are never cancelled here');
         },
         createEnabled: false,
+        manualCreateEnabled: false,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
       }),

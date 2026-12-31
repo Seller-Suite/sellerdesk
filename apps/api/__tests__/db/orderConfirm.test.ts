@@ -785,6 +785,7 @@ describe('order confirmation and stock reservation (real Postgres)', () => {
             throw new Error('Not used.');
           },
           createEnabled: writesEnabled,
+          manualCreateEnabled: writesEnabled,
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
           confirmOrder: (confirmed) => confirmOrder(db, confirmed),

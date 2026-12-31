@@ -13,6 +13,7 @@ import { isRefusalError } from '../received/visit';
 
 import { INBOX_LIST_MAX_PAGES, INBOX_LIST_PAGE_SIZE } from './constants';
 import type { InboxFilterValue, InboxReadVisit } from './types';
+import { evaluateInboxCursor, nextInboxPageParam } from './model/cursorGuard';
 import { StaleInboxReadError } from './utils';
 
 type Conversation = InboxConversationsPage['items'][number];
@@ -189,7 +190,8 @@ export function useInboxConversationList({
         throw error;
       }
     },
-    getNextPageParam: (page) => page.cursor ?? undefined,
+    // The cursor guard ends paging at the last page, at a cursor already requested (a server loop) and at the page cap.
+    getNextPageParam: nextInboxPageParam,
     gcTime: 0,
     retry: false,
   });
@@ -221,7 +223,17 @@ export function useInboxConversationList({
     return [...byId.values()];
   }, [query.data, accessLost]);
   const pages = accessLost ? [] : (query.data?.pages ?? []);
-  const limited = Boolean(query.hasNextPage) && pages.length >= INBOX_LIST_MAX_PAGES;
+  // Limited means the cap stopped a list that still had more: the last cursor is new but the loaded pages are at the cap.
+  const limited =
+    evaluateInboxCursor({
+      nextCursor: pages.at(-1)?.cursor,
+      requestedCursors: accessLost
+        ? []
+        : (query.data?.pageParams ?? []).filter(
+            (param): param is string => typeof param === 'string'
+          ),
+      pageCount: pages.length,
+    }).kind === 'capped';
   return {
     epoch,
     rows,
@@ -235,7 +247,7 @@ export function useInboxConversationList({
     isError: query.isError && !accessLost,
     isNextPageError: query.isFetchNextPageError,
     hasData: Boolean(query.data) && !accessLost,
-    hasNextPage: Boolean(query.hasNextPage) && !accessLost && !limited,
+    hasNextPage: Boolean(query.hasNextPage) && !accessLost,
     limited,
     accessLost,
     // Asks for the next page only when the live cache is idle, healthy and still under the page cap.
