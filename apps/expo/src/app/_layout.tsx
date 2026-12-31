@@ -23,6 +23,8 @@ import { resolveApiUrl } from '@/lib/apiUrl';
 import { QueryProvider } from '@/providers/queryProvider';
 import { RootErrorScreen } from '@/screens/rootError';
 import { getNavigationTheme } from '@/theme/navigationTheme';
+import { isSessionSettled, resolveCoherentSessionId } from '@/shell/utils';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { themeModeStorage } from '@/theme/themeModeStorage';
 import { WorkspaceStack } from '@/workspaces/workspaceStack';
 
@@ -142,7 +144,18 @@ function RootLayoutContent() {
     <QueryProvider userId={user?.id}>
       <ApiClientProvider client={apiClient}>
         <ThemeProvider value={getNavigationTheme(mode)}>
-          <WorkspaceStack access={access} userId={user?.id} />
+          <WorkspaceSelectionHostProvider
+            client={apiClient}
+            isSettled={isSessionSettled(session)}
+            sessionId={resolveCoherentSessionId(session.data)}
+          >
+            <WorkspaceStack
+              access={access}
+              isSessionFailed={Boolean(session.error)}
+              onRetrySession={refetchSession}
+              userId={user?.id}
+            />
+          </WorkspaceSelectionHostProvider>
         </ThemeProvider>
         <ThemedStatusBar />
       </ApiClientProvider>

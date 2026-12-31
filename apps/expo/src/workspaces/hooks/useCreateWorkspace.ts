@@ -1,66 +1,271 @@
-import { createIdempotentRequestKeys, createWorkspace, useApiClient } from '@repo/api-client';
-import type { CreateWorkspaceRequest, WorkspaceListItem } from '@repo/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ApiError,
+  createIdempotencyKey,
+  createWorkspace,
+  useApiClient,
+  type ApiClient,
+} from '@repo/api-client';
+import {
+  API_ERROR_CODES,
+  type CreateWorkspaceRequest,
+  type WorkspaceListItem,
+} from '@repo/contracts';
+import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { WORKSPACES_QUERY_KEY } from '../constants';
-import { shouldRetryCreateWorkspace } from '../utils';
 
-type CreateWorkspaceSubmission = {
-  input: CreateWorkspaceRequest;
-  idempotencyKey: string;
+// One opening of the create flow: the seller, session and API client it was opened for, fixed until it is retired.
+// A seller change, session change, client change or unmount retires it; nothing started under it can then send or report.
+type CreateOpening = {
+  userId: string | undefined;
+  // null: the caller does not bind a session; undefined: it does, but the session is not known yet.
+  sessionId: string | null | undefined;
+  client: ApiClient;
 };
 
+// What an opening needs while it is live. It is kept beside the opening, not on it, so the opening itself never changes.
+type OpeningLifecycle = { controller: AbortController; retired: boolean };
+
+// Lifecycles by opening. An opening with no lifecycle has not gone live yet (its effect has not run), and counts as not live.
+const openingLifecycles = new WeakMap<CreateOpening, OpeningLifecycle>();
+
+/** Reports whether an opening has gone live and has not been retired since. */
+function isOpeningLive(opening: CreateOpening) {
+  const lifecycle = openingLifecycles.get(opening);
+  return lifecycle !== undefined && !lifecycle.retired;
+}
+
+// What this seller has asked the server to create and has not yet settled. It outlives openings on purpose: a create
+// that may have committed must be repeated with the same key and the same details, whatever session or screen repeats it.
+type CreateIntent = {
+  // The complete request body as first claimed, frozen. Every repeat of this intent sends exactly this body under exactly this key.
+  input: Readonly<CreateWorkspaceRequest>;
+  fingerprint: string;
+  key: string;
+  // Requests actually handed to the network for this key. Only the first request can be answered definitively.
+  attempts: number;
+  flightOpening?: CreateOpening;
+};
+
+type CreateWorkspaceSubmission = {
+  input: Readonly<CreateWorkspaceRequest>;
+  idempotencyKey: string;
+  opening: CreateOpening;
+  intent: CreateIntent;
+};
+
+export type CreateRefusalReason = 'not-ready' | 'offline' | 'busy' | 'halted' | 'stale';
+
+/** Thrown when a create is refused before it is sent, or when its result no longer belongs to the opening that asked for it. */
+export class CreateRefusedError extends Error {
+  readonly reason: CreateRefusalReason;
+
+  /** Names why the create was refused, so the caller can tell the seller without parsing a message. */
+  constructor(reason: CreateRefusalReason) {
+    super(`Workspace creation refused: ${reason}.`);
+    this.name = 'CreateRefusedError';
+    this.reason = reason;
+  }
+}
+
+// Replies the live POST /api/workspaces gives before it can have created a workspace. Each pair is read from the route:
+// requireAuth answers 401 unauthorized; requireJsonBody answers 400 malformed_request; the zod validator and the
+// Idempotency-Key check answer 422 validation_failed; and the plan limit answers 403 plan_limit_reached after the
+// idempotency replay check and before the workspace insert. Anything else (including 403 forbidden, 409, 429 and
+// replies without the error envelope) proves nothing about whether a workspace was created.
+const DEFINITIVE_FIRST_REJECTIONS: readonly { status: number; code: string }[] = [
+  { status: 400, code: API_ERROR_CODES.MALFORMED_REQUEST },
+  { status: 401, code: API_ERROR_CODES.UNAUTHORIZED },
+  { status: 403, code: API_ERROR_CODES.PLAN_LIMIT_REACHED },
+  { status: 422, code: API_ERROR_CODES.VALIDATION_FAILED },
+];
+
+// Unsettled creates by seller. In memory only, never persisted, and shared by every screen of this app session.
+const createIntentsByUser = new Map<string, CreateIntent>();
+
 /**
- * Creates a workspace with one idempotency key per submission. The key is fixed when the form is
- * submitted and travels with the mutation variables, so every automatic retry reuses it even if another
- * submission has started since. A manual retry of the same form reuses it too, until the create succeeds.
+ * Turns the seller-entered create details into one string whatever order their keys were written in, so equal details compare
+ * equal. The timezone is sampled from the device, not entered by the seller, so it is left out: a changed device timezone
+ * never makes the same business look different (the original body, timezone included, is what is repeated).
  */
-export function useCreateWorkspace(userId?: string) {
+function fingerprintInput(input: CreateWorkspaceRequest) {
+  return JSON.stringify(
+    Object.entries(input)
+      .filter(([field, value]) => field !== 'timezone' && value !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+  );
+}
+
+/** Reports whether a failure is one of the replies proven to come before any workspace could be created. */
+function isDefinitiveRejection(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    DEFINITIVE_FIRST_REJECTIONS.some(
+      ({ status, code }) => error.status === status && error.code === code
+    )
+  );
+}
+
+/** Forgets an intent once the server has answered it for certain; any other intent for the seller stays. */
+function settleIntent(userId: string | undefined, intent: CreateIntent) {
+  if (userId !== undefined && createIntentsByUser.get(userId) === intent) {
+    createIntentsByUser.delete(userId);
+  }
+}
+
+/**
+ * Sends one create request under its opening, after proving once more, at the moment of dispatch, that the opening is still
+ * the current live one for a known seller and session and that the device is online. A press that passed its checks a
+ * moment earlier can lose any of them before the request leaves, and nothing is then sent or queued. A rejection settles the
+ * intent only when it is the key's first request and a proven pre-write reply; a receipt settles it only once it has been
+ * delivered to a live opening.
+ */
+async function sendCreateWorkspace(
+  { input, idempotencyKey, opening, intent }: CreateWorkspaceSubmission,
+  getCurrentOpening: () => CreateOpening | undefined
+) {
+  const signal = openingLifecycles.get(opening)?.controller.signal;
+  if (!signal || signal.aborted || !isOpeningLive(opening) || getCurrentOpening() !== opening) {
+    throw new CreateRefusedError('stale');
+  }
+  if (opening.userId === undefined || opening.sessionId === undefined) {
+    throw new CreateRefusedError('not-ready');
+  }
+  if (!onlineManager.isOnline()) throw new CreateRefusedError('offline');
+  intent.attempts += 1;
+  const isFirstRequest = intent.attempts === 1;
+  let outcome: Awaited<ReturnType<typeof createWorkspace>>;
+  try {
+    outcome = await createWorkspace(opening.client, input, { idempotencyKey, signal });
+  } catch (error) {
+    // Only the key's one and only request can be answered definitively; once another attempt has reached the network, nothing a reply says clears the intent.
+    if (isFirstRequest && intent.attempts === 1 && isDefinitiveRejection(error)) {
+      settleIntent(opening.userId, intent);
+    }
+    throw error;
+  }
+  return outcome;
+}
+
+/**
+ * Creates a workspace for one seller, session and API client. Each press is checked before anything is sent: the opening
+ * must be current and ready, the device online, nothing else in flight for this seller, and the details the same as any
+ * earlier create whose outcome is unknown. The request carries that create's key until the server answers for certain, so
+ * a repeat can only ever be recognised, never duplicated. There are no automatic retries and no queued offline sends: a
+ * press is one request. Nothing from an opening that has gone is sent, cached or reported.
+ */
+export function useCreateWorkspace(
+  userId: string | undefined,
+  sessionId: string | null | undefined
+) {
   const client = useApiClient();
   const queryClient = useQueryClient();
-  const [requestKeys] = useState(createIdempotentRequestKeys);
-  // Aborts any create still in flight when the screen goes away, so a retry can never run under the next account's session.
-  const abortControllerRef = useRef<AbortController>(undefined);
-  useEffect(() => {
-    abortControllerRef.current = new AbortController();
-    return () => abortControllerRef.current?.abort();
-  }, []);
+  const openingRef = useRef<CreateOpening>(undefined);
+  // One opening per seller, session and client; it only goes live once the effect below has run, and every press is bound to the one it was made under.
+  const opening = useMemo<CreateOpening>(
+    () => ({ userId, sessionId, client }),
+    [client, userId, sessionId]
+  );
 
   const mutation = useMutation({
-    mutationFn: ({ input, idempotencyKey }: CreateWorkspaceSubmission) =>
-      createWorkspace(client, input, {
-        idempotencyKey,
-        signal: abortControllerRef.current?.signal,
-      }),
-    retry: shouldRetryCreateWorkspace,
+    mutationFn: (submission: CreateWorkspaceSubmission) =>
+      sendCreateWorkspace(submission, () => openingRef.current),
+    // A create is never retried on its own: the seller repeats it by pressing again.
+    retry: false,
+    // Never paused or queued while offline; a press is refused when the device is not online, at the press and again at dispatch.
+    networkMode: 'always',
     // Publish the acknowledged workspace even if the subsequent list refresh fails.
-    onSuccess: async ({ workspace }, { input, idempotencyKey }) => {
-      const queryKey = [...WORKSPACES_QUERY_KEY, userId];
+    onSuccess: async ({ workspace }, { opening: submittedOpening }) => {
+      if (!isOpeningLive(submittedOpening) || openingRef.current !== submittedOpening) return;
+      const queryKey = [...WORKSPACES_QUERY_KEY, submittedOpening.userId];
       await queryClient.cancelQueries({ queryKey, exact: true });
+      // The wait above can span a sign-out or switch; re-check before writing into the cache.
+      if (!isOpeningLive(submittedOpening) || openingRef.current !== submittedOpening) return;
       queryClient.setQueryData<WorkspaceListItem[]>(queryKey, (current = []) => [
         ...current.filter(({ id }) => id !== workspace.id),
         workspace,
       ]);
-      requestKeys.release(input, idempotencyKey);
       void queryClient.invalidateQueries({ queryKey, exact: true });
     },
   });
-  const { mutate, mutateAsync } = mutation;
+  const { mutate: rawMutate, mutateAsync, reset, ...mutationState } = mutation;
+  void rawMutate;
 
-  /** Starts a create for this form, fixing its idempotency key before the first attempt. */
-  const submitCreateWorkspace = useCallback(
-    (input: CreateWorkspaceRequest, options?: Parameters<typeof mutate>[1]) =>
-      mutate({ input, idempotencyKey: requestKeys.keyFor(input) }, options),
-    [mutate, requestKeys]
+  // Makes this opening live, and retires it when the seller, session or client changes or the screen unmounts: its request is aborted and its result dropped.
+  // A layout effect, so the swap happens in the same commit as the change, before any queued dispatch can run.
+  useLayoutEffect(() => {
+    const lifecycle: OpeningLifecycle = { controller: new AbortController(), retired: false };
+    openingLifecycles.set(opening, lifecycle);
+    openingRef.current = opening;
+    return () => {
+      lifecycle.retired = true;
+      lifecycle.controller.abort();
+      if (openingRef.current === opening) openingRef.current = undefined;
+      // The previous seller's error or data must not show under the next one.
+      reset();
+    };
+  }, [opening, reset]);
+
+  /** Checks a press against everything that must hold before sending, and claims the seller's single flight; throws a refusal when any check fails. */
+  const claimSubmission = useCallback(
+    (claimingOpening: CreateOpening, input: CreateWorkspaceRequest) => {
+      if (!isOpeningLive(claimingOpening) || openingRef.current !== claimingOpening) {
+        throw new CreateRefusedError('stale');
+      }
+      const sellerId = claimingOpening.userId;
+      if (sellerId === undefined || claimingOpening.sessionId === undefined) {
+        throw new CreateRefusedError('not-ready');
+      }
+      if (!onlineManager.isOnline()) throw new CreateRefusedError('offline');
+      const existing = createIntentsByUser.get(sellerId);
+      if (existing?.flightOpening && isOpeningLive(existing.flightOpening)) {
+        throw new CreateRefusedError('busy');
+      }
+      const fingerprint = fingerprintInput(input);
+      // Only a create that reached the network can have committed; one that never left holds nothing back.
+      if (existing && existing.attempts > 0 && existing.fingerprint !== fingerprint) {
+        throw new CreateRefusedError('halted');
+      }
+      const intent =
+        existing && existing.fingerprint === fingerprint
+          ? existing
+          : {
+              input: Object.freeze({ ...input }),
+              fingerprint,
+              key: createIdempotencyKey(),
+              attempts: 0,
+            };
+      intent.flightOpening = claimingOpening;
+      createIntentsByUser.set(sellerId, intent);
+      return { intent, claimedOpening: claimingOpening };
+    },
+    []
   );
 
-  /** Same as submitCreateWorkspace, but returns a promise of the outcome. */
+  /** Sends a create for this form and resolves with the server's receipt, or rejects when the create was refused, failed, or finished for an opening that is gone. */
   const submitCreateWorkspaceAsync = useCallback(
-    (input: CreateWorkspaceRequest, options?: Parameters<typeof mutateAsync>[1]) =>
-      mutateAsync({ input, idempotencyKey: requestKeys.keyFor(input) }, options),
-    [mutateAsync, requestKeys]
+    async (input: CreateWorkspaceRequest, options?: Parameters<typeof mutateAsync>[1]) => {
+      const { intent, claimedOpening: submittedOpening } = claimSubmission(opening, input);
+      try {
+        const outcome = await mutateAsync(
+          { input: intent.input, idempotencyKey: intent.key, opening: submittedOpening, intent },
+          options
+        );
+        // The receipt is real, but it must not be reported to a seller, session or client that is no longer the one asking.
+        // A receipt nobody was told about settles nothing: the intent stays halted until a live opening receives it.
+        if (!isOpeningLive(submittedOpening) || openingRef.current !== submittedOpening) {
+          throw new CreateRefusedError('stale');
+        }
+        settleIntent(submittedOpening.userId, intent);
+        return outcome;
+      } finally {
+        if (intent.flightOpening === submittedOpening) intent.flightOpening = undefined;
+      }
+    },
+    [claimSubmission, mutateAsync, opening]
   );
 
-  return { ...mutation, mutate: submitCreateWorkspace, mutateAsync: submitCreateWorkspaceAsync };
+  // The raw mutate is left out on purpose: it would send without the claim above. Only the guarded mutateAsync is offered.
+  return { ...mutationState, reset, mutateAsync: submitCreateWorkspaceAsync };
 }

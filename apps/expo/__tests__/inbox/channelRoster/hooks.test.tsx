@@ -37,15 +37,18 @@ function createWrapper(client: QueryClient) {
 type Setup = {
   rosters?: Record<string, ReturnType<typeof buildRosterChannel>[]>;
   pageSize?: number;
+  // Holds the first roster read before the hook mounts, so the loading state can be observed without racing the answer.
+  holdInitialRead?: boolean;
 };
 
 // Mounts the reader over a fake roster for workspace A, with the visit and the query cache the test controls.
-async function setup({ rosters, pageSize }: Setup = {}) {
+async function setup({ rosters, pageSize, holdInitialRead }: Setup = {}) {
   const fake = withChannelRoster(
     createFakeInbox(),
     rosters ?? { [WORKSPACE_A]: [buildRosterChannel(1), buildRosterChannel(2)] },
     { pageSize }
   );
+  const releaseInitial = holdInitialRead ? fake.hold() : () => {};
   const { visit, state } = createVisit();
   const queryClient = new QueryClient();
   const initial: InboxChannelRosterParams = {
@@ -59,13 +62,17 @@ async function setup({ rosters, pageSize }: Setup = {}) {
     initialProps: initial,
     wrapper: createWrapper(queryClient),
   });
-  return { fake, visit, state, queryClient, initial, ...hook };
+  return { fake, visit, state, queryClient, initial, releaseInitial, ...hook };
 }
 
 describe('useInboxChannelRoster', () => {
   it('reads the roster once, asks for the largest page, and reports ready with the server order', async () => {
-    const { result, fake } = await setup();
+    const { result, fake, releaseInitial } = await setup({ holdInitialRead: true });
+    await waitFor(() => expect(fake.calls).toHaveLength(1));
+    // The read is held, so nothing has been answered: still loading, with no channels yet.
     expect(result.current.status).toBe('loading');
+    expect(result.current.channels).toEqual([]);
+    await act(async () => releaseInitial());
     await waitFor(() => expect(result.current.status).toBe('ready'));
     expect(result.current.channels.map((channel) => channel.id)).toEqual([uuid(1), uuid(2)]);
     expect(result.current.truncated).toBe(false);

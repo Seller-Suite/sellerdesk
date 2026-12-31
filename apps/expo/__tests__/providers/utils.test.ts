@@ -28,6 +28,11 @@ describe('isScopedToOtherWorkspace', () => {
     expect(isScopedToOtherWorkspace(['orders', 'detail', 'ws-2', 'order-1'], 'ws-2')).toBe(false);
   });
 
+  it('flags every workspace-scoped key when no business is selected', () => {
+    expect(isScopedToOtherWorkspace(['inbox', 'counts', 'ws-1'], undefined)).toBe(true);
+    expect(isScopedToOtherWorkspace(['workspaces', 'user-1'], undefined)).toBe(false);
+  });
+
   it('keeps admin keys, whose index 2 is an admin id and not a workspace id', () => {
     expect(isScopedToOtherWorkspace(['admin', 'users', 'admin-1', 1], 'ws-2')).toBe(false);
   });
@@ -54,6 +59,18 @@ describe('clearQueriesForOtherWorkspaces', () => {
 
     expect(queryClient.getQueryData(['inbox', 'counts', 'ws-1'])).toBeUndefined();
     expect(queryClient.getQueryData(['inbox', 'counts', 'ws-2'])).toBe(2);
+    expect(queryClient.getQueryData(['workspaces', 'user-1'])).toEqual([]);
+  });
+
+  it('removes every workspace-scoped query when no business is selected, and still keeps unscoped ones', () => {
+    queryClient.setQueryData(['inbox', 'counts', 'ws-1'], 1);
+    queryClient.setQueryData(['orders', 'detail', 'ws-2', 'order-1'], 2);
+    queryClient.setQueryData(['workspaces', 'user-1'], []);
+
+    clearQueriesForOtherWorkspaces(queryClient, undefined);
+
+    expect(queryClient.getQueryData(['inbox', 'counts', 'ws-1'])).toBeUndefined();
+    expect(queryClient.getQueryData(['orders', 'detail', 'ws-2', 'order-1'])).toBeUndefined();
     expect(queryClient.getQueryData(['workspaces', 'user-1'])).toEqual([]);
   });
 
