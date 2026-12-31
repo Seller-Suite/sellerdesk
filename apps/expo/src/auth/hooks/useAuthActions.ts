@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Platform } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
@@ -15,8 +15,25 @@ function readSocialCallbacks(): SocialCallbackUrls {
 
 /** Returns the auth actions bound to the app's Better Auth client, created once per mounted component. */
 export function useAuthActions(): AuthActions {
-  return useMemo(
-    () => createAuthActions({ client: authClient, resolveSocialCallbacks: readSocialCallbacks }),
-    []
-  );
+  const [owner] = useState(() => {
+    let mounted = false;
+    return {
+      actions: createAuthActions({
+        client: authClient,
+        resolveSocialCallbacks: readSocialCallbacks,
+        isCurrent: () => mounted,
+      }),
+      activate() {
+        mounted = true;
+      },
+      retire() {
+        mounted = false;
+      },
+    };
+  });
+  useLayoutEffect(() => {
+    owner.activate();
+    return owner.retire;
+  }, [owner]);
+  return owner.actions;
 }

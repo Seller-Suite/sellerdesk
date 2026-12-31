@@ -7,15 +7,12 @@ export const INBOX_ATTACHMENT_FILE_NAME_MAX_LENGTH = 255;
 /** Longest signed download URL a client accepts; a longer one is refused rather than handed to a browser. */
 export const INBOX_ATTACHMENT_URL_MAX_LENGTH = 4096;
 
-/**
- * A browser hand-off accepts HTTPS only, without embedded credentials or fragments.
- * The host must separately prove the exact approved origin and fresh expiry.
- */
-export function isPrivateAttachmentHttpsUrl(value: string): boolean {
+/** Parse once and retain the validated URL; the raw string checks also reject syntax that URL normalizes. */
+function parsePrivateAttachmentHttpsUrl(value: string): URL | null {
   try {
     const url = new URL(value);
     const authority = value.slice('https://'.length).split(/[/?#]/, 1)[0];
-    return (
+    const valid =
       !!authority &&
       !authority.includes('@') &&
       !value.includes('#') &&
@@ -26,21 +23,27 @@ export function isPrivateAttachmentHttpsUrl(value: string): boolean {
       value.startsWith('https://') &&
       value.length <= INBOX_ATTACHMENT_URL_MAX_LENGTH &&
       !value.includes('\\') &&
-      !/[\p{Cc}\p{Cf}\s]/u.test(value)
-    );
+      !/[\p{Cc}\p{Cf}\s]/u.test(value);
+    return valid ? url : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * A browser hand-off accepts HTTPS only, without embedded credentials or fragments.
+ * The host must separately prove the exact approved origin and fresh expiry.
+ */
+export function isPrivateAttachmentHttpsUrl(value: string): boolean {
+  return parsePrivateAttachmentHttpsUrl(value) !== null;
 }
 
 /** The exact approved origin is a canonical HTTPS origin, not a wildcard or a path. */
 export function isApprovedPrivateAttachmentUrl(value: string, origin: string): boolean {
-  if (!isPrivateAttachmentHttpsUrl(value) || !isPrivateAttachmentHttpsUrl(origin)) return false;
-  try {
-    return new URL(origin).origin === origin && new URL(value).origin === origin;
-  } catch {
-    return false;
-  }
+  const url = parsePrivateAttachmentHttpsUrl(value);
+  if (!url) return false;
+  const approved = parsePrivateAttachmentHttpsUrl(origin);
+  return approved !== null && approved.origin === origin && url.origin === origin;
 }
 
 /** No default policy: both client and server receive explicit approved origin and duration before hand-off. */

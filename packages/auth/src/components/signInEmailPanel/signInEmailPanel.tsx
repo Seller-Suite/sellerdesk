@@ -16,6 +16,7 @@ export function SignInEmailPanel({
   control,
   isSubmitBlocked,
   isSubmitting,
+  onEmailEdit,
   onSelectProvider,
   onSendCode,
   pendingProvider,
@@ -49,12 +50,14 @@ export function SignInEmailPanel({
                 autoComplete="email"
                 autoCorrect={false}
                 className="h-12 rounded-md pl-12 lg:h-11 lg:text-label"
-                editable={!isSubmitting}
+                editable={!isSubmitBlocked}
                 inputMode="email"
                 invalid={Boolean(fieldState.error)}
                 keyboardType="email-address"
                 onBlur={field.onBlur}
-                onChangeText={field.onChange}
+                onChangeText={(value) => {
+                  if (onEmailEdit?.() ?? true) field.onChange(value);
+                }}
                 onSubmitEditing={isSubmitBlocked ? undefined : onSendCode}
                 placeholder={SIGN_IN_COPY.emailPlaceholder}
                 returnKeyType="go"

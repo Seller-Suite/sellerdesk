@@ -11,6 +11,7 @@ import { TooManyAttemptsView } from '../tooManyAttemptsView';
 /** Shows the sign-in code step inside the shared layout, applying code entry, resend and lockout behavior. */
 export function SignInCodePanel({
   email,
+  isCurrent,
   onChangeEmail,
   onPasteFromClipboard,
   onResend,
@@ -22,6 +23,7 @@ export function SignInCodePanel({
     resendCode: onResend,
     onVerified: onSignedIn,
     readClipboard: onPasteFromClipboard,
+    isCurrent,
   });
   const expired = verification.status === 'expired';
   const resendBlocked =
@@ -65,7 +67,7 @@ export function SignInCodePanel({
       <Box className="mt-2.5 lg:mt-0">
         <CodeInput
           autoFocus
-          disabled={verification.isVerifying}
+          disabled={verification.isVerifying || verification.isResending}
           invalid={verification.status !== 'default'}
           onChangeValue={verification.changeCode}
           onSubmitEditing={expired ? undefined : verification.submitCode}
@@ -94,7 +96,7 @@ export function SignInCodePanel({
         </TextLink>
         <Box className="h-5 w-px bg-input" />
         <TextLink
-          disabled={verification.isVerifying}
+          disabled={verification.isVerifying || verification.isResending}
           onPress={onChangeEmail}
           underline={false}
           variant="label"

@@ -5,6 +5,9 @@ import {
   inboxAttachmentUploadIdParamSchema,
   inboxAttachmentUploadReceiptRequestSchema,
   inboxAttachmentUploadReceiptSchema,
+  isApprovedPrivateAttachmentUrl,
+  isFreshAttachmentDownload,
+  isPrivateAttachmentHttpsUrl,
 } from '../src';
 
 const WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
@@ -134,5 +137,75 @@ describe('request and parameter schemas', () => {
       inboxAttachmentUploadIdParamSchema.safeParse({ workspaceId: WORKSPACE_ID, uploadId: 'x' })
         .success
     ).toBe(false);
+  });
+});
+
+describe('private attachment hand-off validators', () => {
+  const origin = 'https://objects.example.test';
+  const now = Date.parse('2031-05-05T10:00:00.000Z');
+  const policy = { downloadUrlOrigin: origin, downloadUrlTtlSeconds: 90 };
+
+  it('accepts HTTPS signed query data and the inclusive maximum raw URL length', () => {
+    expect(isPrivateAttachmentHttpsUrl(download.url)).toBe(true);
+    expect(isPrivateAttachmentHttpsUrl(`${origin}/${'a'.repeat(4096 - origin.length - 1)}`)).toBe(
+      true
+    );
+    expect(isPrivateAttachmentHttpsUrl(`${origin}/${'a'.repeat(4097 - origin.length - 1)}`)).toBe(
+      false
+    );
+  });
+
+  it.each([
+    '',
+    'not a URL',
+    'https:///objects.example.test/file',
+    'HTTPS://objects.example.test/file',
+    'https://objects.example.test\\file',
+    'https://objects.example.test/file with space',
+    'https://objects.example.test/file\t',
+    'https://objects.example.test/file\u200b',
+    'https://@objects.example.test/file',
+    'https://objects.example.test/file#',
+    'http://objects.example.test/file',
+  ])('rejects unsafe raw URL %j', (url) => {
+    expect(isPrivateAttachmentHttpsUrl(url)).toBe(false);
+  });
+
+  it('requires an exact canonical HTTPS origin and rejects equivalent noncanonical origins', () => {
+    expect(isApprovedPrivateAttachmentUrl(download.url, origin)).toBe(true);
+    expect(isApprovedPrivateAttachmentUrl(download.url, `${origin}:443`)).toBe(false);
+    expect(isApprovedPrivateAttachmentUrl(download.url, `${origin}/`)).toBe(false);
+    expect(isApprovedPrivateAttachmentUrl(download.url, `${origin}/private`)).toBe(false);
+    expect(isApprovedPrivateAttachmentUrl(download.url, 'https://OBJECTS.example.test')).toBe(
+      false
+    );
+    expect(isApprovedPrivateAttachmentUrl(download.url, 'http://objects.example.test')).toBe(false);
+    expect(isApprovedPrivateAttachmentUrl(download.url, 'https://foreign.example.test')).toBe(
+      false
+    );
+    expect(isApprovedPrivateAttachmentUrl('not a URL', origin)).toBe(false);
+  });
+
+  it('accepts only the current time window, including its exact upper edge', () => {
+    expect(isFreshAttachmentDownload('2031-05-05T10:00:00.001Z', now, policy)).toBe(true);
+    expect(isFreshAttachmentDownload(download.expiresAt, now, policy)).toBe(true);
+    expect(isFreshAttachmentDownload('2031-05-05T10:00:00.000Z', now, policy)).toBe(false);
+    expect(isFreshAttachmentDownload('2031-05-05T09:59:59.999Z', now, policy)).toBe(false);
+    expect(isFreshAttachmentDownload('2031-05-05T10:01:30.001Z', now, policy)).toBe(false);
+    expect(isFreshAttachmentDownload('2031-05-05 10:00:01', now, policy)).toBe(false);
+    expect(isFreshAttachmentDownload('invalid', now, policy)).toBe(false);
+  });
+
+  it.each([0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid policy duration %s',
+    (downloadUrlTtlSeconds) => {
+      expect(
+        isFreshAttachmentDownload(download.expiresAt, now, { ...policy, downloadUrlTtlSeconds })
+      ).toBe(false);
+    }
+  );
+
+  it.each([NaN, Infinity, -Infinity])('rejects nonfinite clock %s', (clock) => {
+    expect(isFreshAttachmentDownload(download.expiresAt, clock, policy)).toBe(false);
   });
 });
