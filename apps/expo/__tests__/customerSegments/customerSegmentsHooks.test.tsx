@@ -240,3 +240,15 @@ describe('members read under the live visit and filter generation', () => {
     expect(visit.refuse).not.toHaveBeenCalled();
   });
 });
+
+it('stops a repeated opaque segment cursor without dispatching another page', async () => {
+  const { visit } = fakeVisit();
+  listTags.mockResolvedValue({ ...TEST_TAGS_PAGE, nextCursor: 'again' });
+  const { result } = await mount(() => useSegmentTags(TEST_SEGMENT_SCOPE, reader, visit));
+  await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+  await act(async () => result.current.loadCurrent());
+  await waitFor(() => expect(result.current.data?.pages).toHaveLength(2));
+  expect(result.current.hasNextPage).toBe(false);
+  await act(async () => result.current.loadCurrent());
+  expect(listTags).toHaveBeenCalledTimes(2);
+});

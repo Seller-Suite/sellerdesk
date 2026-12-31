@@ -1,17 +1,29 @@
 import { Button, Text } from '@repo/ui';
-import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { onlineManager, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 
-import { isPrivateReadRefusal, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
-import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
+
+import {
+  segmentIdentity,
+  segmentLatchFor,
+  useSegmentReadVisit,
+  useSegmentRefusal,
+  type SegmentLatch,
+} from './access';
 
 import {
   CUSTOMER_SEGMENT_MESSAGES,
   CUSTOMER_SEGMENT_QUERY_KEY,
   CUSTOMER_SEGMENT_TWO_PANE_MIN_WIDTH,
 } from './constants';
-import { useCurrentRenderCheck, useSegmentMembers, useSegmentTags } from './hooks';
+import {
+  useCurrentRenderCheck,
+  useSegmentMembers,
+  useSegmentTags,
+  type SegmentReadVisit,
+} from './hooks';
 import { SegmentInfoNotice } from './segmentNotice';
 import { SegmentMemberList } from './segmentMemberList';
 import { SegmentSearchForm } from './segmentSearchForm';
@@ -36,6 +48,13 @@ type Props = {
   /** False while the session or the workspace selection is pending, refetching or errored: nothing may be read. */
   ready: boolean;
   reader: CustomerSegmentReader;
+  /** Exact current host proof: absence is unavailable, never a default-true native assumption. */
+  access?: {
+    isCurrent: () => boolean;
+    epoch: number;
+    latch?: SegmentLatch;
+    onOpeningLost?: () => void;
+  };
   /** Called once per visit when the server refuses a read, so the caller can refresh the current authorization. */
   onAccessLost?: () => void;
 };
@@ -44,7 +63,9 @@ type Props = {
 function SegmentLoading() {
   return (
     <View className="p-4">
-      <Text>{CUSTOMER_SEGMENT_MESSAGES.loading}</Text>
+      <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+        {CUSTOMER_SEGMENT_MESSAGES.loading}
+      </Text>
     </View>
   );
 }
@@ -58,23 +79,8 @@ function SegmentRefusalNotice() {
   );
 }
 
-/** Removes every cached segment read, so a later remount cannot flash data read under authorization now lost. */
-function usePurgeSegmentReads() {
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    queryClient.removeQueries({ queryKey: [CUSTOMER_SEGMENT_QUERY_KEY] });
-  }, [queryClient]);
-}
-
-/** The refusal shown in place of the whole view once no read is mounted; it also purges cached reads. */
-function SegmentAccessRefused() {
-  usePurgeSegmentReads();
-  return <SegmentRefusalNotice />;
-}
-
-/** Signed-out or no-workspace notice; it purges cached segment reads for the same reason a refusal does. */
+/** Signed-out or no-workspace notice; retired readers purge only their own exact partitions. */
 function SegmentSignedOut() {
-  usePurgeSegmentReads();
   return (
     <View className="p-4">
       <SegmentInfoNotice message={CUSTOMER_SEGMENT_MESSAGES.signedOut} />
@@ -97,7 +103,7 @@ function SegmentReads({
 }: {
   scope: CustomerSegmentScope;
   reader: CustomerSegmentReader;
-  visit: PrivateReadVisit;
+  visit: SegmentReadVisit;
 }) {
   const [filter, setFilter] = useState<SegmentFilter>(INITIAL_FILTER);
   // Updated synchronously on every filter change, so same-tick callbacks and late reads see the newest filter.
@@ -107,7 +113,7 @@ function SegmentReads({
     generation: filter.generation,
     isLatest: () => latestFilter.current.generation === filter.generation,
   };
-  const [visitKey] = useState(() => customerSegmentScopeKey(scope));
+  const [visitKey] = useState(() => [CUSTOMER_SEGMENT_QUERY_KEY, visit.id] as const);
   const queryClient = useQueryClient();
   const { width } = useWindowDimensions();
   const twoPane = width >= CUSTOMER_SEGMENT_TWO_PANE_MIN_WIDTH;
@@ -126,6 +132,14 @@ function SegmentReads({
     [queryClient, visitKey]
   );
 
+  // An opening-local refusal closes its partition too, even before an outer route unmounts.
+  useLayoutEffect(() => {
+    if (accessLost) {
+      void queryClient.cancelQueries({ queryKey: visitKey });
+      queryClient.removeQueries({ queryKey: visitKey });
+    }
+  }, [accessLost, queryClient, visitKey]);
+
   /** Moves to a new exact tag and search with the next generation; an unchanged filter keeps its generation. */
   const commitFilter = (tagId: string | null, nextSearch: string | null) => {
     const previous = latestFilter.current;
@@ -141,6 +155,28 @@ function SegmentReads({
   /** Selects an existing tag and drops any search applied to the previous tag; re-selecting the same tag does nothing. */
   const selectTag = (tagId: string) => {
     if (!isCurrentFilter()) return;
+    const live = queryClient.getQueryState<
+      InfiniteData<Awaited<ReturnType<CustomerSegmentReader['listTags']>>>
+    >(tags.queryKey);
+    // The observer flags can lag between an event and render. Consult the actual cache fetch metadata.
+    const fetchMore =
+      live?.fetchMeta && 'fetchMore' in live.fetchMeta ? live.fetchMeta.fetchMore : null;
+    const forward =
+      typeof fetchMore === 'object' &&
+      fetchMore !== null &&
+      'direction' in fetchMore &&
+      fetchMore.direction === 'forward';
+    const settled = live?.fetchStatus === 'idle' && live.status === 'success';
+    const laterPage =
+      forward &&
+      (live?.fetchStatus === 'fetching' ||
+        (live?.fetchStatus === 'idle' && live.status === 'error')) &&
+      !isPrivateReadRefusal(live?.error);
+    if (
+      (!settled && !laterPage) ||
+      !live?.data?.pages.some((page) => page.items.some((item) => item.tagId === tagId))
+    )
+      return;
     commitFilter(tagId, null);
   };
 
@@ -159,12 +195,23 @@ function SegmentReads({
   // Any server refusal, even a late one on a later page, a retired tag or search, replaces everything loaded.
   if (accessLost) return <SegmentRefusalNotice />;
 
-  const tagOptions = mergeSegmentTagPages(tags.data?.pages ?? []);
-  const memberItems = mergeSegmentMemberPages(members.data?.pages ?? []);
+  // A background refetch or failed head read cannot keep showing old private data. A failed later page may
+  // retain its already verified pages under the same still-current authorization; retry is explicit.
+  const tagData =
+    tags.isRefetching || (tags.isError && !tags.isFetchNextPageError) ? undefined : tags.data;
+  const memberData =
+    members.isRefetching || (members.isError && !members.isFetchNextPageError)
+      ? undefined
+      : members.data;
+  const tagOptions = mergeSegmentTagPages(tagData?.pages ?? []);
+  const memberItems = mergeSegmentMemberPages(memberData?.pages ?? []);
   const selectedOption = tagOptions.find((option) => option.tagId === selectedTagId);
   // The name and the exact count come from the server's response for the selected tag, never from the loaded rows.
-  const tagName = members.data?.pages[0]?.tag.name ?? selectedOption?.name ?? '';
-  const matchingCount = members.data?.pages[0]?.matchingCount;
+  const tagName =
+    members.isRefetching || (members.isError && !members.isFetchNextPageError)
+      ? ''
+      : (memberData?.pages[0]?.tag.name ?? selectedOption?.name ?? '');
+  const matchingCount = memberData?.pages[0]?.matchingCount;
   const tagFailure = tags.isError ? classifySegmentFailure(tags.error) : null;
   const memberFailure = members.isError ? classifySegmentFailure(members.error) : null;
   const showTags = twoPane || selectedTagId === null;
@@ -174,21 +221,22 @@ function SegmentReads({
       <Text accessibilityRole="header" variant="title" className="mb-3">
         Customer segments
       </Text>
-      <View className="min-h-0 flex-1 gap-4 lg:flex-row">
+      <View className={`min-h-0 flex-1 gap-4 ${twoPane ? 'flex-row' : ''}`}>
         {showTags ? (
-          <View className="min-h-0 flex-1 lg:max-w-md">
+          <View className={`min-h-0 flex-1 ${twoPane ? 'max-w-md' : ''}`}>
             <SegmentTagList
-              pending={tags.isPending}
+              pending={tags.isPending || tags.isRefetching}
               failure={tagFailure}
               items={tagOptions}
               hasMore={tags.hasNextPage}
+              limited={Boolean(tagData && tags.limited)}
               loadingMore={tags.isFetchingNextPage}
               selectedTagId={selectedTagId}
               onRetry={() => {
-                if (isCurrent()) void tags.refetch();
+                if (isCurrentFilter()) tags.retryCurrent();
               }}
               onLoadMore={() => {
-                if (isCurrent() && !tags.isFetching) void tags.fetchNextPage();
+                if (isCurrentFilter()) tags.loadCurrent();
               }}
               onSelect={selectTag}
             />
@@ -228,16 +276,17 @@ function SegmentReads({
             ) : null}
             <SegmentMemberList
               searched={search !== null}
-              pending={members.isPending}
+              pending={members.isPending || members.isRefetching}
               failure={memberFailure}
               items={memberItems}
               hasMore={members.hasNextPage}
+              limited={Boolean(memberData && members.limited)}
               loadingMore={members.isFetchingNextPage}
               onRetry={() => {
-                if (isCurrentFilter()) void members.refetch();
+                if (isCurrentFilter()) members.retryCurrent();
               }}
               onLoadMore={() => {
-                if (isCurrentFilter() && !members.isFetching) void members.fetchNextPage();
+                if (isCurrentFilter()) members.loadCurrent();
               }}
             />
           </View>
@@ -249,34 +298,71 @@ function SegmentReads({
   );
 }
 
-/**
- * Owns the refusal latch for one authenticated visit. A refusal sticks until the visit identity changes (a different
- * user, session, client, workspace or permission set remounts this component); while the session or workspace
- * selection is not ready the reads are unmounted but the latch is kept.
- */
+/** One registered read lifetime for this exact authorized host opening. */
+function ActiveSegmentReads({
+  scope,
+  reader,
+  latch,
+  access,
+}: {
+  scope: CustomerSegmentScope;
+  reader: CustomerSegmentReader;
+  latch: SegmentLatch;
+  access: NonNullable<Props['access']>;
+}) {
+  const identity = useMemo(() => ({ reader, latch }), [reader, latch]);
+  const visit = useSegmentReadVisit(
+    latch,
+    () => access.isCurrent() && onlineManager.isOnline(),
+    identity,
+    access.onOpeningLost
+  );
+  return <SegmentReads scope={scope} reader={reader} visit={visit} />;
+}
+
+/** A refusal belongs to the real actor/transport, not to an individual mounted screen or temporary readiness stretch. */
 function ScopedCustomerSegments({
   scope,
   ready,
   reader,
+  access,
   onAccessLost,
 }: Props & { scope: CustomerSegmentScope }) {
-  const visit = usePrivateReadVisit(onAccessLost);
+  const queryClient = useQueryClient();
+  const latch =
+    access?.latch ?? segmentLatchFor(queryClient, reader, reader, segmentIdentity(scope));
+  const refused = useSegmentRefusal(latch, onAccessLost);
+  const online = useSyncExternalStore(
+    onlineManager.subscribe.bind(onlineManager),
+    () => onlineManager.isOnline(),
+    () => false
+  );
   if (!ready) return <SegmentLoading />;
-  if (visit.refused) return <SegmentAccessRefused />;
-  return <SegmentReads scope={scope} reader={reader} visit={visit} />;
+  if (refused) return <SegmentRefusalNotice />;
+  if (!access || !access.isCurrent() || !online) return <SegmentLoading />;
+  return (
+    <ActiveSegmentReads
+      key={access.epoch}
+      scope={scope}
+      reader={reader}
+      latch={latch}
+      access={access}
+    />
+  );
 }
 
-/** Fails closed: not ready, no session or workspace, or no permission renders a notice and reads nothing. */
-export function CustomerSegmentsScreen({ scope, ready, reader, onAccessLost }: Props) {
+/** Fails closed: no coherent actor, explicit current proof or permission means no private reads or content. */
+export function CustomerSegmentsScreen({ scope, ready, reader, access, onAccessLost }: Props) {
   if (!scope) return ready ? <SegmentSignedOut /> : <SegmentLoading />;
   if (!canReadCustomerSegments(scope.permissions))
-    return ready ? <SegmentAccessRefused /> : <SegmentLoading />;
+    return ready ? <SegmentRefusalNotice /> : <SegmentLoading />;
   return (
     <ScopedCustomerSegments
       key={JSON.stringify(customerSegmentScopeKey(scope))}
       scope={scope}
       ready={ready}
       reader={reader}
+      access={access}
       onAccessLost={onAccessLost}
     />
   );

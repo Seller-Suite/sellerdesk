@@ -9,11 +9,16 @@ export const CUSTOMER_SEGMENT_SEARCH_MAX = CUSTOMER_DIRECTORY_SEARCH_MAX;
 export const CUSTOMER_SEGMENT_SEARCH_INPUT_MAX_UNITS = CUSTOMER_SEGMENT_SEARCH_MAX * 2;
 /** Root of every in-memory segment read key; purged on refusal, sign-out and workspace change. */
 export const CUSTOMER_SEGMENT_QUERY_KEY = 'customer-segments';
+/** A bounded visit cannot follow an endless or repeating keyset chain. */
+export const CUSTOMER_SEGMENT_MAX_PAGES = 20;
 /** Width from which the tag list and the member list sit side by side instead of one at a time. */
 export const CUSTOMER_SEGMENT_TWO_PANE_MIN_WIDTH = 1024;
 
 export const CUSTOMER_SEGMENT_MESSAGES = {
   loading: 'Loading segments…',
+  offline: 'Customer segments are unavailable until a current connection is confirmed.',
+  proofFailed: 'Could not confirm access to customer segments.',
+  limited: 'Showing a limited set; more matching results may exist.',
   loadingTags: 'Loading tags…',
   loadingMembers: 'Loading customers…',
   signedOut: 'Sign in and select a workspace to view customer segments.',
@@ -21,6 +26,8 @@ export const CUSTOMER_SEGMENT_MESSAGES = {
   noTags: 'No tags yet',
   noTagsHint: 'Tags on your customers appear here, with how many customers carry each one.',
   tagsFailed: 'Could not load tags.',
+  tagUnavailable:
+    'This tag is no longer available. Try again to refresh access and load the current tags.',
   loadMoreTags: 'Load more tags',
   chooseTag: 'Choose a tag to see the customers who carry it.',
   backToTags: 'Back to tags',

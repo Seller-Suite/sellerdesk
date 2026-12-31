@@ -94,6 +94,10 @@ export async function listCustomerSegmentTags(
   if (!isWellFormedClaim(request)) throw new CustomerSegmentError('forbidden');
   const input = customerSegmentTagsBodySchema.safeParse(request.body);
   if (!input.success) throw new CustomerSegmentError('validation_failed');
+  // The previously proved membership must still be the authenticated middleware member. The RR transaction
+  // below independently rechecks this actual user, member, workspace and role before reading private rows.
+  if (input.data.expectedMemberId.toLowerCase() !== request.memberId.toLowerCase())
+    throw new CustomerSegmentError('forbidden');
   const after = input.data.cursor === undefined ? null : decodeTagCursor(input.data.cursor);
   if (input.data.cursor !== undefined && !after)
     throw new CustomerSegmentError('validation_failed');
@@ -159,6 +163,10 @@ export async function searchCustomerSegment(
   if (!isWellFormedClaim(request)) throw new CustomerSegmentError('forbidden');
   const input = customerSegmentSearchBodySchema.safeParse(request.body);
   if (!input.success) throw new CustomerSegmentError('validation_failed');
+  // The previously proved membership must still be the authenticated middleware member. The RR transaction
+  // below independently rechecks this actual user, member, workspace and role before reading private rows.
+  if (input.data.expectedMemberId.toLowerCase() !== request.memberId.toLowerCase())
+    throw new CustomerSegmentError('forbidden');
   const { search, cursor } = input.data;
   const tagId = input.data.tagId.toLowerCase();
   const after = cursor === undefined ? null : decodeSegmentCursor(cursor, tagId);
