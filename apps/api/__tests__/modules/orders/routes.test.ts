@@ -321,6 +321,57 @@ function get(app: ReturnType<typeof buildApp>, path: string) {
   return app.request(path, { method: 'GET' });
 }
 
+describe('final original request actor check', () => {
+  it.each(['list', 'search', 'detail'] as const)(
+    'does not release %s if the original session ends or changes during final membership lookup',
+    async (kind) => {
+      for (const replacement of [null, { ...TEST_USER, id: ORDER_ID }]) {
+        let session: typeof TEST_USER | null = TEST_USER;
+        let lookups = 0;
+        const read = jest.fn(async () => ({ id: ORDER_ID }) as never);
+        const list = jest.fn(
+          async () => ({ items: [{ id: ORDER_ID }], nextCursor: null }) as never
+        );
+        const routes = new Hono().route(
+          '/',
+          createOrderRoutes({
+            ...UNUSED_FULFILMENT_STEPS,
+            getSessionUser: async (headers) => {
+              expect(headers.get('x-order-test')).toBe('original-request');
+              return session;
+            },
+            findMembership: async () => {
+              if (++lookups === 2) session = replacement;
+              return { memberId: MEMBER_ID, role: WorkspaceRole.OWNER };
+            },
+            createOrder: jest.fn(),
+            createEnabled: false,
+            manualCreateEnabled: false,
+            listOrders: list,
+            readOrder: read,
+            confirmOrder: jest.fn(),
+            cancelOrder: jest.fn(),
+          })
+        );
+        const headers = { 'x-order-test': 'original-request', 'Content-Type': 'application/json' };
+        const response =
+          kind === 'search'
+            ? await routes.request(`${PATH}/search`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ limit: 25, search: 'ORD-0000' }),
+              })
+            : await routes.request(kind === 'detail' ? `${PATH}/${ORDER_ID}` : PATH, { headers });
+        expect(lookups).toBe(2);
+        expect(kind === 'detail' ? read : list).toHaveBeenCalledTimes(1);
+        expect(response.status).toBe(401);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        expect(await response.text()).not.toContain(ORDER_ID);
+      }
+    }
+  );
+});
+
 describe('GET /api/workspaces/:workspaceId/orders', () => {
   it('lists with the workspace and permissions from the session and the validated query', async () => {
     const listOrders = jest.fn<ReturnType<OrderLister>, [ListOrdersRequest]>(
@@ -475,6 +526,7 @@ describe('POST /api/workspaces/:workspaceId/orders/:orderId/confirm', () => {
     expect(await response.json()).toEqual({ order: FAKE_ORDER });
     const request = confirmOrder.mock.calls[0]![0];
     expect(request).toMatchObject({
+      userId: TEST_USER.id,
       workspaceId: WORKSPACE_ID,
       memberId: MEMBER_ID,
       orderId: ORDER_ID,
@@ -587,6 +639,7 @@ describe('POST /api/workspaces/:workspaceId/orders/:orderId/cancel', () => {
     expect(await response.json()).toEqual({ order: FAKE_ORDER });
     const request = cancelOrder.mock.calls[0]![0];
     expect(request).toMatchObject({
+      userId: TEST_USER.id,
       workspaceId: WORKSPACE_ID,
       memberId: MEMBER_ID,
       orderId: ORDER_ID,
@@ -727,6 +780,7 @@ describe.each([
     expect(await response.json()).toEqual({ order: FAKE_ORDER });
     const request = stepFake.mock.calls[0]![0];
     expect(request).toMatchObject({
+      userId: TEST_USER.id,
       workspaceId: WORKSPACE_ID,
       memberId: MEMBER_ID,
       orderId: ORDER_ID,

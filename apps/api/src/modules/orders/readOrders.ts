@@ -1,14 +1,26 @@
 import {
+  WorkspaceStatus,
+  isWorkspaceRole,
   listOrdersResponseSchema,
   orderDetailSchema,
   orderListItemSchema,
+  permissionsForRole,
   toOrderPaymentSummary,
   toPublicOrder,
   type ListOrdersResponse,
   type OrderDetail,
+  type Permission,
 } from '@repo/contracts';
-import { orderItems, orderPaymentEntries, orders, type Database } from '@repo/database';
-import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import {
+  orderItems,
+  orderPaymentEntries,
+  orders,
+  workspaceMembers,
+  workspaces,
+  type Database,
+} from '@repo/database';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { ORDER_MESSAGES, ORDER_READ_TRANSACTION } from './constants';
 import { OrderRequestError } from './errors';
@@ -22,6 +34,65 @@ import {
 } from './orderSearch';
 
 type LedgerTotals = { paidMinor: number; refundedMinor: number };
+type ReadTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+/** The verified session account and the workspace member it acts as; present on every read that must be bound to the live actor. */
+export type OrderReadActor = { userId: string; memberId: string };
+
+/** Why a bound read was refused: the session ended (401), actor no longer exists (404), or current role lacks permission (403). */
+export class OrderReadAccessError extends Error {
+  readonly kind: 'unauthorized' | 'workspace_not_found' | 'forbidden';
+
+  constructor(kind: 'unauthorized' | 'workspace_not_found' | 'forbidden') {
+    super(kind);
+    this.name = 'OrderReadAccessError';
+    this.kind = kind;
+  }
+}
+
+const actorIdSchema = z.uuid();
+
+/**
+ * Re-reads the actor inside the read snapshot: the workspace must be active and the member must still be this
+ * user's, not removed. The permissions that count are the claimed ones narrowed to the member's current role, so a
+ * stale or widened claim never grants more. It must be the first statement of the transaction so the snapshot that
+ * proves the actor is the snapshot the data comes from.
+ */
+async function verifyOrderReader(
+  tx: ReadTransaction,
+  workspaceId: string,
+  { userId, memberId }: OrderReadActor,
+  claimed: readonly Permission[]
+): Promise<readonly Permission[]> {
+  if (![workspaceId, userId, memberId].every((id) => actorIdSchema.safeParse(id).success)) {
+    throw new OrderReadAccessError('workspace_not_found');
+  }
+  const [row] = await tx
+    .select({ role: workspaceMembers.role })
+    .from(workspaces)
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, workspaces.id),
+        eq(workspaceMembers.id, memberId),
+        eq(workspaceMembers.userId, userId),
+        isNull(workspaceMembers.removedAt)
+      )
+    )
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.status, WorkspaceStatus.ACTIVE)));
+  if (!row) {
+    throw new OrderReadAccessError('workspace_not_found');
+  }
+  if (!isWorkspaceRole(row.role)) {
+    throw new OrderReadAccessError('forbidden');
+  }
+  const granted = permissionsForRole(row.role);
+  const effective = claimed.filter((permission) => granted.includes(permission));
+  if (!effective.includes('orders.read')) {
+    throw new OrderReadAccessError('forbidden');
+  }
+  return effective;
+}
 
 /** Folds grouped ledger sums (bigint arrives as a string) into paid and refunded minor units. */
 function toLedgerTotals(rows: { kind: string; total: string }[]): LedgerTotals {
@@ -36,11 +107,13 @@ function toLedgerTotals(rows: { kind: string; total: string }[]): LedgerTotals {
   return totals;
 }
 
-/** Pages the workspace's orders newest first by order sequence, which is unique per workspace and indexed. */
-export async function listOrders(
-  db: Database,
-  { workspaceId, permissions, query, search }: ListOrdersRequest
-): Promise<ListOrdersResponse> {
+/** Decodes the page cursor against the search context it must be bound to; a bad or foreign cursor is a validation failure. */
+function resolveListCursor(
+  workspaceId: string,
+  permissions: readonly Permission[],
+  query: ListOrdersRequest['query'],
+  search: ListOrdersRequest['search']
+): { afterSequence: number | null; fingerprint: string | undefined } {
   const fingerprint = search
     ? orderSearchFingerprint(workspaceId, permissions, query, search)
     : undefined;
@@ -53,9 +126,29 @@ export async function listOrders(
   if (query.cursor !== undefined && afterSequence === null) {
     throw new OrderRequestError('validation_failed', { cursor: ORDER_MESSAGES.INVALID_CURSOR });
   }
-  const canSeeConversation = permissions.includes('inbox.read');
+  return { afterSequence, fingerprint };
+}
+
+/**
+ * Pages the workspace's orders newest first by order sequence, which is unique per workspace and indexed. With an
+ * `actor`, the session account, member, active workspace and current role are verified in the same snapshot as the
+ * page, and only the permissions the role still grants (inbox.read for the conversation link and customer search) apply.
+ */
+export async function listOrders(
+  db: Database,
+  { workspaceId, permissions, query, search, actor }: ListOrdersRequest & { actor?: OrderReadActor }
+): Promise<ListOrdersResponse> {
+  // Without an actor nothing depends on the database, so a bad cursor is refused before a transaction opens.
+  const unbound = actor ? null : resolveListCursor(workspaceId, permissions, query, search);
 
   return db.transaction(async (tx) => {
+    const effective = actor
+      ? await verifyOrderReader(tx, workspaceId, actor, permissions)
+      : permissions;
+    const boundSearch = actor && search ? { ...search, ...actor } : search;
+    const { afterSequence, fingerprint } =
+      unbound ?? resolveListCursor(workspaceId, effective, query, boundSearch);
+    const canSeeConversation = effective.includes('inbox.read');
     const rows = await tx
       .select({
         id: orders.id,
@@ -161,12 +254,15 @@ export async function listOrders(
   }, ORDER_READ_TRANSACTION);
 }
 
-/** Reads one order of the workspace with its line snapshots and payment summary; null when absent there. */
+/** Reads one order of the workspace with its line snapshots and payment summary; null when absent there. With an `actor` it is verified and narrowed in the same snapshot, as for the list. */
 export async function getOrder(
   db: Database,
-  { workspaceId, permissions, orderId }: GetOrderRequest
+  { workspaceId, permissions, orderId, actor }: GetOrderRequest & { actor?: OrderReadActor }
 ): Promise<OrderDetail | null> {
   return db.transaction(async (tx) => {
+    const effective = actor
+      ? await verifyOrderReader(tx, workspaceId, actor, permissions)
+      : permissions;
     const [order] = await tx
       .select()
       .from(orders)
@@ -196,7 +292,7 @@ export async function getOrder(
     const publicOrder = toPublicOrder(toOrderRecord(order, items));
     return orderDetailSchema.parse({
       ...publicOrder,
-      conversationId: permissions.includes('inbox.read') ? publicOrder.conversationId : null,
+      conversationId: effective.includes('inbox.read') ? publicOrder.conversationId : null,
       payment: toOrderPaymentSummary(
         order.totalMinor,
         ledger.paidMinor,

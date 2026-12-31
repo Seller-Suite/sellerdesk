@@ -163,7 +163,7 @@ describe('placed-order edit attempts are refused today and change nothing (real 
         '/',
         createOrderRoutes({
           ...UNUSED_FULFILMENT_STEPS,
-          getSessionUser: async () => ({ id: randomUUID(), name: 'Seller', role: 'user' }),
+          getSessionUser: async () => ({ id: tenant.userId, name: 'Seller', role: 'user' }),
           findMembership: async (workspaceId) =>
             workspaceId === tenant.workspaceId
               ? { memberId: tenant.memberId, role: WorkspaceRole.AGENT }

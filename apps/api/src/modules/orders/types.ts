@@ -29,11 +29,15 @@ export type CreateOrderResult = {
 
 export type OrderCreator = (request: CreateOrderRequest) => Promise<CreateOrderResult>;
 
+/** The verified session account and the member it acts as; when present, a read re-proves both in its own snapshot. */
+export type OrderReadActorRef = { userId: string; memberId: string };
+
 export type ListOrdersRequest = {
   workspaceId: string;
   permissions: readonly Permission[];
   query: ListOrdersQuery;
   search?: { text: string; memberId: string; userId: string };
+  actor?: OrderReadActorRef;
 };
 
 /** Pages one workspace's orders, newest first. */
@@ -43,6 +47,7 @@ export type GetOrderRequest = {
   workspaceId: string;
   permissions: readonly Permission[];
   orderId: string;
+  actor?: OrderReadActorRef;
 };
 
 /** Reads one order of the workspace, or null when it does not exist there. */
@@ -50,6 +55,8 @@ export type OrderReader = (request: GetOrderRequest) => Promise<OrderDetail | nu
 
 export type ConfirmOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id, recorded on each stock reservation. */
   memberId: string;
   permissions: readonly Permission[];
@@ -67,6 +74,8 @@ export type OrderConfirmer = (request: ConfirmOrderRequest) => Promise<ConfirmOr
 
 export type CancelOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id, recorded on each stock release. */
   memberId: string;
   permissions: readonly Permission[];
@@ -84,6 +93,8 @@ export type OrderCanceller = (request: CancelOrderRequest) => Promise<CancelOrde
 
 export type ShipOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id, recorded on each stock deduction. */
   memberId: string;
   permissions: readonly Permission[];
@@ -101,6 +112,8 @@ export type OrderShipper = (request: ShipOrderRequest) => Promise<ShipOrderResul
 
 export type DeliverOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id; it must be an active member of the workspace. */
   memberId: string;
   permissions: readonly Permission[];
@@ -118,6 +131,8 @@ export type OrderDeliverer = (request: DeliverOrderRequest) => Promise<DeliverOr
 
 export type ProcessOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id; it must be an active member of the workspace. */
   memberId: string;
   permissions: readonly Permission[];
@@ -135,6 +150,8 @@ export type OrderProcessor = (request: ProcessOrderRequest) => Promise<ProcessOr
 
 export type PackOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id; it must be an active member of the workspace. */
   memberId: string;
   permissions: readonly Permission[];
@@ -154,6 +171,8 @@ export type OrderPacker = (request: PackOrderRequest) => Promise<PackOrderResult
 
 export type UnpackOrderRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id; it must be an active member of the workspace. */
   memberId: string;
   permissions: readonly Permission[];
@@ -173,6 +192,8 @@ export type OrderUnpacker = (request: UnpackOrderRequest) => Promise<UnpackOrder
 
 export type ReturnToOriginRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id; it must be an active member of the workspace. */
   memberId: string;
   permissions: readonly Permission[];
@@ -192,6 +213,8 @@ export type OrderReturnedToOriginMarker = (
 
 export type ReturnStepRequest = {
   workspaceId: string;
+  /** The signed-in session account; when present, the acting member row must belong to it. */
+  userId?: string;
   /** The acting member's id; it must be an active member of the workspace. */
   memberId: string;
   permissions: readonly Permission[];
