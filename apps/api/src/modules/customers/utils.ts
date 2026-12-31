@@ -28,7 +28,10 @@ export function encodeCustomerCursor(displayName: string, customerId: string): s
   ]).toString('base64url');
 }
 
-/** Decodes a cursor into its sort key, or null when it is not exactly one this service could have issued. */
+/**
+ * Decodes a cursor into its sort key, or null when it is not exactly one this service could have issued.
+ * ignoreBOM keeps a stored leading U+FEFF as part of the name instead of silently stripping it.
+ */
 export function decodeCustomerCursor(cursor: string): { displayName: string; id: string } | null {
   const bytes = Buffer.from(cursor, 'base64url');
   if (bytes.length <= UUID_BYTES) return null;
@@ -36,7 +39,9 @@ export function decodeCustomerCursor(cursor: string): { displayName: string; id:
   const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   let displayName: string;
   try {
-    displayName = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(UUID_BYTES));
+    displayName = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      bytes.subarray(UUID_BYTES)
+    );
   } catch {
     return null;
   }
