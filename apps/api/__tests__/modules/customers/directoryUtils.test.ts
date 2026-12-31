@@ -14,11 +14,34 @@ describe('customer cursor', () => {
     ['emoji', '😀'.repeat(CUSTOMER_DIRECTORY_NAME_MAX)],
     ['Malayalam', 'അ'.repeat(CUSTOMER_DIRECTORY_NAME_MAX)],
     ['JSON-hostile characters', '"\\\n\t<>&' + ' '.repeat(10)],
+    ['leading U+FEFF with Malayalam and emoji', '\uFEFFഅ😀 TEST-ONLY'],
+    ['only U+FEFF', '\uFEFF'],
+    ['repeated leading U+FEFF', '\uFEFF\uFEFFAlice'],
+    ['interior and trailing U+FEFF', 'Al\uFEFFice\uFEFF'],
   ])('round-trips a %s name within the bounded length', (_label, name) => {
     const cursor = encodeCustomerCursor(name, ID);
     expect(cursor).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(cursor.length).toBeLessThanOrEqual(CUSTOMER_DIRECTORY_CURSOR_MAX_LENGTH);
     expect(decodeCustomerCursor(cursor)).toEqual({ displayName: name, id: ID });
+  });
+
+  it('keeps a leading U+FEFF as a different sort key from the same name without it', () => {
+    // A stored leading BOM is part of the name and must not be stripped, or the keyset anchor would change.
+    expect(decodeCustomerCursor(encodeCustomerCursor('\uFEFFAlice', ID))?.displayName).toBe(
+      '\uFEFFAlice'
+    );
+    expect(encodeCustomerCursor('\uFEFFAlice', ID)).not.toBe(encodeCustomerCursor('Alice', ID));
+  });
+
+  it('decodes raw BOM bytes followed by a name as that exact name, and rejects the stripped form', () => {
+    const idBytes = Buffer.from(ID.replaceAll('-', ''), 'hex');
+    const raw = Buffer.concat([idBytes, Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Alice')]);
+    expect(decodeCustomerCursor(raw.toString('base64url'))).toEqual({
+      displayName: '\uFEFFAlice',
+      id: ID,
+    });
+    // A cursor whose name bytes lost the BOM is a different sort key, so it is not the BOM-prefixed cursor.
+    expect(raw.toString('base64url')).not.toBe(encodeCustomerCursor('Alice', ID));
   });
 
   it('stays within the documented 662-character worst case', () => {
@@ -48,6 +71,20 @@ describe('customer cursor', () => {
     ],
     ['NUL in the name', encodeCustomerCursor('a\u0000b', ID)],
     ['too many code points', encodeCustomerCursor('😀'.repeat(121), ID)],
+    [
+      'a raw CESU-8 surrogate',
+      Buffer.concat([
+        Buffer.from(ID.replaceAll('-', ''), 'hex'),
+        Buffer.from([0xed, 0xa0, 0x80]),
+      ]).toString('base64url'),
+    ],
+    [
+      'a truncated UTF-8 BOM prefix',
+      Buffer.concat([
+        Buffer.from(ID.replaceAll('-', ''), 'hex'),
+        Buffer.from([0xef, 0xbb]),
+      ]).toString('base64url'),
+    ],
     ['a non-canonical padding variant', encodeCustomerCursor('abc', ID) + 'A'],
   ])('rejects %s', (_label, cursor) => {
     expect(decodeCustomerCursor(cursor)).toBeNull();
