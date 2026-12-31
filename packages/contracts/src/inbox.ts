@@ -194,13 +194,28 @@ export const retryMessageInputSchema = z.strictObject({
   content: outboundContentSchema.optional(),
   acknowledgeDuplicate: z.boolean().default(false),
 });
-export const sendMessageResultSchema = stubSchema.extend({
-  conversationId: z.uuid(),
-  deliveryStatus: z.enum(DELIVERY_STATES).nullable(),
-  retryEligible: z.boolean(),
-  partialDelivery: z.boolean(),
-  sendAbandoned: z.boolean(),
-});
+const sendResultBase = stubSchema.extend({ conversationId: z.uuid() });
+/**
+ * The stored send as the sender sees it, told apart by `isPrivate` on every answer, replays included.
+ * A private note never reaches a provider, so it has no delivery state and nothing to retry; a provider send
+ * always has one. A client must read `isPrivate`, never infer a note from the HTTP status or a null state.
+ */
+export const sendMessageResultSchema = z.discriminatedUnion('isPrivate', [
+  sendResultBase.extend({
+    isPrivate: z.literal(true),
+    deliveryStatus: z.null(),
+    retryEligible: z.literal(false),
+    partialDelivery: z.literal(false),
+    sendAbandoned: z.literal(false),
+  }),
+  sendResultBase.extend({
+    isPrivate: z.literal(false),
+    deliveryStatus: z.enum(DELIVERY_STATES),
+    retryEligible: z.boolean(),
+    partialDelivery: z.boolean(),
+    sendAbandoned: z.boolean(),
+  }),
+]);
 export const channelConnectStartSchema = z.object({ attemptId: z.uuid() });
 export const customerSummarySchema = stubSchema;
 export const quickReplySchema = stubSchema;

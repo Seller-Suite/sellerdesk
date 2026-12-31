@@ -12,9 +12,9 @@ import {
 import { and, desc, eq, inArray, sql, or, isNull } from 'drizzle-orm';
 import {
   acceptedAttempt,
+  authorizeInboxActor,
   lockChannel,
   lockThread,
-  member,
   nextSequence,
   previewFields,
   project,
@@ -262,8 +262,10 @@ export async function send(workspaceId: string, db: Database, input: Send) {
 // With providerSends off, a new provider send is refused before any row is written.
 export function submit(workspaceId: string, db: Database, input: Send, providerSends = true) {
   return db.transaction(async (tx) => {
-    const { conversationId, memberId, clientMessageId, kind, content, isPrivate } = input;
-    await member(workspaceId, tx, memberId);
+    const { conversationId, memberId, actorUserId, clientMessageId, kind, content, isPrivate } =
+      input;
+    // First of all, before any read or write and so before a replay: the actor is the current, authorised session user.
+    await authorizeInboxActor(workspaceId, tx, input, 'inbox.reply');
     const [thread] = await tx
       .select({ channelId: threads.channelId })
       .from(threads)
@@ -272,7 +274,14 @@ export function submit(workspaceId: string, db: Database, input: Send, providerS
     const { channelId } = thread;
     const channel = await lockChannel(workspaceId, tx, channelId);
     const payload = canonicalPayload(input);
-    const requestHash = canonicalHash(conversationId, memberId, kind, isPrivate, payload);
+    const requestHash = canonicalHash(
+      conversationId,
+      memberId,
+      actorUserId,
+      kind,
+      isPrivate,
+      payload
+    );
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${(workspaceId + clientMessageId).toLowerCase()},0))`
     );
@@ -285,7 +294,17 @@ export function submit(workspaceId: string, db: Database, input: Send, providerS
       .for('update');
     if (existing) {
       if (!existing.replayExpiresAt || existing.replayExpiresAt > new Date()) {
-        if (!hashMatches(existing.requestHash, conversationId, memberId, kind, isPrivate, payload))
+        if (
+          !hashMatches(
+            existing.requestHash,
+            conversationId,
+            memberId,
+            actorUserId,
+            kind,
+            isPrivate,
+            payload
+          )
+        )
           throw new Error('idempotency_conflict');
         return { message: existing, replayed: true };
       }

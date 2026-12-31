@@ -1,3 +1,4 @@
+import type { Permission } from '@repo/contracts';
 import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
 import { canonicalHash } from '../../../src/modules/inbox/canonical';
 import { command } from '../../../src/modules/inbox/commands';
@@ -8,12 +9,21 @@ import {
   send,
   submit,
 } from '../../../src/modules/inbox/messages';
-import { list, timeline } from '../../../src/modules/inbox/queries';
+import { countsForMember, detail, list, timeline } from '../../../src/modules/inbox/queries';
 import { disconnect } from '../../../src/modules/inbox/repository';
 import type { Receipt } from '../../../src/modules/inbox/types';
 
+const WORKSPACE = '20000000-0000-4000-8000-000000000001';
+const MEMBER = '20000000-0000-4000-8000-000000000002';
+const USER = '20000000-0000-4000-8000-000000000003';
 const now = new Date();
 const actor = { joinedAt: new Date(0) };
+// The two locks a write takes before anything else: the active workspace, then the member and its stored role.
+const authorised = [[{ status: 'active' }], [{ role: 'agent' }]];
+const REPLY: Permission[] = ['inbox.reply'];
+const READER = { memberId: MEMBER, actorUserId: USER, permissions: ['inbox.read'] as Permission[] };
+// The reader's snapshot checks, in order: the active workspace, then the member with its role and join time.
+const readerChecks = [[{ status: 'active' }], [{ role: 'agent', joinedAt: new Date(0) }]];
 const channel = { type: 'whatsapp', status: 'connected', connectedAt: now, isCoexistence: true };
 const thread = {
   id: 't',
@@ -46,7 +56,9 @@ const receipt = {
 const message = { ...input, id: 'm', seq: 3n, providerCreatedAt: now };
 const request = {
   conversationId: 't',
-  memberId: 'a',
+  memberId: MEMBER,
+  actorUserId: USER,
+  permissions: REPLY,
   clientMessageId: 'key',
   kind: 'text',
   content: 'reply',
@@ -206,7 +218,7 @@ describe('Provider sends', () => {
     language: 'en',
     content: '',
   } as const;
-  const prefix = [[actor], [thread], [channel], [], [], [thread]];
+  const prefix = [...authorised, [thread], [channel], [], [], [thread]];
   it('queues canonical parameters and projects a named preview', async () => {
     const { db, calls } = createFakeDatabase([
       ...prefix,
@@ -218,7 +230,7 @@ describe('Provider sends', () => {
       [],
       [],
     ]);
-    await send('w', db, { ...template, params: ['Alex'] });
+    await send(WORKSPACE, db, { ...template, params: ['Alex'] });
     expect(argsOf(calls, 'values')[1]?.[0]).toMatchObject({
       requestPayload: { name: 'welcome', params: ['Alex'] },
     });
@@ -226,8 +238,10 @@ describe('Provider sends', () => {
   });
   it('rejects invalid templates, recipients, windows and stale channels before writing', async () => {
     const cases: [unknown[], typeof request | typeof template, string][] = [
-      [[[]], request, 'not_found'],
-      [[[actor], []], request, 'not_found'],
+      [[[]], request, 'workspace_not_found'],
+      [[[{ status: 'deleting' }]], request, 'workspace_not_found'],
+      [[authorised[0]!, []], request, 'workspace_not_found'],
+      [[...authorised, []], request, 'not_found'],
       [[...prefix, [contact], []], template, 'template_not_approved'],
       [[...prefix, [contact], [{ components: [] }]], template, 'template_params_invalid'],
       [
@@ -236,38 +250,45 @@ describe('Provider sends', () => {
         'template_params_invalid',
       ],
       [[...prefix, [{ ...contact, identityReviewPending: true }]], request, 'validation_failed'],
-      [[...prefix.slice(0, 5), [{ ...thread, lastIncomingAt: null }]], request, 'window_expired'],
+      [[...prefix.slice(0, 6), [{ ...thread, lastIncomingAt: null }]], request, 'window_expired'],
       [
-        [[actor], [thread], [{ ...channel, status: 'connecting' }], [], [], [thread]],
+        [...authorised, [thread], [{ ...channel, status: 'connecting' }], [], [], [thread]],
         request,
         'channel_disconnected',
       ],
-      [[...prefix.slice(0, 4), [seller]], request, 'idempotency_conflict'],
+      [[...prefix.slice(0, 5), [seller]], request, 'idempotency_conflict'],
     ];
     for (const [results, body, error] of cases) {
       const { db, calls } = createFakeDatabase(results);
-      await expect(send('w', db, body)).rejects.toThrow(error);
+      await expect(send(WORKSPACE, db, body)).rejects.toThrow(error);
       expect(argsOf(calls, 'insert')).toHaveLength(0);
     }
   });
   it('reports a replay of the same request without creating anything', async () => {
-    const requestHash = canonicalHash('t', 'a', 'text', false, { content: 'reply' });
-    const { db, calls } = createFakeDatabase([...prefix.slice(0, 4), [{ ...seller, requestHash }]]);
-    expect(await submit('w', db, request)).toEqual({
+    const requestHash = canonicalHash('t', MEMBER, USER, 'text', false, { content: 'reply' });
+    const { db, calls } = createFakeDatabase([...prefix.slice(0, 5), [{ ...seller, requestHash }]]);
+    expect(await submit(WORKSPACE, db, request)).toEqual({
       message: { ...seller, requestHash },
       replayed: true,
     });
     expect(argsOf(calls, 'insert')).toHaveLength(0);
   });
   it('keeps provider sends off Instagram until its slice ships', async () => {
-    const instagram = [[actor], [thread], [{ ...channel, type: 'instagram' }], [], [], [thread]];
+    const instagram = [
+      ...authorised,
+      [thread],
+      [{ ...channel, type: 'instagram' }],
+      [],
+      [],
+      [thread],
+    ];
     const { db, calls } = createFakeDatabase(instagram);
-    await expect(send('w', db, request)).rejects.toThrow('window_expired');
+    await expect(send(WORKSPACE, db, request)).rejects.toThrow('window_expired');
     expect(argsOf(calls, 'insert')).toHaveLength(0);
   });
   it('reclaims expired keys for private notes without an outbox or public projection', async () => {
     const { db, calls } = createFakeDatabase([
-      ...prefix.slice(0, 4),
+      ...prefix.slice(0, 5),
       [{ ...seller, replayExpiresAt: new Date(0) }],
       [],
       [],
@@ -275,7 +296,7 @@ describe('Provider sends', () => {
       [{ seq: '5' }],
       [{ ...seller, isPrivate: true }],
     ]);
-    await send('w', db, { ...request, isPrivate: true });
+    await send(WORKSPACE, db, { ...request, isPrivate: true });
     expect(argsOf(calls, 'insert')).toHaveLength(1);
     expect(argsOf(calls, 'set')).toEqual([
       [{ clientMessageId: null, requestHash: null, replayExpiresAt: null }],
@@ -545,7 +566,9 @@ describe('Inbox navigation', () => {
   it.each(['resolve', 'reopen', 'flag', 'unflag', 'arrival', 'read', 'unread'] as const)(
     'persists %s under the conversation lock',
     async (action) => {
+      const bound = action === 'read' || action === 'arrival';
       const { db, calls } = createFakeDatabase([
+        ...(bound ? authorised : []),
         [actor],
         [{ ...thread }],
         [channel],
@@ -553,7 +576,15 @@ describe('Inbox navigation', () => {
         [{ seq: '1' }],
         [],
       ]);
-      await command('w', db, 'a', 't', action);
+      await command(
+        WORKSPACE,
+        db,
+        MEMBER,
+        't',
+        action,
+        undefined,
+        bound ? { actorUserId: USER, permissions: REPLY } : undefined
+      );
       if (['arrival', 'read', 'unread'].includes(action))
         expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({
           forcedUnread: action === 'unread',
@@ -568,8 +599,17 @@ describe('Inbox navigation', () => {
   );
   it('checks read targets and resolved flags', async () => {
     for (const found of [true, false]) {
-      const { db, calls } = createFakeDatabase([[actor], [thread], found ? [message] : [], []]);
-      const result = command('w', db, 'a', 't', 'read', 'm');
+      const { db, calls } = createFakeDatabase([
+        ...authorised,
+        [actor],
+        [thread],
+        found ? [message] : [],
+        [],
+      ]);
+      const result = command(WORKSPACE, db, MEMBER, 't', 'read', 'm', {
+        actorUserId: USER,
+        permissions: REPLY,
+      });
       if (!found) await expect(result).rejects.toThrow('message_not_found');
       else {
         await result;
@@ -590,17 +630,17 @@ describe('Inbox navigation', () => {
     const id = '81b82e4b-2ff0-487d-94bf-40c9a4383f09';
     const row = { conversation: { ...thread, id } };
     const { db } = createFakeDatabase([
-      [actor],
+      ...readerChecks,
       [{ all: 2 }],
       [row, row],
-      [actor],
+      ...readerChecks,
       [{ all: 2 }],
       [row],
     ]);
-    const first = await list('w', db, 'a', { limit: 1 });
+    const first = await list(WORKSPACE, db, READER, { limit: 1 });
     expect(first.items).toEqual([row]);
     expect(first.cursor).toBeTruthy();
-    const next = await list('w', db, 'a', {
+    const next = await list(WORKSPACE, db, READER, {
       cursor: first.cursor,
       channelId: id,
       q: 'Alex',
@@ -611,21 +651,45 @@ describe('Inbox navigation', () => {
   });
   it('merges events and messages into a bounded timeline', async () => {
     const { db } = createFakeDatabase([
-      [actor],
+      ...readerChecks,
       [thread],
       [{ message }],
       [{ seq: 4n }, { seq: 1n }],
-      [actor],
+      ...readerChecks,
       [thread],
       [],
       [],
     ]);
-    const page = await timeline('w', db, 'a', 't', undefined, 2);
+    const page = await timeline(WORKSPACE, db, READER, 't', undefined, 2);
     expect(page.items.map((i) => i.seq)).toEqual([4n, 3n]);
     expect(page.cursor).toBe('3');
-    expect((await timeline('w', db, 'a', 't', 3n)).cursor).toBeNull();
-    await expect(timeline('w', createFakeDatabase([[actor], []]).db, 'a', 't')).rejects.toThrow(
-      'not_found'
-    );
+    expect((await timeline(WORKSPACE, db, READER, 't', 3n)).cursor).toBeNull();
+    await expect(
+      timeline(WORKSPACE, createFakeDatabase([...readerChecks, []]).db, READER, 't')
+    ).rejects.toThrow('not_found');
+  });
+  it('refuses every read before reading a row when the claim lacks inbox.read or the actor is gone', async () => {
+    const claimless = { ...READER, permissions: REPLY };
+    for (const read of [
+      (db: Parameters<typeof list>[1], reader: typeof READER) => list(WORKSPACE, db, reader),
+      (db: Parameters<typeof list>[1], reader: typeof READER) => detail(WORKSPACE, db, reader, 't'),
+      (db: Parameters<typeof list>[1], reader: typeof READER) =>
+        countsForMember(WORKSPACE, db, reader),
+      (db: Parameters<typeof list>[1], reader: typeof READER) =>
+        timeline(WORKSPACE, db, reader, 't'),
+    ]) {
+      await expect(read(createFakeDatabase([...readerChecks]).db, claimless)).rejects.toThrow(
+        'forbidden'
+      );
+      await expect(
+        read(createFakeDatabase([[{ status: 'active' }], []]).db, READER)
+      ).rejects.toThrow('workspace_not_found');
+      await expect(read(createFakeDatabase([[]]).db, READER)).rejects.toThrow(
+        'workspace_not_found'
+      );
+      await expect(
+        read(createFakeDatabase([...readerChecks]).db, { ...READER, actorUserId: 'user' })
+      ).rejects.toThrow('forbidden');
+    }
   });
 });

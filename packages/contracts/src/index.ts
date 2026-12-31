@@ -195,6 +195,7 @@ export { COUNTRIES, type CountryCode } from './countries';
 export { CURRENCIES, type CurrencyCode } from './currencies';
 export { COUNTRY_DEFAULT_CURRENCY } from './countryCurrencies';
 export * from './inbox/constants';
+export * from './inbox/conversationList';
 export * from './inbox/templateChooser';
 export * from './orders/constants';
 export * from './orders/types';
@@ -224,6 +225,7 @@ export * from './customerPrivacy';
 export * from './orders/stockAdjustment';
 
 export * from './customerDirectory';
+export * from './customerSegmentation';
 
 export * from './workspaceMembers';
 

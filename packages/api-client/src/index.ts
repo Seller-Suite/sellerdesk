@@ -20,6 +20,7 @@ export { getOrderDetail, type OrderRequestOptions, type OrderScope } from './ord
 export { getPaymentHistory } from './paymentHistory';
 export { getReceiptHealth, RECEIPT_HEALTH_WORKSPACE_MISMATCH } from './receiptHealth';
 export { getStockHistory, type StockHistoryFilters } from './stockHistory';
+export { listInboxConversations } from './inboxConversations';
 export {
   approveOrderReturn,
   cancelOrder,
@@ -51,6 +52,12 @@ export {
 export { searchOrderCustomers } from './customerPicker';
 export { getBusinessSettings, updateBusinessSettings } from './businessSettings';
 export { getCustomerDirectoryDetail, listCustomerDirectory } from './customerDirectory';
+export {
+  createCustomerSegmentClient,
+  listCustomerSegmentTags,
+  searchCustomerSegment,
+  type CustomerSegmentClient,
+} from './customerSegments';
 
 export {
   createProduct,

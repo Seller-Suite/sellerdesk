@@ -1,2 +1,2 @@
-// Unified Inbox route at /inbox: a thin adapter over the inbox screen, which shows the first-time connect state until channels exist.
-export { InboxScreen as default } from '@/inbox/inboxScreen';
+// Unified Inbox route at /inbox: a thin adapter over the inbox home, which shows received conversations and keeps the first-time connect state until a conversation exists.
+export { InboxHome as default } from '@/inbox/inboxHome';

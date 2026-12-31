@@ -1,3 +1,4 @@
+import type { Permission } from '@repo/contracts';
 import type {
   Database,
   inboxConversations,
@@ -18,20 +19,23 @@ export type Receipt = {
   kind: Message['kind'];
   content: string;
 };
-export type Send = {
+// The authenticated session actor behind a write: the real user, the member it acts as and the permissions the
+// request claimed. The claim can only narrow what the member's current stored role grants, never widen it.
+export type SendActor = { actorUserId: string; permissions: Permission[] };
+export type Send = SendActor & {
   conversationId: string;
   memberId: string;
   clientMessageId: string;
   content: string;
 } & (
-  | { kind: 'text'; isPrivate: boolean }
-  | { kind: 'template'; name: string; language: string; params?: string[]; isPrivate: false }
-);
+    | { kind: 'text'; isPrivate: boolean }
+    | { kind: 'template'; name: string; language: string; params?: string[]; isPrivate: false }
+  );
 export type Command = 'resolve' | 'reopen' | 'flag' | 'unflag' | 'unread' | 'read' | 'arrival';
 export type RetryContent =
   | { kind: 'text'; content: string }
   | { kind: 'template'; name: string; language: string; params: string[] };
-export type RetryInput = {
+export type RetryInput = SendActor & {
   conversationId: string;
   messageId: string;
   memberId: string;
