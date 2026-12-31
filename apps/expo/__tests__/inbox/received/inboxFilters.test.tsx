@@ -212,12 +212,12 @@ describe.each([
     expect(mockFake.callsOf('list')).toHaveLength(before);
   });
 
-  it('offers dates only: no channel, assignee, label or priority control or parameter', async () => {
+  it('offers the channel roster and dates only: no assignee, label or priority control or parameter', async () => {
     seedThreeDays();
     await render(<InboxHome />, { wrapper: Wrapper });
     await screen.findByText('Chitra Nair');
     await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
-    expect(screen.queryByText(/channel|assign|label|priority|team/i)).toBeNull();
+    expect(screen.queryByText(/assign|label|priority|team/i)).toBeNull();
     await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-29');
     await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
     await listCalls(2);

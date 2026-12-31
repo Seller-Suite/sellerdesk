@@ -4,16 +4,6 @@ import type { InboxFilterState, InboxSearchState } from './types';
 export const INBOX_LIST_PAGE_SIZE = 30;
 export const INBOX_LIST_MAX_PAGES = 20;
 
-/**
- * Channel read gap (staged, not a defect): the list route accepts `channelId`, but no authorized read
- * returns the workspace's channel roster (`inboxChannelSchema` is still an id-only stub and no channels
- * route exists). The sheet therefore offers dates only and never derives channel choices from loaded
- * conversation pages, which would hide channels without recent conversations. Offer the channel filter
- * only once a real, workspace-authorized channel list read exists.
- */
-export const INBOX_CHANNEL_FILTER_READ_GAP =
-  'No authorized channel roster read exists yet; the channel filter stays hidden.';
-
 export const INBOX_FILTER_STRINGS = {
   open: 'Filters',
   openActive: (count: number) => `Filters, ${count} active`,

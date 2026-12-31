@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ShellHeader } from '@/shell/shellHeader';
 
+import { useInboxChannelRoster } from '../channelRoster';
 import {
   InboxFilterControl,
   useInboxConversationList,
@@ -40,6 +41,15 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
   const filters = useInboxFilters(listVisit);
   const search = useInboxSearch(listVisit);
   const keyPrefix = useMemo(() => inboxKeys.conversations(scope), [scope]);
+  const channelsKeyPrefix = useMemo(() => inboxKeys.channels(scope), [scope]);
+  // The channel roster for the filter selector: read-only, one visit, never inferred from conversations.
+  const roster = useInboxChannelRoster({
+    client,
+    workspaceId: scope.workspaceId,
+    keyPrefix: channelsKeyPrefix,
+    visit: listVisit,
+    ready: online,
+  });
   // The list reader is not ready while offline: it then purges its pages and reads nothing, and the first read after the
   // connection returns is a new epoch, so no page from before the outage can come back.
   const query = useInboxConversationList({
@@ -163,7 +173,7 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
             counts={counts}
             failed={listUnavailable}
             offline={offline && !query.isError}
-            filterControl={<InboxFilterControl filters={filters} />}
+            filterControl={<InboxFilterControl filters={filters} roster={roster} />}
             hasActiveFilters={filters.activeCount > 0}
             onSearchClear={search.clear}
             onSearchDraftChange={search.edit}

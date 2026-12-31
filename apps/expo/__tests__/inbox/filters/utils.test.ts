@@ -1,8 +1,4 @@
-import {
-  INBOX_CHANNEL_FILTER_READ_GAP,
-  INITIAL_INBOX_FILTER_STATE,
-  INITIAL_INBOX_SEARCH_STATE,
-} from '@/inbox/filters/constants';
+import { INITIAL_INBOX_FILTER_STATE, INITIAL_INBOX_SEARCH_STATE } from '@/inbox/filters/constants';
 import type { InboxFilterState } from '@/inbox/filters/types';
 import {
   areInboxFiltersEqual,
@@ -183,12 +179,6 @@ describe('reduceInboxFilters', () => {
     ).toBe(second.state);
     expect(reduceInboxFilters(second.state, { type: 'reset', session: 1 })).toBe(second.state);
     expect(reduceInboxFilters(second.state, { type: 'close', session: 1 })).toBe(second.state);
-  });
-});
-
-describe('the channel read gap', () => {
-  it('is recorded rather than filled from page data', () => {
-    expect(INBOX_CHANNEL_FILTER_READ_GAP).toMatch(/roster/);
   });
 });
 

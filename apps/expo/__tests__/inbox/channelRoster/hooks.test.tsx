@@ -255,3 +255,63 @@ describe('useInboxChannelRoster', () => {
     expect(result.current.channels).toEqual([]);
   });
 });
+
+describe('useInboxChannelRoster settled proof', () => {
+  it('reports loading and no token while a fresh read is in flight, with the old choices kept only for the chip', async () => {
+    const { result, fake } = await setup();
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const first = result.current.token;
+    expect(first).toBeDefined();
+    expect(result.current.currentToken()).toBe(first);
+
+    const release = fake.hold();
+    await act(async () => result.current.refresh());
+    await waitFor(() => expect(fake.calls).toHaveLength(2));
+    await waitFor(() => expect(result.current.status).toBe('loading'));
+    expect(result.current.token).toBeUndefined();
+    expect(result.current.currentToken()).toBeUndefined();
+    expect(result.current.channels).toHaveLength(2);
+
+    await act(async () => release());
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.token).toBeDefined();
+    expect(result.current.token).not.toBe(first);
+    expect(result.current.currentToken()).toBe(result.current.token);
+  });
+
+  it('shows the roster that dropped a channel only after the fresh read settles', async () => {
+    const { result, fake } = await setup();
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const old = result.current;
+    fake.setRoster(WORKSPACE_A, [buildRosterChannel(2)]);
+    await act(async () => result.current.refresh());
+    await waitFor(() => expect(result.current.channels).toHaveLength(1));
+    expect(result.current.status).toBe('ready');
+    // The view kept from before the refresh no longer vouches for itself.
+    expect(old.currentToken()).not.toBe(old.token);
+  });
+
+  it('has no token while the read failed, was retired, or the visit is no longer current', async () => {
+    const { result, fake, state } = await setup();
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const view = result.current;
+    state.current = false;
+    expect(view.currentToken()).toBeUndefined();
+    state.current = true;
+    fake.networkFailNext();
+    await act(async () => result.current.refresh());
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.token).toBeUndefined();
+    expect(result.current.currentToken()).toBeUndefined();
+  });
+
+  it('reports loading, not stale choices, when the read is paused offline', async () => {
+    const { result, rerender, initial } = await setup();
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const before = result.current;
+    await rerender({ ...initial, ready: false });
+    expect(result.current.status).toBe('idle');
+    expect(result.current.token).toBeUndefined();
+    expect(before.currentToken()).toBeUndefined();
+  });
+});

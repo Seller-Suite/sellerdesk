@@ -48,6 +48,7 @@ export function useInboxChannelRoster({
     epoch += 1;
     setReader({ signature, epoch });
   }
+  const reads = useRef(0);
   const live = useRef({ mounted: false, epoch: -1 });
   useLayoutEffect(() => {
     live.current = { mounted: true, epoch };
@@ -85,10 +86,10 @@ export function useInboxChannelRoster({
             seen.add(id);
             channels.push(channel);
           }
-          if (!page.cursor) return { channels, truncated: false };
+          if (!page.cursor) return { channels, truncated: false, token: (reads.current += 1) };
           cursor = page.cursor;
         }
-        return { channels, truncated: true };
+        return { channels, truncated: true, token: (reads.current += 1) };
       } catch (error) {
         // A late denial from the same identity still latches it, even when its read has been retired.
         if (isRefusalError(error)) visit.refuse();
@@ -124,10 +125,19 @@ export function useInboxChannelRoster({
     !accessLost;
   const data = accessLost || query.isError ? undefined : query.data;
   const channels = data?.channels ?? [];
+  // The choices are authoritative only for a settled read: while a read is running or paused the cached list is stale.
+  const settled = query.fetchStatus === 'idle' && !query.isFetching;
   let status: InboxChannelRosterStatus = 'loading';
   if (!ready || accessLost) status = 'idle';
   else if (query.isError) status = 'error';
-  else if (data) status = channels.length ? 'ready' : 'empty';
+  else if (data && settled) status = channels.length ? 'ready' : 'empty';
+  // The live proof: the token of the current settled read, read from the cache at call time.
+  const currentToken = () => {
+    if (!isCurrent()) return undefined;
+    const state = queryClient.getQueryState<InboxChannelRosterRead>(queryKey);
+    if (!state || state.status !== 'success' || state.fetchStatus !== 'idle') return undefined;
+    return state.data?.token;
+  };
   // Asks for a fresh read only from the current epoch and only when none is already running.
   const refetchNow = () => {
     if (isCurrent() && !query.isFetching) void query.refetch();
@@ -137,6 +147,8 @@ export function useInboxChannelRoster({
     status,
     channels,
     truncated: data?.truncated ?? false,
+    token: status === 'ready' || status === 'empty' ? data?.token : undefined,
+    currentToken,
     refresh: refetchNow,
     retry: refetchNow,
   };
