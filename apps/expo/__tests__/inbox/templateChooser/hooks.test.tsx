@@ -1,6 +1,6 @@
 import { createApiClient } from '@repo/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { act, render, renderHook, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
 
 import {
@@ -236,5 +236,98 @@ describe('selection delivery', () => {
     await unmount();
     expect(retained(SELECTION)).toBe(false);
     expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+type Loaded = ReturnType<typeof useApprovedTemplates>;
+
+// Mounts a reader only while the visit is ready, like the chooser body, and records what each reader returned.
+function MountedReader({ ready, readers }: { ready: boolean; readers: Loaded[] }) {
+  const visit = useTemplateAccessVisit(SCOPE, ready);
+  return ready ? <Reader readers={readers} visit={visit} /> : null;
+}
+
+// One mounted reader of the template list; it keeps its own query functions for later calls.
+function Reader({
+  readers,
+  visit,
+}: {
+  readers: Loaded[];
+  visit: ReturnType<typeof useTemplateAccessVisit>;
+}) {
+  const loaded = useApprovedTemplates({
+    scopeKey: SCOPE,
+    workspaceId: WORKSPACE,
+    channelId: CHANNEL,
+    search: '',
+    enabled: true,
+    visit,
+  });
+  // Read data during render so the reader re-renders when the query settles.
+  void loaded.query.data;
+  if (readers.at(-1)?.query !== loaded.query) readers.push(loaded);
+  return null;
+}
+
+describe('a reader retired by readiness loss stays dead after the same visit is ready again', () => {
+  // Mount the reader, lose readiness, restore it, and hand back the first and the replacement reader.
+  async function restoreSameVisit() {
+    const readers: Loaded[] = [];
+    const view = await render(<MountedReader readers={readers} ready />, { wrapper: wrapper() });
+    await waitFor(() => expect(readers.at(-1)?.query.data?.pages).toHaveLength(1));
+    const old = readers.at(-1)!;
+    await view.rerender(<MountedReader readers={readers} ready={false} />);
+    await view.rerender(<MountedReader readers={readers} ready />);
+    await waitFor(() => expect(readers.at(-1)?.query.data?.pages).toHaveLength(1));
+    return { old, current: readers.at(-1)!, readers };
+  }
+
+  it('sends nothing from the old refetch, next page or raw query functions, while the new reader works', async () => {
+    const { old, current } = await restoreSameVisit();
+    expect(old).not.toBe(current);
+    const before = server.requests.length;
+    await act(async () => {
+      await old.refetch();
+      await old.fetchNextPage();
+      await old.query.refetch();
+      await old.query.fetchNextPage();
+    });
+    expect(server.requests).toHaveLength(before);
+    await act(async () => {
+      await current.refetch();
+    });
+    expect(server.requests.length).toBeGreaterThan(before);
+  });
+
+  it('does not let a retry that was waiting in the old reader dispatch after recovery', async () => {
+    server.next = async () => Response.json({ error: { code: 'internal_error' } }, { status: 500 });
+    const readers: Loaded[] = [];
+    const view = await render(<MountedReader readers={readers} ready />, { wrapper: wrapper() });
+    await waitFor(() => expect(server.requests).toHaveLength(1));
+    await view.rerender(<MountedReader readers={readers} ready={false} />);
+    await view.rerender(<MountedReader readers={readers} ready />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('does not accept a reply to a request the old reader dispatched', async () => {
+    let release: () => void = () => undefined;
+    server.next = () =>
+      new Promise<Response>((resolve) => {
+        release = () => resolve(page(null));
+      });
+    const readers: Loaded[] = [];
+    const view = await render(<MountedReader readers={readers} ready />, { wrapper: wrapper() });
+    await waitFor(() => expect(server.requests).toHaveLength(1));
+    const old = readers.at(-1)!;
+    await view.rerender(<MountedReader readers={readers} ready={false} />);
+    await view.rerender(<MountedReader readers={readers} ready />);
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(readers.at(-1)?.query.data?.pages).toHaveLength(1));
+    expect(old.query.data).toBeUndefined();
   });
 });

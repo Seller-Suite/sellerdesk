@@ -96,8 +96,9 @@ type Scope = {
 };
 
 // Page the approved templates of one channel; the key carries the whole visit scope so replies never cross scopes,
-// and a real refusal reaches the visit even from a retired filter. Every dispatch, retry, page and late reply is
-// checked against the live visit, and the refetch and next-page functions handed out do nothing once it is retired.
+// and a real refusal reaches the visit even from a retired filter. Each mounted reader registers the visit
+// generation it was mounted under and unregisters when it unmounts, so every dispatch, retry, page, late reply and
+// refetch or next-page function of a reader that was retired stays dead even if the same visit becomes ready again.
 export function useApprovedTemplates({
   scopeKey,
   workspaceId,
@@ -108,14 +109,21 @@ export function useApprovedTemplates({
   visit,
 }: Scope) {
   const client = useApiClient();
-  const { isCurrent, begin } = visit;
+  const { begin } = visit;
+  const registration = useRef<(() => boolean) | null>(null);
+  useLayoutEffect(() => {
+    registration.current = begin();
+    return () => {
+      registration.current = null;
+    };
+  }, [begin]);
   const query = useInfiniteQuery({
     queryKey: [TEMPLATE_QUERY_KEY, scopeKey, language ?? null, search],
     enabled: enabled && visit.refusal === null,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
-      const stillCurrent = begin();
-      if (!stillCurrent()) throw new RetiredVisitError();
+      const stillCurrent = registration.current;
+      if (!stillCurrent?.()) throw new RetiredVisitError();
       try {
         const page = await listApprovedTemplates(
           client,
@@ -132,18 +140,19 @@ export function useApprovedTemplates({
       }
     },
     getNextPageParam: (page) => page.cursor ?? undefined,
-    retry: (failureCount, error) => isCurrent() && shouldRetryLoad(failureCount, error),
+    retry: (failureCount, error) =>
+      registration.current?.() === true && shouldRetryLoad(failureCount, error),
     gcTime: 0,
   });
   const { refetch, fetchNextPage } = query;
-  // Reload the list, but only while the visit is live.
+  // Reload the list, but only while this reader is registered and its visit generation is live.
   const guardedRefetch = useCallback(async () => {
-    if (isCurrent()) await refetch();
-  }, [isCurrent, refetch]);
-  // Load the next page, but only while the visit is live.
+    if (registration.current?.()) await refetch();
+  }, [refetch]);
+  // Load the next page, but only while this reader is registered and its visit generation is live.
   const guardedFetchNextPage = useCallback(async () => {
-    if (isCurrent()) await fetchNextPage();
-  }, [isCurrent, fetchNextPage]);
+    if (registration.current?.()) await fetchNextPage();
+  }, [fetchNextPage]);
   return { query, refetch: guardedRefetch, fetchNextPage: guardedFetchNextPage };
 }
 

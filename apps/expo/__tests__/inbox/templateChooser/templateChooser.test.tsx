@@ -1018,6 +1018,25 @@ describe('TemplateChooser retained query callbacks', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
+  it('a retained next-page press of the old body dispatches nothing after the same scope is ready again', async () => {
+    seedTwoPages();
+    const props = chooser();
+    const view = await render(<TemplateChooser {...props} />, { wrapper: Wrapper });
+    const retained = retainPress(await screen.findByRole('button', { name: 'Load more' }));
+    mockSession.value = signedIn('test-user', 'session-1', { isRefetching: true });
+    await view.rerender(<TemplateChooser {...props} />);
+    mockSession.value = signedIn();
+    await view.rerender(<TemplateChooser {...props} />);
+    const fresh = await screen.findByRole('button', { name: 'Load more' });
+    const before = server.requests.length;
+    await act(async () => {
+      retained();
+    });
+    expect(server.requests).toHaveLength(before);
+    await fireEvent.press(fresh);
+    expect(await screen.findByRole('button', { name: 'test_only_25, en' })).toBeOnTheScreen();
+  });
+
   it('a retained retry press dispatches nothing after the scope changes', async () => {
     server.refuse = () => failure(500, 'internal_error');
     const props = chooser();

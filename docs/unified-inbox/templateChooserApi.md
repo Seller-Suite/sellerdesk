@@ -75,6 +75,9 @@ Unknown query keys and malformed values return 422 `validation_failed`.
     and a latched refusal: the query function checks before dispatching and again before accepting a reply,
     retries stop, and the refetch and next-page functions the chooser hands out do nothing once the visit is
     retired. A refusal from an earlier generation is ignored.
+    Each mounted list reader also registers the generation it was mounted under and unregisters on unmount, so
+    the query functions of a reader that was retired by a loss of readiness stay dead even when the same visit
+    (same user, session, workspace, channel and opening) becomes ready again; only the new reader may read.
   - The preview is always rendered from the live list entry. A failed refetch, a de-approved template or an
     error drops the pick (and the language choices); a changed `revision` is shown with a notice.
 - Handoff: "Use this template" first re-reads `name` + `language` from the server and calls `onSelect` only if
