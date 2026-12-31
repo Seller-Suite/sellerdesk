@@ -17,7 +17,7 @@ import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_MESSAGES } from './constants';
 import type { WorkspacesDependencies } from './types';
 import {
-  getWorkspaceWriteCapabilities,
+  resolveWorkspaceWriteCapabilities,
   WRITE_GATES_DISABLED,
   type WorkspaceWriteGates,
 } from './writeCapabilities';
@@ -26,6 +26,7 @@ import {
 export function createWorkspaceRoutes({
   getSessionUser,
   findMembership,
+  readWriteCapabilitySnapshot,
   listWorkspaces,
   createWorkspace,
   listMembers,
@@ -79,9 +80,18 @@ export function createWorkspaceRoutes({
         return c.json({ workspace: result.workspace }, result.replayed ? 200 : 201);
       }
     )
-    .get('/:workspaceId/write-capabilities', requireWorkspace(findMembership), (c) => {
+    .get('/:workspaceId/write-capabilities', requireWorkspace(findMembership), async (c) => {
       // requireAuth already applies private, no-store, including all auth and membership refusals.
-      const capabilities = getWorkspaceWriteCapabilities(c.get('workspace'), writeGates);
+      const claimed = c.get('workspace');
+      const user = c.get('user');
+      // A fresh read, so a rebind, demotion, suspension, removal or currency change since the
+      // middleware ran refuses here instead of being advertised from the earlier claim.
+      const snapshot = readWriteCapabilitySnapshot
+        ? await readWriteCapabilitySnapshot(claimed.workspaceId, user.id)
+        : await findMembership(claimed.workspaceId, user.id).then((membership) =>
+            membership ? { userId: user.id, workspaceId: claimed.workspaceId, ...membership } : null
+          );
+      const capabilities = resolveWorkspaceWriteCapabilities(claimed, user, snapshot, writeGates);
       if (!capabilities) {
         return jsonError(
           c,
