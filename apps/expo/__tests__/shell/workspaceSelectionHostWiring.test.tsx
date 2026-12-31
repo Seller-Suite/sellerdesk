@@ -1,12 +1,21 @@
-import { render } from '@testing-library/react-native';
+import { render, screen } from '@testing-library/react-native';
 
 import RootLayout from '@/app/_layout';
 import { authClient } from '@/lib/authClient';
 import type { SelectionHostBinding } from '@/shell/types';
 
-jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: jest.fn(), getCookie: jest.fn() },
-}));
+jest.mock('@/lib/authClient', () => {
+  const readSession = jest.fn();
+  return {
+    authClient: {
+      useSession: readSession,
+      getCookie: jest.fn(),
+      // The real root requires direct SDK atom authority in addition to the rendered hook.
+      // Tests change both together, then rerender to observe the resulting host binding.
+      $store: { atoms: { session: { get: () => readSession(), listen: () => () => undefined } } },
+    },
+  };
+});
 jest.mock('@expo-google-fonts/inter', () => ({
   Inter_400Regular: 1,
   Inter_600SemiBold: 2,
@@ -72,7 +81,7 @@ describe('root layout host binding for the workspace selection', () => {
     expect(binding?.client).toBeDefined();
   });
 
-  it('changes the binding when the same user gets a replaced session, and keeps the same client', async () => {
+  it('changes the binding and retires the client when the same user gets a replaced session', async () => {
     const useSession = jest.mocked(authClient.useSession);
     useSession.mockReturnValue(signedIn('session-1') as never);
     const view = await render(<RootLayout />);
@@ -83,7 +92,9 @@ describe('root layout host binding for the workspace selection', () => {
 
     const second = mockSeenBindings.at(-1);
     expect(second?.sessionId).toBe('session-2');
-    expect(second?.client).toBe(first?.client);
+    expect(first?.client).toBeDefined();
+    expect(second?.client).toBeDefined();
+    expect(second?.client).not.toBe(first?.client);
   });
 
   it('keeps the binding while the same session is merely re-fetched', async () => {
@@ -95,7 +106,13 @@ describe('root layout host binding for the workspace selection', () => {
     useSession.mockReturnValue({ ...signedIn('session-1'), isRefetching: true } as never);
     await view.rerender(<RootLayout />);
 
+    expect(first?.sessionId).toBe('session-1');
+    expect(first?.client).toBeDefined();
     expect(mockSeenBindings.at(-1)).toBe(first);
+    expect(
+      screen.getByTestId('root-session-route-boundary', { includeHiddenElements: true }).props
+        .pointerEvents
+    ).toBe('none');
   });
 
   it('offers no session id when the session belongs to another user than the signed-in one', async () => {
@@ -105,6 +122,7 @@ describe('root layout host binding for the workspace selection', () => {
 
     await render(<RootLayout />);
 
-    expect(mockSeenBindings.at(-1)?.sessionId).toBeUndefined();
+    expect(mockSeenBindings).toEqual([]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not check your session.');
   });
 });
