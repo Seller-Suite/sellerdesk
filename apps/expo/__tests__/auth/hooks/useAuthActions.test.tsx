@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { useAuthActions } from '@/auth/hooks/useAuthActions';
 import { authClient } from '@/lib/authClient';
 
@@ -15,6 +16,13 @@ jest.mock('@/lib/authClient', () => ({
   },
 }));
 
+const fixture = createRootSessionProofFixture(() => ({
+  data: null,
+  isPending: false,
+  isRefetching: false,
+  error: null,
+}));
+
 describe('useAuthActions', () => {
   // Undoes the platform and window overrides made by the web test, so other tests see the default environment.
   let restoreEnvironment: (() => void)[] = [];
@@ -24,7 +32,7 @@ describe('useAuthActions', () => {
   });
 
   it('binds the actions to the app auth client', async () => {
-    const { result } = await renderHook(() => useAuthActions());
+    const { result } = await renderHook(() => useAuthActions(), { wrapper: fixture.Wrapper });
 
     await result.current.sendSignInCode('asha@example.com');
 
@@ -34,7 +42,9 @@ describe('useAuthActions', () => {
   });
 
   it('returns the same actions across re-renders', async () => {
-    const { result, rerender } = await renderHook(() => useAuthActions());
+    const { result, rerender } = await renderHook(() => useAuthActions(), {
+      wrapper: fixture.Wrapper,
+    });
     const first = result.current;
 
     await rerender({});
@@ -43,7 +53,7 @@ describe('useAuthActions', () => {
   });
 
   it('starts native social sign-in with relative callbacks', async () => {
-    const { result } = await renderHook(() => useAuthActions());
+    const { result } = await renderHook(() => useAuthActions(), { wrapper: fixture.Wrapper });
 
     await result.current.signInWithSocial('google');
 
@@ -62,7 +72,7 @@ describe('useAuthActions', () => {
       configurable: true,
     });
     restoreEnvironment.push(() => Reflect.deleteProperty(globalThis, 'window'));
-    const { result } = await renderHook(() => useAuthActions());
+    const { result } = await renderHook(() => useAuthActions(), { wrapper: fixture.Wrapper });
 
     await result.current.signInWithSocial('facebook');
 

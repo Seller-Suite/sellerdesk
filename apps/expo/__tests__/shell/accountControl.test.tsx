@@ -1,6 +1,9 @@
 import { authClient } from '@/lib/authClient';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
+import type { PropsWithChildren } from 'react';
+import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
+
 import { modalPropsAround } from '../utils/fakeBrowser';
 
 import { AccountControl, type AccountControlProps } from '../../src/shell/accountControl';
@@ -66,9 +69,19 @@ async function renderAccountControl(
 ) {
   const queryClient = createTestQueryClient();
   const { storage } = createMemoryStorage();
-  const wrapper = createShellTestWrapper({ queryClient, storage, workspaces });
+  const Shell = createShellTestWrapper({ queryClient, storage, workspaces });
+  const fixture = createRootSessionProofFixture(() =>
+    jest.mocked(authClient.useSession).getMockImplementation()?.()
+  );
+  function wrapper({ children }: PropsWithChildren) {
+    return (
+      <fixture.Wrapper>
+        <Shell>{children}</Shell>
+      </fixture.Wrapper>
+    );
+  }
   const rendered = await render(<AccountControl {...props} />, { wrapper });
-  return { queryClient, storage, rendered };
+  return { queryClient, storage, rendered, notify: fixture.notify };
 }
 
 describe('AccountControl', () => {
@@ -232,6 +245,27 @@ describe('AccountControl', () => {
     });
     expect(authClient.signOut).not.toHaveBeenCalled();
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeOnTheScreen();
+  });
+
+  it('refuses a retained menu SDK dispatch after direct atom replacement and same-act ABA', async () => {
+    const { notify } = await renderAccountControl();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Account: Asha Rao' }));
+    const click = screen.getByRole('menuitem', { name: 'Sign out' }).props.onClick as (
+      event: object
+    ) => void;
+    const event = { preventDefault: jest.fn(), stopPropagation: jest.fn(), nativeEvent: {} };
+    const original = mockSessionNumber;
+    await act(async () => {
+      mockSessionNumber += 1;
+      mockSessionState.userId = 'other-seller';
+      notify();
+      click(event);
+      mockSessionNumber = original;
+      mockSessionState.userId = 'user-seller-1';
+      notify();
+      click(event);
+    });
+    expect(authClient.signOut).not.toHaveBeenCalled();
   });
 
   it('does not offer an actionable account menu while the session is refetching', async () => {

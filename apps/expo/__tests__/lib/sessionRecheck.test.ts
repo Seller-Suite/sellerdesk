@@ -82,3 +82,15 @@ it('never dispatches a captured 401 recheck after its registration was replaced'
   expect(old).not.toHaveBeenCalled();
   expect(next).not.toHaveBeenCalled();
 });
+
+it('keeps capture identity stable for one opening and refuses its retired direct authority', async () => {
+  let current = true;
+  const refetch = jest.fn();
+  const unregister = registerSessionRefetch(refetch, () => current);
+  const one = captureSessionRecheck();
+  expect(captureSessionRecheck()).toBe(one);
+  current = false;
+  await one();
+  expect(refetch).not.toHaveBeenCalled();
+  unregister();
+});

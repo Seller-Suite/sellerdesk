@@ -39,37 +39,52 @@ export async function runAuthRequest(
   }
 }
 
-/** Builds a single-flight action set; an unmounted route cannot send a retained request or accept its result. */
-export function createAuthActions({
+/**
+ * One flight per mounted auth route, even while the guest's dispatch proof changes. Bind each
+ * rendered control to its exact opening; an already dispatched request may still settle normally
+ * while the SDK performs its expected sign-in refresh.
+ */
+export function createAuthActionOwner({
   client,
   resolveSocialCallbacks,
   isCurrent = () => true,
-}: AuthActionDependencies): AuthActions {
+}: AuthActionDependencies) {
   let inFlight = false;
   const refused: AuthActionResult = {
     ok: false,
     error: { code: AUTH_ERROR_CODES.UNKNOWN, message: '' },
   };
-  /** No automatic replay; only a new explicit action may start after the current request has settled. */
-  async function run(request: () => Promise<AuthRequestOutcome>): Promise<AuthActionResult> {
-    if (inFlight || !isCurrent()) return refused;
-    inFlight = true;
-    try {
-      const outcome = await runAuthRequest(request);
-      return isCurrent() ? outcome : refused;
-    } finally {
-      inFlight = false;
-    }
-  }
   return {
-    signInWithSocial: (provider) =>
-      run(() => {
-        const callbacks = resolveSocialCallbacks();
-        return isCurrent()
-          ? client.signIn.social({ provider, ...callbacks })
-          : Promise.resolve({ error: undefined });
-      }),
-    sendSignInCode: (email) => run(() => client.emailOtp.sendSignInCode({ email })),
-    submitSignInCode: (body) => run(() => client.emailOtp.signIn(body)),
+    bind(isDispatchCurrent: () => boolean): AuthActions {
+      const canDispatch = () => isCurrent() && isDispatchCurrent();
+      async function run(request: () => Promise<AuthRequestOutcome>): Promise<AuthActionResult> {
+        if (inFlight || !canDispatch()) return refused;
+        inFlight = true;
+        try {
+          const outcome = await runAuthRequest(() =>
+            canDispatch() ? request() : Promise.resolve({ error: undefined })
+          );
+          return isCurrent() ? outcome : refused;
+        } finally {
+          inFlight = false;
+        }
+      }
+      return {
+        signInWithSocial: (provider) =>
+          run(() => {
+            const callbacks = resolveSocialCallbacks();
+            return canDispatch()
+              ? client.signIn.social({ provider, ...callbacks })
+              : Promise.resolve({ error: undefined });
+          }),
+        sendSignInCode: (email) => run(() => client.emailOtp.sendSignInCode({ email })),
+        submitSignInCode: (body) => run(() => client.emailOtp.signIn(body)),
+      };
+    },
   };
+}
+
+/** Backwards-compatible standalone action factory, with one stable mounted lifecycle. */
+export function createAuthActions(dependencies: AuthActionDependencies): AuthActions {
+  return createAuthActionOwner(dependencies).bind(dependencies.isCurrent ?? (() => true));
 }

@@ -485,3 +485,158 @@ describe('private authenticated transport boundary', () => {
     expect(baseFetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('captured root request authority', () => {
+  it('captures the original registration before dispatch and never refreshes a successor on late 401', async () => {
+    let epoch = 1;
+    let release!: (response: Response) => void;
+    const oldRefresh = jest.fn();
+    const newRefresh = jest.fn();
+    const transport = jest
+      .fn<Promise<Response>, FetchArgs>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+      .mockResolvedValueOnce(new Response('current refusal', { status: 401 }));
+    const authenticated = createAuthenticatedFetch(
+      {
+        usesBrowserCookies: true,
+        captureRequestCurrent: () => {
+          const expected = epoch;
+          return () => epoch === expected;
+        },
+        captureUnauthorized: () => (epoch === 1 ? oldRefresh : newRefresh),
+      },
+      transport
+    );
+    const old = authenticated('https://api.test/old');
+    epoch = 2;
+    release(new Response('private old refusal body', { status: 401 }));
+    const retired = await old;
+    expect(retired.status).toBe(401);
+    expect(await retired.text()).toBe('');
+    expect(oldRefresh).not.toHaveBeenCalled();
+    expect(newRefresh).not.toHaveBeenCalled();
+    const current = await authenticated('https://api.test/new');
+    expect(await current.text()).toBe('current refusal');
+    expect(newRefresh).toHaveBeenCalledTimes(1);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not fall back to the global legacy callback when capture has no current registration', async () => {
+    const legacy = jest.fn();
+    const authenticated = createAuthenticatedFetch(
+      {
+        usesBrowserCookies: true,
+        onUnauthorized: legacy,
+        captureUnauthorized: () => undefined,
+      },
+      createFetchMock(401)
+    );
+    expect((await authenticated('https://api.test/x')).status).toBe(401);
+    expect(legacy).not.toHaveBeenCalled();
+  });
+
+  it('coalesces the same captured current registration and leaves independent registrations independent', async () => {
+    let complete!: () => void;
+    let callback: () => Promise<unknown> | unknown = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        })
+    );
+    const first = callback;
+    const replacement = jest.fn();
+    const transport = createFetchMock(401);
+    const authenticated = createAuthenticatedFetch(
+      {
+        usesBrowserCookies: true,
+        captureUnauthorized: () => callback,
+      },
+      transport
+    );
+    const a = authenticated('https://api.test/a');
+    const b = authenticated('https://api.test/b');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(first).toHaveBeenCalledTimes(1);
+    callback = replacement;
+    expect((await authenticated('https://api.test/c')).status).toBe(401);
+    expect(replacement).toHaveBeenCalledTimes(1);
+    complete();
+    expect((await a).status).toBe(401);
+    expect((await b).status).toBe(401);
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+
+  it('retires a credential lookup across same-actor ABA before any transport', async () => {
+    let generation = 1;
+    let release!: (cookie: string) => void;
+    const transport = createFetchMock();
+    const auth = createAuthenticatedFetch(
+      {
+        usesBrowserCookies: false,
+        getCookie: () =>
+          new Promise<string>((resolve) => {
+            release = resolve;
+          }),
+        captureRequestCurrent: () => {
+          const current = generation;
+          return () => current === generation;
+        },
+      },
+      transport
+    );
+    const request = auth('https://api.test/retired');
+    generation += 2; // A→B→A uses a different original opening even when account fields agree.
+    release('synthetic-cookie');
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 403, 404])(
+    'conceals a late retired status %i without losing real refusal status',
+    async (status) => {
+      let current = true;
+      let release!: (response: Response) => void;
+      const auth = createAuthenticatedFetch(
+        {
+          usesBrowserCookies: true,
+          captureRequestCurrent: () => () => current,
+        },
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      );
+      const request = auth('https://api.test/retired');
+      current = false;
+      release(new Response('private', { status }));
+      if (status === 200) await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+      else {
+        const response = await request;
+        expect(response.status).toBe(status);
+        expect(await response.text()).toBe('');
+      }
+    }
+  );
+
+  it('refuses an initially retired opening before reading cookie or doing network operations', async () => {
+    const getCookie = jest.fn();
+    const transport = createFetchMock();
+    const request = createAuthenticatedFetch(
+      {
+        usesBrowserCookies: false,
+        getCookie,
+        captureRequestCurrent: () => () => false,
+      },
+      transport
+    );
+    await expect(request('https://api.test/x')).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getCookie).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+});

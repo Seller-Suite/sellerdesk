@@ -11,6 +11,8 @@ import { authClient } from '@/lib/authClient';
 import { AccountControl } from '@/shell/accountControl';
 import { clearAllUnresolvedVerifications } from '@/screens/accountSettings/unresolvedVerifications';
 
+import type { PropsWithChildren } from 'react';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { modalPropsAround } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
 import {
@@ -312,11 +314,19 @@ describe('Account menu accessibility', () => {
   /** Renders the control inside the providers it reads in the shell. */
   async function renderAccountControl() {
     const { storage } = createMemoryStorage();
-    const wrapper = createShellTestWrapper({
+    const Shell = createShellTestWrapper({
       queryClient: createTestQueryClient(),
       storage,
       workspaces: [ACME_WORKSPACE],
     });
+    const fixture = createRootSessionProofFixture(() => mockUseSession());
+    function wrapper({ children }: PropsWithChildren) {
+      return (
+        <fixture.Wrapper>
+          <Shell>{children}</Shell>
+        </fixture.Wrapper>
+      );
+    }
     await render(<AccountControl />, { wrapper });
   }
 
