@@ -60,6 +60,7 @@ async function mount(initial: Props = {}) {
   const defaults: InboxReadinessScreenProps = {
     scope: ADMIN_SCOPE,
     ready: true,
+    online: true,
     load: async () => buildHealth(),
   };
   const tree = (props: Props) => (
@@ -520,6 +521,49 @@ describe('retiring reads when readiness is lost', () => {
     await screen.findByText('Local checks passed');
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('freshness while offline', () => {
+  it('shows an offline notice instead of a cached snapshot and reads again on recovery', async () => {
+    const recovery = deferred<ReceiptHealth>();
+    const load = jest
+      .fn<Promise<ReceiptHealth>, [AbortSignal?]>()
+      .mockResolvedValueOnce(buildUnhealthy())
+      .mockReturnValueOnce(recovery.promise);
+    const view = await mount({ load });
+    expect(await screen.findByTestId('readiness-overall')).toHaveTextContent(
+      textMatching('Needs attention')
+    );
+    await view.rerender({ load, online: false });
+    expect(screen.getByText(READINESS_STRINGS.offlineTitle)).toBeTruthy();
+    expect(screen.queryByText('Needs attention')).toBeNull();
+    expect(retainedData(view.client)).toHaveLength(0);
+    await view.rerender({ load, online: true });
+    expect(screen.queryByText('Needs attention')).toBeNull();
+    expect(screen.getByTestId('readiness-loading')).toBeTruthy();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      recovery.resolve(buildHealth());
+      await recovery.promise;
+    });
+    expect(await screen.findByText('Local checks passed')).toBeTruthy();
+  });
+
+  it('keeps the refusal latch across an offline spell and never claims Meta is ready', async () => {
+    const onAccessLost = jest.fn();
+    const load = jest.fn(async () => {
+      throw refusal(401);
+    });
+    const view = await mount({ load, onAccessLost });
+    expect(await screen.findByText(READINESS_STRINGS.forbiddenTitle)).toBeTruthy();
+    await view.rerender({ load, online: false, onAccessLost });
+    expect(screen.getByText(READINESS_STRINGS.forbiddenTitle)).toBeTruthy();
+    await view.rerender({ load, online: true, onAccessLost });
+    expect(screen.getByText(READINESS_STRINGS.forbiddenTitle)).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(onAccessLost).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Ready to receive messages')).toBeNull();
   });
 });
 

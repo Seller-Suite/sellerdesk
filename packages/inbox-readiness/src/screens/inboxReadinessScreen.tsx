@@ -2,7 +2,12 @@ import { Box, Screen, Text, useIsWideLayout } from '@repo/ui';
 
 import { DeadReceiptList } from '../components/deadReceiptList';
 import { ReadinessChecks } from '../components/readinessChecks';
-import { ReadinessFailure, ReadinessLoading } from '../components/readinessStates';
+import {
+  ReadinessFailure,
+  ReadinessLoading,
+  ReadinessOffline,
+  ReadinessUnavailable,
+} from '../components/readinessStates';
 import { ReadinessVerdict } from '../components/readinessVerdict';
 import { ReceiptCounts } from '../components/receiptCounts';
 import { READINESS_STRINGS } from '../constants';
@@ -22,6 +27,12 @@ export type InboxReadinessScreenProps = {
   scope: ReadinessScope;
   /** Whether the app's session and workspace selection have settled; nothing is read before they have. */
   ready: boolean;
+  /** Whether the device is online; offline, nothing is read and no earlier snapshot is shown. */
+  online: boolean;
+  /** No verified actor-bound transport means no private snapshot, not a pending provider check. */
+  available?: boolean;
+  /** A new connection epoch retires old queries even if offline/online was batched. */
+  connectionEpoch?: number;
   /** Reads the readiness snapshot; bound by the app to the API. */
   load: ReceiptHealthLoader;
   /** Called once when the server refuses the read (401, 403 or 404), so the app can refresh the access it holds. */
@@ -55,6 +66,9 @@ function ReadinessVisit({
   scope,
   scopeKey,
   ready,
+  online,
+  available = true,
+  connectionEpoch = 0,
   load,
   onAccessLost,
 }: InboxReadinessScreenProps & { scopeKey: string }) {
@@ -66,7 +80,8 @@ function ReadinessVisit({
     scopeKey,
     load,
     visit,
-    enabled: mayRead && ready,
+    connectionEpoch,
+    enabled: available && mayRead && ready && online,
   });
   // A read that was retired is not a failure to show; the screen keeps loading or closed instead.
   const error =
@@ -75,10 +90,15 @@ function ReadinessVisit({
       : null;
 
   let body;
-  if (!ready) {
+  if (!available) {
+    body = <ReadinessUnavailable />;
+  } else if (!ready) {
     body = <ReadinessLoading />;
   } else if (!mayRead || accessLost) {
     body = <AccessDenied />;
+  } else if (!online) {
+    // Offline, whatever was read before is not shown: it cannot be told apart from a current result.
+    body = <ReadinessOffline />;
   } else if (error) {
     // A failed read hides the earlier snapshot instead of leaving stale numbers beside an error.
     body = <ReadinessFailure error={error} onRetry={dispatch} />;

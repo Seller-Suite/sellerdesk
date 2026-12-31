@@ -46,3 +46,27 @@ export function ReadinessFailure({ error, onRetry }: FailureProps) {
     </Banner>
   );
 }
+
+/** Shown instead of any earlier snapshot while the device is offline; reads resume by themselves when it is back. */
+export function ReadinessOffline() {
+  return (
+    <Banner testID="readiness-offline" tone="info">
+      <Box className="min-w-0 flex-1 gap-2">
+        <Text variant="label">{READINESS_STRINGS.offlineTitle}</Text>
+        <Text variant="caption">{READINESS_STRINGS.offlineBody}</Text>
+      </Box>
+    </Banner>
+  );
+}
+
+/** The production actor-bound transport is not available; do not imply a pending provider check. */
+export function ReadinessUnavailable() {
+  return (
+    <Banner testID="readiness-unavailable" tone="info">
+      <Box className="min-w-0 flex-1 gap-2">
+        <Text variant="label">{READINESS_STRINGS.unavailableTitle}</Text>
+        <Text variant="caption">{READINESS_STRINGS.unavailableBody}</Text>
+      </Box>
+    </Banner>
+  );
+}

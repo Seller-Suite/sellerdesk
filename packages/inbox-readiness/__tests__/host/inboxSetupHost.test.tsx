@@ -1,5 +1,5 @@
-import { createApiClient } from '@repo/api-client';
-import type { Permission } from '@repo/contracts';
+import { createApiClient, getReceiptHealth } from '@repo/api-client';
+import type { Permission, WorkspaceWriteCapabilities } from '@repo/contracts';
 import { useIsWideLayout } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -9,6 +9,8 @@ import { InboxSetupHost } from '../../src/host/inboxSetupHost';
 import type {
   InboxSetupHostProps,
   ReadinessSessionState,
+  ReadinessActorBinding,
+  ReadinessActorSnapshotReader,
   ReadinessWorkspaceSelection,
 } from '../../src/host/types';
 import { isReadinessSessionCoherent } from '../../src/host/utils';
@@ -80,14 +82,76 @@ async function mount(initial: Props = {}) {
     session: settledSession(),
     selection: selecting(),
     client: transport,
+    isOnline: true,
+    connectionEpoch: 0,
+    reader: null,
+    isOnlineNow: () => true,
+    memberAuthority: { capability: null, isCurrent: () => false },
   };
   // Each rerender changes only the props it names; the rest stay as they were.
   let current: Props = initial;
-  const tree = (props: Props) => (
-    <QueryClientProvider client={queryClient}>
-      <InboxSetupHost {...defaults} {...props} />
-    </QueryClientProvider>
-  );
+  const proofs = new Map<string, WorkspaceWriteCapabilities>();
+  let liveProof: WorkspaceWriteCapabilities | null = null;
+  let fixtureActor: ReadinessActorBinding | null = null;
+  const readers = new Map<InboxSetupHostProps['client'], ReadinessActorSnapshotReader>();
+  const isCurrent = (proof: WorkspaceWriteCapabilities | null) =>
+    proof !== null && proof === liveProof;
+  const isOnlineNow = (epoch: number) =>
+    current.isOnline !== false && epoch === (current.connectionEpoch ?? 0);
+  const tree = (props: Props) => {
+    const selected = (props.selection ?? defaults.selection).selectedWorkspace;
+    const key = selected ? JSON.stringify([selected.id, [...selected.permissions].sort()]) : '';
+    if (selected && !proofs.has(key)) {
+      proofs.set(key, {
+        workspaceId: selected.id,
+        memberId: '11111111-1111-4111-8111-111111111111',
+        permissions: [...selected.permissions],
+        currency: null,
+        canCreateOrder: false,
+        canCreateProduct: false,
+        canAdjustStock: false,
+      });
+    }
+    liveProof = proofs.get(key) ?? null;
+    const session = (props.session ?? defaults.session).data;
+    fixtureActor =
+      session?.session && selected && liveProof
+        ? {
+            userId: session.user.id,
+            sessionId: session.session.id,
+            memberId: liveProof.memberId,
+            workspaceId: selected.id,
+          }
+        : null;
+    const client = props.client ?? transport;
+    if (!readers.has(client)) {
+      // Synthetic server actor fixture only. The real workspace-only GET does not attest this binding.
+      readers.set(client, {
+        client,
+        read: async (expected, signal) => {
+          const actor = fixtureActor;
+          if (!actor) throw new Error('missing synthetic actor');
+          const health = await getReceiptHealth(
+            client,
+            { workspaceId: expected.workspaceId },
+            { signal }
+          );
+          return { actor, health };
+        },
+      });
+    }
+    return (
+      <QueryClientProvider client={queryClient}>
+        <InboxSetupHost
+          {...defaults}
+          memberAuthority={{ capability: liveProof, isCurrent }}
+          isOnlineNow={isOnlineNow}
+          reader={readers.get(client) ?? null}
+          {...props}
+        />
+      </QueryClientProvider>
+    );
+  };
   const view = await render(tree(current));
   return {
     queryClient,
@@ -287,6 +351,94 @@ describe('InboxSetupHost', () => {
       await screen.findByText('Local checks passed');
       await view.rerender({ session: { isPending: false, data: null } });
       expect(screen.getByTestId('inbox-readiness-host-loading')).toBeTruthy();
+      expect(retainedData(view.queryClient)).toHaveLength(0);
+    });
+  });
+
+  describe('online freshness', () => {
+    it('hides and discards a loaded snapshot while offline, and reads afresh once back online', async () => {
+      const recovery = deferred<Response>();
+      serve = async () => Response.json(buildUnhealthy());
+      const view = await mount();
+      expect(await screen.findByTestId('readiness-overall')).toHaveTextContent(/Needs attention/);
+      await view.rerender({ isOnline: false });
+      expect(screen.queryByText(/Needs attention/)).toBeNull();
+      expect(screen.queryByText(READINESS_STRINGS.refreshLabel)).toBeNull();
+      expect(screen.getByTestId('readiness-offline')).toBeTruthy();
+      expect(retainedData(view.queryClient)).toHaveLength(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      serve = async () => recovery.promise;
+      await view.rerender({ isOnline: true });
+      expect(screen.queryByText(/Needs attention/)).toBeNull();
+      expect(screen.getByTestId('readiness-loading')).toBeTruthy();
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        recovery.resolve(Response.json(buildHealth()));
+        await recovery.promise;
+      });
+      expect(await screen.findByText('Local checks passed')).toBeTruthy();
+      expect(screen.queryByTestId('readiness-offline')).toBeNull();
+    });
+
+    it('reads nothing while offline from the start, then reads once when online', async () => {
+      const view = await mount({ isOnline: false });
+      expect(screen.getByTestId('readiness-offline')).toBeTruthy();
+      expect(fetchMock).not.toHaveBeenCalled();
+      await view.rerender({ isOnline: true });
+      expect(await screen.findByText('Local checks passed')).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides a failure and its retry while offline, so an old error does not look current either', async () => {
+      serve = async () => {
+        throw new TypeError('network down');
+      };
+      const view = await mount();
+      expect(await screen.findByText(READINESS_STRINGS.networkBody)).toBeTruthy();
+      await view.rerender({ isOnline: false });
+      expect(screen.queryByText(READINESS_STRINGS.networkBody)).toBeNull();
+      expect(screen.queryByText(READINESS_STRINGS.retryLabel)).toBeNull();
+      expect(screen.getByTestId('readiness-offline')).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops a read in flight when the device goes offline and never shows its late result', async () => {
+      const stale = deferred<Response>();
+      serve = async () => stale.promise;
+      const view = await mount();
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await view.rerender({ isOnline: false });
+      expect(setupCalls()[0]![1]?.signal?.aborted).toBe(true);
+      serve = async () => new Promise<Response>(() => undefined);
+      await view.rerender({ isOnline: true });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        stale.resolve(Response.json(buildUnhealthy()));
+        await stale.promise;
+      });
+      expect(screen.queryByText(/Needs attention/)).toBeNull();
+      expect(retainedData(view.queryClient)).toHaveLength(0);
+    });
+
+    it('still latches a late refusal of a read made before going offline, once, for the same sign-in', async () => {
+      const onAccessLost = jest.fn();
+      const late = deferred<Response>();
+      const view = await mount({ onAccessLost });
+      await screen.findByText('Local checks passed');
+      serve = async () => late.promise;
+      fireEvent.press(screen.getByText(READINESS_STRINGS.refreshLabel));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await view.rerender({ isOnline: false });
+      await act(async () => {
+        late.resolve(new Response(null, { status: 403 }));
+        await late.promise;
+      });
+      await waitFor(() => expect(onAccessLost).toHaveBeenCalledTimes(1));
+      await view.rerender({ isOnline: true });
+      expect(screen.getByText(READINESS_STRINGS.forbiddenTitle)).toBeTruthy();
+      expect(screen.queryByText('Local checks passed')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(onAccessLost).toHaveBeenCalledTimes(1);
       expect(retainedData(view.queryClient)).toHaveLength(0);
     });
   });
