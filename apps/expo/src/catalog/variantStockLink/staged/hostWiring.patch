@@ -1,0 +1,448 @@
+diff --git a/apps/expo/src/catalog/catalogScreen.tsx b/apps/expo/src/catalog/catalogScreen.tsx
+index e307e9bf..e0da4ded 100644
+--- a/apps/expo/src/catalog/catalogScreen.tsx
++++ b/apps/expo/src/catalog/catalogScreen.tsx
+@@ -1,5 +1,5 @@
+ import { Button, Text } from '@repo/ui';
+-import { useState } from 'react';
++import { useLayoutEffect, useRef, useState } from 'react';
+ import { View } from 'react-native';
+
+ import { type PrivateReadVisit, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
+@@ -9,6 +9,20 @@ import { useWorkspaceContext } from '@/shell/workspaceContext';
+ import { CatalogResults, CatalogSearch } from './catalogResults';
+ import { CatalogProductRow, CatalogVariantRow, type Product } from './catalogRows';
+ import { useCatalogClientId, useCatalogProducts, useCatalogVariants } from './hooks';
++import {
++  catalogReadScope,
++  isCatalogReadSettled,
++  StagedVariantStockEntry,
++  VARIANT_STOCK_LINK_ENABLED,
++  useVariantStockConnection,
++  type CatalogConnectionProof,
++} from './variantStockLink';
++
++/** The central host supplies exact current workspace-list ownership after W20/W30. */
++type LinkAdmission = {
++  selectionCurrent: () => boolean;
++  connectionOverride?: CatalogConnectionProof;
++};
+
+ /** Active product catalog with separate product-level search and cursor paging. */
+ function Products({
+@@ -16,11 +30,13 @@ function Products({
+   workspaceId,
+   onOpen,
+   visit,
++  isReadCurrent,
+ }: {
+   scope: string;
+   workspaceId: string;
+   onOpen: (product: Product) => void;
+   visit: PrivateReadVisit;
++  isReadCurrent?: () => boolean;
+ }) {
+   const [search, setSearch] = useState('');
+   return (
+@@ -29,10 +45,10 @@ function Products({
+         label="Search products or SKU"
+         search={search}
+         onSearch={(value) => {
+-          if (visit.isCurrent()) setSearch(value);
++          if (visit.isCurrent() && (isReadCurrent?.() ?? true)) setSearch(value);
+         }}
+       />
+-      <ProductPage key={search} {...{ scope, workspaceId, onOpen, visit, search }} />
++      <ProductPage key={search} {...{ scope, workspaceId, onOpen, visit, search, isReadCurrent }} />
+     </>
+   );
+ }
+@@ -44,8 +60,16 @@ function ProductPage({
+   search,
+   onOpen,
+   visit,
++  isReadCurrent,
+ }: React.ComponentProps<typeof Products> & { search: string }) {
+-  const { query, current, products } = useCatalogProducts(scope, workspaceId, search, visit);
++  const { query, current, products } = useCatalogProducts(
++    scope,
++    workspaceId,
++    search,
++    visit,
++    isReadCurrent
++  );
++  if (isReadCurrent && !isReadCurrent()) return null;
+   return (
+     <>
+       <CatalogResults
+@@ -159,13 +183,42 @@ function WorkspaceCatalog({
+   workspaceId,
+   scope,
+   ready,
++  linkAdmission,
+ }: {
+   workspaceId: string;
+   scope: string;
+   ready: boolean;
++  linkAdmission?: LinkAdmission;
+ }) {
+   const [product, setProduct] = useState<Product>();
+   const visit = usePrivateReadVisit(() => setProduct(undefined));
++  const renderToken = {};
++  const committed = useRef<object | null>(null);
++  useLayoutEffect(() => {
++    committed.current = renderToken;
++    return () => {
++      committed.current = null;
++    };
++  });
++  // Only the staged path adds a current connection/ownership check; ordinary existing views are unchanged.
++  const staged = VARIANT_STOCK_LINK_ENABLED && linkAdmission !== undefined;
++  function stagedReadCurrent() {
++    return (
++      ready &&
++      visit.isCurrent() &&
++      linkAdmission?.selectionCurrent() === true &&
++      linkAdmission?.connectionOverride?.isCurrent() === true
++    );
++  }
++  /** Refuses retained navigation callbacks even within the same authorization visit. */
++  function canNavigate() {
++    return (
++      committed.current === renderToken &&
++      ready &&
++      visit.isCurrent() &&
++      (!staged || stagedReadCurrent())
++    );
++  }
+   // Keep only the authorization visit while a retained session is being revalidated.
+   // Unmount all query views and forget their selected product.
+   if (!ready) {
+@@ -181,20 +234,33 @@ function WorkspaceCatalog({
+             label="Back to products"
+             variant="secondary"
+             onPress={() => {
+-              if (visit.isCurrent())
++              if (canNavigate())
+                 setProduct((current) => (current === product ? undefined : current));
+             }}
+           />
+           <Text accessibilityRole="header" variant="title" className="my-3" numberOfLines={2}>
+             {product.name}
+           </Text>
+-          <ProductVariants
+-            key={product.id}
+-            scope={scope}
+-            workspaceId={workspaceId}
+-            product={product}
+-            visit={visit}
+-          />
++          {VARIANT_STOCK_LINK_ENABLED && linkAdmission ? (
++            <StagedVariantStockEntry
++              key={product.id}
++              enabled={VARIANT_STOCK_LINK_ENABLED}
++              scope={scope}
++              workspaceId={workspaceId}
++              product={product}
++              visit={visit}
++              selectionCurrent={linkAdmission.selectionCurrent}
++              connectionOverride={linkAdmission.connectionOverride}
++            />
++          ) : (
++            <ProductVariants
++              key={product.id}
++              scope={scope}
++              workspaceId={workspaceId}
++              product={product}
++              visit={visit}
++            />
++          )}
+         </>
+       ) : (
+         <>
+@@ -205,8 +271,9 @@ function WorkspaceCatalog({
+             scope={scope}
+             visit={visit}
+             workspaceId={workspaceId}
++            isReadCurrent={staged ? stagedReadCurrent : undefined}
+             onOpen={(next) => {
+-              if (visit.isCurrent()) setProduct(next);
++              if (canNavigate()) setProduct(next);
+             }}
+           />
+         </>
+@@ -216,23 +283,39 @@ function WorkspaceCatalog({
+ }
+
+ /** Reads only with authenticated active workspace selection and catalog read permission. */
+-export function CatalogScreen() {
++export function CatalogScreen({ linkAdmission }: { linkAdmission?: LinkAdmission } = {}) {
+   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
+-  const { data, isPending, error } = authClient.useSession();
++  const session = authClient.useSession();
++  const { data } = session;
+   const clientId = useCatalogClientId();
+-  const ready = !isPending && !error && isSelectionReady;
+-  if (!data?.session?.id || !data?.user.id || !selectedWorkspace) return <LoadingCatalog />;
++  const browserConnection = useVariantStockConnection();
++  const connection = linkAdmission?.connectionOverride ?? browserConnection;
++  const ready =
++    isCatalogReadSettled(session, isSelectionReady) &&
++    (!VARIANT_STOCK_LINK_ENABLED ||
++      !linkAdmission ||
++      (linkAdmission.selectionCurrent() && connection.ready && connection.isCurrent()));
++  if (!data?.session?.id || !data?.user.id || !selectedWorkspace || clientId === undefined)
++    return <LoadingCatalog />;
+   if (!selectedWorkspace.permissions.includes('products.read'))
+     return ready ? <AccessDenied /> : <LoadingCatalog />;
+-  const scope = JSON.stringify([
++  const scope = catalogReadScope(
+     data.session.id,
+     data.user.id,
+     selectedWorkspace.id,
+-    [...selectedWorkspace.permissions].sort(),
+-    clientId,
+-  ]);
++    selectedWorkspace.permissions,
++    clientId
++  );
+   return (
+-    <WorkspaceCatalog key={scope} scope={scope} workspaceId={selectedWorkspace.id} ready={ready} />
++    <WorkspaceCatalog
++      key={scope}
++      scope={scope}
++      workspaceId={selectedWorkspace.id}
++      ready={ready}
++      linkAdmission={
++        linkAdmission ? { ...linkAdmission, connectionOverride: connection } : undefined
++      }
++    />
+   );
+ }
+
+diff --git a/apps/expo/__tests__/catalog/variantStockLink/productsRouteIntegration.test.tsx b/apps/expo/__tests__/catalog/variantStockLink/productsRouteIntegration.test.tsx
+new file mode 100644
+index 00000000..0bb30fcc
+--- /dev/null
++++ b/apps/expo/__tests__/catalog/variantStockLink/productsRouteIntegration.test.tsx
+@@ -0,0 +1,220 @@
++import { ApiClientProvider, createApiClient } from '@repo/api-client';
++import type { Permission, StockHistoryResponse } from '@repo/contracts';
++import { ThemeModeProvider } from '@repo/ui';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { fireEvent, render, screen } from '@testing-library/react-native';
++import { useEffect, useState, type PropsWithChildren } from 'react';
++import { Dimensions } from 'react-native';
++
++import { CatalogScreen } from '@/catalog/catalogScreen';
++
++jest.mock('@/catalog/variantStockLink/constants', () => ({
++  ...jest.requireActual('@/catalog/variantStockLink/constants'),
++  VARIANT_STOCK_LINK_ENABLED: true,
++}));
++
++const WORKSPACE = '11111111-1111-4111-8111-111111111111';
++const PRODUCT = '33333333-3333-4333-8333-333333333333';
++const VARIANT = '44444444-4444-4444-8444-444444444444';
++const READ: Permission[] = ['products.read'];
++
++let mockWorkspace: { id: string; permissions: Permission[] } | undefined;
++let mockSession: string | undefined;
++let mockRefetching = false;
++let mockSelectionCurrent = true;
++let mockConnection = true;
++
++jest.mock(
++  'react-native-safe-area-context',
++  () => jest.requireActual('react-native-safe-area-context/jest/mock').default
++);
++jest.mock('@/shell/workspaceContext', () => ({
++  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
++}));
++jest.mock('@/lib/authClient', () => ({
++  authClient: {
++    useSession: () => ({
++      isPending: false,
++      isRefetching: mockRefetching,
++      data: {
++        user: { id: 'TEST-ONLY user' },
++        session: mockSession ? { id: mockSession, userId: 'TEST-ONLY user' } : undefined,
++      },
++    }),
++  },
++}));
++
++const product = {
++  id: PRODUCT,
++  name: 'TEST-ONLY shirt',
++  description: null,
++  category: null,
++  version: 1,
++};
++const variant = {
++  id: VARIANT,
++  productId: PRODUCT,
++  productName: product.name,
++  label: 'TEST-ONLY Blue',
++  sku: 'TEST-SKU',
++  currency: 'INR',
++  salePriceMinor: 12000,
++  taxBasisPoints: 0,
++  onHand: 9,
++  reserved: 4,
++  available: 5,
++  version: 1,
++};
++const history: StockHistoryResponse = {
++  items: [
++    {
++      id: '66666666-6666-4666-8666-666666666666',
++      kind: 'restock',
++      source: 'order',
++      occurredAt: '2026-12-30T10:00:00.000Z',
++      variant: {
++        id: VARIANT,
++        productId: PRODUCT,
++        productName: product.name,
++        variantLabel: variant.label,
++        sku: variant.sku,
++      },
++      onHandDelta: 3,
++      reservedDelta: 0,
++      availableDelta: 3,
++      availableBefore: null,
++      availableAfter: null,
++      order: null,
++      actor: null,
++      note: null,
++    },
++  ],
++  access: { order: true, actor: true, note: true },
++  nextCursor: null,
++};
++
++const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>();
++const paths = () => fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
++
++/** Synthetic host enables the held seam explicitly; production route passes nothing. */
++function StagedCatalog() {
++  return (
++    <CatalogScreen
++      linkAdmission={{
++        selectionCurrent: () => mockSelectionCurrent,
++        connectionOverride: { ready: mockConnection, isCurrent: () => mockConnection },
++      }}
++    />
++  );
++}
++
++function Wrapper({ children }: PropsWithChildren) {
++  const [queryClient] = useState(
++    () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
++  );
++  const [client] = useState(() => createApiClient('http://api.test', { fetch: fetchMock }));
++  useEffect(() => () => queryClient.clear(), [queryClient]);
++  return (
++    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
++      <QueryClientProvider client={queryClient}>
++        <ApiClientProvider client={client}>{children}</ApiClientProvider>
++      </QueryClientProvider>
++    </ThemeModeProvider>
++  );
++}
++
++const windowBefore = Dimensions.get('window');
++const screenBefore = Dimensions.get('screen');
++beforeEach(() => {
++  jest.clearAllMocks();
++  mockWorkspace = { id: WORKSPACE, permissions: READ };
++  mockSession = 'TEST-ONLY session';
++  mockRefetching = false;
++  mockSelectionCurrent = true;
++  mockConnection = true;
++  fetchMock.mockImplementation(async (input) => {
++    const path = new URL(String(input)).pathname;
++    if (path.endsWith('/write-capabilities'))
++      return Response.json({
++        workspaceId: WORKSPACE,
++        memberId: '88888888-8888-4888-8888-888888888888',
++        permissions: READ,
++        currency: 'INR',
++        canCreateOrder: false,
++        canCreateProduct: false,
++        canAdjustStock: false,
++      });
++    if (path.endsWith('/products/variants'))
++      return Response.json({ items: [variant], cursor: null });
++    if (path.endsWith('/products')) return Response.json({ items: [product], cursor: null });
++    if (path.endsWith('/inventory/stock-movements')) return Response.json(history);
++    throw new Error('Unexpected test request');
++  });
++});
++afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
++
++describe.each([
++  ['narrow', 390],
++  ['desktop', 1280],
++])('products route, %s', (_name, width) => {
++  it('walks products, variants and one variant stock history with typed read-only requests, then back', async () => {
++    const size = { width, height: 900, scale: 1, fontScale: 1 };
++    Dimensions.set({ window: size, screen: size });
++    await render(<StagedCatalog />, { wrapper: Wrapper });
++    await fireEvent.press(await screen.findByLabelText('View variants for TEST-ONLY shirt'));
++    await fireEvent.press(
++      await screen.findByLabelText('View stock history: TEST-ONLY shirt, TEST-ONLY Blue')
++    );
++    expect(await screen.findByText('On hand change: +3')).toBeOnTheScreen();
++    expect(paths()).toEqual([
++      `/api/workspaces/${WORKSPACE}/products`,
++      `/api/workspaces/${WORKSPACE}/write-capabilities`,
++      `/api/workspaces/${WORKSPACE}/products/variants`,
++      `/api/workspaces/${WORKSPACE}/inventory/stock-movements`,
++    ]);
++    expect(fetchMock.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
++    const url = new URL(String(fetchMock.mock.calls.at(-1)![0]));
++    expect(Object.fromEntries(url.searchParams)).toEqual({ limit: '25', variantId: VARIANT });
++
++    await fireEvent.press(screen.getByRole('button', { name: 'Back to inventory' }));
++    expect(
++      await screen.findByLabelText('View stock history: TEST-ONLY shirt, TEST-ONLY Blue')
++    ).toBeOnTheScreen();
++    await fireEvent.press(screen.getByRole('button', { name: 'Back to products' }));
++    expect(await screen.findByLabelText('View variants for TEST-ONLY shirt')).toBeOnTheScreen();
++  });
++});
++
++it('reads nothing and offers no stock link while the session id is missing', async () => {
++  mockSession = undefined;
++  await render(<StagedCatalog />, { wrapper: Wrapper });
++  // Without a session id the catalog itself stays on its loading state and reads nothing.
++  expect(await screen.findByText('Loading catalog…')).toBeOnTheScreen();
++  expect(paths()).toEqual([]);
++});
++
++it.each([
++  [
++    'session revalidation',
++    () => {
++      mockRefetching = true;
++    },
++  ],
++  [
++    'retired workspace selection',
++    () => {
++      mockSelectionCurrent = false;
++    },
++  ],
++  [
++    'unknown/offline transport',
++    () => {
++      mockConnection = false;
++    },
++  ],
++] as const)('reads nothing from the parent during %s', async (_name, arrange) => {
++  arrange();
++  await render(<StagedCatalog />, { wrapper: Wrapper });
++  expect(await screen.findByText('Loading catalog…')).toBeOnTheScreen();
++  expect(paths()).toEqual([]);
++});
