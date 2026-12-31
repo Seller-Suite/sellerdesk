@@ -7,6 +7,7 @@ import * as ReactNative from 'react-native';
 
 import { CustomerDirectoryScreen } from '@/customers/customerDirectoryScreen';
 import type { CustomerDirectoryReader, CustomerDirectoryScope } from '@/customers/types';
+import { customerScopeKey } from '@/customers/utils';
 
 import {
   TEST_CUSTOMER_ID,
@@ -364,28 +365,34 @@ describe('detail', () => {
 
 describe('privacy and isolation', () => {
   it('keeps no detail data after leaving the profile', async () => {
+    const detailKey = [...customerScopeKey(TEST_SCOPE), 'detail'];
     await renderDirectory();
     await fireEvent.press(await screen.findByRole('button', FIRST_ROW));
     await screen.findByRole('header', { name: 'TEST-ONLY Asha Buyer' });
+
+    // Before leaving, the exact visit's detail query holds the profile, so the prefix really matches it.
+    const cached = client.getQueryCache().findAll({ queryKey: detailKey });
+    expect(cached).toHaveLength(1);
+    expect(cached[0]!.queryKey).toEqual([...detailKey, TEST_CUSTOMER_ID]);
+    expect(cached[0]!.state.data).toEqual(TEST_DETAIL);
+
     await fireEvent.press(screen.getByRole('button', { name: 'Back to customers' }));
     await waitFor(() =>
       expect(
         client
           .getQueryCache()
-          .findAll({
-            queryKey: [
-              'customer-directory',
-              'test-user',
-              'test-session',
-              0,
-              'workspace-test-1',
-              'inbox.read',
-              'detail',
-            ],
-          })
+          .findAll({ queryKey: detailKey })
           .filter((query) => query.state.data !== undefined)
       ).toHaveLength(0)
     );
+    // Only the idle, data-less query for "no profile selected" may remain; the opened profile's own entry is gone.
+    expect(
+      client.getQueryCache().findAll({ queryKey: [...detailKey, TEST_CUSTOMER_ID] })
+    ).toHaveLength(0);
+    for (const query of client.getQueryCache().findAll({ queryKey: detailKey })) {
+      expect(query.queryKey[query.queryKey.length - 1]).toBeNull();
+      expect(query.state.data).toBeUndefined();
+    }
   });
 
   it('keys every cached read by user, session, client, workspace, permission set and term', async () => {
