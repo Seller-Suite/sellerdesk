@@ -3,6 +3,7 @@ import { WorkspaceRole, type Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo, Dimensions } from 'react-native';
 
 import { MEMBER_MANAGEMENT_QUERY_KEY, MEMBERS_COPY } from '@/workspaceMembers/constants';
 import { MembersRouteScreen } from '@/workspaceMembers/membersRouteScreen';
@@ -764,5 +765,160 @@ describe('MembersRouteScreen', () => {
 
     await route.unmount();
     expect(rosterDataInCache(route.queryClient)).toHaveLength(0);
+  });
+});
+
+describe('MembersRouteScreen accessibility and responsive behaviour (synthetic, not a device or screen-reader run)', () => {
+  afterEach(async () => {
+    await act(async () => {
+      Dimensions.set({ window: { width: 750, height: 1334, scale: 1, fontScale: 1 } });
+    });
+  });
+
+  it('announces loading once, as one busy element, not once per placeholder row', async () => {
+    const pending = deferred<Response>();
+    const { fetchMock } = createServer({ [WORKSPACE_A]: () => pending.promise });
+    await renderRoute(fetchMock);
+
+    const bars = await screen.findAllByRole('progressbar', { name: MEMBERS_COPY.loadingLabel });
+    expect(bars).toHaveLength(1);
+    expect(screen.queryAllByRole('progressbar')).toHaveLength(1);
+    expect(bars[0]).toBeBusy();
+    expect(screen.getByRole('header', { name: MEMBERS_COPY.title })).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['narrow', 360],
+    ['wide', 1280],
+  ])(
+    'reads each member as one summary with the avatar hidden on a %s screen',
+    async (_name, width) => {
+      Dimensions.set({ window: { width, height: 800, scale: 1, fontScale: 1 } });
+      const { fetchMock } = createServer({
+        [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A, { writesEnabled: false })),
+      });
+      await renderRoute(fetchMock);
+
+      expect(
+        await screen.findByLabelText('Synthetic Owner, You, Owner, Joined 1 Nov 2026')
+      ).toBeOnTheScreen();
+      expect(screen.getByLabelText(/^Synthetic Agent, Agent, Joined /)).toBeOnTheScreen();
+      // The avatar is decorative here: no image element is exposed, so no name is spoken twice.
+      expect(screen.queryByRole('image')).not.toBeOnTheScreen();
+      expect(screen.getByRole('header', { name: MEMBERS_COPY.title })).toBeOnTheScreen();
+      expect(screen.getByText(MEMBERS_COPY.writesDisabledHint)).toBeOnTheScreen();
+      expect(screen.queryByRole('button')).not.toBeOnTheScreen();
+    }
+  );
+
+  it('says plainly that the team is empty instead of showing a blank list', async () => {
+    const { fetchMock } = createServer({
+      [WORKSPACE_A]: () => Response.json({ ...rosterBody(WORKSPACE_A), members: [] }),
+    });
+    await renderRoute(fetchMock);
+
+    expect(await screen.findByText(MEMBERS_COPY.emptyTitle)).toBeOnTheScreen();
+    expect(screen.getByText(MEMBERS_COPY.emptyDescription)).toBeOnTheScreen();
+    expect(screen.queryByText(MEMBERS_COPY.readOnlyHint)).not.toBeOnTheScreen();
+    expect(screen.queryByText(MEMBERS_COPY.writesDisabledHint)).not.toBeOnTheScreen();
+  });
+
+  it('announces a load failure as an alert, then shows one busy loading element while it retries', async () => {
+    let reads = 0;
+    const retry = deferred<Response>();
+    const { fetchMock, rosterReads } = createServer({
+      [WORKSPACE_A]: () => {
+        reads += 1;
+        return reads === 1 ? refusal(500, 'internal_error') : retry.promise;
+      },
+    });
+    await renderRoute(fetchMock);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(MEMBERS_COPY.loadFailed);
+    await fireEvent.press(screen.getByRole('button', { name: MEMBERS_COPY.retry }));
+    await waitFor(() => expect(reads).toBe(2));
+
+    const bars = await screen.findAllByRole('progressbar', { name: MEMBERS_COPY.loadingLabel });
+    expect(bars).toHaveLength(1);
+    expect(screen.queryAllByRole('progressbar')).toHaveLength(1);
+    expect(bars[0]).toBeBusy();
+    expect(screen.queryByRole('alert')).not.toBeOnTheScreen();
+    expect(rosterReads()).toHaveLength(2);
+
+    await act(async () => {
+      retry.resolve(Response.json(rosterBody(WORKSPACE_A, { writesEnabled: false })));
+    });
+    expect(await screen.findByText(/Synthetic Owner/)).toBeOnTheScreen();
+  });
+
+  it('keeps the same heading element mounted from error through reload to roster, and announces the reload', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+    let reads = 0;
+    const reload = deferred<Response>();
+    const { fetchMock } = createServer({
+      [WORKSPACE_A]: () => {
+        reads += 1;
+        return reads === 1 ? refusal(500, 'internal_error') : reload.promise;
+      },
+    });
+    await renderRoute(fetchMock);
+    await screen.findByRole('alert');
+    const headingBox = () => screen.getByRole('header', { name: MEMBERS_COPY.title }).parent;
+    expect(headingBox()?.props.tabIndex).toBe(-1);
+    // A marker on the rendered host node survives only while that same element stays mounted.
+    const marker = headingBox() as unknown as { instance: Record<string, unknown> };
+    marker.instance.mountedBefore = true;
+
+    await fireEvent.press(screen.getByRole('button', { name: MEMBERS_COPY.retry }));
+    expect(announce).toHaveBeenCalledWith(MEMBERS_COPY.loadingLabel);
+    expect(await screen.findByRole('progressbar', { name: MEMBERS_COPY.loadingLabel })).toBeBusy();
+    expect(
+      (headingBox() as unknown as { instance: Record<string, unknown> }).instance.mountedBefore
+    ).toBe(true);
+
+    await act(async () => {
+      reload.resolve(Response.json(rosterBody(WORKSPACE_A, { writesEnabled: false })));
+    });
+    await screen.findByText(/Synthetic Owner/);
+    expect(
+      (headingBox() as unknown as { instance: Record<string, unknown> }).instance.mountedBefore
+    ).toBe(true);
+    expect(headingBox()?.props.tabIndex).toBe(-1);
+    announce.mockRestore();
+  });
+
+  it('announces the denied state without naming anyone and shows no controls', async () => {
+    const { fetchMock } = createServer({
+      [WORKSPACE_A]: () => refusal(403, 'forbidden'),
+    });
+    await renderRoute(fetchMock);
+
+    expect(await screen.findByText(MEMBERS_COPY.deniedTitle)).toBeOnTheScreen();
+    expect(screen.queryByText(/Synthetic/)).not.toBeOnTheScreen();
+    expect(screen.queryByRole('button')).not.toBeOnTheScreen();
+  });
+
+  it('marks the result notice as a polite live region (prop only) after a change', async () => {
+    const { fetchMock } = createServer(
+      { [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) },
+      () =>
+        Response.json({
+          member: { id: AGENT_ID, role: WorkspaceRole.MODERATOR, version: '21' },
+          previousRole: WorkspaceRole.AGENT,
+          replayed: false,
+        })
+    );
+    await renderRoute(fetchMock);
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Make Synthetic Agent Moderator' })
+    );
+    await fireEvent.press(
+      await screen.findByRole('button', { name: MEMBERS_COPY.roleChangeConfirm })
+    );
+
+    const notice = await screen.findByText(MEMBERS_COPY.roleChanged);
+    let node = notice.parent;
+    while (node && node.props.accessibilityLiveRegion === undefined) node = node.parent;
+    expect(node?.props.accessibilityLiveRegion).toBe('polite');
   });
 });
