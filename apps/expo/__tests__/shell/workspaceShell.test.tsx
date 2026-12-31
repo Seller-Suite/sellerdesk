@@ -216,6 +216,141 @@ describe('WorkspaceShell', () => {
     expect(await screen.findByRole('tab', { name: 'Inbox' })).toBeSelected();
   });
 
+  it('keeps the Orders link selected on an order detail screen, and still links to the list by replacing', async () => {
+    setWindowWidth(1280);
+    mockPathname = '/orders/o-1';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    const ordersLink = await screen.findByRole('link', { name: 'Orders' });
+    expect(ordersLink).toBeSelected();
+    expect(ordersLink).toHaveProp('href', '/orders');
+    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/orders', replace: true });
+    expect(screen.getByRole('link', { name: 'Overview' })).not.toBeSelected();
+  });
+
+  it('keeps the Orders tab selected on an order detail screen and replaces back to the list when it is pressed', async () => {
+    setWindowWidth(390);
+    mockPathname = '/orders/o-1';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    expect(await screen.findByRole('tab', { name: 'Orders' })).toBeSelected();
+    expect(screen.getByRole('tab', { name: 'Inbox' })).not.toBeSelected();
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'Orders' }));
+
+    expect(mockReplace).toHaveBeenCalledWith('/orders');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['/members', '/business-settings'])(
+    'keeps the Settings link selected on the %s screen on a wide screen',
+    async (path) => {
+      setWindowWidth(1280);
+      mockPathname = path;
+      const { storage } = createMemoryStorage();
+      const wrapper = createShellWrapper({
+        queryClient: createTestQueryClient(),
+        storage,
+        workspaces: [ACME_WORKSPACE],
+      });
+
+      await render(<WorkspaceShell />, { wrapper });
+
+      expect(await screen.findByRole('link', { name: 'Settings' })).toBeSelected();
+      expect(screen.getByRole('link', { name: 'Orders' })).not.toBeSelected();
+    }
+  );
+
+  it.each(['/members', '/business-settings'])(
+    'selects no primary tab on the %s screen on a narrow screen, and offers Settings through More',
+    async (path) => {
+      setWindowWidth(390);
+      mockPathname = path;
+      const { storage } = createMemoryStorage();
+      const wrapper = createShellWrapper({
+        queryClient: createTestQueryClient(),
+        storage,
+        workspaces: [ACME_WORKSPACE],
+      });
+
+      await render(<WorkspaceShell />, { wrapper });
+
+      await screen.findByRole('button', { name: 'More' });
+      screen.getAllByRole('tab').forEach((tab) => expect(tab).not.toBeSelected());
+
+      await fireEvent.press(screen.getByRole('button', { name: 'More' }));
+      await fireEvent.press(await screen.findByRole('menuitem', { name: 'Settings' }));
+
+      expect(mockReplace).toHaveBeenCalledWith('/account-settings');
+    }
+  );
+
+  it('selects nothing for a path that belongs to no module', async () => {
+    setWindowWidth(390);
+    mockPathname = '/ordersx';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    await screen.findByRole('button', { name: 'More' });
+    screen.getAllByRole('tab').forEach((tab) => expect(tab).not.toBeSelected());
+  });
+
+  it('gives the order detail, team members and business settings screens real titles instead of their route names', async () => {
+    setWindowWidth(390);
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    expect(await screen.findByText('screen:orders/[orderId]')).toBeOnTheScreen();
+    expect(mockScreenOptions).toHaveBeenCalledWith('orders/[orderId]', { title: 'Orders' });
+    expect(mockScreenOptions).toHaveBeenCalledWith('members', { title: 'Team members' });
+    expect(mockScreenOptions).toHaveBeenCalledWith('business-settings', {
+      title: 'Business settings',
+    });
+  });
+
+  it('shows the same titles and selection on a wide screen as on a narrow one', async () => {
+    setWindowWidth(1280);
+    mockPathname = '/orders/o-1';
+    const { storage } = createMemoryStorage();
+    const wrapper = createShellWrapper({
+      queryClient: createTestQueryClient(),
+      storage,
+      workspaces: [ACME_WORKSPACE],
+    });
+
+    await render(<WorkspaceShell />, { wrapper });
+
+    expect(await screen.findByText('screen:orders/[orderId]')).toBeOnTheScreen();
+    expect(mockScreenOptions).toHaveBeenCalledWith('orders/[orderId]', { title: 'Orders' });
+    expect(screen.getByRole('link', { name: 'Orders' })).toBeSelected();
+  });
+
   it('registers the inbox screen without the stack header, because the inbox draws its own', async () => {
     setWindowWidth(390);
     const { storage } = createMemoryStorage();
