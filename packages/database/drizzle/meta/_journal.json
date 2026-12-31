@@ -169,6 +169,13 @@
       "when": 1798664071624,
       "tag": "0023_inbox_assignment_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798694781949,
+      "tag": "0024_inbox_connect_attempt_actor_user",
+      "breakpoints": true
     }
   ]
 }

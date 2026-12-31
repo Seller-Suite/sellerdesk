@@ -97,3 +97,17 @@ export {
   type ConversationScope,
   type InboxAssignmentClient,
 } from './inboxAssignment';
+
+export {
+  ConnectResponseMismatchError,
+  completeWhatsAppConnect,
+  connectAttemptQueryKey,
+  connectAttemptRefetchInterval,
+  disconnectWhatsAppChannel,
+  getConnectAttempt,
+  pollConnectAttempt,
+  startWhatsAppConnect,
+  type ConnectPollEnd,
+  type WhatsAppConnectClientOptions,
+  type WhatsAppConnectStartOptions,
+} from './whatsappConnect';
