@@ -56,6 +56,13 @@ upgraded stored role, and a stale wide claim cannot outlive a downgrade.
 - The list loads on open (first page, stable name then id order); "Load more customers" follows the
   server cursor. A search runs only on an explicit submit (button or keyboard search). Clear returns to
   the full list.
+- Narrow windows (under 1024 wide) show one pane at a time. The typed search text lives in the visit, not
+  in the list pane, so opening and closing a profile keeps both the draft and the submitted term. Opening
+  a profile moves web focus to its Back button, and closing it returns web focus to the row that opened it,
+  or to the "Customers" heading when the list has not mounted that row (a virtualized list renders only the
+  rows near the top first) or no longer contains the customer. Native announces "Customer profile" or
+  "Customers" instead, because it cannot focus without a native tag. Wide windows keep both panes, so opening a profile does not move focus. Loading states are polite
+  progress statuses.
 - Private auth visit (same pattern as inventory and orders, `@/providers/usePrivateReadVisit`): the
   route reads only for a coherent identity, `authClient.useSession()` user id, session id and
   `session.userId` agreeing, a ready workspace selection, the API client and the permission set.

@@ -1,6 +1,6 @@
 import { Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { isPrivateReadRefusal, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
@@ -21,6 +21,7 @@ import {
   canReadCustomerDirectory,
   classifyCustomerFailure,
   customerScopeKey,
+  focusCustomerTarget,
   mergeCustomerPages,
 } from './utils';
 
@@ -38,7 +39,9 @@ type Props = {
 function CustomerLoading() {
   return (
     <View className="p-4">
-      <Text>{CUSTOMER_MESSAGES.loading}</Text>
+      <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+        {CUSTOMER_MESSAGES.loading}
+      </Text>
     </View>
   );
 }
@@ -87,7 +90,10 @@ function CustomerDirectoryReads({
   visit: PrivateReadVisit;
 }) {
   const [search, setSearch] = useState<string | null>(null);
+  const [searchDraft, setSearchDraft] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [returnFocusId, setReturnFocusId] = useState<string | null>(null);
+  const headingRef = useRef<View>(null);
   const [visitKey] = useState(() => customerScopeKey(scope));
   const queryClient = useQueryClient();
   const { width } = useWindowDimensions();
@@ -111,8 +117,15 @@ function CustomerDirectoryReads({
   const applySearch = (nextSearch: string | null) => {
     if (!isCurrent()) return;
     setSelectedId(null);
+    setReturnFocusId(null);
     setSearch(nextSearch);
   };
+
+  /** Focuses the returning row, or the page heading when a virtualized list has not mounted it, then clears the request. */
+  const focusReturnTarget = useCallback((row: unknown) => {
+    focusCustomerTarget(row ?? headingRef.current, CUSTOMER_MESSAGES.listShown);
+    setReturnFocusId(null);
+  }, []);
 
   // Any server refusal, even a late one on a later page, a retired search or a profile, replaces everything loaded.
   if (accessLost) return <CustomerRefusalNotice />;
@@ -123,13 +136,20 @@ function CustomerDirectoryReads({
   const showDetail = selectedId !== null;
   return (
     <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
-      <Text accessibilityRole="header" variant="title" className="mb-3">
-        Customers
-      </Text>
+      <View ref={headingRef} tabIndex={-1} testID="customerListHeading" className="mb-3">
+        <Text accessibilityRole="header" variant="title">
+          Customers
+        </Text>
+      </View>
       <View className="min-h-0 flex-1 gap-4 lg:flex-row">
         {showList ? (
           <View className="min-h-0 flex-1 lg:max-w-md">
-            <CustomerSearchForm onSubmit={applySearch} onClear={() => applySearch(null)} />
+            <CustomerSearchForm
+              draft={searchDraft}
+              onDraftChange={setSearchDraft}
+              onSubmit={applySearch}
+              onClear={() => applySearch(null)}
+            />
             <CustomerResults
               searched={search !== null}
               pending={list.isPending}
@@ -138,6 +158,8 @@ function CustomerDirectoryReads({
               hasMore={list.hasNextPage}
               loadingMore={list.isFetchingNextPage}
               selectedId={selectedId}
+              returnFocusId={returnFocusId}
+              onReturnFocus={focusReturnTarget}
               onRetry={() => {
                 if (isCurrent()) void list.refetch();
               }}
@@ -145,7 +167,9 @@ function CustomerDirectoryReads({
                 if (isCurrent() && !list.isFetching) void list.fetchNextPage();
               }}
               onSelect={(customerId) => {
-                if (isCurrent()) setSelectedId(customerId);
+                if (!isCurrent()) return;
+                setReturnFocusId(null);
+                setSelectedId(customerId);
               }}
             />
           </View>
@@ -156,11 +180,14 @@ function CustomerDirectoryReads({
               pending={detail.isPending}
               failure={detailFailure}
               customer={detail.data}
+              focusOnOpen={!twoPane}
               onRetry={() => {
                 if (isCurrent()) void detail.refetch();
               }}
               onBack={() => {
-                if (isCurrent()) setSelectedId(null);
+                if (!isCurrent()) return;
+                setReturnFocusId(selectedId);
+                setSelectedId(null);
               }}
             />
           </ScrollView>

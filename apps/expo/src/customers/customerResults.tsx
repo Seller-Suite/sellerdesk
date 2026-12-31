@@ -1,4 +1,5 @@
 import { Button, Text } from '@repo/ui';
+import { useEffect, useRef } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 
 import { CUSTOMER_MESSAGES } from './constants';
@@ -14,6 +15,10 @@ type Props = {
   hasMore: boolean;
   loadingMore: boolean;
   selectedId: string | null;
+  /** The customer whose profile was just closed; the caller is handed that row's focus target once, then it is cleared. */
+  returnFocusId: string | null;
+  /** Receives the mounted row for the returning customer, or undefined when the list has not mounted that row. */
+  onReturnFocus: (row: unknown) => void;
   onRetry: () => void;
   onLoadMore: () => void;
   onSelect: (customerId: string) => void;
@@ -28,10 +33,19 @@ export function CustomerResults({
   hasMore,
   loadingMore,
   selectedId,
+  returnFocusId,
+  onReturnFocus,
   onRetry,
   onLoadMore,
   onSelect,
 }: Props) {
+  const rowRefs = useRef(new Map<string, unknown>());
+
+  // Offers the row that opened the closed profile to the caller; a virtualized list may not have mounted it.
+  useEffect(() => {
+    if (returnFocusId !== null) onReturnFocus(rowRefs.current.get(returnFocusId));
+  }, [returnFocusId, onReturnFocus]);
+
   if (failure && items.length === 0)
     return (
       <CustomerFailureNotice
@@ -40,7 +54,12 @@ export function CustomerResults({
         onRetry={onRetry}
       />
     );
-  if (pending) return <Text accessibilityRole="text">{CUSTOMER_MESSAGES.loading}</Text>;
+  if (pending)
+    return (
+      <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite">
+        {CUSTOMER_MESSAGES.loading}
+      </Text>
+    );
   if (items.length === 0)
     return searched ? (
       <CustomerInfoNotice
@@ -62,6 +81,10 @@ export function CustomerResults({
         const phone = formatPhoneLast4(item.phoneLast4);
         return (
           <Pressable
+            ref={(node) => {
+              if (node) rowRefs.current.set(item.customerId, node);
+              else rowRefs.current.delete(item.customerId);
+            }}
             accessibilityRole="button"
             accessibilityLabel={`View ${item.displayName}`}
             accessibilityState={{ selected: item.customerId === selectedId }}

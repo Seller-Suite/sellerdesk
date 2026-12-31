@@ -1,8 +1,10 @@
 import { ApiError } from '@repo/api-client';
+import { AccessibilityInfo, Platform } from 'react-native';
 
 import {
   canReadCustomerDirectory,
   classifyCustomerFailure,
+  focusCustomerTarget,
   formatCustomerDate,
   formatCustomerLabel,
   formatCustomerMoney,
@@ -147,5 +149,35 @@ describe('formatters', () => {
     expect(formatCustomerLabel('partially_paid')).toBe('Partially paid');
     expect(formatPhoneLast4('0001')).toBe('Phone ending 0001');
     expect(formatPhoneLast4(null)).toBeNull();
+  });
+});
+
+describe('focusCustomerTarget', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('focuses a focusable target on web and announces nothing', () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    const focus = jest.fn();
+    focusCustomerTarget({ focus }, 'Customers');
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('does nothing on web for a missing or unfocusable target', () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    expect(() => focusCustomerTarget(undefined, 'Customers')).not.toThrow();
+    expect(() => focusCustomerTarget({ focus: 'no' }, 'Customers')).not.toThrow();
+  });
+
+  it('announces the pane on native without touching the target', () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    const focus = jest.fn();
+    focusCustomerTarget({ focus }, 'Customer profile');
+    expect(announce).toHaveBeenCalledWith('Customer profile');
+    expect(focus).not.toHaveBeenCalled();
   });
 });
