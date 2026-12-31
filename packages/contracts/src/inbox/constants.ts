@@ -67,3 +67,14 @@ export const CONNECT_STATES = [
 export const UPLOAD_STATES = ['pending', 'validated', 'rejected', 'consumed'] as const;
 export const ERASURE_KINDS = ['customer', 'workspace'] as const;
 export const ERASURE_STATES = ['requested', 'in_progress', 'completed', 'failed'] as const;
+
+/** Default and largest page the Inbox list route serves (docs/unified-inbox/02 §2.9). */
+export const INBOX_CONVERSATION_PAGE_DEFAULT_LIMIT = 30;
+export const INBOX_CONVERSATION_PAGE_MAX_LIMIT = 100;
+/** Shortest and longest conversation search the client sends (docs/unified-inbox/02 §2.10). */
+export const INBOX_SEARCH_MIN_LENGTH = 3;
+export const INBOX_SEARCH_MAX_LENGTH = 100;
+/** Longest list cursor the route accepts. */
+export const INBOX_CURSOR_MAX_LENGTH = 256;
+/** Largest search request body the private search route reads, in bytes (a 100-character term, a cursor and dates fit well within it). */
+export const INBOX_SEARCH_BODY_MAX_BYTES = 2048;

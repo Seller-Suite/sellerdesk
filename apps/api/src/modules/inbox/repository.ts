@@ -1,4 +1,10 @@
 import {
+  WorkspaceStatus,
+  isWorkspaceRole,
+  permissionsForRole,
+  type Permission,
+} from '@repo/contracts';
+import {
   inboxChannels as channels,
   inboxChannelCredentials as credentials,
   inboxConversations as conversations,
@@ -6,9 +12,11 @@ import {
   inboxSendAttempts as attempts,
   customers,
   workspaceMembers,
+  workspaces,
   type Database,
 } from '@repo/database';
 import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { Conversation, Message, Transaction } from './types';
 import { actionState, normalize, preview } from './utils';
 
@@ -61,6 +69,53 @@ export async function member(workspaceId: string, db: Database | Transaction, id
     );
   if (!row) throw new Error('not_found');
   return row;
+}
+
+const actorIdSchema = z.uuid();
+
+// Confirm, inside the open transaction, that the real session user still acts as this active member of this active
+// workspace and that the member's CURRENT stored role, narrowed by the permissions the request claimed, grants the
+// permission. A write takes locks, always in this order: the workspace row, then the member row, both FOR SHARE, so a
+// concurrent removal, rebinding, demotion or suspension waits for the write that is already authorised and is seen by the
+// next. A read runs in a read-only repeatable-read snapshot, where row locks are not allowed, so it passes lock: false and
+// the same check is made against the same snapshot as the data it then reads.
+// A member that is gone, belongs to another user or sits in an inactive workspace is the same not-found the route
+// layer gives a non-member; a role without the permission is forbidden.
+export async function authorizeInboxActor(
+  workspaceId: string,
+  tx: Transaction,
+  actor: { memberId: string; actorUserId: string; permissions: Permission[] },
+  permission: Permission,
+  { lock = true }: { lock?: boolean } = {}
+) {
+  const { memberId, actorUserId, permissions } = actor;
+  if (![workspaceId, memberId, actorUserId].every((id) => actorIdSchema.safeParse(id).success))
+    throw new Error('forbidden');
+  const workspaceQuery = tx
+    .select({ status: workspaces.status })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+  const [workspace] = await (lock ? workspaceQuery.for('share') : workspaceQuery);
+  if (!workspace || workspace.status !== WorkspaceStatus.ACTIVE)
+    throw new Error('workspace_not_found');
+  const memberQuery = tx
+    .select({ role: workspaceMembers.role, joinedAt: workspaceMembers.joinedAt })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.id, memberId),
+        eq(workspaceMembers.userId, actorUserId),
+        isNull(workspaceMembers.removedAt)
+      )
+    );
+  const [row] = await (lock ? memberQuery.for('share') : memberQuery);
+  if (!row) throw new Error('workspace_not_found');
+  if (!isWorkspaceRole(row.role)) throw new Error('forbidden');
+  const granted = permissionsForRole(row.role);
+  if (!permissions.includes(permission) || !granted.includes(permission))
+    throw new Error('forbidden');
+  return { role: row.role, joinedAt: row.joinedAt };
 }
 
 // Retain the provider identity reservation when removing credentials.

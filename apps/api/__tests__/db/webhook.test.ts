@@ -11,7 +11,7 @@ import { claim, drainOne } from '../../src/modules/inbox/loops/webhookDrain';
 import { send, delivery, receiveReceipt } from '../../src/modules/inbox/messages';
 import { createOutbound } from '../../src/modules/inbox/outbound';
 import { list, timeline } from '../../src/modules/inbox/queries';
-import { inboxTenant } from '../utils/inboxFixtures';
+import { inboxTenant, actingAs } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 import { envelope, MESSAGE, PROVIDER, signed } from '../utils/webhookFixtures';
 
@@ -58,13 +58,13 @@ it('routes only by channel, reclaims an expired lease once and projects one unre
   expect((await Promise.all([drainOne(db), drainOne(db)])).sort()).toEqual([false, true]);
   await post(value);
   expect(await drainOne(db)).toBe(false);
-  const result = await list(workspaceId, db, memberId);
+  const result = await list(workspaceId, db, actingAs(memberId));
   expect(result.counts?.unread).toBe(1);
   expect(result.items).toHaveLength(1);
   expect(
-    (await timeline(workspaceId, db, memberId, result.items[0]!.conversation.id)).items
+    (await timeline(workspaceId, db, actingAs(memberId), result.items[0]!.conversation.id)).items
   ).toHaveLength(1);
-  expect((await list(other.workspaceId, db, other.memberId)).items).toHaveLength(0);
+  expect((await list(other.workspaceId, db, actingAs(other.memberId))).items).toHaveLength(0);
   expect(await db.select().from(inboxContactAliases)).toHaveLength(1);
   expect(await db.select().from(receipts)).toMatchObject([
     { status: 'done', payloadRedacted: null },
@@ -79,10 +79,11 @@ it('holds an early status, applies it after correlation and ignores late failure
   ]);
   await post({ messages: [MESSAGE] });
   await drainOne(db);
-  const conversationId = (await list(workspaceId, db, memberId)).items[0]!.conversation.id;
+  const conversationId = (await list(workspaceId, db, actingAs(memberId))).items[0]!.conversation
+    .id;
   const msg = await send(workspaceId, db, {
     conversationId,
-    memberId,
+    ...actingAs(memberId),
     clientMessageId: randomUUID(),
     kind: 'text',
     isPrivate: false,
@@ -106,10 +107,11 @@ it('resolves a late receipt of an earlier attempt after a retry cleared the mess
   const { workspaceId, db, memberId, post } = await fixture();
   await post({ messages: [MESSAGE] });
   await drainOne(db);
-  const conversationId = (await list(workspaceId, db, memberId)).items[0]!.conversation.id;
+  const conversationId = (await list(workspaceId, db, actingAs(memberId))).items[0]!.conversation
+    .id;
   const msg = await send(workspaceId, db, {
     conversationId,
-    memberId,
+    ...actingAs(memberId),
     clientMessageId: randomUUID(),
     kind: 'text',
     isPrivate: false,
@@ -120,7 +122,7 @@ it('resolves a late receipt of an earlier attempt after a retry cleared the mess
   await createOutbound(true).retryMessage(workspaceId, db, {
     conversationId,
     messageId: msg.id,
-    memberId,
+    ...actingAs(memberId),
     acknowledgeDuplicate: false,
     content: { kind: 'text', content: 'local' },
   });

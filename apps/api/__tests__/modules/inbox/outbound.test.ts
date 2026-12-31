@@ -9,8 +9,11 @@ jest.mock('../../../src/modules/inbox/messages');
 const submitMock = jest.mocked(submit);
 const deliveryMock = jest.mocked(delivery);
 
+const WORKSPACE = '10000000-0000-4000-8000-000000000001';
+const MEMBER = '10000000-0000-4000-8000-000000000002';
+const USER = '10000000-0000-4000-8000-000000000003';
 const hashOf = (kind: 'text' | 'template', payload: object) =>
-  canonicalHash('t', 'a', kind, false, payload);
+  canonicalHash('t', 'a', USER, kind, false, payload);
 const textPayload = { content: 'Hello' };
 const templatePayload = { name: 'welcome', language: 'en', content: '', params: ['Asha'] };
 const message = {
@@ -43,16 +46,30 @@ const open = {
   hold: false,
 };
 const components = [{ components: [{ type: 'BODY', text: 'Hi {{1}}' }] }];
-const request = { conversationId: 't', messageId: 'm', memberId: 'a', acknowledgeDuplicate: false };
-// Queue member, target, channel lock, message and outbox reads of the retry transaction; a
+const request = {
+  conversationId: 't',
+  messageId: 'm',
+  memberId: MEMBER,
+  actorUserId: USER,
+  permissions: ['inbox.reply' as const],
+  acknowledgeDuplicate: false,
+};
+// Queue the workspace and member locks, target, channel lock, message and outbox reads of the retry transaction; a
 // following gate read is preceded by the prior-attempt lookup, which finds none.
+const authorised = [[{ status: 'active' }], [{ role: 'agent' }]];
 const locked = (msg: object, row: object | undefined, ...rest: unknown[][]) => [
-  [{ id: 'a' }],
+  ...authorised,
   [{ channelId: 'c' }],
   [{ id: 'c' }],
   [msg],
   row ? [row] : [],
   ...(rest.length ? [[], ...rest] : []),
+];
+// A resupplied original is hashed with the account the sender's member is bound to, so one more read follows the outbox row.
+const withSender = (reads: unknown[][], sender: unknown[] = [{ userId: USER }]) => [
+  ...reads.slice(0, 6),
+  sender,
+  ...reads.slice(6),
 ];
 const requeued = [[], [{ id: 'm', deliveryStatus: 'pending' }]];
 
@@ -160,9 +177,77 @@ describe('sendMessage', () => {
 });
 
 describe('retryMessage', () => {
+  it.each([
+    ['a workspace that is not active', [[{ status: 'deleting' }]], 'workspace_not_found'],
+    [
+      'a member that is gone, rebound or in another workspace',
+      [authorised[0]!, []],
+      'workspace_not_found',
+    ],
+    ['a stored role that is not a known role', [authorised[0]!, [{ role: 'guest' }]], 'forbidden'],
+  ])('refuses %s before reading any message', async (_name, reads, error) => {
+    const { db, calls } = createFakeDatabase(reads as unknown[][]);
+    await expect(retryMessage(WORKSPACE, db, request)).rejects.toThrow(error);
+    expect(argsOf(calls, 'set')).toHaveLength(0);
+    expect(calls.filter((call) => call.method === 'from')).toHaveLength(reads.length);
+  });
+
+  it.each([
+    ['no claimed permission', []],
+    ['a claim without the reply permission', ['inbox.read' as const]],
+  ])(
+    'refuses a retry with %s even for a member whose role allows it',
+    async (_name, permissions) => {
+      const { db } = createFakeDatabase([...authorised]);
+      await expect(retryMessage(WORKSPACE, db, { ...request, permissions })).rejects.toThrow(
+        'forbidden'
+      );
+    }
+  );
+
+  it('refuses ids that are not UUIDs before touching the database', async () => {
+    const { db, calls } = createFakeDatabase([]);
+    for (const bad of [{ memberId: 'a' }, { actorUserId: 'user' }]) {
+      await expect(retryMessage(WORKSPACE, db, { ...request, ...bad })).rejects.toThrow(
+        'forbidden'
+      );
+    }
+    await expect(retryMessage('w', db, request)).rejects.toThrow('forbidden');
+    expect(calls).toHaveLength(0);
+  });
+
+  it("hashes a resupplied original with the sender's account, so a colleague can still retry it", async () => {
+    const colleague = '10000000-0000-4000-8000-0000000000ff';
+    const { db } = createFakeDatabase([
+      ...withSender(locked(message, failedRow, [open])),
+      ...requeued,
+    ]);
+    expect(
+      await retryMessage(WORKSPACE, db, {
+        ...request,
+        actorUserId: colleague,
+        content: { kind: 'text', content: 'Hello' },
+      })
+    ).toMatchObject({ id: 'm' });
+  });
+
+  it.each([
+    [
+      'a sender member now bound to another account',
+      [{ userId: '10000000-0000-4000-8000-0000000000aa' }],
+    ],
+    ['a sender member that has no account', [{ userId: null }]],
+    ['a sender member that no longer exists', []],
+  ])('refuses a resupplied original for %s', async (_name, sender) => {
+    const { db } = createFakeDatabase(withSender(locked(message, failedRow), sender));
+    await expect(
+      retryMessage(WORKSPACE, db, { ...request, content: { kind: 'text', content: 'Hello' } })
+    ).rejects.toThrow('idempotency_conflict');
+  });
+
   it('reuses the message row for a failed send with its stored payload', async () => {
     const { db, calls } = createFakeDatabase([...locked(message, failedRow, [open]), ...requeued]);
-    expect(await retryMessage('w', db, request)).toMatchObject({ id: 'm' });
+    expect(await retryMessage(WORKSPACE, db, request)).toMatchObject({ id: 'm' });
     const sets = argsOf(calls, 'set');
     expect(sets[0]?.[0]).toMatchObject({
       status: 'pending',
@@ -180,7 +265,7 @@ describe('retryMessage', () => {
 
   it('refuses a retry before any read when no sender is configured', async () => {
     const { db, calls } = createFakeDatabase([]);
-    await expect(createOutbound(false).retryMessage('w', db, request)).rejects.toThrow(
+    await expect(createOutbound(false).retryMessage(WORKSPACE, db, request)).rejects.toThrow(
       'service_unavailable'
     );
     expect(calls).toHaveLength(0);
@@ -194,7 +279,7 @@ describe('retryMessage', () => {
       [accepted],
       [holding],
     ]);
-    await expect(retryMessage('w', db, request)).rejects.toThrow('retry_not_allowed');
+    await expect(retryMessage(WORKSPACE, db, request)).rejects.toThrow('retry_not_allowed');
     expect(argsOf(calls, 'set')).toHaveLength(0);
     // The reconciliation is delegated; a live id it does not replace keeps the refusal.
     expect(deliveryMock).toHaveBeenCalledTimes(1);
@@ -208,9 +293,9 @@ describe('retryMessage', () => {
       [accepted],
       [settled],
     ]);
-    expect(await retryMessage('w', db, request)).toBe(settled);
+    expect(await retryMessage(WORKSPACE, db, request)).toBe(settled);
     expect(deliveryMock).toHaveBeenCalledWith(
-      'w',
+      WORKSPACE,
       expect.anything(),
       'm',
       'delivered',
@@ -228,14 +313,15 @@ describe('retryMessage', () => {
       [accepted],
       [{ ...message, providerMessageId: null }],
     ]);
-    await expect(retryMessage('w', db, request)).rejects.toThrow('retry_not_allowed');
+    await expect(retryMessage(WORKSPACE, db, request)).rejects.toThrow('retry_not_allowed');
   });
 
   it('hides messages outside the workspace, conversation or seller direction', async () => {
-    const { db } = createFakeDatabase([[{ id: 'a' }], []]);
-    await expect(retryMessage('w', db, request)).rejects.toThrow('message_not_found');
-    await expect(retryMessage('w', createFakeDatabase([[]]).db, request)).rejects.toThrow(
-      'not_found'
+    const { db } = createFakeDatabase([...authorised, []]);
+    await expect(retryMessage(WORKSPACE, db, request)).rejects.toThrow('message_not_found');
+    // An unknown workspace is refused before any message is looked up.
+    await expect(retryMessage(WORKSPACE, createFakeDatabase([[]]).db, request)).rejects.toThrow(
+      'workspace_not_found'
     );
   });
 
@@ -252,7 +338,7 @@ describe('retryMessage', () => {
     ['an expired replay window', { ...message, replayExpiresAt: new Date(0) }, failedRow],
   ])('refuses %s', async (_name, msg, row) => {
     const { db, calls } = createFakeDatabase(locked(msg as object, row));
-    await expect(retryMessage('w', db, request)).rejects.toThrow('retry_not_allowed');
+    await expect(retryMessage(WORKSPACE, db, request)).rejects.toThrow('retry_not_allowed');
     expect(argsOf(calls, 'set')).toHaveLength(0);
   });
 
@@ -262,28 +348,31 @@ describe('retryMessage', () => {
       ...locked({ ...message, replayExpiresAt: future }, failedRow, [open]),
       ...requeued,
     ]);
-    await retryMessage('w', db, request);
+    await retryMessage(WORKSPACE, db, request);
   });
 
   it('requires the original request when the stored payload is gone', async () => {
     const gone = { ...failedRow, requestPayload: null };
     await expect(
-      retryMessage('w', createFakeDatabase(locked(message, gone)).db, request)
+      retryMessage(WORKSPACE, createFakeDatabase(locked(message, gone)).db, request)
     ).rejects.toMatchObject({ message: 'validation_failed', fields: { content: 'required' } });
     await expect(
-      retryMessage('w', createFakeDatabase(locked(message, gone)).db, {
+      retryMessage(WORKSPACE, createFakeDatabase(withSender(locked(message, gone))).db, {
         ...request,
         content: { kind: 'text', content: 'Other' },
       })
     ).rejects.toThrow('idempotency_conflict');
-    const { db, calls } = createFakeDatabase([...locked(message, gone, [open]), ...requeued]);
-    await retryMessage('w', db, { ...request, content: { kind: 'text', content: 'Hello' } });
+    const { db, calls } = createFakeDatabase([
+      ...withSender(locked(message, gone, [open])),
+      ...requeued,
+    ]);
+    await retryMessage(WORKSPACE, db, { ...request, content: { kind: 'text', content: 'Hello' } });
     expect(argsOf(calls, 'set')[0]?.[0]).toMatchObject({ requestPayload: textPayload });
   });
 
   it('checks supplied content against the hash even when a payload is stored', async () => {
     await expect(
-      retryMessage('w', createFakeDatabase(locked(message, failedRow)).db, {
+      retryMessage(WORKSPACE, createFakeDatabase(withSender(locked(message, failedRow))).db, {
         ...request,
         content: { kind: 'text', content: 'Tampered' },
       })
@@ -293,30 +382,37 @@ describe('retryMessage', () => {
   it('hashes with the outbox member when the sender was erased', async () => {
     const orphan = { ...message, senderMemberId: null };
     const { db } = createFakeDatabase([
-      ...locked(orphan, { ...failedRow, requestPayload: null, memberId: 'a' }, [open]),
+      ...withSender(locked(orphan, { ...failedRow, requestPayload: null, memberId: 'a' }, [open])),
       ...requeued,
     ]);
-    await retryMessage('w', db, { ...request, content: { kind: 'text', content: 'Hello' } });
+    await retryMessage(WORKSPACE, db, { ...request, content: { kind: 'text', content: 'Hello' } });
   });
 
   it('requires the duplicate acknowledgement for an unresolved send', async () => {
     const abandoned = { ...failedRow, status: 'abandoned', requestPayload: null };
     const content = { kind: 'text', content: 'Hello' } as const;
     await expect(
-      retryMessage('w', createFakeDatabase(locked(message, abandoned)).db, request)
+      retryMessage(WORKSPACE, createFakeDatabase(locked(message, abandoned)).db, request)
     ).rejects.toMatchObject({ fields: { content: 'required' } });
     await expect(
-      retryMessage('w', createFakeDatabase([...locked(message, abandoned), []]).db, {
-        ...request,
-        content,
-      })
+      retryMessage(
+        WORKSPACE,
+        createFakeDatabase([...withSender(locked(message, abandoned)), []]).db,
+        {
+          ...request,
+          content,
+        }
+      )
     ).rejects.toMatchObject({ fields: { acknowledgeDuplicate: 'required' } });
     const flagged = { ...message, sendAbandoned: true };
     await expect(
-      retryMessage('w', createFakeDatabase([...locked(flagged, failedRow), []]).db, request)
+      retryMessage(WORKSPACE, createFakeDatabase([...locked(flagged, failedRow), []]).db, request)
     ).rejects.toMatchObject({ fields: { acknowledgeDuplicate: 'required' } });
-    const { db } = createFakeDatabase([...locked(message, abandoned, [open]), ...requeued]);
-    await retryMessage('w', db, { ...request, content, acknowledgeDuplicate: true });
+    const { db } = createFakeDatabase([
+      ...withSender(locked(message, abandoned, [open])),
+      ...requeued,
+    ]);
+    await retryMessage(WORKSPACE, db, { ...request, content, acknowledgeDuplicate: true });
   });
 
   it.each([
@@ -332,7 +428,7 @@ describe('retryMessage', () => {
     ['a missing phone', { ...open, phone: null }, 'validation_failed'],
   ])('rechecks the gates for %s', async (_name, context, code) => {
     const { db, calls } = createFakeDatabase(locked(message, failedRow, [context]));
-    const error = await retryMessage('w', db, request).catch((caught: Error) => caught);
+    const error = await retryMessage(WORKSPACE, db, request).catch((caught: Error) => caught);
     expect(error).toMatchObject({ message: code });
     if (code === 'validation_failed')
       expect(error).toMatchObject({ fields: { recipient: 'blocked' } });
@@ -361,28 +457,28 @@ describe('retryMessage', () => {
       templateLanguage: 'en',
     };
     await expect(
-      retryMessage('w', createFakeDatabase(locked(template, row, [open], [])).db, request)
+      retryMessage(WORKSPACE, createFakeDatabase(locked(template, row, [open], [])).db, request)
     ).rejects.toThrow('template_not_approved');
     await expect(
       retryMessage(
-        'w',
+        WORKSPACE,
         createFakeDatabase(locked(template, row, [open], [{ components: [] }])).db,
         request
       )
     ).rejects.toThrow('template_params_invalid');
     const { db } = createFakeDatabase([
-      ...locked(template, { ...row, requestPayload: null }, [open], components),
+      ...withSender(locked(template, { ...row, requestPayload: null }, [open], components)),
       ...requeued,
     ]);
-    await retryMessage('w', db, {
+    await retryMessage(WORKSPACE, db, {
       ...request,
       content: { kind: 'template', name: 'welcome', language: 'en', params: ['Asha'] },
     });
-    const bare = createFakeDatabase([
-      ...locked(template, { ...row, requestPayload: null }, [open], []),
-    ]);
+    const bare = createFakeDatabase(
+      withSender(locked(template, { ...row, requestPayload: null }, [open], []))
+    );
     await expect(
-      retryMessage('w', bare.db, {
+      retryMessage(WORKSPACE, bare.db, {
         ...request,
         content: { kind: 'template', name: 'welcome', language: 'en', params: ['Asha'] },
       })
@@ -391,14 +487,20 @@ describe('retryMessage', () => {
     const drifted = createFakeDatabase(
       locked(template, { ...row, requestPayload: {} }, [open], [])
     );
-    await expect(retryMessage('w', drifted.db, request)).rejects.toThrow('idempotency_conflict');
+    await expect(retryMessage(WORKSPACE, drifted.db, request)).rejects.toThrow(
+      'idempotency_conflict'
+    );
     // Without retained name and language a template fails closed, even with the original resupplied.
     const unknown = { ...row, requestPayload: null, templateName: null, templateLanguage: null };
     await expect(
-      retryMessage('w', createFakeDatabase(locked(template, unknown, [open], components)).db, {
-        ...request,
-        content: { kind: 'template', name: 'welcome', language: 'en', params: ['Asha'] },
-      })
+      retryMessage(
+        WORKSPACE,
+        createFakeDatabase(withSender(locked(template, unknown, [open], components))).db,
+        {
+          ...request,
+          content: { kind: 'template', name: 'welcome', language: 'en', params: ['Asha'] },
+        }
+      )
     ).rejects.toThrow('template_not_approved');
   });
 });

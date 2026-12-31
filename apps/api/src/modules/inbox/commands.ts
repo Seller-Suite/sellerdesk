@@ -6,20 +6,27 @@ import {
   type Database,
 } from '@repo/database';
 import { and, eq, sql } from 'drizzle-orm';
-import { lockThread, member } from './repository';
-import type { Command } from './types';
+import { authorizeInboxActor, lockThread, member } from './repository';
+import type { Command, SendActor } from './types';
 import { actionState } from './utils';
 
-// Serialize read cursors and manual status changes with message insertion.
+// Serialize read cursors and manual status changes with message insertion. A read (opening or arrival) is a mounted automatic
+// write, so it must carry the authenticated session actor, which is revalidated under the workspace then member lock before
+// the thread is locked; the other commands still check only that the member is active.
 export function command(
   workspaceId: string,
   db: Database,
   memberId: string,
   conversationId: string,
   command: Command,
-  throughMessageId?: string
+  throughMessageId?: string,
+  sessionActor?: SendActor
 ) {
   return db.transaction(async (tx) => {
+    if (command === 'read' || command === 'arrival') {
+      if (!sessionActor) throw new Error('forbidden');
+      await authorizeInboxActor(workspaceId, tx, { memberId, ...sessionActor }, 'inbox.reply');
+    }
     const actor = await member(workspaceId, tx, memberId);
     const row = await lockThread(workspaceId, tx, conversationId);
     if (command === 'read' || command === 'arrival' || command === 'unread') {

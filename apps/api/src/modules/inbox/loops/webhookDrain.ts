@@ -12,8 +12,11 @@ import { lockChannel } from '../repository';
 type Claim = typeof receipts.$inferSelect;
 const BACKOFF = [30, 120, 600, 3600, 21600];
 
+// Optionally limits a claim to one channel's receipt for one provider event, so a local helper never touches unrelated receipts.
+export type ClaimScope = { channelId: string; providerEventRef: string };
+
 // Count every claim, including crashed workers, and use its attempt as a fencing token.
-export function claim(db: Database) {
+export function claim(db: Database, only?: ClaimScope) {
   return db.transaction(async (tx) => {
     const [candidate] = await tx
       .select({ id: receipts.id })
@@ -21,6 +24,8 @@ export function claim(db: Database) {
       .where(
         and(
           eq(receipts.source, 'whatsapp'),
+          only ? eq(receipts.channelId, only.channelId) : undefined,
+          only ? eq(receipts.providerEventRef, only.providerEventRef) : undefined,
           or(
             and(
               inArray(receipts.status, ['pending', 'failed']),
@@ -139,8 +144,8 @@ async function apply(db: Database, row: Claim) {
 }
 
 // Park repeated failures without emitting provider content or database exceptions.
-export async function drainOne(db: Database) {
-  const row = await claim(db);
+export async function drainOne(db: Database, only?: ClaimScope) {
+  const row = await claim(db, only);
   if (!row) return false;
   const error =
     row.attempts > BACKOFF.length + 1

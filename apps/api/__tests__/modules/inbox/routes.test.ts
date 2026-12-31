@@ -5,6 +5,11 @@ import { createInboxRoutes } from '../../../src/modules/inbox/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
 
 const workspaceId = randomUUID();
+const sessionUserId = randomUUID();
+// The two locks a mounted read takes first: the active workspace, then the member and its stored role.
+const authorised = [[{ status: 'active' }], [{ role: 'agent' }]];
+// A read's snapshot checks, in order: the active workspace, then the member with its role and join time.
+const readerChecks = [[{ status: 'active' }], [{ role: 'agent', joinedAt: new Date(0) }]];
 const base = '/api/workspaces/' + workspaceId + '/inbox';
 const thread = base + '/conversations/' + randomUUID();
 const { db, calls } = createFakeDatabase([]);
@@ -97,7 +102,7 @@ describe('Inbox member routes', () => {
       db: fake.db,
       outbound: { providerSends: true, sendMessage: jest.fn(), retryMessage: jest.fn() },
       onChange,
-      getSessionUser: async () => ({ id: 'user', name: 'Test', role: 'user' }),
+      getSessionUser: async () => ({ id: sessionUserId, name: 'Test', role: 'user' }),
       findMembership: async (id) =>
         id === workspaceId ? { memberId, role: WorkspaceRole.AGENT } : null,
     });
@@ -118,10 +123,10 @@ describe('Inbox member routes', () => {
   it('pages filtered summaries without exposing search material or member read markers', async () => {
     const { request } = setup([
       [{ start: now, end: null }],
-      [actor],
+      ...readerChecks,
       [counts],
       [row, row],
-      [actor],
+      ...readerChecks,
       [counts],
       [],
     ]);
@@ -154,9 +159,9 @@ describe('Inbox member routes', () => {
   });
   it('maps only public read markers and the effective window, including no incoming message', async () => {
     const { request } = setup([
-      [actor],
+      ...readerChecks,
       [row],
-      [actor],
+      ...readerChecks,
       [
         {
           ...row,
@@ -165,7 +170,7 @@ describe('Inbox member routes', () => {
           conversation: { ...conversation, lastIncomingAt: null },
         },
       ],
-      [actor],
+      ...readerChecks,
       [],
     ]);
     const detail = await (await request(thread)).json();
@@ -223,14 +228,14 @@ describe('Inbox member routes', () => {
       providerErrorCode: null,
     };
     const { request } = setup([
-      [actor],
+      ...readerChecks,
       [conversation],
       [
         { message, retryEligible: false },
         { message: older, retryEligible: true },
       ],
       [event],
-      [actor],
+      ...readerChecks,
       [conversation],
       [{ message: older, retryEligible: true }],
       [],
@@ -265,6 +270,7 @@ describe('Inbox member routes', () => {
     'dispatches %s %j to the current member and emits %s after commit',
     async (path, body, action) => {
       const { request, onChange } = setup([
+        ...(action === 'read' || action === 'arrival' ? authorised : []),
         [actor],
         [{ ...conversation }],
         [{ connectedAt: now }],
@@ -282,6 +288,7 @@ describe('Inbox member routes', () => {
   );
   it('never writes or emits for foreign messages, inaccessible conversations or resolved flags', async () => {
     const { request, onChange, calls } = setup([
+      ...authorised,
       [actor],
       [conversation],
       [],
@@ -306,7 +313,13 @@ describe('Inbox member routes', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
   it('preserves the committed read target if realtime is unavailable', async () => {
-    const { request, onChange, calls } = setup([[actor], [conversation], [{ seq: 7n }], []]);
+    const { request, onChange, calls } = setup([
+      ...authorised,
+      [actor],
+      [conversation],
+      [{ seq: 7n }],
+      [],
+    ]);
     onChange.mockRejectedValueOnce(new Error('offline'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {

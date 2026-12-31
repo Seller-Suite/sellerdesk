@@ -20,6 +20,7 @@ export { getOrderDetail, type OrderRequestOptions, type OrderScope } from './ord
 export { getPaymentHistory } from './paymentHistory';
 export { getReceiptHealth, RECEIPT_HEALTH_WORKSPACE_MISMATCH } from './receiptHealth';
 export { getStockHistory, type StockHistoryFilters } from './stockHistory';
+export { listInboxConversations } from './inboxConversations';
 export {
   approveOrderReturn,
   cancelOrder,

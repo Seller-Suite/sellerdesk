@@ -1,10 +1,12 @@
 import { zValidator } from '@hono/zod-validator';
 import {
   API_ERROR_CODES,
+  INBOX_SEARCH_BODY_MAX_BYTES,
   InboxTab,
   cursorSchema,
   inboxConversationDetailSchema,
   inboxConversationListItemSchema,
+  inboxConversationSearchRequestSchema,
   inboxCountsSchema,
   retryMessageInputSchema,
   sendMessageInputSchema,
@@ -14,6 +16,7 @@ import {
 import { workspaces, type Database } from '@repo/database';
 import { eq, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
@@ -24,13 +27,14 @@ import type {
   SessionUserReader,
   WorkspaceMembershipFinder,
 } from '../../middleware/types';
+import { AUTH_MESSAGES, PRIVATE_CACHE_CONTROL } from '../../middleware/constants';
 import { jsonError } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
 import { InboxError } from './errors';
 import { decodeCursor, encodeCursor } from './cursor';
 import { command } from './commands';
 import { countsForMember, detail, list, timeline } from './queries';
-import type { Command, Message, OutboundService, Send } from './types';
+import type { Command, Message, OutboundService, Send, SendActor } from './types';
 import { replyWindow } from './utils';
 
 type Dependencies = {
@@ -145,24 +149,26 @@ function validate(result: { success: boolean }) {
 }
 
 // Describe a stored send without provider identifiers, request hashes or the stored payload.
+// isPrivate is the strict discriminator between a note and a provider send on every answer, replays included.
 function sendResult(message: Message, retryEligible: boolean) {
   return sendMessageResultSchema.parse({
     id: message.id,
     conversationId: message.conversationId,
+    isPrivate: message.isPrivate,
     deliveryStatus: message.deliveryStatus,
-    retryEligible,
+    retryEligible: message.isPrivate ? false : retryEligible,
     partialDelivery: message.partialDelivery,
     sendAbandoned: message.sendAbandoned,
   });
 }
 
-// Translate the validated body into the transactional send input.
+// Translate the validated body into the transactional send input, bound to the authenticated session actor.
 function sendInput(
   conversationId: string,
-  memberId: string,
+  actor: SendActor & { memberId: string },
   body: ReturnType<typeof sendMessageInputSchema.parse>
 ): Send {
-  const common = { conversationId, memberId, clientMessageId: body.clientMessageId };
+  const common = { conversationId, ...actor, clientMessageId: body.clientMessageId };
   return 'template' in body
     ? {
         ...common,
@@ -187,12 +193,22 @@ export function createInboxRoutes({
   const read = requirePermission('inbox.read');
   const reply = requirePermission('inbox.reply');
   const thread = '/conversations/:conversationId';
+  // The session user, member and claimed permissions go to every read, which revalidates them in its own snapshot.
+  const readerOf = (c: Context<WorkspaceContext>) => ({
+    memberId: c.get('workspace').memberId,
+    actorUserId: c.get('user').id,
+    permissions: c.get('workspace').permissions,
+  });
   // Notify only after the transaction has committed.
   async function run(c: Context<WorkspaceContext>, action: Command, through?: string) {
-    const { workspaceId, memberId } = c.get('workspace');
+    const { workspaceId, memberId, permissions } = c.get('workspace');
     const conversationId = c.req.param('conversationId')!;
     try {
-      await command(workspaceId, db, memberId, conversationId, action, through);
+      // Reads are revalidated against the real session user, the current role and the claimed permissions inside the transaction.
+      await command(workspaceId, db, memberId, conversationId, action, through, {
+        actorUserId: c.get('user').id,
+        permissions,
+      });
     } catch (error) {
       if (action === 'flag' && error instanceof Error && error.message === 'validation_failed')
         throw new Error('resolved');
@@ -206,210 +222,286 @@ export function createInboxRoutes({
     }
     return c.json({ ok: true } as const);
   }
-  return new Hono<WorkspaceContext>()
-    .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/inbox`)
-    .onError((error, c) => {
-      switch (error.message) {
-        case 'message_not_found':
-          return jsonError(c, 404, API_ERROR_CODES.MESSAGE_NOT_FOUND, 'Message not found.');
-        case 'not_found':
-          return jsonError(
-            c,
-            404,
-            API_ERROR_CODES.CONVERSATION_NOT_FOUND,
-            'Conversation not found.'
-          );
-        case 'resolved':
-        case 'validation_failed':
-          return jsonError(
-            c,
-            422,
-            API_ERROR_CODES.VALIDATION_FAILED,
-            'Check the request.',
-            error.message === 'resolved'
-              ? { status: 'Reopen the conversation first.' }
-              : error instanceof InboxError
-                ? error.fields
-                : undefined
-          );
-        case 'window_expired':
-          return jsonError(c, 409, API_ERROR_CODES.WINDOW_EXPIRED, 'The reply window has closed.');
-        case 'channel_disconnected':
-          return jsonError(
-            c,
-            409,
-            API_ERROR_CODES.CHANNEL_DISCONNECTED,
-            'Reconnect the channel to send.'
-          );
-        case 'idempotency_conflict':
-          return jsonError(
-            c,
-            409,
-            API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
-            'This request does not match the original.'
-          );
-        case 'service_unavailable':
-          return jsonError(
-            c,
-            503,
-            API_ERROR_CODES.SERVICE_UNAVAILABLE,
-            'Sending is not available right now.'
-          );
-        case 'retry_not_allowed':
-          return jsonError(
-            c,
-            409,
-            API_ERROR_CODES.RETRY_NOT_ALLOWED,
-            'This send cannot be retried.'
-          );
-        case 'template_not_approved':
-          return jsonError(
-            c,
-            422,
-            API_ERROR_CODES.TEMPLATE_NOT_APPROVED,
-            'The template is not approved.'
-          );
-        case 'template_params_invalid':
-          return jsonError(
-            c,
-            422,
-            API_ERROR_CODES.TEMPLATE_PARAMS_INVALID,
-            'Check the template parameters.'
-          );
-        default:
-          throw error;
-      }
-    })
-    .use('*', requireAuth(getSessionUser), requireWorkspace(findMembership))
-    .use('/conversations/:conversationId/*', async (c, next) => {
-      if (!z.uuid().safeParse(c.req.param('conversationId')).success) throw new Error('not_found');
-      return next();
-    })
-    .get('/counts', read, async (c) => {
-      const { workspaceId, memberId } = c.get('workspace');
-      return c.json(
-        inboxCountsSchema.parse({
-          ...(await countsForMember(workspaceId, db, memberId)),
-          currentMemberId: memberId,
-        })
-      );
-    })
-    .get('/conversations', read, zValidator('query', filters, validate), async (c) => {
-      const { workspaceId, memberId } = c.get('workspace');
-      const query = c.req.valid('query');
-      const range = await bounds(workspaceId, db, query.from, query.to);
-      if (range.from && range.to && range.from >= range.to) throw new Error('validation_failed');
-      const result = await list(workspaceId, db, memberId, { ...query, ...range });
-      return c.json({
-        items: result.items.map(summary),
-        cursor: result.cursor,
-        counts: inboxCountsSchema.parse({ ...result.counts, currentMemberId: memberId }),
-      });
-    })
-    .get(thread, read, async (c) => {
-      const { workspaceId, memberId } = c.get('workspace');
-      const row = await detail(workspaceId, db, memberId, c.req.param('conversationId'));
-      const window = replyWindow(row.conversation.lastIncomingAt, new Date());
-      return c.json(
-        inboxConversationDetailSchema.parse({
-          ...summary(row),
-          needsActionManual: row.conversation.needsActionManual,
-          lastReadMessageId: row.lastReadMessageId,
-          forcedUnread: row.forcedUnread ?? false,
-          window: { state: window.status, expiresAt: window.expiresAt?.toISOString() ?? null },
-        })
-      );
-    })
-    .get(`${thread}/timeline`, read, zValidator('query', history, validate), async (c) => {
-      const { workspaceId, memberId } = c.get('workspace');
-      const { cursor, limit } = c.req.valid('query');
-      const result = await timeline(
-        workspaceId,
-        db,
-        memberId,
-        c.req.param('conversationId'),
-        cursor?.s,
-        limit,
-        outbound.providerSends
-      );
-      return c.json({
-        items: result.items.map(timelineItem),
-        cursor: result.cursor ? encodeCursor({ s: result.cursor }) : null,
-      });
-    })
-    .post(
-      `${thread}/read`,
-      reply,
-      requireJsonBody,
-      zValidator(
-        'json',
-        z.strictObject({
-          source: z.enum(['open', 'arrival']),
-          throughMessageId: z.uuid().optional(),
-        }),
-        validate
-      ),
-      (c) => {
-        const input = c.req.valid('json');
-        return run(c, input.source === 'open' ? 'read' : 'arrival', input.throughMessageId);
-      }
-    )
-    .post(
-      `${thread}/messages`,
-      reply,
-      requireJsonBody,
-      zValidator('json', sendMessageInputSchema, validate),
-      async (c) => {
+  return (
+    new Hono<WorkspaceContext>()
+      .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/inbox`)
+      .onError((error, c) => {
+        switch (error.message) {
+          case 'forbidden':
+            return jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, AUTH_MESSAGES.FORBIDDEN);
+          case 'workspace_not_found':
+            return jsonError(
+              c,
+              404,
+              API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+              AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+            );
+          case 'message_not_found':
+            return jsonError(c, 404, API_ERROR_CODES.MESSAGE_NOT_FOUND, 'Message not found.');
+          case 'not_found':
+            return jsonError(
+              c,
+              404,
+              API_ERROR_CODES.CONVERSATION_NOT_FOUND,
+              'Conversation not found.'
+            );
+          case 'resolved':
+          case 'validation_failed':
+            return jsonError(
+              c,
+              422,
+              API_ERROR_CODES.VALIDATION_FAILED,
+              'Check the request.',
+              error.message === 'resolved'
+                ? { status: 'Reopen the conversation first.' }
+                : error instanceof InboxError
+                  ? error.fields
+                  : undefined
+            );
+          case 'window_expired':
+            return jsonError(
+              c,
+              409,
+              API_ERROR_CODES.WINDOW_EXPIRED,
+              'The reply window has closed.'
+            );
+          case 'channel_disconnected':
+            return jsonError(
+              c,
+              409,
+              API_ERROR_CODES.CHANNEL_DISCONNECTED,
+              'Reconnect the channel to send.'
+            );
+          case 'idempotency_conflict':
+            return jsonError(
+              c,
+              409,
+              API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+              'This request does not match the original.'
+            );
+          case 'service_unavailable':
+            return jsonError(
+              c,
+              503,
+              API_ERROR_CODES.SERVICE_UNAVAILABLE,
+              'Sending is not available right now.'
+            );
+          case 'retry_not_allowed':
+            return jsonError(
+              c,
+              409,
+              API_ERROR_CODES.RETRY_NOT_ALLOWED,
+              'This send cannot be retried.'
+            );
+          case 'template_not_approved':
+            return jsonError(
+              c,
+              422,
+              API_ERROR_CODES.TEMPLATE_NOT_APPROVED,
+              'The template is not approved.'
+            );
+          case 'template_params_invalid':
+            return jsonError(
+              c,
+              422,
+              API_ERROR_CODES.TEMPLATE_PARAMS_INVALID,
+              'Check the template parameters.'
+            );
+          default:
+            throw error;
+        }
+      })
+      // Private search: nothing cacheable, and the search text lives only in the body, so any query string is refused unread. This runs
+      // before authentication so even a refusal carries no-store and no URL ever has a search term worth keeping.
+      .use('/search', async (c, next) => {
+        c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
+        if ([...new URL(c.req.url).searchParams].length)
+          return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
+        return next();
+      })
+      .use('*', requireAuth(getSessionUser), requireWorkspace(findMembership))
+      .use('/conversations/:conversationId/*', async (c, next) => {
+        if (!z.uuid().safeParse(c.req.param('conversationId')).success)
+          throw new Error('not_found');
+        return next();
+      })
+      .get('/counts', read, async (c) => {
         const { workspaceId, memberId } = c.get('workspace');
-        const body = c.req.valid('json');
-        const result = await outbound.sendMessage(
+        return c.json(
+          inboxCountsSchema.parse({
+            ...(await countsForMember(workspaceId, db, readerOf(c))),
+            currentMemberId: memberId,
+          })
+        );
+      })
+      .get('/conversations', read, zValidator('query', filters, validate), async (c) => {
+        const { workspaceId, memberId } = c.get('workspace');
+        const query = c.req.valid('query');
+        const range = await bounds(workspaceId, db, query.from, query.to);
+        if (range.from && range.to && range.from >= range.to) throw new Error('validation_failed');
+        const result = await list(workspaceId, db, readerOf(c), { ...query, ...range });
+        return c.json({
+          items: result.items.map(summary),
+          cursor: result.cursor,
+          counts: inboxCountsSchema.parse({ ...result.counts, currentMemberId: memberId }),
+        });
+      })
+      // Searches conversations with the term in a JSON body: the same tab, channel, date and cursor filters as the list, the same search
+      // rules, and the same actor-bound snapshot read. The answer is the list page shape, with counts that ignore the search.
+      .post(
+        '/search',
+        read,
+        async (c, next) => {
+          if (!c.req.header('content-type')?.toLowerCase().startsWith('application/json'))
+            return jsonError(
+              c,
+              400,
+              API_ERROR_CODES.MALFORMED_REQUEST,
+              AUTH_MESSAGES.MALFORMED_REQUEST
+            );
+          return next();
+        },
+        bodyLimit({
+          maxSize: INBOX_SEARCH_BODY_MAX_BYTES,
+          onError: (c) =>
+            jsonError(c, 413, API_ERROR_CODES.PAYLOAD_TOO_LARGE, 'The request is too large.'),
+        }),
+        requireJsonBody,
+        zValidator('json', inboxConversationSearchRequestSchema, validate),
+        async (c) => {
+          const { workspaceId, memberId } = c.get('workspace');
+          const { cursor, ...request } = c.req.valid('json');
+          // The cursor must be a key this route issued, exactly as on the list route.
+          if (cursor && !key.safeParse(decodeCursor(cursor)).success)
+            throw new Error('validation_failed');
+          const range = await bounds(workspaceId, db, request.from, request.to);
+          if (range.from && range.to && range.from >= range.to)
+            throw new Error('validation_failed');
+          const result = await list(workspaceId, db, readerOf(c), {
+            ...request,
+            from: range.from,
+            to: range.to,
+            cursor,
+          });
+          return c.json({
+            items: result.items.map(summary),
+            cursor: result.cursor,
+            counts: inboxCountsSchema.parse({ ...result.counts, currentMemberId: memberId }),
+          });
+        }
+      )
+      .get(thread, read, async (c) => {
+        const { workspaceId } = c.get('workspace');
+        const row = await detail(workspaceId, db, readerOf(c), c.req.param('conversationId'));
+        const window = replyWindow(row.conversation.lastIncomingAt, new Date());
+        return c.json(
+          inboxConversationDetailSchema.parse({
+            ...summary(row),
+            needsActionManual: row.conversation.needsActionManual,
+            lastReadMessageId: row.lastReadMessageId,
+            forcedUnread: row.forcedUnread ?? false,
+            window: { state: window.status, expiresAt: window.expiresAt?.toISOString() ?? null },
+          })
+        );
+      })
+      .get(`${thread}/timeline`, read, zValidator('query', history, validate), async (c) => {
+        const { workspaceId } = c.get('workspace');
+        const { cursor, limit } = c.req.valid('query');
+        const result = await timeline(
           workspaceId,
           db,
-          sendInput(c.req.param('conversationId'), memberId, body)
+          readerOf(c),
+          c.req.param('conversationId'),
+          cursor?.s,
+          limit,
+          outbound.providerSends
         );
-        // A replay returns 200; a new provider send is accepted for later dispatch.
-        const status = result.replayed ? 200 : result.message.isPrivate ? 201 : 202;
-        return c.json(sendResult(result.message, result.retryEligible), status);
-      }
-    )
-    .post(
-      `${thread}/messages/:messageId/retry`,
-      reply,
-      requireJsonBody,
-      zValidator('json', retryMessageInputSchema, validate),
-      async (c) => {
-        const { workspaceId, memberId } = c.get('workspace');
-        const messageId = c.req.param('messageId');
-        if (!z.uuid().safeParse(messageId).success) throw new Error('message_not_found');
-        const { content, acknowledgeDuplicate } = c.req.valid('json');
-        const message = await outbound.retryMessage(workspaceId, db, {
-          conversationId: c.req.param('conversationId'),
-          messageId,
-          memberId,
-          acknowledgeDuplicate,
-          content:
-            content && 'template' in content
-              ? { kind: 'template', ...content.template }
-              : content
-                ? { kind: 'text', content: content.text }
-                : undefined,
+        return c.json({
+          items: result.items.map(timelineItem),
+          cursor: result.cursor ? encodeCursor({ s: result.cursor }) : null,
         });
-        return c.json(sendResult(message, false), 202);
-      }
-    )
-    .post(`${thread}/unread`, reply, (c) => run(c, 'unread'))
-    .post(
-      `${thread}/status`,
-      reply,
-      requireJsonBody,
-      zValidator('json', z.strictObject({ status: z.enum(['open', 'resolved']) }), validate),
-      (c) => run(c, c.req.valid('json').status === 'open' ? 'reopen' : 'resolve')
-    )
-    .put(
-      `${thread}/needs-action`,
-      reply,
-      requireJsonBody,
-      zValidator('json', z.strictObject({ value: z.boolean() }), validate),
-      (c) => run(c, c.req.valid('json').value ? 'flag' : 'unflag')
-    );
+      })
+      .post(
+        `${thread}/read`,
+        reply,
+        requireJsonBody,
+        zValidator(
+          'json',
+          z.strictObject({
+            source: z.enum(['open', 'arrival']),
+            throughMessageId: z.uuid().optional(),
+          }),
+          validate
+        ),
+        (c) => {
+          const input = c.req.valid('json');
+          return run(c, input.source === 'open' ? 'read' : 'arrival', input.throughMessageId);
+        }
+      )
+      .post(
+        `${thread}/messages`,
+        reply,
+        requireJsonBody,
+        zValidator('json', sendMessageInputSchema, validate),
+        async (c) => {
+          const { workspaceId, memberId, permissions } = c.get('workspace');
+          const body = c.req.valid('json');
+          // The session user, member and claimed permissions are revalidated against the database inside the transaction.
+          const result = await outbound.sendMessage(
+            workspaceId,
+            db,
+            sendInput(
+              c.req.param('conversationId'),
+              { memberId, actorUserId: c.get('user').id, permissions },
+              body
+            )
+          );
+          // A replay returns 200; a new provider send is accepted for later dispatch.
+          const status = result.replayed ? 200 : result.message.isPrivate ? 201 : 202;
+          return c.json(sendResult(result.message, result.retryEligible), status);
+        }
+      )
+      .post(
+        `${thread}/messages/:messageId/retry`,
+        reply,
+        requireJsonBody,
+        zValidator('json', retryMessageInputSchema, validate),
+        async (c) => {
+          const { workspaceId, permissions } = c.get('workspace');
+          const messageId = c.req.param('messageId');
+          if (!z.uuid().safeParse(messageId).success) throw new Error('message_not_found');
+          const { content, acknowledgeDuplicate } = c.req.valid('json');
+          const message = await outbound.retryMessage(workspaceId, db, {
+            conversationId: c.req.param('conversationId'),
+            messageId,
+            memberId: c.get('workspace').memberId,
+            actorUserId: c.get('user').id,
+            permissions,
+            acknowledgeDuplicate,
+            content:
+              content && 'template' in content
+                ? { kind: 'template', ...content.template }
+                : content
+                  ? { kind: 'text', content: content.text }
+                  : undefined,
+          });
+          return c.json(sendResult(message, false), 202);
+        }
+      )
+      .post(`${thread}/unread`, reply, (c) => run(c, 'unread'))
+      .post(
+        `${thread}/status`,
+        reply,
+        requireJsonBody,
+        zValidator('json', z.strictObject({ status: z.enum(['open', 'resolved']) }), validate),
+        (c) => run(c, c.req.valid('json').status === 'open' ? 'reopen' : 'resolve')
+      )
+      .put(
+        `${thread}/needs-action`,
+        reply,
+        requireJsonBody,
+        zValidator('json', z.strictObject({ value: z.boolean() }), validate),
+        (c) => run(c, c.req.valid('json').value ? 'flag' : 'unflag')
+      )
+  );
 }

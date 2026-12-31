@@ -5,13 +5,14 @@ import {
   inboxMessages as messages,
   inboxOutbox as outbox,
   whatsappTemplates as templates,
+  workspaceMembers,
   type Database,
 } from '@repo/database';
 import { and, eq, sql } from 'drizzle-orm';
 import { canonicalPayload, hashMatches } from './canonical';
 import { InboxError } from './errors';
 import { delivery, submit } from './messages';
-import { acceptedAttempt, lockChannel, member } from './repository';
+import { acceptedAttempt, authorizeInboxActor, lockChannel } from './repository';
 import type {
   Message,
   OutboundService,
@@ -118,6 +119,16 @@ export async function sendMessage(
   return { message, replayed, retryEligible: eligible && !expired };
 }
 
+// The account the original sender's member is bound to now. A resupplied original is hashed with it, so a colleague
+// may still retry on proof of the original, while a member rebound to another account no longer matches.
+async function senderAccount(workspaceId: string, tx: Transaction, memberId: string) {
+  const [row] = await tx
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.id, memberId)));
+  return row?.userId ?? null;
+}
+
 // Rebuild the canonical payload from resupplied content in the same shape as the original send.
 function suppliedPayload(content: RetryContent) {
   return canonicalPayload(content.kind === 'template' ? { ...content, content: '' } : content);
@@ -132,8 +143,8 @@ export function retryMessage(
 ) {
   return db.transaction(async (tx) => {
     if (!providerSends) throw new Error('service_unavailable');
-    const { conversationId, messageId, memberId, content, acknowledgeDuplicate } = input;
-    await member(workspaceId, tx, memberId);
+    const { conversationId, messageId, content, acknowledgeDuplicate } = input;
+    await authorizeInboxActor(workspaceId, tx, input, 'inbox.reply');
     const where = and(
       eq(messages.workspaceId, workspaceId),
       eq(messages.id, messageId),
@@ -165,11 +176,15 @@ export function retryMessage(
       // A retry that cannot read the stored payload must prove it has the original request.
       if (!content) throw new InboxError('validation_failed', { content: 'required' });
       const supplied = suppliedPayload(content);
+      const senderMemberId = message.senderMemberId ?? row.memberId;
+      const senderUserId = await senderAccount(workspaceId, tx, senderMemberId);
       if (
+        !senderUserId ||
         !hashMatches(
           message.requestHash,
           conversationId,
-          message.senderMemberId ?? row.memberId,
+          senderMemberId,
+          senderUserId,
           message.kind,
           false,
           supplied
