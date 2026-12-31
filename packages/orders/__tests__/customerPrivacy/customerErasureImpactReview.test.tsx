@@ -332,19 +332,33 @@ describe('CustomerErasureImpactReview', () => {
     });
 
     it('a different user, customer or role starts a fresh read and drops every earlier answer', async () => {
-      const api = createFakeApi((request) =>
-        jsonResponse(withOrders(request.path.includes(OTHER_CUSTOMER_ID) ? 7 : 2))
-      );
+      // Every read is held until the test settles it, so "pending" is a fixed state and not a race with a fast fake.
+      const held = [deferred<Response>(), deferred<Response>(), deferred<Response>()];
+      const api = createFakeApi(() => held[api.requests.length - 1]!.promise);
+      const OTHER_PATH = PATH.replace(CUSTOMER_ID, OTHER_CUSTOMER_ID);
       const view = await mount({ api });
+      expect(api.requests).toEqual([expect.objectContaining({ method: 'GET', path: PATH })]);
+      expect(ordersCount()).toBeNull();
+      held[0]!.resolve(jsonResponse(withOrders(2)));
       await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
+
       await view.update({ current: target({ customerId: OTHER_CUSTOMER_ID }) });
       expect(ordersCount()).toBeNull();
+      expect(screen.getByTestId('erasure-impact-loading')).toBeOnTheScreen();
+      expect(api.requests).toHaveLength(2);
+      expect(api.requests[1]).toEqual(expect.objectContaining({ method: 'GET', path: OTHER_PATH }));
+      held[1]!.resolve(jsonResponse(withOrders(7)));
       await waitFor(() => expect(ordersCount()).toHaveTextContent('7'));
+
       await view.update({
         current: target({ userId: SECOND_USER_ID, sessionUserId: SECOND_USER_ID }),
       });
       expect(ordersCount()).toBeNull();
-      await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
+      expect(screen.getByTestId('erasure-impact-loading')).toBeOnTheScreen();
+      expect(api.requests).toHaveLength(3);
+      expect(api.requests[2]).toEqual(expect.objectContaining({ method: 'GET', path: PATH }));
+      held[2]!.resolve(jsonResponse(withOrders(5)));
+      await waitFor(() => expect(ordersCount()).toHaveTextContent('5'));
       expect(api.requests).toHaveLength(3);
       expect(cachedReviews(view.queryClient)).toBe(1);
     });
