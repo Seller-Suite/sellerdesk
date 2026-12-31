@@ -549,3 +549,126 @@ describe.each([
     expect(mockFake.callsOf('search').at(-1)?.cursor).toBeUndefined();
   });
 });
+
+describe.each([
+  ['desktop', WIDE],
+  ['narrow', NARROW],
+])('the %s list reader against a server that repeats a cursor', (_layout, size) => {
+  beforeEach(() => setWindow(size));
+
+  // Seeds three "blue" threads served one per page, so a second page exists and its cursor is forced to repeat.
+  function seedLoop(kind: 'list' | 'search') {
+    mockFake = createFakeInbox({ pageSize: 1 });
+    for (let n = 1; n <= 3; n += 1)
+      mockFake.addConversation(WORKSPACE_A, {
+        item: buildConversation(n, {
+          customer: { id: uuid(300 + n), displayName: `Customer ${n}` },
+          sortAt: new Date(Date.UTC(2026, 0, n, 10)).toISOString(),
+          lastMessagePreview: 'blue thing',
+        }),
+      });
+    mockFake.forceCursor(kind, '1');
+  }
+
+  it.each(['list', 'search'] as const)(
+    'stops %s paging at the repeated cursor: no more Load more, no cap message, and kept handlers read nothing',
+    async (kind) => {
+      seedLoop(kind);
+      await render(<InboxHome />, { wrapper: Wrapper });
+      await screen.findByText('Customer 3');
+      if (kind === 'search') {
+        await findText('blue');
+        await searchCalls(1);
+        await screen.findByText('Customer 3');
+      }
+      const idle = mockListProps.filter((props) => props.hasMore && !props.loadingMore);
+      const keptLoadMore = idle.at(-1)!.onLoadMore;
+
+      await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+      await waitFor(() => expect(mockFake.callsOf(kind)).toHaveLength(2));
+      expect(await screen.findByText('Customer 2')).toBeOnTheScreen();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull());
+      expect(screen.queryByText(/Showing the most recent/)).toBeNull();
+
+      await act(async () => {
+        keptLoadMore();
+        keptLoadMore();
+      });
+      await settle();
+      expect(mockFake.callsOf(kind)).toHaveLength(2);
+      expect(mockFake.callsOf(kind)[1]).toMatchObject({ cursor: '1' });
+      // Only the right transport was used.
+      expect(mockFake.callsOf(kind === 'list' ? 'search' : 'list')).toHaveLength(
+        kind === 'list' ? 0 : 1
+      );
+    }
+  );
+
+  it('refreshes a repeated-cursor list by re-reading the pages it holds, and still never asks a third time', async () => {
+    seedLoop('search');
+    await render(<InboxHome />, { wrapper: Wrapper });
+    await screen.findByText('Customer 3');
+    await findText('blue');
+    await searchCalls(1);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+    await searchCalls(2);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull());
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
+    await searchCalls(4);
+    await settle();
+    expect(mockFake.callsOf('search')).toHaveLength(4);
+    expect(mockFake.callsOf('search').map((call) => call.cursor)).toEqual([
+      undefined,
+      '1',
+      undefined,
+      '1',
+    ]);
+  });
+
+  it('starts a new generation at page one and ignores a Load more handler kept from the old one', async () => {
+    seedLoop('search');
+    await render(<InboxHome />, { wrapper: Wrapper });
+    await screen.findByText('Customer 3');
+    await findText('blue');
+    await searchCalls(1);
+    await screen.findByText('Customer 3');
+    const idle = mockListProps.filter((props) => props.hasMore && !props.loadingMore);
+    const keptLoadMore = idle.at(-1)!.onLoadMore;
+
+    await findText('thing');
+    await searchCalls(2);
+    expect(mockFake.callsOf('search')[1]?.cursor).toBeUndefined();
+    await act(async () => keptLoadMore());
+    await settle();
+    expect(mockFake.callsOf('search')).toHaveLength(2);
+  });
+
+  it.each(['list', 'search'] as const)(
+    'latches the visit on a 403 for the second %s page and ignores every kept handler after it',
+    async (kind) => {
+      seedLoop(kind);
+      await render(<InboxHome />, { wrapper: Wrapper });
+      await screen.findByText('Customer 3');
+      if (kind === 'search') {
+        await findText('blue');
+        await searchCalls(1);
+        await screen.findByText('Customer 3');
+      }
+      const idle = mockListProps.filter((props) => props.hasMore && !props.loadingMore);
+      const keptLoadMore = idle.at(-1)!.onLoadMore;
+      const keptOpen = idle.at(-1)!.onOpen;
+      mockFake.failNext(kind, 1, 403, 'forbidden');
+      await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+      expect(await screen.findByTestId('inbox-access-changed')).toBeOnTheScreen();
+      expect(screen.queryByText('Customer 3')).toBeNull();
+      const calls = mockFake.calls.length;
+      await act(async () => {
+        keptLoadMore();
+        keptOpen(uuid(3));
+      });
+      await settle();
+      expect(mockFake.calls).toHaveLength(calls);
+    }
+  );
+});
