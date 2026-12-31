@@ -4,6 +4,7 @@ import {
   customerDirectoryListResponseSchema,
   type ChannelType,
 } from '@repo/contracts';
+import { AccessibilityInfo, Platform } from 'react-native';
 
 import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
 
@@ -104,4 +105,23 @@ export function formatCustomerLabel(value: string): string {
 /** Capitalised channel name for display. */
 export function formatChannel(channel: ChannelType): string {
   return formatCustomerLabel(channel);
+}
+
+/** Reports whether a ref target exposes a focus method, so web focus is only attempted on elements that can take it. */
+function hasFocusMethod(target: unknown): target is { focus: () => void } {
+  return (
+    typeof target === 'object' &&
+    target !== null &&
+    'focus' in target &&
+    typeof target.focus === 'function'
+  );
+}
+
+/** Moves focus to a target on web; native cannot focus without a native tag, so it announces the new pane instead. */
+export function focusCustomerTarget(target: unknown, announcement: string) {
+  if (Platform.OS !== 'web') {
+    AccessibilityInfo.announceForAccessibility(announcement);
+    return;
+  }
+  if (hasFocusMethod(target)) target.focus();
 }

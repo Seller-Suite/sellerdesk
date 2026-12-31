@@ -6,13 +6,15 @@ import { CUSTOMER_MESSAGES, CUSTOMER_SEARCH_INPUT_MAX_UNITS } from './constants'
 import { normalizeCustomerSearch } from './utils';
 
 type Props = {
+  /** The typed text, owned by the caller so it survives the list pane unmounting behind a profile. */
+  draft: string;
+  onDraftChange: (draft: string) => void;
   onSubmit: (search: string) => void;
   onClear: () => void;
 };
 
 /** Collects a search term and applies it only on an explicit submit, never while typing. */
-export function CustomerSearchForm({ onSubmit, onClear }: Props) {
-  const [draft, setDraft] = useState('');
+export function CustomerSearchForm({ draft, onDraftChange, onSubmit, onClear }: Props) {
   const [invalid, setInvalid] = useState(false);
 
   /** Validates the draft and submits it, or flags it without sending anything. */
@@ -24,7 +26,7 @@ export function CustomerSearchForm({ onSubmit, onClear }: Props) {
 
   /** Clears the draft and the applied search so no earlier results remain on screen. */
   const clearSearch = () => {
-    setDraft('');
+    onDraftChange('');
     setInvalid(false);
     onClear();
   };
@@ -40,7 +42,7 @@ export function CustomerSearchForm({ onSubmit, onClear }: Props) {
           autoCorrect={false}
           returnKeyType="search"
           invalid={invalid}
-          onChangeText={setDraft}
+          onChangeText={onDraftChange}
           onSubmitEditing={submitDraft}
           className="lg:flex-1"
         />
