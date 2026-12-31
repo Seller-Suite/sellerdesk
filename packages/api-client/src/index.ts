@@ -48,6 +48,7 @@ export {
 } from './catalog';
 
 export { searchOrderCustomers } from './customerPicker';
+export { getBusinessSettings, updateBusinessSettings } from './businessSettings';
 export { getCustomerDirectoryDetail, listCustomerDirectory } from './customerDirectory';
 
 export {

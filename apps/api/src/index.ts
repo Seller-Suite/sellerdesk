@@ -1,3 +1,6 @@
+import { readBusinessSettings } from './modules/businessSettings/readBusinessSettings';
+import { createBusinessSettingsRoutes } from './modules/businessSettings/routes';
+import { updateBusinessSettings } from './modules/businessSettings/updateBusinessSettings';
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
@@ -230,6 +233,13 @@ const customerPrivacyRoutes = createCustomerPrivacyRoutes({
   findMembership: workspaceDependencies.findMembership,
   readErasureImpact: (request) => readCustomerErasureImpact(db, request),
 });
+// Business settings need only the `workspace.settings` permission; no rollout gate is added or changed.
+const businessSettingsRoutes = createBusinessSettingsRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readBusinessSettings: (workspaceId) => readBusinessSettings(db, workspaceId),
+  updateBusinessSettings: (command) => updateBusinessSettings(db, command),
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -242,6 +252,7 @@ const app = createApp({
   templateChooserRoutes,
   productRoutes,
   workspaceRoutes,
+  businessSettingsRoutes,
   orderRoutes,
   orderCustomerRoutes,
   customerDirectoryRoutes,

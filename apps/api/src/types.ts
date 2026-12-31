@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import type { RequestContext } from './middleware/types';
 import type { createCustomerPrivacyRoutes } from './modules/customerPrivacy/routes';
+import type { createBusinessSettingsRoutes } from './modules/businessSettings/routes';
 import type { createCustomerDirectoryRoutes } from './modules/customers/routes';
 import type { createOrderCustomerRoutes } from './modules/orderCustomers/routes';
 import type { createOrderRoutes } from './modules/orders/routes';
@@ -23,6 +24,7 @@ export type AppDependencies = {
   templateChooserRoutes?: ReturnType<typeof createTemplateChooserRoutes>;
   productRoutes: ReturnType<typeof createProductRoutes>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
+  businessSettingsRoutes?: ReturnType<typeof createBusinessSettingsRoutes>;
   orderCustomerRoutes?: ReturnType<typeof createOrderCustomerRoutes>;
   customerDirectoryRoutes?: ReturnType<typeof createCustomerDirectoryRoutes>;
   orderRoutes?: ReturnType<typeof createOrderRoutes>;

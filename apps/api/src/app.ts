@@ -16,6 +16,7 @@ export function createApp({
   templateChooserRoutes = new Hono<WorkspaceContext>(),
   productRoutes,
   workspaceRoutes,
+  businessSettingsRoutes = new Hono<WorkspaceContext>(),
   orderCustomerRoutes = new Hono<WorkspaceContext>(),
   customerDirectoryRoutes = new Hono<WorkspaceContext>(),
   orderRoutes = new Hono<WorkspaceContext>(),
@@ -41,6 +42,7 @@ export function createApp({
     .route('/', productRoutes)
     .route('/', orderPaymentRoutes)
     .route('/', customerPrivacyRoutes)
+    .route('/', businessSettingsRoutes)
     .route('/', workspaceMemberRoutes)
     .route('/', inventoryRoutes)
     .route('/', aiAgentRoutes)

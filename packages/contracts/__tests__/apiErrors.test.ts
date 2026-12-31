@@ -25,6 +25,7 @@ describe('API_ERROR_CODES', () => {
         'order_version_conflict',
         'assignment_conflict',
         'assignee_unavailable',
+        'settings_version_conflict',
         'retry_not_allowed',
         'connect_attempt_invalid',
         'window_expired',

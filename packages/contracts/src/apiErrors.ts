@@ -20,6 +20,7 @@ export const API_ERROR_CODES = {
   ORDER_VERSION_CONFLICT: 'order_version_conflict',
   ASSIGNMENT_CONFLICT: 'assignment_conflict',
   ASSIGNEE_UNAVAILABLE: 'assignee_unavailable',
+  SETTINGS_VERSION_CONFLICT: 'settings_version_conflict',
   CLIENT_UPGRADE_REQUIRED: 'client_upgrade_required',
   RETRY_NOT_ALLOWED: 'retry_not_allowed',
   CONNECT_ATTEMPT_INVALID: 'connect_attempt_invalid',
