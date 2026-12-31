@@ -183,7 +183,8 @@ describe('product creation over HTTP (real Postgres)', () => {
       const app = buildApp(false, async (workspaceId) =>
         workspaceId === seller.workspaceId ? member : null
       );
-      const headers = { 'content-type': 'application/json', [USER_HEADER]: randomUUID() };
+      // The caller is the member's own bound user: the catalog reads re-check that binding.
+      const headers = { 'content-type': 'application/json', [USER_HEADER]: seller.userId };
       const base = '/api/workspaces/' + seller.workspaceId;
       const before = await catalogCounts(db);
 

@@ -6,18 +6,24 @@ import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase, argsOf } from '../../utils/fakeDatabase';
 
 const workspaceId = randomUUID();
+const sessionUserId = randomUUID();
 const productId = randomUUID();
 const base = '/api/workspaces/' + workspaceId + '/products';
 
-/** Mounts the real router with controlled query results and synthetic membership. */
-function setup(results: unknown[]) {
-  const fake = createFakeDatabase(results);
+/** One request's queued results: the actor re-check the snapshot makes first, then that request's data queries in order. */
+function authed(...queries: unknown[]) {
+  return [[{ role: WorkspaceRole.AGENT }], ...queries];
+}
+
+/** Mounts the real router with controlled query results (one authed group per database-touching request) and synthetic membership. */
+function setup(...requests: unknown[][]) {
+  const fake = createFakeDatabase(requests.flat());
   const app = new Hono().route(
     '/',
     createProductRoutes({
       db: fake.db,
       getSessionUser: async (headers) =>
-        headers.has('anonymous') ? null : { id: 'synthetic', name: 'Seller', role: 'user' },
+        headers.has('anonymous') ? null : { id: sessionUserId, name: 'Seller', role: 'user' },
       findMembership: async (id) =>
         id === workspaceId ? { memberId: randomUUID(), role: WorkspaceRole.AGENT } : null,
       createProduct: async () => {
@@ -35,7 +41,7 @@ function setup(results: unknown[]) {
 
 describe('catalog HTTP requests', () => {
   it('rejects invalid filters, missing sessions and inaccessible workspaces before accessing data', async () => {
-    const { app, calls } = setup([]);
+    const { app, calls } = setup();
     expect((await app.request(base, { headers: { anonymous: '1' } })).status).toBe(401);
     expect((await app.request(base.replace(workspaceId, randomUUID()))).status).toBe(404);
     for (const query of [
@@ -55,7 +61,7 @@ describe('catalog HTTP requests', () => {
   it('bounds products, returns cursor and never reserves during reads', async () => {
     const first = { id: productId, name: 'Cotton', description: null, category: null, version: 1 };
     const second = { ...first, id: randomUUID() };
-    const { app, calls } = setup([[first, second], [second], []]);
+    const { app, calls } = setup(authed([first, second]), authed([second]), authed([]));
     const response = await app.request(base + '?limit=1&q=100%25');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ items: [first], cursor: first.id });
@@ -82,7 +88,7 @@ describe('catalog HTTP requests', () => {
       reserved: 4,
       version: 1,
     };
-    const { app, calls } = setup([[row], [], []]);
+    const { app, calls } = setup(authed([row], []), authed([]));
     expect(
       await (await app.request(base + '/variants?productId=' + productId + '&q=blue')).json()
     ).toEqual({ items: [{ ...row, available: 6 }], cursor: null });
@@ -90,7 +96,8 @@ describe('catalog HTTP requests', () => {
       items: [],
       cursor: null,
     });
-    expect(argsOf(calls, 'innerJoin')).toHaveLength(4);
+    // Two joins per variants query, plus one per request for the actor's member-and-workspace re-check.
+    expect(argsOf(calls, 'innerJoin')).toHaveLength(6);
     expect(argsOf(calls, 'update')).toEqual([]);
   });
 
@@ -98,7 +105,12 @@ describe('catalog HTTP requests', () => {
     const first = { id: randomUUID(), name: 'Flavor' };
     const second = { id: randomUUID(), name: 'Pack' };
     const value = { id: randomUUID(), value: 'Mango' };
-    const { app, calls } = setup([[first, second], [second], [value], []]);
+    const { app, calls } = setup(
+      authed([first, second]),
+      authed([second]),
+      authed([value]),
+      authed([])
+    );
     expect(await (await app.request(base + '/options?limit=1&q=ＦＬＡＶ')).json()).toEqual({
       items: [first],
       cursor: first.id,
@@ -143,11 +155,13 @@ describe('catalog HTTP requests', () => {
       version: 1,
     };
     const s = { nameId: randomUUID(), valueId: randomUUID(), name: 'Flavor', value: 'Mango' };
-    const { app } = setup([
-      [row],
-      [{ variantId: row.id, regularPriceMinor: 1000, discountKind: 'flat', discountValue: 100 }],
-      [{ variantId: row.id, ...s }],
-    ]);
+    const { app } = setup(
+      authed(
+        [row],
+        [{ variantId: row.id, regularPriceMinor: 1000, discountKind: 'flat', discountValue: 100 }],
+        [{ variantId: row.id, ...s }]
+      )
+    );
     const response = await app.request(base + '/variants');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({

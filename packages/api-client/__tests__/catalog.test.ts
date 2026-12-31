@@ -1,4 +1,7 @@
+import type { InferResponseType } from 'hono/client';
+
 import { createApiClient, listCatalogProducts, listCatalogVariants } from '../src';
+import type { ApiClient } from '../src/client';
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const PRODUCT = '22222222-2222-4222-8222-222222222222';
@@ -101,4 +104,53 @@ it('preserves a rejected variant list response instead of presenting an empty in
     status: 404,
     code: 'not_found',
   });
+});
+
+it.each([
+  ['workspace_not_found', 404, 'Workspace not found.'],
+  ['forbidden', 403, 'You do not have permission to do this.'],
+])(
+  'turns the %s refusal of a re-checked actor on a later page into an ApiError and returns no rows',
+  async (code, status, message) => {
+    const envelope = { error: { code, message } };
+    const products = setup(Response.json(envelope, { status }));
+    await expect(
+      listCatalogProducts(products.client, WORKSPACE, { limit: 25, cursor: CURSOR })
+    ).rejects.toMatchObject({ name: 'ApiError', status, code, message });
+    const variants = setup(Response.json(envelope, { status }));
+    await expect(
+      listCatalogVariants(variants.client, WORKSPACE, {
+        limit: 25,
+        cursor: CURSOR,
+        productId: PRODUCT,
+      })
+    ).rejects.toMatchObject({ name: 'ApiError', status, code, message });
+    expect(products.fetchMock).toHaveBeenCalledTimes(1);
+    expect(variants.fetchMock).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('keeps the typed read response of every catalog list exact after the actor re-check', () => {
+  type Products = ApiClient['api']['workspaces'][':workspaceId']['products'];
+  type Page<T> = Extract<T, { items: unknown }>;
+  type ProductPage = Page<InferResponseType<Products['$get'], 200>>;
+  type VariantPage = Page<InferResponseType<Products['variants']['$get'], 200>>;
+  type NamePage = Page<InferResponseType<Products['options']['$get'], 200>>;
+  type ValuePage = Page<
+    InferResponseType<Products['options'][':optionNameId']['values']['$get'], 200>
+  >;
+  // A type that had been erased to unknown or never would make these assignments or the expected error below fail to compile.
+  const productVersion: ProductPage['items'][number]['version'] = 1;
+  const variantOnHand: VariantPage['items'][number]['onHand'] = 9;
+  const optionName: NamePage['items'][number]['name'] = 'Flavor';
+  const optionValue: ValuePage['items'][number]['value'] = 'Mango';
+  // @ts-expect-error a field the contract does not define must not exist on the typed page
+  const unknownField: ProductPage['items'][number]['purchasePriceMinor'] = 1;
+  expect([productVersion, variantOnHand, optionName, optionValue, unknownField]).toEqual([
+    1,
+    9,
+    'Flavor',
+    'Mango',
+    1,
+  ]);
 });

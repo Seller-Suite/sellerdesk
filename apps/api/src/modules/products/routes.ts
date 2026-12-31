@@ -10,6 +10,7 @@ import type { Database } from '@repo/database';
 import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 
+import { AUTH_MESSAGES } from '../../middleware/constants';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
 import { requirePermission } from '../../middleware/requirePermission';
@@ -25,7 +26,9 @@ import { ProductRequestError } from '../productManagement/errors';
 import { adjustStockInputSchema, createProductInputSchema } from '../productManagement/schema';
 import type { ProductCreator, StockAdjuster } from '../productManagement/types';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
+import { CatalogReadRefusal } from './errors';
 import { listProducts, listVariants, listOptionNames, listOptionValues } from './queries';
+import type { CatalogReadActor, CatalogReadRefusalKind } from './types';
 
 type Dependencies = {
   db: Database;
@@ -105,6 +108,41 @@ function respondToProductRequestError(error: Error, c: Context) {
   }
 }
 
+/** Builds the exact session actor of a catalog read from the verified request context, never from the path or a client value. */
+function readActor(c: Context<WorkspaceContext>): CatalogReadActor {
+  const { workspaceId, memberId, permissions } = c.get('workspace');
+  return { workspaceId, memberId, actorUserId: c.get('user').id, permissions };
+}
+
+/** Runs a catalog read, returning its page or, when the actor is refused inside the read snapshot, only the refusal kind. */
+async function readOrRefusal<T>(read: () => Promise<T>) {
+  try {
+    return { page: await read() };
+  } catch (error) {
+    if (error instanceof CatalogReadRefusal) return { refusal: error.kind };
+    throw error;
+  }
+}
+
+/** Gives a refused catalog read the guards' own envelope (403 without the permission, otherwise 404), with literal statuses so the page's response type stays exact. */
+function respondToCatalogRefusal(c: Context<WorkspaceContext>, refusal: CatalogReadRefusalKind) {
+  if (refusal === 'forbidden') {
+    return c.json(
+      { error: { code: API_ERROR_CODES.FORBIDDEN, message: AUTH_MESSAGES.FORBIDDEN } },
+      403
+    );
+  }
+  return c.json(
+    {
+      error: {
+        code: API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+        message: AUTH_MESSAGES.WORKSPACE_NOT_FOUND,
+      },
+    },
+    404
+  );
+}
+
 /** Refuses before reading the body or touching the database when catalog writes are gated off. */
 function refuseWhenDisabled(enabled: boolean, message: string) {
   return async (c: Context, next: Next) => {
@@ -147,15 +185,29 @@ export function createProductRoutes({
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/products`)
     .onError(respondToProductRequestError)
     .use('*', requireAuth(getSessionUser), requireWorkspace(findMembership))
-    .get('/', read, zValidator('query', catalogListQuerySchema, validate), async (c) =>
-      c.json(await listProducts(db, c.get('workspace').workspaceId, c.req.valid('query')))
+    .get('/', read, zValidator('query', catalogListQuerySchema, validate), async (c) => {
+      const result = await readOrRefusal(() =>
+        listProducts(db, readActor(c), c.req.valid('query'))
+      );
+      return 'page' in result ? c.json(result.page) : respondToCatalogRefusal(c, result.refusal);
+    })
+    .get(
+      '/variants',
+      read,
+      zValidator('query', catalogVariantsQuerySchema, validate),
+      async (c) => {
+        const result = await readOrRefusal(() =>
+          listVariants(db, readActor(c), c.req.valid('query'))
+        );
+        return 'page' in result ? c.json(result.page) : respondToCatalogRefusal(c, result.refusal);
+      }
     )
-    .get('/variants', read, zValidator('query', catalogVariantsQuerySchema, validate), async (c) =>
-      c.json(await listVariants(db, c.get('workspace').workspaceId, c.req.valid('query')))
-    )
-    .get('/options', read, zValidator('query', catalogListQuerySchema, validate), async (c) =>
-      c.json(await listOptionNames(db, c.get('workspace').workspaceId, c.req.valid('query')))
-    )
+    .get('/options', read, zValidator('query', catalogListQuerySchema, validate), async (c) => {
+      const result = await readOrRefusal(() =>
+        listOptionNames(db, readActor(c), c.req.valid('query'))
+      );
+      return 'page' in result ? c.json(result.page) : respondToCatalogRefusal(c, result.refusal);
+    })
     .get(
       '/options/:optionNameId/values',
       read,
@@ -164,14 +216,10 @@ export function createProductRoutes({
         const nameId = z.uuid().safeParse(c.req.param('optionNameId'));
         if (!nameId.success)
           return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
-        return c.json(
-          await listOptionValues(
-            db,
-            c.get('workspace').workspaceId,
-            nameId.data,
-            c.req.valid('query')
-          )
+        const result = await readOrRefusal(() =>
+          listOptionValues(db, readActor(c), nameId.data, c.req.valid('query'))
         );
+        return 'page' in result ? c.json(result.page) : respondToCatalogRefusal(c, result.refusal);
       }
     )
     .post(
