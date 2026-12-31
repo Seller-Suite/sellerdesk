@@ -289,6 +289,7 @@ describe('GET .../orders/:orderId/payment-history', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(await response.json()).toEqual({ items: [], nextCursor: null });
     expect(readPaymentHistory).toHaveBeenCalledWith({
+      userId: TEST_USER.id,
       workspaceId: WORKSPACE_ID,
       memberId: MEMBER_ID,
       permissions: expect.arrayContaining(['orders.read']),
@@ -312,6 +313,29 @@ describe('GET .../orders/:orderId/payment-history', () => {
       expect((await app.request(path + query)).status).toBe(422);
     }
     expect((await app.request(path.replace(ORDER_ID, 'bad'))).status).toBe(404);
+    expect(readPaymentHistory).not.toHaveBeenCalled();
+  });
+
+  it('answers every history refusal as private and uncached', async () => {
+    const readPaymentHistory = jest.fn();
+    const options = { readPaymentHistory };
+    const refusals = [
+      await buildApp(okRecorder(), { ...options, signedIn: false }).request(path),
+      await buildApp(okRecorder(), { ...options, member: false }).request(path),
+      await buildApp(okRecorder(), options).request(path + '?limit=0'),
+      await buildApp(okRecorder(), options).request(path.replace(ORDER_ID, 'bad')),
+    ];
+    expect(refusals.map((refusal) => refusal.status)).toEqual([401, 404, 422, 404]);
+    for (const refusal of refusals) {
+      expect(refusal.headers.get('Cache-Control')).toBe('private, no-store');
+    }
+    const forbidden = jest.fn().mockRejectedValue(new LedgerRequestError('forbidden'));
+    const refusedRead = await buildApp(okRecorder(), { readPaymentHistory: forbidden }).request(
+      path
+    );
+    expect(refusedRead.status).toBe(403);
+    expect(refusedRead.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await refusedRead.json()).not.toHaveProperty('items');
     expect(readPaymentHistory).not.toHaveBeenCalled();
   });
 });

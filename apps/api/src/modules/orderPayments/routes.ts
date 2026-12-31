@@ -193,6 +193,8 @@ export function createOrderPaymentRoutes({
           const { workspaceId, memberId, permissions } = c.get('workspace');
           return c.json(
             await readPaymentHistory({
+              // The session account, not a body or path value, is the actor the member must belong to.
+              userId: c.get('user').id,
               workspaceId,
               memberId,
               permissions,

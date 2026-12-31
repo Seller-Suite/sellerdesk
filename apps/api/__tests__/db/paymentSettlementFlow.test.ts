@@ -27,6 +27,8 @@ describe('manual payment and refund settlement flow (typed client, real API, rea
   let db: Database;
   let tenant: OrderTenant;
   let other: OrderTenant;
+  /** The signed-in account's own member row in the other workspace, so it reaches a foreign order as a real member. */
+  let crossMemberId: string;
   let orderId: string;
 
   beforeAll(async () => {
@@ -40,6 +42,17 @@ describe('manual payment and refund settlement flow (typed client, real API, rea
     await test.truncateAll();
     tenant = await orderTenant(db);
     other = await orderTenant(db);
+    const [cross] = await db
+      .insert(workspaceMembers)
+      .values({
+        workspaceId: other.workspaceId,
+        displayName: 'TEST-ONLY Cross Member',
+        role: WorkspaceRole.ADMIN,
+        userId: tenant.userId,
+        joinedAt: new Date(0),
+      })
+      .returning({ id: workspaceMembers.id });
+    crossMemberId = cross!.id;
     orderId = (await createOrder(db, tenant)).order.id;
     await setStoredRole(tenant, WorkspaceRole.ADMIN);
   });
@@ -52,15 +65,20 @@ describe('manual payment and refund settlement flow (typed client, real API, rea
   /** Builds the real app with the real services; membership and role come from the stored member rows. */
   function buildClient(writesEnabled = true) {
     const routes = createOrderPaymentRoutes({
-      getSessionUser: async () => TEST_USER,
+      getSessionUser: async () => ({ ...TEST_USER, id: tenant.userId }),
       findMembership: async (workspaceId) => {
-        const member = [tenant, other].find((candidate) => candidate.workspaceId === workspaceId);
-        if (!member) return null;
+        const memberId =
+          workspaceId === tenant.workspaceId
+            ? tenant.memberId
+            : workspaceId === other.workspaceId
+              ? crossMemberId
+              : null;
+        if (!memberId) return null;
         const [stored] = await db
           .select({ role: workspaceMembers.role })
           .from(workspaceMembers)
-          .where(eq(workspaceMembers.id, member.memberId));
-        return { memberId: member.memberId, role: stored!.role as WorkspaceRole };
+          .where(eq(workspaceMembers.id, memberId));
+        return { memberId, role: stored!.role as WorkspaceRole };
       },
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
