@@ -204,6 +204,11 @@ describe('useCodeVerification', () => {
     await act(async () => {
       view.result.current.endLockout();
     });
+    expect(view.result.current.lockout).toBeDefined();
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+      view.result.current.endLockout();
+    });
     expect(view.result.current.lockout).toBeUndefined();
     expect(view.result.current.code).toBe('');
   });
@@ -307,4 +312,105 @@ describe('useCodeVerification', () => {
 
     expect(options.verifyCode).toHaveBeenCalledTimes(2);
   });
+  it('rejects retained verify and edit callbacks after newer digits, even A to B to A', async () => {
+    const { options, view } = await renderVerification();
+    await typeCode(view, SAMPLE_CODE);
+    const old = view.result.current;
+    await typeCode(view, '111111');
+    await typeCode(view, SAMPLE_CODE);
+    await act(async () => {
+      old.changeCode('222222');
+      await old.submitCode();
+    });
+    expect(view.result.current.code).toBe(SAMPLE_CODE);
+    expect(options.verifyCode).not.toHaveBeenCalled();
+    await submit(view);
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+    await submit(view);
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+    expect(options.onVerified).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not accept a late verification after its challenge is retired', async () => {
+    let live = true;
+    let resolveVerify: (value: typeof SUCCESS_RESULT) => void = () => undefined;
+    const { options, view } = await renderVerification({
+      isCurrent: () => live,
+      verifyCode: jest.fn(
+        () =>
+          new Promise<typeof SUCCESS_RESULT>((resolve) => {
+            resolveVerify = resolve;
+          })
+      ),
+    });
+    await typeCode(view, SAMPLE_CODE);
+    let pending = Promise.resolve();
+    await act(async () => {
+      pending = view.result.current.submitCode();
+    });
+    live = false;
+    await act(async () => {
+      resolveVerify(SUCCESS_RESULT);
+      await pending;
+    });
+    expect(options.onVerified).not.toHaveBeenCalled();
+    await act(async () => view.result.current.submitCode());
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a newer edit rather than a late clipboard answer', async () => {
+    let resolveClipboard: (value: string) => void = () => undefined;
+    const { view } = await renderVerification({
+      readClipboard: () =>
+        new Promise<string>((resolve) => {
+          resolveClipboard = resolve;
+        }),
+    });
+    let pending = Promise.resolve();
+    await act(async () => {
+      pending = view.result.current.pasteCode();
+    });
+    await typeCode(view, '111111');
+    await act(async () => {
+      resolveClipboard(SAMPLE_CODE);
+      await pending;
+    });
+    expect(view.result.current.code).toBe('111111');
+  });
+
+  it('treats a thrown resend as uncertain and enforces a fresh cooldown without automatically resending', async () => {
+    const { options, view } = await renderVerification({
+      resendCode: jest.fn().mockRejectedValue(new Error('lost')),
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(RESEND_COOLDOWN_SECONDS * 1000);
+    });
+    const old = view.result.current.resendCode;
+    await resend(view);
+    expect(view.result.current.notice).toBe(
+      'Unable to connect. Check your internet connection and try again.'
+    );
+    expect(view.result.current.countdown.remainingSeconds).toBe(RESEND_COOLDOWN_SECONDS);
+    await act(async () => {
+      await old();
+      await view.result.current.resendCode();
+    });
+    expect(options.resendCode).toHaveBeenCalledTimes(1);
+  });
+  it.each(['verify', 'resend'] as const)(
+    'does not dispatch %s if the opening retires as pending is published',
+    async (kind) => {
+      const current = jest.fn(() => true);
+      const { options, view } = await renderVerification({ isCurrent: current });
+      await typeCode(view, SAMPLE_CODE);
+      await act(async () => {
+        jest.advanceTimersByTime(RESEND_COOLDOWN_SECONDS * 1000);
+      });
+      current.mockReturnValueOnce(true).mockReturnValue(false);
+      await (kind === 'verify' ? submit(view) : resend(view));
+      expect(options.verifyCode).not.toHaveBeenCalled();
+      expect(options.resendCode).not.toHaveBeenCalled();
+      expect(options.onVerified).not.toHaveBeenCalled();
+    }
+  );
 });

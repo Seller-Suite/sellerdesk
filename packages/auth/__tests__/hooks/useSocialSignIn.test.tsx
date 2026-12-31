@@ -86,4 +86,53 @@ describe('useSocialSignIn', () => {
     );
     expect(onSocialSignIn).not.toHaveBeenCalled();
   });
+  it('allows only one provider request in a frame and rejects a retained callback after it settles', async () => {
+    const onSocialSignIn = jest.fn(async () => SUCCESS_RESULT);
+    const { result } = await renderHook(() => useSocialSignIn(BOTH_PROVIDERS, onSocialSignIn));
+    const old = result.current.signInWith;
+    await act(async () => {
+      await Promise.all([old('google'), old('facebook')]);
+    });
+    await act(async () => old('facebook'));
+    expect(onSocialSignIn).toHaveBeenCalledTimes(1);
+    await act(async () => result.current.signInWith('facebook'));
+    expect(onSocialSignIn).toHaveBeenCalledTimes(2);
+  });
+
+  it('settles a thrown transport failure without an automatic second request', async () => {
+    const onSocialSignIn = jest.fn().mockRejectedValue(new Error('lost'));
+    const { result } = await renderHook(() => useSocialSignIn(BOTH_PROVIDERS, onSocialSignIn));
+    await act(async () => result.current.signInWith('google'));
+    expect(result.current.pendingProvider).toBeUndefined();
+    expect(result.current.error).toBe(
+      'Unable to connect. Check your internet connection and try again.'
+    );
+    expect(onSocialSignIn).toHaveBeenCalledTimes(1);
+  });
+  it('refuses a provider when its owning phase retires before dispatch', async () => {
+    const onSocialSignIn = jest.fn(async () => SUCCESS_RESULT);
+    const { result } = await renderHook(() => useSocialSignIn(BOTH_PROVIDERS, onSocialSignIn));
+    const current = jest.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    await act(async () => result.current.signInWith('google', current));
+    expect(onSocialSignIn).not.toHaveBeenCalled();
+    expect(result.current.pendingProvider).toBeUndefined();
+    await act(async () => result.current.signInWith('facebook'));
+    expect(onSocialSignIn).toHaveBeenCalledWith('facebook');
+  });
+
+  it('does not retarget a retained callback to a replacement provider action', async () => {
+    const former = jest.fn(async () => SUCCESS_RESULT);
+    const current = jest.fn(async () => SUCCESS_RESULT);
+    const { result, rerender } = await renderHook(
+      ({ action }: { action: typeof former }) => useSocialSignIn(BOTH_PROVIDERS, action),
+      { initialProps: { action: former } }
+    );
+    const old = result.current.signInWith;
+    await rerender({ action: current });
+    await act(async () => old('google'));
+    expect(former).not.toHaveBeenCalled();
+    expect(current).not.toHaveBeenCalled();
+    await act(async () => result.current.signInWith('facebook'));
+    expect(current).toHaveBeenCalledWith('facebook');
+  });
 });

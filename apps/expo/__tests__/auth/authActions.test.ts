@@ -161,4 +161,76 @@ describe('createAuthActions', () => {
       },
     });
   });
+  it('never overlaps sign-in requests or replays a lost outcome automatically', async () => {
+    const { client, actions } = setup();
+    let resolve: (value: AuthRequestOutcome) => void = () => undefined;
+    client.emailOtp.sendSignInCode.mockImplementationOnce(
+      () =>
+        new Promise((settle) => {
+          resolve = settle;
+        })
+    );
+    const send = actions.sendSignInCode('a@example.test');
+    expect((await actions.signInWithSocial('google')).ok).toBe(false);
+    expect((await actions.submitSignInCode({ email: 'a@example.test', code: '123456' })).ok).toBe(
+      false
+    );
+    expect(client.signIn.social).not.toHaveBeenCalled();
+    expect(client.emailOtp.signIn).not.toHaveBeenCalled();
+    resolve(SUCCESS);
+    expect(await send).toEqual({ ok: true });
+    client.emailOtp.sendSignInCode.mockRejectedValueOnce(new Error('lost outcome'));
+    expect((await actions.sendSignInCode('a@example.test')).ok).toBe(false);
+    expect(client.emailOtp.sendSignInCode).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not dispatch after the owner is retired and refuses its late accepted outcome', async () => {
+    const client = createFakeClient();
+    let current = true;
+    let resolve: (value: AuthRequestOutcome) => void = () => undefined;
+    client.emailOtp.signIn.mockImplementationOnce(
+      () =>
+        new Promise((settle) => {
+          resolve = settle;
+        })
+    );
+    const actions = createAuthActions({
+      client,
+      resolveSocialCallbacks: () => CALLBACKS,
+      isCurrent: () => current,
+    });
+    const verify = actions.submitSignInCode({ email: 'a@example.test', code: '123456' });
+    current = false;
+    resolve(SUCCESS);
+    expect((await verify).ok).toBe(false);
+    expect((await actions.sendSignInCode('b@example.test')).ok).toBe(false);
+    expect(client.emailOtp.sendSignInCode).not.toHaveBeenCalled();
+  });
+  it('does not infer acceptance from an incomplete transport outcome', async () => {
+    const { client, actions } = setup();
+    client.emailOtp.sendSignInCode.mockResolvedValueOnce({});
+    const answer = await actions.sendSignInCode('a@example.test');
+    expect(answer.ok).toBe(false);
+    expect(client.emailOtp.sendSignInCode).toHaveBeenCalledTimes(1);
+  });
+  it.each([undefined, false, 0, ''])('refuses malformed falsey error slot %p', async (error) => {
+    const { client, actions } = setup();
+    client.emailOtp.sendSignInCode.mockResolvedValueOnce({ error });
+    expect((await actions.sendSignInCode('a@example.test')).ok).toBe(false);
+  });
+
+  it('does not dispatch social sign-in if resolving callbacks retires the route', async () => {
+    const client = createFakeClient();
+    let current = true;
+    const actions = createAuthActions({
+      client,
+      isCurrent: () => current,
+      resolveSocialCallbacks: () => {
+        current = false;
+        return CALLBACKS;
+      },
+    });
+    expect((await actions.signInWithSocial('google')).ok).toBe(false);
+    expect(client.signIn.social).not.toHaveBeenCalled();
+  });
 });
