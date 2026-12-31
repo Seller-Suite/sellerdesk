@@ -9,13 +9,18 @@ import { jsonError } from './utils';
 export function requireAuth(getSessionUser: SessionUserReader): MiddlewareHandler<AuthContext> {
   return async (c, next) => {
     c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
-    const user = await getSessionUser(c.req.raw.headers);
+    try {
+      const user = await getSessionUser(c.req.raw.headers);
 
-    if (!user) {
-      return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+      if (!user) {
+        return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+      }
+
+      c.set('user', user);
+      return await next();
+    } finally {
+      // Reassert the private boundary for the actual response, including raw responses and errors.
+      c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
     }
-
-    c.set('user', user);
-    return next();
   };
 }

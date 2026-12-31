@@ -55,8 +55,7 @@ import {
   ORDER_UNPACK_PERMISSION,
   ORDERS_ROUTE_SEGMENT,
 } from './constants';
-import { OrderRequestError } from './errors';
-import { OrderReadAccessError } from './readOrders';
+import { OrderReadAccessError, OrderRequestError } from './errors';
 import type {
   OrderCanceller,
   OrderConfirmer,

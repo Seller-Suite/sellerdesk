@@ -23,8 +23,8 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { ORDER_MESSAGES, ORDER_READ_TRANSACTION } from './constants';
-import { OrderRequestError } from './errors';
-import type { GetOrderRequest, ListOrdersRequest } from './types';
+import { OrderReadAccessError, OrderRequestError } from './errors';
+import type { GetOrderRequest, ListOrdersRequest, OrderReadActorRef } from './types';
 import { decodeOrderCursor, encodeOrderCursor, toOrderRecord } from './utils';
 import {
   decodeOrderSearchCursor,
@@ -35,20 +35,6 @@ import {
 
 type LedgerTotals = { paidMinor: number; refundedMinor: number };
 type ReadTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
-
-/** The verified session account and the workspace member it acts as; present on every read that must be bound to the live actor. */
-export type OrderReadActor = { userId: string; memberId: string };
-
-/** Why a bound read was refused: the session ended (401), actor no longer exists (404), or current role lacks permission (403). */
-export class OrderReadAccessError extends Error {
-  readonly kind: 'unauthorized' | 'workspace_not_found' | 'forbidden';
-
-  constructor(kind: 'unauthorized' | 'workspace_not_found' | 'forbidden') {
-    super(kind);
-    this.name = 'OrderReadAccessError';
-    this.kind = kind;
-  }
-}
 
 const actorIdSchema = z.uuid();
 
@@ -61,7 +47,7 @@ const actorIdSchema = z.uuid();
 async function verifyOrderReader(
   tx: ReadTransaction,
   workspaceId: string,
-  { userId, memberId }: OrderReadActor,
+  { userId, memberId }: OrderReadActorRef,
   claimed: readonly Permission[]
 ): Promise<readonly Permission[]> {
   if (![workspaceId, userId, memberId].every((id) => actorIdSchema.safeParse(id).success)) {
@@ -136,7 +122,7 @@ function resolveListCursor(
  */
 export async function listOrders(
   db: Database,
-  { workspaceId, permissions, query, search, actor }: ListOrdersRequest & { actor?: OrderReadActor }
+  { workspaceId, permissions, query, search, actor }: ListOrdersRequest
 ): Promise<ListOrdersResponse> {
   // Without an actor nothing depends on the database, so a bad cursor is refused before a transaction opens.
   const unbound = actor ? null : resolveListCursor(workspaceId, permissions, query, search);
@@ -257,7 +243,7 @@ export async function listOrders(
 /** Reads one order of the workspace with its line snapshots and payment summary; null when absent there. With an `actor` it is verified and narrowed in the same snapshot, as for the list. */
 export async function getOrder(
   db: Database,
-  { workspaceId, permissions, orderId, actor }: GetOrderRequest & { actor?: OrderReadActor }
+  { workspaceId, permissions, orderId, actor }: GetOrderRequest
 ): Promise<OrderDetail | null> {
   return db.transaction(async (tx) => {
     const effective = actor

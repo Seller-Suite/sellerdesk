@@ -14,3 +14,14 @@ export class OrderRequestError extends Error {
     this.fields = fields;
   }
 }
+
+/** Why a bound read was refused: the session ended (401), actor no longer exists (404), or current role lacks permission (403). */
+export class OrderReadAccessError extends Error {
+  readonly kind: 'unauthorized' | 'workspace_not_found' | 'forbidden';
+
+  constructor(kind: 'unauthorized' | 'workspace_not_found' | 'forbidden') {
+    super(kind);
+    this.name = 'OrderReadAccessError';
+    this.kind = kind;
+  }
+}

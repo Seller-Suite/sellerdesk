@@ -1,7 +1,14 @@
 import { render, renderHook, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
-import { ApiClientProvider, ApiError, createApiClient, toApiError, useApiClient } from '../src';
+import {
+  ApiClientProvider,
+  ApiError,
+  createApiClient,
+  listCustomerDirectory,
+  toApiError,
+  useApiClient,
+} from '../src';
 
 function createFetchMock(response: Response) {
   return jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () => response);
@@ -130,5 +137,112 @@ describe('hc client error handling', () => {
       message: 'Enter a valid email address.',
       fields: { email: 'Enter a valid email address.' },
     });
+  });
+});
+
+describe('private response parsing', () => {
+  it('preserves cancellation instead of manufacturing an API failure from an aborted body', async () => {
+    const abort = Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    const response = new Response('', { status: 502 });
+    jest.spyOn(response, 'json').mockRejectedValueOnce(abort);
+    await expect(toApiError(response)).rejects.toBe(abort);
+  });
+
+  it.each([401, 403, 404])(
+    'preserves real access refusal %s if its body aborts',
+    async (status) => {
+      const abort = Object.assign(new Error('cancelled'), { name: 'AbortError' });
+      const response = new Response('', { status });
+      jest.spyOn(response, 'json').mockRejectedValueOnce(abort);
+      await expect(toApiError(response)).resolves.toMatchObject({
+        status,
+        code: 'unknown_error',
+        message: 'Request failed',
+      });
+    }
+  );
+
+  it('does not expose an unexpected body parser failure', async () => {
+    const response = new Response('', { status: 502 });
+    jest.spyOn(response, 'json').mockRejectedValueOnce(new Error('TEST-ONLY private payload'));
+    await expect(toApiError(response)).resolves.toMatchObject({
+      status: 502,
+      code: 'unknown_error',
+      message: 'Request failed',
+    });
+  });
+});
+
+describe('the actual authenticated typed private client after scope cancellation', () => {
+  it.each([401, 403, 404])(
+    'delivers late real refusal %s to the caller without a global recheck',
+    async (status) => {
+      const controller = new AbortController();
+      let deliver!: (response: Response) => void;
+      const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(
+        () =>
+          new Promise((resolve) => {
+            deliver = resolve;
+          })
+      );
+      const onUnauthorized = jest.fn();
+      const client = createApiClient('https://api-boundary.example.test', {
+        fetch: fetchMock,
+        auth: { usesBrowserCookies: true, onUnauthorized },
+      });
+      const pending = listCustomerDirectory(
+        client,
+        '11111111-1111-4111-8111-111111111111',
+        {},
+        { signal: controller.signal }
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      controller.abort();
+      deliver(
+        Response.json(
+          {
+            error: {
+              code: 'refused',
+              message: 'TEST-ONLY retired private details',
+              fields: { name: 'TEST-ONLY' },
+            },
+          },
+          { status, headers: { 'X-Private': 'TEST-ONLY' } }
+        )
+      );
+      await expect(pending).rejects.toMatchObject({
+        status,
+        code: 'unknown_error',
+        message: 'Request failed',
+        fields: undefined,
+      });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('does not return a private typed response after that same cancellation', async () => {
+    const controller = new AbortController();
+    let deliver!: (response: Response) => void;
+    const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(
+      () =>
+        new Promise((resolve) => {
+          deliver = resolve;
+        })
+    );
+    const client = createApiClient('https://api-boundary.example.test', {
+      fetch: fetchMock,
+      auth: { usesBrowserCookies: true },
+    });
+    const pending = listCustomerDirectory(
+      client,
+      '11111111-1111-4111-8111-111111111111',
+      {},
+      { signal: controller.signal }
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    controller.abort();
+    deliver(Response.json({ items: [], nextCursor: null }));
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

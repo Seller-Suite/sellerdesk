@@ -101,6 +101,7 @@ export function StockHistory({
   scopeKey,
   permissions,
   authorizationVisit,
+  isReadCurrent,
   onBack,
 }: {
   client: ApiClient;
@@ -109,6 +110,8 @@ export function StockHistory({
   scopeKey: string;
   permissions: readonly Permission[];
   authorizationVisit: PrivateReadVisit;
+  /** Optional imperative proof for a staged caller; the existing inventory host supplies none. */
+  isReadCurrent?: () => boolean;
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -126,15 +129,20 @@ export function StockHistory({
   const query = useInfiniteQuery({
     queryKey,
     enabled: !authorizationVisit.refused,
+    ...(isReadCurrent ? { networkMode: 'always' as const } : {}),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       try {
+        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
+          throw new Error('Stock history read retired.');
         const page = await getStockHistory(
           client,
           workspaceId,
           { limit: HISTORY_PAGE_SIZE, variantId, cursor: pageParam },
           { signal }
         );
+        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
+          throw new Error('Stock history read retired.');
         // The returned rows must belong to the chosen variant as well as the server-verified workspace.
         if (
           variantId &&
@@ -150,7 +158,10 @@ export function StockHistory({
         throw error;
       }
     },
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    getNextPageParam: (page, _pages, _param, params) =>
+      page.nextCursor && (!isReadCurrent || !params.includes(page.nextCursor))
+        ? page.nextCursor
+        : undefined,
     gcTime: 0,
     retry: false,
   });
@@ -175,7 +186,10 @@ export function StockHistory({
     [queryClient, queryKey]
   );
   const isCurrent = () =>
-    authorizationVisit.isCurrent() && !accessLost && registration.current === renderToken;
+    authorizationVisit.isCurrent() &&
+    !accessLost &&
+    registration.current === renderToken &&
+    (isReadCurrent?.() ?? true);
   const pages = query.data?.pages ?? [];
   // A newly redacted page must also redact previously loaded pages. The current route permission
   // set may narrow, never widen, the permissions reported by every returned page.
@@ -202,6 +216,7 @@ export function StockHistory({
   const retry = () => {
     if (isCurrent()) void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
   };
+  if (isReadCurrent && !isReadCurrent()) return null;
   if (accessLost)
     return (
       <View className="p-4">

@@ -18,8 +18,8 @@ import {
 import { eq, sql } from 'drizzle-orm';
 
 import { receive } from '../../src/modules/inbox/messages';
-import { OrderReadAccessError, getOrder, listOrders } from '../../src/modules/orders/readOrders';
-import { OrderRequestError } from '../../src/modules/orders/errors';
+import { OrderReadAccessError, OrderRequestError } from '../../src/modules/orders/errors';
+import { getOrder, listOrders } from '../../src/modules/orders/readOrders';
 import { buildOrder, createOrder, orderTenant, type OrderTenant } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 import { holdTransaction, waitForBlockedSessions } from '../utils/transactionHolders';

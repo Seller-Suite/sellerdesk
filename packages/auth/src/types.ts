@@ -1,7 +1,7 @@
 import type { AuthErrorCode, SocialProvider } from '@repo/contracts';
 import type { Control } from 'react-hook-form';
 
-/** Error returned by an injected auth action; the network_error code means the request never reached the API. */
+/** Error returned by an injected auth action; a network_error does not establish whether the server received the request. */
 export type AuthActionError = {
   code: AuthErrorCode;
   message: string;
@@ -39,6 +39,8 @@ export type SignInEmailPanelProps = {
   bannerMessage?: string;
   isSubmitBlocked: boolean;
   isSubmitting: boolean;
+  /** The current email opening accepted an edit; false means a retained or disabled field must not change. */
+  onEmailEdit?: () => boolean;
   onSelectProvider: (provider: SocialProvider) => void;
   onSendCode: () => void;
   pendingProvider?: SocialProvider;
@@ -46,6 +48,8 @@ export type SignInEmailPanelProps = {
 
 export type SignInCodePanelProps = {
   email: string;
+  /** Live opening proof from the owning sign-in screen; retired callbacks cannot request or navigate. */
+  isCurrent?: () => boolean;
   onChangeEmail: () => void;
   onResend: () => Promise<AuthActionResult>;
   onVerify: (code: string) => Promise<AuthActionResult>;
