@@ -54,6 +54,8 @@ export type LedgerRecorder = (
 
 /** History belongs to one authorized order; identity and permissions are supplied by the authenticated route. */
 export type PaymentHistoryRequest = {
+  /** The validated session account; the member row must still belong to it. */
+  userId: string;
   workspaceId: string;
   memberId: string;
   permissions: readonly Permission[];

@@ -22,6 +22,8 @@ describe('payment and refund endpoints (real Postgres)', () => {
   let db: Database;
   let tenant: OrderTenant;
   let other: OrderTenant;
+  /** The signed-in account's own member row in the other workspace, so it reaches a foreign order as a real member. */
+  let crossMemberId: string;
   let orderId: string;
   let role: WorkspaceRole;
 
@@ -36,6 +38,17 @@ describe('payment and refund endpoints (real Postgres)', () => {
     await test.truncateAll();
     tenant = await orderTenant(db);
     other = await orderTenant(db);
+    const [cross] = await db
+      .insert(workspaceMembers)
+      .values({
+        workspaceId: other.workspaceId,
+        displayName: 'TEST-ONLY Cross Member',
+        role: WorkspaceRole.ADMIN,
+        userId: tenant.userId,
+        joinedAt: new Date(0),
+      })
+      .returning({ id: workspaceMembers.id });
+    crossMemberId = cross!.id;
     // 2 x 10,000 plus 5% tax: the total is 21,000 minor units.
     orderId = (await createOrder(db, tenant)).order.id;
     await setActingRole(WorkspaceRole.ADMIN);
@@ -47,16 +60,21 @@ describe('payment and refund endpoints (real Postgres)', () => {
     await db
       .update(workspaceMembers)
       .set({ role: next })
-      .where(inArray(workspaceMembers.id, [tenant.memberId, other.memberId]));
+      .where(inArray(workspaceMembers.id, [tenant.memberId, crossMemberId]));
   }
 
   /** Builds the app with the real service; the session member is the tenant's or the other tenant's. */
   function buildApp(writesEnabled = true) {
     const routes = createOrderPaymentRoutes({
-      getSessionUser: async () => TEST_USER,
+      getSessionUser: async () => ({ ...TEST_USER, id: tenant.userId }),
       findMembership: async (workspaceId) => {
-        const member = [tenant, other].find((candidate) => candidate.workspaceId === workspaceId);
-        return member ? { memberId: member.memberId, role } : null;
+        const memberId =
+          workspaceId === tenant.workspaceId
+            ? tenant.memberId
+            : workspaceId === other.workspaceId
+              ? crossMemberId
+              : null;
+        return memberId ? { memberId, role } : null;
       },
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),

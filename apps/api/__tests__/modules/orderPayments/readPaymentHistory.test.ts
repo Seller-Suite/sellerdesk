@@ -5,7 +5,9 @@ import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
 import { MEMBER_ID, WORKSPACE_ID } from '../../utils/workspaceTestApp';
 
 const ORDER_ID = '5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+const USER_ID = '1b2c3d4e-5f60-4a71-8b82-93a4b5c6d7e8';
 const request = {
+  userId: USER_ID,
   workspaceId: WORKSPACE_ID,
   memberId: MEMBER_ID,
   permissions: permissionsForRole(WorkspaceRole.AGENT),
@@ -55,7 +57,13 @@ describe('readPaymentHistory', () => {
   });
 
   it('rejects invalid trust inputs before reading', async () => {
-    for (const invalid of [{ permissions: [] }, { workspaceId: 'bad' }, { memberId: 'bad' }]) {
+    for (const invalid of [
+      { permissions: [] },
+      { workspaceId: 'bad' },
+      { memberId: 'bad' },
+      { userId: 'bad' },
+      { userId: '' },
+    ]) {
       const { db, calls } = createFakeDatabase([]);
       await expect(readPaymentHistory(db, { ...request, ...invalid })).rejects.toMatchObject({
         kind: 'forbidden',

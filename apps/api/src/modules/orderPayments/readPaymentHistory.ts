@@ -19,15 +19,21 @@ import { LEDGER_MESSAGES, UUID_PATTERN } from './constants';
 import { LedgerRequestError } from './errors';
 import type { PaymentHistoryRequest } from './types';
 
-/** Reads a bounded page of one order's monetary history in a consistent read-only snapshot. */
+/**
+ * Reads a bounded page of one order's monetary history in a consistent read-only snapshot. The member
+ * is re-checked against the active workspace and must still belong to the signed-in session user with
+ * `orders.read`; the order, the cursor anchor and the page all come from that same snapshot. Nothing is
+ * written, and a missing, malformed or other-workspace order is one not-found.
+ */
 export async function readPaymentHistory(
   db: Database,
-  { workspaceId, memberId, permissions, orderId, query }: PaymentHistoryRequest
+  { userId, workspaceId, memberId, permissions, orderId, query }: PaymentHistoryRequest
 ): Promise<PaymentHistoryResponse> {
   if (
     !permissions.includes('orders.read') ||
     !UUID_PATTERN.test(workspaceId) ||
-    !UUID_PATTERN.test(memberId)
+    !UUID_PATTERN.test(memberId) ||
+    !UUID_PATTERN.test(userId)
   ) {
     throw new LedgerRequestError('forbidden');
   }
@@ -43,6 +49,7 @@ export async function readPaymentHistory(
         and(
           eq(workspaceMembers.workspaceId, workspaceId),
           eq(workspaceMembers.id, memberId),
+          eq(workspaceMembers.userId, userId),
           isNull(workspaceMembers.removedAt),
           eq(workspaces.status, WorkspaceStatus.ACTIVE)
         )
