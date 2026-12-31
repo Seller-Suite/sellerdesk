@@ -19,6 +19,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
 import { ensureBillingAccount, getWorkspaceLimit, lockBillingAccount } from '../entitlements/utils';
 import { DEFAULT_OWNER_DISPLAY_NAME, MEMBERS_LIST_LIMIT } from './constants';
+import { createWriteCapabilitySnapshotReader } from './readWriteCapabilitySnapshot';
 import type { WorkspacesDependencies } from './types';
 
 /** Narrows a stored role string to a known role, failing loudly if the database holds anything else. */
@@ -59,6 +60,8 @@ export function createWorkspacesDependencies(
         ? { memberId: row.memberId, role: toWorkspaceRole(row.role), currency: row.currency }
         : null;
     },
+
+    readWriteCapabilitySnapshot: createWriteCapabilitySnapshotReader(db),
 
     /** Lists the workspaces the user actively belongs to, oldest membership first. */
     async listWorkspaces(userId) {

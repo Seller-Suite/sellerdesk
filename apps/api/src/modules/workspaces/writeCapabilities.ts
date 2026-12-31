@@ -1,11 +1,13 @@
 import {
   orderCurrencySchema,
+  permissionsForRole,
   workspaceBusinessDetailsSchema,
   workspaceWriteCapabilitiesSchema,
   type WorkspaceWriteCapabilities,
 } from '@repo/contracts';
 
-import type { WorkspaceAccess } from '../../middleware/types';
+import type { SessionUser, WorkspaceAccess } from '../../middleware/types';
+import type { WriteCapabilitySnapshot } from './readWriteCapabilitySnapshot';
 
 /** The same immutable startup gate values passed to the existing write routers. */
 export type WorkspaceWriteGates = Readonly<{
@@ -63,4 +65,41 @@ export function getWorkspaceWriteCapabilities(
       workspace.permissions.includes('products.write'),
   });
   return response.success ? response.data : null;
+}
+
+/**
+ * Reduces what the request's authorization context claimed to what the same live snapshot still
+ * grants, with currency taken from that snapshot. Any change of user, workspace, member or a lost
+ * claimed permission refuses (null) so a stale grant is never advertised as a capability.
+ */
+export function resolveWorkspaceWriteCapabilities(
+  claimed: WorkspaceAccess,
+  user: Pick<SessionUser, 'id'>,
+  snapshot: WriteCapabilitySnapshot | null,
+  gates: WorkspaceWriteGates
+): WorkspaceWriteCapabilities | null {
+  if (
+    !snapshot ||
+    snapshot.userId !== user.id ||
+    // A path UUID may be upper case while the database returns it lower case; same identifier.
+    snapshot.workspaceId.toLowerCase() !== claimed.workspaceId.toLowerCase() ||
+    snapshot.memberId !== claimed.memberId
+  ) {
+    return null;
+  }
+  const livePermissions = permissionsForRole(snapshot.role);
+  const permissions = claimed.permissions.filter((permission) =>
+    livePermissions.includes(permission)
+  );
+  if (permissions.length !== claimed.permissions.length) return null;
+  return getWorkspaceWriteCapabilities(
+    {
+      workspaceId: snapshot.workspaceId,
+      memberId: snapshot.memberId,
+      role: snapshot.role,
+      permissions,
+      ...(snapshot.currency !== undefined ? { currency: snapshot.currency } : {}),
+    },
+    gates
+  );
 }
