@@ -29,9 +29,10 @@ export function useInboxFilters(visit: Pick<InboxReadVisit, 'refused' | 'isCurre
     },
     [isCurrent]
   );
+  // `stillValid` is the sheet's own check that the draft and the roster it was applied from are still the current ones.
   const apply = useCallback(
-    (session: number, value: InboxFilterValue) => {
-      if (isCurrent()) dispatch({ type: 'apply', session, value });
+    (session: number, value: InboxFilterValue, stillValid?: () => boolean) => {
+      if (isCurrent() && (stillValid?.() ?? true)) dispatch({ type: 'apply', session, value });
     },
     [isCurrent]
   );

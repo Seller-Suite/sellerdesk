@@ -1,6 +1,8 @@
 import { Button, Chip } from '@repo/ui';
 import { View } from 'react-native';
 
+import { channelChipLabel, type InboxChannelRosterView } from '../channelRoster';
+
 import { INBOX_FILTER_STRINGS } from './constants';
 import { InboxFilterSheet } from './inboxFilterSheet';
 import type { useInboxFilters } from './useInboxFilters';
@@ -9,7 +11,13 @@ import type { useInboxFilters } from './useInboxFilters';
  * The Filters button, the chips for what is applied, and the sheet. The sheet callbacks are bound to the
  * opening they were rendered for, so a handler kept after the sheet closed cannot change the filter.
  */
-export function InboxFilterControl({ filters }: { filters: ReturnType<typeof useInboxFilters> }) {
+export function InboxFilterControl({
+  filters,
+  roster,
+}: {
+  filters: ReturnType<typeof useInboxFilters>;
+  roster?: InboxChannelRosterView;
+}) {
   const { applied, sheetSession, activeCount, open, close, apply, reset } = filters;
   const fromLabel = applied.from ? INBOX_FILTER_STRINGS.chipFrom(applied.from) : undefined;
   const toLabel = applied.to ? INBOX_FILTER_STRINGS.chipTo(applied.to) : undefined;
@@ -21,8 +29,14 @@ export function InboxFilterControl({ filters }: { filters: ReturnType<typeof use
           label={
             activeCount ? INBOX_FILTER_STRINGS.openActive(activeCount) : INBOX_FILTER_STRINGS.open
           }
-          onPress={open}
+          onPress={() => {
+            roster?.refresh();
+            open();
+          }}
         />
+        {applied.channelId ? (
+          <Chip label={channelChipLabel(roster?.channels ?? [], applied.channelId)} />
+        ) : null}
         {fromLabel ? <Chip label={fromLabel} /> : null}
         {toLabel ? <Chip label={toLabel} /> : null}
       </View>
@@ -30,9 +44,12 @@ export function InboxFilterControl({ filters }: { filters: ReturnType<typeof use
         key={sheetSession ?? 'closed'}
         visible={sheetSession !== null}
         value={applied}
-        onApply={(value) => sheetSession !== null && apply(sheetSession, value)}
+        onApply={(value, stillValid) =>
+          sheetSession !== null && apply(sheetSession, value, stillValid)
+        }
         onReset={() => sheetSession !== null && reset(sheetSession)}
         onClose={() => sheetSession !== null && close(sheetSession)}
+        roster={roster}
       />
     </View>
   );

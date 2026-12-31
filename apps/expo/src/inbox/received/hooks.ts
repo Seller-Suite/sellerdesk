@@ -28,6 +28,7 @@ export const inboxKeys = {
   }: Pick<InboxScope, 'userId' | 'workspaceId' | 'visitId'>) =>
     [INBOX_QUERY_ROOT, userId, workspaceId, visitId] as const,
   conversations: (scope: InboxScope) => [...inboxKeys.scope(scope), 'conversations'] as const,
+  channels: (scope: InboxScope) => [...inboxKeys.scope(scope), 'channels'] as const,
   conversation: (scope: InboxScope, conversationId: string) =>
     [...inboxKeys.scope(scope), 'conversation', conversationId] as const,
   timeline: (scope: InboxScope, conversationId: string) =>
