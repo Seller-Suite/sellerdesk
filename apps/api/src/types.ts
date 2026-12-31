@@ -6,6 +6,7 @@ import type { createOrderRoutes } from './modules/orders/routes';
 import type { createAiAgentRoutes } from './modules/aiAgent/routes';
 import type { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
+import type { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
 import type { createInventoryRoutes } from './modules/inventory/routes';
 import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
@@ -18,6 +19,7 @@ export type AppDependencies = {
   corsOrigins: string[];
   authHandler: ReturnType<typeof createAuthRouter>;
   inboxRoutes: ReturnType<typeof createInboxRoutes>;
+  templateChooserRoutes?: ReturnType<typeof createTemplateChooserRoutes>;
   productRoutes: ReturnType<typeof createProductRoutes>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
   orderCustomerRoutes?: ReturnType<typeof createOrderCustomerRoutes>;

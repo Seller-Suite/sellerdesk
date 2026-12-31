@@ -13,6 +13,7 @@ export function createApp({
   corsOrigins,
   authHandler,
   inboxRoutes,
+  templateChooserRoutes = new Hono<WorkspaceContext>(),
   productRoutes,
   workspaceRoutes,
   orderCustomerRoutes = new Hono<WorkspaceContext>(),
@@ -32,6 +33,7 @@ export function createApp({
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
     .route('/', inboxRoutes)
+    .route('/', templateChooserRoutes)
     .route('/', orderCustomerRoutes)
     .route('/', customerDirectoryRoutes)
     .route('/', orderRoutes)
