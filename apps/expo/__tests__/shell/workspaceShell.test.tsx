@@ -248,7 +248,7 @@ describe('WorkspaceShell', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('shows a coming-soon toast when a planned tab is pressed, and keeps the open screen', async () => {
+  it('shows a coming-soon toast when a planned More menu row is pressed, and keeps the open screen', async () => {
     setWindowWidth(390);
     const { storage } = createMemoryStorage();
     const wrapper = createShellWrapper({
@@ -259,9 +259,10 @@ describe('WorkspaceShell', () => {
 
     await render(<WorkspaceShell />, { wrapper });
 
-    await fireEvent.press(await screen.findByRole('tab', { name: 'Customers' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'More' }));
+    await fireEvent.press(await screen.findByRole('menuitem', { name: 'Invoices & Payments' }));
 
-    expect(await screen.findByText('Customers is coming soon.')).toBeOnTheScreen();
+    expect(await screen.findByText('Invoices & Payments is coming soon.')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
