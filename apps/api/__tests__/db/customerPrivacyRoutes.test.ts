@@ -348,4 +348,25 @@ describe('customer erasure impact endpoint (real Postgres and HTTP)', () => {
     expect(withQuery.status).toBe(422);
     expect(await fingerprint()).toBe(before);
   });
+  it('actor-bound POST returns only same-snapshot counts, refuses wrong member and performs no mutation', async () => {
+    await seedSensitiveHistory();
+    const before = await fingerprint();
+    const app = buildApp();
+    const post = (memberId: string) =>
+      app.request(
+        `/api/workspaces/${tenant.workspaceId}/customer-privacy/${tenant.customerId}/erasure-impact/actor-bound`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ expectedMemberId: memberId }),
+        }
+      );
+    expect((await post(other.memberId)).status).toBe(404);
+    const accepted = await post(tenant.memberId);
+    expect(accepted.status).toBe(200);
+    const text = await accepted.text();
+    for (const sentinel of SENTINELS) expect(text).not.toContain(sentinel);
+    expect(customerErasureImpactResponseSchema.parse(JSON.parse(text)).counts.orders).toBe(2);
+    expect(await fingerprint()).toBe(before);
+  });
 });

@@ -13,4 +13,12 @@ export type CustomerPrivacyTarget = {
   permissions: readonly Permission[];
   customerId: string;
   ready: boolean;
+  /** Optional staged exact canonical member/opening authority. The future root must supply actual
+   * original-dispatch and monotonic connection proof; never infer a member from workspace. */
+  actorProof?: Readonly<{
+    memberId: string;
+    epoch: number;
+    isCurrent: () => boolean;
+    subscribe: (listener: () => void) => () => void;
+  }>;
 };

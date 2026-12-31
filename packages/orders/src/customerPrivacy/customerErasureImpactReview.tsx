@@ -1,6 +1,6 @@
 import { useApiClient, type ApiClient, type ApiError } from '@repo/api-client';
 import { Box, Button, Text } from '@repo/ui';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 
 import { OrderNotice } from '../components/orderNotice';
 import { ERASURE_IMPACT_ROWS, ERASURE_IMPACT_STRINGS } from './constants';
@@ -40,6 +40,10 @@ function ReviewPlaceholder({ testID, text }: { testID: string; text: string }) {
 }
 
 /** Shows the counts of one visit; it owns the visit's reads, so it is remounted for every new scope. */
+const noSubscribe = () => () => undefined;
+const availableByDefault = () => true;
+const noServerProof = () => false;
+
 function ScopedReview({
   client,
   target,
@@ -53,18 +57,25 @@ function ScopedReview({
   onAccessLost?: (error: ApiError) => void;
   authorizationVisit?: PrivateReadVisit;
 }) {
+  const actorProof = target.actorProof;
+  const proofCurrent = useSyncExternalStore(
+    actorProof?.subscribe ?? noSubscribe,
+    actorProof?.isCurrent ?? availableByDefault,
+    actorProof ? noServerProof : availableByDefault
+  );
   const { data, error, isPending, isFetching, refused, refusal, refresh } =
     useCustomerErasureImpact({
       client,
       workspaceId: target.workspaceId,
       customerId: target.customerId,
       scopeKey,
-      ready: target.ready,
+      ready: target.ready && proofCurrent,
       onAccessLost,
       authorizationVisit,
+      actorProof,
     });
 
-  if (!target.ready) {
+  if (!target.ready || !proofCurrent) {
     return (
       <ReviewPlaceholder testID="erasure-impact-loading" text={ERASURE_IMPACT_STRINGS.loading} />
     );

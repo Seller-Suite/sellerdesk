@@ -1,5 +1,5 @@
 import { getCustomerErasureImpact, type ApiClient, type ApiError } from '@repo/api-client';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -34,6 +34,7 @@ type Params = {
   onAccessLost?: (error: ApiError) => void;
   /** The host screen's own visit, shared with its other private reads; when absent the review keeps its own. */
   authorizationVisit?: PrivateReadVisit;
+  actorProof?: import('./types').CustomerPrivacyTarget['actorProof'];
 };
 
 /**
@@ -50,6 +51,7 @@ export function useCustomerErasureImpact({
   ready,
   onAccessLost,
   authorizationVisit,
+  actorProof,
 }: Params) {
   const queryClient = useQueryClient();
   const refusalRef = useRef<ApiError | null>(null);
@@ -73,11 +75,13 @@ export function useCustomerErasureImpact({
     gate.current.mounted &&
     gate.current.ready &&
     isCurrent() &&
+    (!actorProof || (actorProof.isCurrent() && onlineManager.isOnline())) &&
     (generation === undefined || gate.current.generation === generation);
 
   const query = useQuery({
     queryKey,
-    enabled: ready && !refused,
+    enabled: ready && !refused && (!actorProof || actorProof.isCurrent()),
+    ...(actorProof ? { networkMode: 'always' as const } : {}),
     queryFn: async ({ signal }) => {
       if (!isLive()) throw new RetiredVisitError();
       const { generation } = gate.current;
@@ -85,7 +89,9 @@ export function useCustomerErasureImpact({
         const result = await getCustomerErasureImpact(
           client,
           { workspaceId, customerId },
-          { signal }
+          actorProof
+            ? { signal, expectedMemberId: actorProof.memberId, isCurrent: () => isLive(generation) }
+            : { signal }
         );
         if (!isLive(generation)) throw new RetiredVisitError();
         return result;
@@ -150,7 +156,8 @@ export function useCustomerErasureImpact({
     void query.refetch();
   }, [token, query]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const usable = ready && !refused;
+  const usable =
+    ready && !refused && (!actorProof || (actorProof.isCurrent() && onlineManager.isOnline()));
   return {
     data: usable ? query.data : undefined,
     error: usable && !(query.error instanceof RetiredVisitError) ? query.error : null,

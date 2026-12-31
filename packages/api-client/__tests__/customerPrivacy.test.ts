@@ -71,3 +71,52 @@ describe('getCustomerErasureImpact', () => {
     }
   });
 });
+
+describe('actor-bound erasure read transport', () => {
+  const expectedMemberId = '11111111-1111-4111-8111-111111111111';
+  it('uses strict POST body, no query string and no-store', async () => {
+    const { client, fetchMock } = createClient(Response.json(preview));
+    await expect(
+      getCustomerErasureImpact(client, scope, { expectedMemberId, isCurrent: () => true })
+    ).resolves.toEqual(preview);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(new URL(String(url)).pathname).toBe(
+      `/api/workspaces/${WORKSPACE_ID}/customer-privacy/${CUSTOMER_ID}/erasure-impact/actor-bound`
+    );
+    expect(new URL(String(url)).search).toBe('');
+    expect(init).toMatchObject({ method: 'POST', cache: 'no-store' });
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedMemberId });
+  });
+  it.each([200, 403])(
+    'never reads a retired %s body, preserving only genuine denial status',
+    async (status) => {
+      let live = true;
+      let resolve!: (value: Response) => void;
+      const response = Response.json(
+        { ...preview, error: { code: 'canary', message: 'private canary' } },
+        { status }
+      );
+      const decode = jest.spyOn(response, 'json');
+      const client = createApiClient('http://api.test', {
+        fetch: () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      });
+      const pending = getCustomerErasureImpact(client, scope, {
+        expectedMemberId,
+        isCurrent: () => live,
+      });
+      live = false;
+      resolve(response);
+      if (status === 403)
+        await expect(pending).rejects.toMatchObject({
+          status: 403,
+          code: 'unknown_error',
+          message: 'Request failed',
+        });
+      else await expect(pending).rejects.toThrow('retired');
+      expect(decode).not.toHaveBeenCalled();
+    }
+  );
+});

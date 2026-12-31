@@ -319,7 +319,7 @@ describe('a retired opening', () => {
     await setWidth(1280);
   });
 
-  it('switching profile drops the first profile’s late answer and late refusal, and reads for the second', async () => {
+  it('switching profile preserves a genuine late refusal for the same directory authorization', async () => {
     const first = deferred<CustomerErasureImpactResponse>();
     mockErasure.mockImplementationOnce(() => first.promise);
     const invalidate = jest.spyOn(client, 'invalidateQueries');
@@ -337,10 +337,10 @@ describe('a retired opening', () => {
     );
 
     await act(async () => first.reject(new ApiError(403, 'forbidden', 'TEST-ONLY')));
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(shownOrders()).toHaveTextContent('1');
-    expect(screen.getByRole('button', RAVI)).toBeTruthy();
-    expect(authorizationRefreshes(invalidate)).toBe(0);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByTestId('erasure-impact-review')).toBeNull();
+    expect(screen.queryByRole('button', RAVI)).toBeNull();
+    expect(authorizationRefreshes(invalidate)).toBe(1);
     expect(mockErasure).toHaveBeenCalledTimes(2);
   });
 
@@ -397,8 +397,8 @@ describe('a retired opening', () => {
         read.reject(new ApiError(403, 'forbidden', 'TEST-ONLY')),
     ],
   ])(
-    'reopening the same profile while its first read is in flight: the first read’s late %s is dropped and the second opening reads for itself',
-    async (_kind, settleFirst) => {
+    'reopening the same profile while its first read is in flight: the first read’s late %s is scoped to the same directory authorization',
+    async (kind, settleFirst) => {
       const first = deferred<CustomerErasureImpactResponse>();
       mockErasure.mockImplementationOnce(() => first.promise);
       mockErasure.mockResolvedValueOnce(preview(3));
@@ -411,17 +411,23 @@ describe('a retired opening', () => {
       expect(mockErasure).toHaveBeenCalledTimes(2);
 
       await act(async () => settleFirst(first));
-      expect(screen.queryByRole('alert')).toBeNull();
-      expect(shownOrders()).toHaveTextContent('3');
-      expect(screen.queryByText('9')).toBeNull();
-      expect(screen.queryByText('Checking what this customer’s order history holds…')).toBeNull();
-      expect(authorizationRefreshes(invalidate)).toBe(0);
+      if (kind === 'refusal') {
+        expect(await screen.findByRole('alert')).toBeTruthy();
+        expect(screen.queryByTestId('erasure-impact-review')).toBeNull();
+        expect(authorizationRefreshes(invalidate)).toBe(1);
+        await waitFor(() => expect(cachedReviews()).toBe(0));
+      } else {
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(shownOrders()).toHaveTextContent('3');
+        expect(screen.queryByText('9')).toBeNull();
+        expect(authorizationRefreshes(invalidate)).toBe(0);
+        expect(cachedReviews()).toBe(1);
+      }
       expect(mockErasure).toHaveBeenCalledTimes(2);
-      expect(cachedReviews()).toBe(1);
     }
   );
 
-  it('a refusal from the closed profile does not refuse a directory the member has moved on in', async () => {
+  it('a genuine refusal from a closed profile refuses the still-current directory authorization', async () => {
     const first = deferred<CustomerErasureImpactResponse>();
     mockErasure.mockImplementationOnce(() => first.promise);
     const invalidate = jest.spyOn(client, 'invalidateQueries');
@@ -432,10 +438,10 @@ describe('a retired opening', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(screen.queryByLabelText('Total orders: 2')).toBeNull());
     await act(async () => first.reject(new ApiError(401, 'unauthorized', 'TEST-ONLY')));
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByLabelText('Search customers')).toBeTruthy();
-    expect(authorizationRefreshes(invalidate)).toBe(0);
-    expect(cachedReviews()).toBe(0);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByLabelText('Search customers')).toBeNull();
+    expect(authorizationRefreshes(invalidate)).toBe(1);
+    await waitFor(() => expect(cachedReviews()).toBe(0));
   });
 });
 
@@ -444,7 +450,7 @@ describe('a retired visit', () => {
     await setWidth(750);
   });
 
-  it('same identity recovery after a lost session: the old answer and refusal are dropped and the profile starts over', async () => {
+  it('same identity readiness recovery retains the genuine late refusal until a distinct session', async () => {
     const first = deferred<CustomerErasureImpactResponse>();
     mockErasure.mockImplementationOnce(() => first.promise);
     const invalidate = jest.spyOn(client, 'invalidateQueries');
@@ -458,15 +464,18 @@ describe('a retired visit', () => {
     expect(screen.queryByTestId('erasure-impact-review')).toBeNull();
 
     await act(async () => first.reject(new ApiError(403, 'forbidden', 'TEST-ONLY')));
-    expect(authorizationRefreshes(invalidate)).toBe(0);
+    expect(authorizationRefreshes(invalidate)).toBe(1);
 
     mockRefetching = false;
     await rerender(<CustomersRoute />);
-    expect(await screen.findByRole('button', ASHA)).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByRole('button', ASHA)).toBeNull();
     expect(screen.queryByTestId('erasure-impact-review')).toBeNull();
     expect(mockErasure).toHaveBeenCalledTimes(1);
-
+    mockSessionId = 'new-session-after-refusal';
+    await rerender(<CustomersRoute />);
+    expect(await screen.findByRole('button', ASHA)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
     await openProfile(ASHA);
     await waitFor(() => expect(shownOrders()).toHaveTextContent('2'));
     expect(mockErasure).toHaveBeenCalledTimes(2);
