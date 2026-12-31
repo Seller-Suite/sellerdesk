@@ -75,6 +75,7 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
       memberId && workspaceId === productWorkspaceId ? { memberId, role } : null,
     createOrder,
     createEnabled: ordersEnabled,
+    manualCreateEnabled: ordersEnabled,
     listOrders,
     readOrder,
     confirmOrder,

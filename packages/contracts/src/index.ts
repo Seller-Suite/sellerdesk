@@ -207,6 +207,7 @@ export * from './orders/stock';
 export * from './orders/payments';
 export * from './orders/orders';
 export * from './orders/orderRead';
+export * from './orders/returnPosition';
 export * from './orders/lifecycle';
 export * from './orders/orderContract';
 export { stableStringify } from './orders/utils';

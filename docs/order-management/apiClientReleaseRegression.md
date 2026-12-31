@@ -2,7 +2,7 @@
 
 Owner test: [`apps/api/__tests__/db/apiClientReleaseRegression.test.ts`](../../apps/api/__tests__/db/apiClientReleaseRegression.test.ts).
 Harness: [`apps/api/__tests__/utils/releaseHarness.ts`](../../apps/api/__tests__/utils/releaseHarness.ts) (new, separate from
-`apiClientHarness.ts`, which is unchanged). Tested on local main `76429a4219d15f0d97166cca369586424a1a465d` with no production
+`apiClientHarness.ts`, which is unchanged). Written against local main `76429a4219d15f0d97166cca369586424a1a465d` (original release candidate `635fb0f1`), and re-verified on that commit combined with the ManualReturns fixture `8ea113f8` (which adds the independent manual order create gate), with no production
 source, fixture, config, schema, lockfile or dependency change.
 
 It extends [`apiClientAcceptance.md`](apiClientAcceptance.md) with cases that are interactions between the now merged
@@ -22,11 +22,18 @@ data only; no provider, payment or message send.
   refusal, not a blanket one). A removed member: 404 on every surface and on order create, an existing assignment to them is
   untouched, and assigning another conversation to them is 422. Each refusal case compares a full snapshot (the shared tables plus
   workspaces, members, conversations and audit events) before and after.
-- **Independent gates.** For all gates closed, orders only, product create only and stock adjust only: the advertised
-  capabilities match the gates; the member roster always reports `writesEnabled: false` with no affordances; role change and
-  removal answer 503 `service_unavailable`; each closed order, product-create and stock write answers 503; all with a zero-write
-  snapshot. Business settings have no write gate, so a settings save and an assignment still succeed with every commerce gate
-  closed, and the only tables that move are workspaces, audit events and conversations; the capabilities do not change.
+- **Independent gates.** For all gates closed, the shared order-write gate only, the manual create gate only, both order
+  gates together, product create only and stock adjust only: the advertised capabilities match the gates (`canCreateOrder`
+  needs the manual create gate **and** the shared order-write gate); the customer picker follows the same two gates (503
+  otherwise); the member roster always reports `writesEnabled: false` with no affordances; role change and removal answer 503
+  `service_unavailable`; each closed order, product-create and stock write answers 503; all with a zero-write snapshot. Business
+  settings have no write gate of their own, so a settings save and an assignment still succeed with every commerce gate closed, and
+  the only tables that move are workspaces, audit events and conversations; the capabilities do not change.
+- **Manual order create gate.** `GATES_OPEN` leaves manual creation closed (the secure default, as in production);
+  `GATES_OPEN_MANUAL` opens it and is used only by cases that positively create orders. With both gates on: capability, picker
+  and create work, a created order reserves nothing, and a replay of the same key writes nothing more. With the shared gate alone,
+  create is refused with the key unspent while an existing order can still be confirmed; with the manual gate alone both create
+  and confirm answer 503.
 - **Atomic rollback.** A settings save whose audit row cannot be written (test-only trigger on the disposable database) answers
   500, leaves the whole snapshot, the settings read and the order detail identical, then the same version saves once on retry. An
   assignment whose handler-change UPDATE is failed by a test-only trigger (firing after the row is updated, so the revision bump is

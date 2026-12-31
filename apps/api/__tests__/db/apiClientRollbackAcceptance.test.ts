@@ -45,7 +45,8 @@ import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 // corrected retry then works exactly once. All data is synthetic.
 const UNIT_PRICE_MINOR = 129900;
 const TAX_BASIS_POINTS = 500;
-const ALL_GATES_OPEN: HarnessGates = { orders: true, catalog: true, stock: true };
+// The rollback journeys create orders, so they open the separate manual create gate explicitly; it is never a default.
+const ALL_GATES_OPEN: HarnessGates = { orders: true, manual: true, catalog: true, stock: true };
 const SHIPPING_ADDRESS = {
   recipientName: 'TEST-ONLY Recipient',
   phone: '+12025550100',

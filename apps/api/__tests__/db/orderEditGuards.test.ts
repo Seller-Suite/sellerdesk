@@ -172,6 +172,7 @@ describe('placed-order edit attempts are refused today and change nothing (real 
             throw new Error('Not used.');
           },
           createEnabled: true,
+          manualCreateEnabled: true,
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
           confirmOrder: (confirmed) => confirmOrder(db, confirmed),

@@ -45,6 +45,7 @@ function buildApp(
     member?: boolean;
     role?: WorkspaceRole;
     createEnabled?: boolean;
+    manualCreateEnabled?: boolean;
     listOrders?: OrderLister;
     readOrder?: OrderReader;
     confirmOrder?: OrderConfirmer;
@@ -57,6 +58,7 @@ function buildApp(
     member = true,
     role = WorkspaceRole.AGENT,
     createEnabled = true,
+    manualCreateEnabled = createEnabled,
   } = options;
   return speakingFulfilmentContract(
     new Hono().route(
@@ -68,6 +70,7 @@ function buildApp(
           member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
         createOrder,
         createEnabled,
+        manualCreateEnabled,
         listOrders: options.listOrders ?? jest.fn(),
         readOrder: options.readOrder ?? jest.fn(),
         confirmOrder: options.confirmOrder ?? jest.fn(),
@@ -106,6 +109,49 @@ describe('POST /api/workspaces/:workspaceId/orders', () => {
       const createOrder = jest.fn<ReturnType<OrderCreator>, [CreateOrderRequest]>();
       const response = await post(buildApp(createOrder, { createEnabled: false }), 'not json');
       expect(response.status).toBe(503);
+      expect(createOrder).not.toHaveBeenCalled();
+    });
+
+    it('keeps manual creation closed with 503 and no dispatch while only the shared lifecycle gate is on', async () => {
+      const createOrder = jest.fn<ReturnType<OrderCreator>, [CreateOrderRequest]>();
+      const confirmOrder = jest.fn();
+      const app = buildApp(createOrder, {
+        createEnabled: true,
+        manualCreateEnabled: false,
+        confirmOrder,
+      });
+      for (const body of [VALID_BODY, 'not json']) {
+        const response = await post(app, body);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({
+          error: { code: 'service_unavailable', message: 'Creating orders is not available yet.' },
+        });
+      }
+      expect(createOrder).not.toHaveBeenCalled();
+    });
+
+    it('leaves the other order lifecycle write open while manual creation is closed', async () => {
+      const confirmOrder = jest.fn(async () => {
+        throw new OrderRequestError('not_found');
+      });
+      const app = buildApp(jest.fn(), {
+        createEnabled: true,
+        manualCreateEnabled: false,
+        confirmOrder,
+      });
+      const response = await app.request(`${PATH}/${CUSTOMER_ID}/confirm`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'Idempotency-Key': 'key-1' },
+        body: '{}',
+      });
+      expect(response.status).not.toBe(503);
+      expect(confirmOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays closed when only the manual gate is on and the shared order-write gate is off', async () => {
+      const createOrder = jest.fn<ReturnType<OrderCreator>, [CreateOrderRequest]>();
+      const app = buildApp(createOrder, { createEnabled: false, manualCreateEnabled: true });
+      expect((await post(app, VALID_BODY)).status).toBe(503);
       expect(createOrder).not.toHaveBeenCalled();
     });
 

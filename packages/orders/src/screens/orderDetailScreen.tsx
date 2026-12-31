@@ -26,6 +26,11 @@ export type OrderDetailScreenProps = {
   onBack?: () => void;
   /** Called once when the server refuses the read (401, 403 or 404), so the app can refresh the access it holds. */
   onAccessLost?: () => void;
+  /**
+   * Turns on the return stock record and the restock. Only a host that checked the session, user, workspace and
+   * API client agree should pass it; left off, the rest of the detail works and no stock record is read.
+   */
+  returnStockEnabled?: boolean;
 };
 
 /** Heading of a failed read, chosen by the kind of failure. */
@@ -53,7 +58,13 @@ export function OrderDetailScreen(props: OrderDetailScreenProps) {
 }
 
 /** The screen body for one user, workspace, role and order; it is remounted whenever any of them changes, so no local state outlives its scope. */
-function OrderDetailContent({ orderId, workspace, onBack, onAccessLost }: OrderDetailScreenProps) {
+function OrderDetailContent({
+  orderId,
+  workspace,
+  onBack,
+  onAccessLost,
+  returnStockEnabled = false,
+}: OrderDetailScreenProps) {
   const target = {
     userId: workspace.userId,
     workspaceId: workspace.workspaceId,
@@ -85,7 +96,7 @@ function OrderDetailContent({ orderId, workspace, onBack, onAccessLost }: OrderD
             title={readFailureTitle(readError)}
           />
         ) : (
-          <OrderDetailLoading />
+          <OrderDetailLoading onBack={onBack} />
         )}
       </Screen>
     );
@@ -106,7 +117,15 @@ function OrderDetailContent({ orderId, workspace, onBack, onAccessLost }: OrderD
       onHistoryAccessLost={setHistoryRefusal}
     />
   );
-  const returnCard = <ReturnCard order={order} permissions={permissions} target={target} />;
+  const returnCard = (
+    <ReturnCard
+      onAccessLost={setHistoryRefusal}
+      order={order}
+      permissions={permissions}
+      stockRecordEnabled={returnStockEnabled}
+      target={target}
+    />
+  );
   const items = <OrderItemsCard items={order.items} />;
   const customer = <CustomerCard order={order} />;
   const summary = <OrderStateSummary order={order} />;
@@ -164,7 +183,7 @@ function readFailureAction(
   onRetry: () => void,
   onBack: (() => void) | undefined
 ): { label: string; onPress: () => void } | undefined {
-  if (error.kind === 'notFound' && onBack) {
+  if ((error.kind === 'notFound' || error.kind === 'forbidden') && onBack) {
     return { label: ORDER_DETAIL_STRINGS.backLabel, onPress: onBack };
   }
   if (error.kind === 'network' || error.kind === 'unknown') {

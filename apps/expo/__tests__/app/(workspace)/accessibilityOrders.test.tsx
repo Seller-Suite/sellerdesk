@@ -14,6 +14,10 @@ import {
 import { Dimensions } from 'react-native';
 
 import OrdersRoute from '@/app/(workspace)/orders';
+import {
+  ORDERS_SEARCH_DESKTOP_MIN_WIDTH,
+  ORDERS_SEARCH_LABELS,
+} from '@/orders/ordersSearch/constants';
 
 import {
   READ_ONLY_PERMISSIONS,
@@ -100,9 +104,12 @@ describe.each([
     const openButton = await renderOrders();
 
     expect(screen.getByRole('header', { name: 'Orders' })).toBeOnTheScreen();
+    // The accessible name is the same at every width; only the visible placeholder adapts, as the landing search defines.
     expect(screen.getByLabelText('Search orders')).toHaveProp(
       'placeholder',
-      'Order, product or SKU'
+      width >= ORDERS_SEARCH_DESKTOP_MIN_WIDTH
+        ? ORDERS_SEARCH_LABELS.placeholder.desktop
+        : ORDERS_SEARCH_LABELS.placeholder.narrow
     );
     expect(screen.getByRole('button', { name: 'Find order' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Clear search' })).toBeOnTheScreen();

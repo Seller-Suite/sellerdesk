@@ -1019,6 +1019,7 @@ describe('order cancellation and stock release (real Postgres)', () => {
             throw new Error('Not used.');
           },
           createEnabled: writesEnabled,
+          manualCreateEnabled: writesEnabled,
           listOrders: (listed) => listOrders(db, listed),
           readOrder: (read) => getOrder(db, read),
           confirmOrder: (confirmed) => confirmOrder(db, confirmed),

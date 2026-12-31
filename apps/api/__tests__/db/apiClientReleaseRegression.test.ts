@@ -12,6 +12,7 @@ import {
 } from '../../../../packages/api-client/src/businessSettings';
 import { createOrder } from '../../../../packages/api-client/src/createOrder';
 import { createProduct } from '../../../../packages/api-client/src/createProduct';
+import { searchOrderCustomers } from '../../../../packages/api-client/src/customerPicker';
 import { getCustomerErasureImpact } from '../../../../packages/api-client/src/customerPrivacy';
 import { ApiError } from '../../../../packages/api-client/src/errors';
 import { createIdempotencyKey } from '../../../../packages/api-client/src/idempotencyKeys';
@@ -33,6 +34,7 @@ import { addCatalogMember, catalogTenant, type CatalogActor } from '../utils/pro
 import {
   GATES_CLOSED,
   GATES_OPEN,
+  GATES_OPEN_MANUAL,
   createReleaseHarness,
   snapshotRelease,
   type ReleaseGates,
@@ -57,9 +59,16 @@ const SHIPPING_ADDRESS = {
   country: 'IN',
 };
 const SYNTHETIC_SETTINGS_VERSION = '2026-01-01T00:00:00.000Z';
+// Manual order creation is open only when its own gate AND the shared order-write gate are both on; every other
+// gate stays independent. The first three configurations are the ones a fixture could open by accident.
 const GATE_CONFIGURATIONS: [string, ReleaseGates][] = [
   ['all gates closed', GATES_CLOSED],
-  ['orders only', { ...GATES_CLOSED, orderCreateEnabled: true }],
+  ['shared order-write gate only', { ...GATES_CLOSED, orderCreateEnabled: true }],
+  ['manual create gate only', { ...GATES_CLOSED, manualOrderCreateEnabled: true }],
+  [
+    'order-write and manual create gates',
+    { ...GATES_CLOSED, orderCreateEnabled: true, manualOrderCreateEnabled: true },
+  ],
   ['product create only', { ...GATES_CLOSED, catalogWritesEnabled: true }],
   ['stock adjust only', { ...GATES_CLOSED, stockAdjustEnabled: true }],
 ];
@@ -163,20 +172,26 @@ describe('release regression: settings, actors, gates and rollback across the me
     return { customerId: customer!.id, variantId, conversationId, admin };
   }
 
-  /** Places and confirms a one-line order so stock is reserved and the world has order history to protect. */
-  async function placeConfirmedOrder(admin: ReleaseSide, shop: Shop) {
+  /** Places an unconfirmed one-line order as the seller's admin with manual creation explicitly open (the only place orders are created). */
+  async function placeOrder(shop: Shop, quantity = 2) {
+    const manualAdmin = createReleaseHarness(db, GATES_OPEN_MANUAL).sideFor(seller);
     const placed = await createOrder(
-      admin.client,
+      manualAdmin.client,
       seller.workspaceId,
       {
         customerId: shop.customerId,
-        lines: [{ variantId: shop.variantId, quantity: 2, discountMinor: 0 }],
+        lines: [{ variantId: shop.variantId, quantity, discountMinor: 0 }],
         shippingMinor: 0,
         shippingAddress: SHIPPING_ADDRESS,
       },
       { idempotencyKey: createIdempotencyKey() }
     );
-    const orderId = placed.order.id;
+    return placed.order.id;
+  }
+
+  /** Places and confirms a one-line order so stock is reserved and the world has order history to protect. */
+  async function placeConfirmedOrder(admin: ReleaseSide, shop: Shop) {
+    const orderId = await placeOrder(shop);
     await confirmOrder(admin.client, { workspaceId: seller.workspaceId, orderId });
     return orderId;
   }
@@ -386,13 +401,15 @@ describe('release regression: settings, actors, gates and rollback across the me
 
   describe('independent gates against settings, members and assignment', () => {
     it.each(GATE_CONFIGURATIONS)(
-      'with %s, settings and assignment still write, member writes and the closed order, catalog and stock writes refuse with 503',
+      'with %s, settings and assignment still write while member writes and every closed order, catalog and stock write refuse with 503',
       async (_label, gates) => {
         const shop = await seedShop();
         const admin = createReleaseHarness(db, gates).sideFor(seller);
         const scope = { workspaceId: seller.workspaceId };
+        const manualCreateOpen =
+          gates.orderCreateEnabled === true && gates.manualOrderCreateEnabled === true;
         const expectedCapabilities = {
-          canCreateOrder: gates.orderCreateEnabled,
+          canCreateOrder: manualCreateOpen,
           canCreateProduct: gates.catalogWritesEnabled,
           canAdjustStock: gates.stockAdjustEnabled,
         };
@@ -408,6 +425,15 @@ describe('release regression: settings, actors, gates and rollback across the me
           expect(member.canRemove).toBe(false);
         }
         const target = management.members.find((member) => member.id === agent.memberId)!;
+
+        // The customer picker only serves manual creation, so it follows the same two gates as the create endpoint.
+        const pick = () =>
+          searchOrderCustomers(admin.client, seller.workspaceId, { search: 'Asha' });
+        if (manualCreateOpen) {
+          expect((await pick()).items).toHaveLength(1);
+        } else {
+          await expectApiError(pick(), 503, API_ERROR_CODES.SERVICE_UNAVAILABLE);
+        }
         const before = await snapshotRelease(db);
 
         await expectApiError(
@@ -457,7 +483,7 @@ describe('release regression: settings, actors, gates and rollback across the me
             API_ERROR_CODES.SERVICE_UNAVAILABLE
           );
         }
-        if (!gates.orderCreateEnabled) {
+        if (!manualCreateOpen) {
           await expectApiError(
             createOrder(
               admin.client,
@@ -500,6 +526,114 @@ describe('release regression: settings, actors, gates and rollback across the me
         );
       }
     );
+  });
+
+  describe('manual order creation gate against the shared order-write gate', () => {
+    it('opens the picker, capability and create only when both gates are on, and a replay of the same key writes nothing more', async () => {
+      const shop = await seedShop();
+      const manualAdmin = createReleaseHarness(db, GATES_OPEN_MANUAL).sideFor(seller);
+      const defaultAdmin = createReleaseHarness(db, GATES_OPEN).sideFor(seller);
+
+      // Secure default: the shared gates alone never advertise or open manual creation.
+      expect(
+        await getWorkspaceWriteCapabilities(defaultAdmin.client, seller.workspaceId)
+      ).toMatchObject({ canCreateOrder: false, canCreateProduct: true, canAdjustStock: true });
+
+      expect(
+        await getWorkspaceWriteCapabilities(manualAdmin.client, seller.workspaceId)
+      ).toMatchObject({ canCreateOrder: true, canCreateProduct: true, canAdjustStock: true });
+      const picked = await searchOrderCustomers(manualAdmin.client, seller.workspaceId, {
+        search: 'Asha',
+      });
+      expect(picked.items.map((item) => item.customerId)).toEqual([shop.customerId]);
+
+      const before = await snapshotRelease(db);
+      const idempotencyKey = createIdempotencyKey();
+      const input = {
+        customerId: shop.customerId,
+        lines: [{ variantId: shop.variantId, quantity: 1, discountMinor: 0 }],
+        shippingMinor: 0,
+        shippingAddress: SHIPPING_ADDRESS,
+      };
+      const created = await createOrder(manualAdmin.client, seller.workspaceId, input, {
+        idempotencyKey,
+      });
+      expect(created).toMatchObject({ replayed: false, order: { status: 'new' } });
+      const afterCreate = await snapshotRelease(db);
+      expect(afterCreate.orders).toHaveLength(before.orders.length + 1);
+      // Creating an order reserves nothing: stock only moves at confirmation.
+      expect(afterCreate.variants).toEqual(before.variants);
+      expect(afterCreate.movements).toEqual(before.movements);
+
+      const replay = await createOrder(manualAdmin.client, seller.workspaceId, input, {
+        idempotencyKey,
+      });
+      expect(replay).toMatchObject({ replayed: true, order: { id: created.order.id } });
+      expect(await snapshotRelease(db)).toEqual(afterCreate);
+    });
+
+    it('keeps the order lifecycle open under the shared gate alone and closes it under the manual gate alone, refusing create in both', async () => {
+      const shop = await seedShop();
+      const confirmable = await placeOrder(shop);
+      const refusedWhileGated = await placeOrder(shop);
+      const sharedOnly = createReleaseHarness(db, {
+        ...GATES_CLOSED,
+        orderCreateEnabled: true,
+      }).sideFor(seller);
+      const manualOnly = createReleaseHarness(db, {
+        ...GATES_CLOSED,
+        manualOrderCreateEnabled: true,
+      }).sideFor(seller);
+      const createInput = {
+        customerId: shop.customerId,
+        lines: [{ variantId: shop.variantId, quantity: 1, discountMinor: 0 }],
+        shippingMinor: 0,
+        shippingAddress: SHIPPING_ADDRESS,
+      };
+      const before = await snapshotRelease(db);
+
+      // Manual gate alone: neither creating nor advancing an order is open (lifecycle follows the shared gate).
+      await expectApiError(
+        createOrder(manualOnly.client, seller.workspaceId, createInput, {
+          idempotencyKey: createIdempotencyKey(),
+        }),
+        503,
+        API_ERROR_CODES.SERVICE_UNAVAILABLE
+      );
+      await expectApiError(
+        confirmOrder(manualOnly.client, {
+          workspaceId: seller.workspaceId,
+          orderId: refusedWhileGated,
+        }),
+        503,
+        API_ERROR_CODES.SERVICE_UNAVAILABLE
+      );
+      // Shared gate alone: create is still refused, with the key unspent, but an existing order can be confirmed.
+      await expectApiError(
+        createOrder(sharedOnly.client, seller.workspaceId, createInput, {
+          idempotencyKey: createIdempotencyKey(),
+        }),
+        503,
+        API_ERROR_CODES.SERVICE_UNAVAILABLE
+      );
+      expect(await snapshotRelease(db)).toEqual(before);
+      for (const side of [sharedOnly, manualOnly]) {
+        expect(await getWorkspaceWriteCapabilities(side.client, seller.workspaceId)).toMatchObject({
+          canCreateOrder: false,
+        });
+      }
+
+      const confirmed = await confirmOrder(sharedOnly.client, {
+        workspaceId: seller.workspaceId,
+        orderId: confirmable,
+      });
+      expect(confirmed).toMatchObject({ id: confirmable, status: 'confirmed' });
+      const after = await snapshotRelease(db);
+      expect(after.orders).toHaveLength(before.orders.length);
+      expect(after.orders.find((order) => order.id === refusedWhileGated)).toEqual(
+        before.orders.find((order) => order.id === refusedWhileGated)
+      );
+    });
   });
 
   describe('atomic rollback and unchanged state', () => {

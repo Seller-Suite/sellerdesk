@@ -145,6 +145,7 @@ describe('composed app: catalog, create, confirm and cancel over HTTP (real Post
         findMembership,
         createOrder: (request) => createManualOrder(db, request),
         createEnabled: gates.orders,
+        manualCreateEnabled: gates.orders,
         listOrders: (request) => listOrders(db, request),
         readOrder: (request) => getOrder(db, request),
         confirmOrder: (request) => confirmOrder(db, request),

@@ -1,7 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import type { OrderTarget } from '../../src/api/orderRequests';
-import { orderDetailQueryKey } from '../../src/hooks/orderQueryKeys';
+import type { ReturnPositionResponse } from '@repo/contracts';
+import { useQueryClient } from '@tanstack/react-query';
+
+import { orderDetailQueryKey, returnPositionQueryKey } from '../../src/hooks/orderQueryKeys';
 import { useOrderStep } from '../../src/hooks/useOrderStep';
 import { useRecordLedgerEntry } from '../../src/hooks/useRecordLedgerEntry';
 import { useRestockReturn } from '../../src/hooks/useRestockReturn';
@@ -15,6 +18,7 @@ import {
   buildOrderTarget,
   buildPublicOrder,
   buildRestockResult,
+  buildReturnPosition,
   LEDGER_RESULT,
   LINE_ID,
   SECOND_USER_ID,
@@ -49,9 +53,20 @@ const MUTATIONS = [
   {
     name: 'useRestockReturn',
     useUnderTest: (target: OrderTarget) => {
-      const mutation = useRestockReturn(target);
+      const queryClient = useQueryClient();
+      const key = returnPositionQueryKey(target);
+      const mutation = useRestockReturn(target, {
+        isLive: () => true,
+        verifiedPosition: () => queryClient.getQueryData<ReturnPositionResponse>(key) ?? null,
+        check: () => null,
+      });
       return {
-        send: () => mutation.mutate([{ orderItemId: LINE_ID, quantity: 1 }]),
+        send: () => {
+          // The record would have verified the position afresh; seed it so the guard can vouch for it.
+          queryClient.setQueryDefaults(key, { gcTime: Infinity });
+          queryClient.setQueryData(key, buildReturnPosition());
+          mutation.mutate([{ orderItemId: LINE_ID, quantity: 1 }]);
+        },
         mutation,
       };
     },

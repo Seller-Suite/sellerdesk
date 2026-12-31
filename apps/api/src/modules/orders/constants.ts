@@ -4,6 +4,7 @@ export const ORDERS_ROUTE_SEGMENT = 'orders';
 
 export const ORDER_MESSAGES = {
   WRITES_DISABLED: 'Changing orders is not available yet.',
+  MANUAL_CREATE_DISABLED: 'Creating orders is not available yet.',
   CLIENT_UPGRADE_REQUIRED:
     'This order uses a fulfilment method this version of the app cannot show or change. Update the app to continue.',
   VALIDATION_FAILED: 'Check the order details.',

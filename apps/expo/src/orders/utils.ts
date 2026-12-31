@@ -17,3 +17,11 @@ export function formatOrderStatus(value: string): string {
 export function isOrderReadRefusal(error: unknown): boolean {
   return error instanceof ApiError && ORDER_READ_REFUSAL_STATUSES.includes(error.status);
 }
+
+/** Raised when a read is requested or returns after its instance or authorization visit was retired. */
+export class StaleOrdersReadError extends Error {
+  constructor() {
+    super('Orders read retired.');
+    this.name = 'StaleOrdersReadError';
+  }
+}
