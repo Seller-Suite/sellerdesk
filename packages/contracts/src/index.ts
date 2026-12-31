@@ -206,3 +206,5 @@ export * from './workspaceMembers';
 
 export * from './aiCopilot/constants';
 export * from './aiCopilot/proposal';
+
+export * from './inboxAssignment';

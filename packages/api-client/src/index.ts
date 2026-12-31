@@ -75,3 +75,15 @@ export {
 } from './workspaceMembers';
 
 export { AiProposalScopeError, requestAiProposal } from './aiCopilot';
+
+export {
+  ASSIGNMENT_RESPONSE_MISMATCH_MESSAGE,
+  AssignmentResponseMismatchError,
+  changeConversationAssignment,
+  createInboxAssignmentClient,
+  getConversationAssignment,
+  listAssignableMembers,
+  type AssignmentRequestOptions,
+  type ConversationScope,
+  type InboxAssignmentClient,
+} from './inboxAssignment';
