@@ -86,7 +86,13 @@ export function createAuthenticatedFetch(
 
   // Sends only current session credentials, bypasses caches and reacts to a current 401 without replaying it.
   const authenticatedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    // Fetch treats an explicit null override as detached from the Request's inherited signal.
+    const signal =
+      init?.signal !== undefined
+        ? init.signal
+        : input instanceof Request
+          ? input.signal
+          : undefined;
     requireActiveRequest(signal);
     const headers = mergeRequestHeaders(input, init);
     // A reused Request or caller-supplied init must not carry an earlier account's Cookie.

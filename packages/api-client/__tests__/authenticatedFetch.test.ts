@@ -327,6 +327,34 @@ describe('private authenticated transport boundary', () => {
     expect(baseFetch).not.toHaveBeenCalled();
   });
 
+  it('keeps an explicit null or active signal override distinct from an inherited aborted Request signal', async () => {
+    const retired = new AbortController();
+    const active = new AbortController();
+    retired.abort();
+    const request = new Request('http://api.test/private', { signal: retired.signal });
+    const baseFetch = createFetchMock();
+    const getCookie = jest.fn(() => 'session=current');
+    const authenticatedFetch = createAuthenticatedFetch(
+      { usesBrowserCookies: false, getCookie },
+      baseFetch
+    );
+
+    await expect(authenticatedFetch(request, { signal: undefined })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(getCookie).not.toHaveBeenCalled();
+    expect(baseFetch).not.toHaveBeenCalled();
+
+    await authenticatedFetch(request, { signal: null });
+    expect(baseFetch).toHaveBeenCalledTimes(1);
+    expect(baseFetch.mock.calls[0]?.[1]?.signal).toBeNull();
+
+    await authenticatedFetch(request, { signal: active.signal });
+    expect(baseFetch).toHaveBeenCalledTimes(2);
+    expect(baseFetch.mock.calls[1]?.[1]?.signal).toBe(active.signal);
+    expect(getCookie).toHaveBeenCalledTimes(2);
+  });
+
   it('retires a pending native cookie lookup promptly without dispatching its late result', async () => {
     const controller = new AbortController();
     const baseFetch = createFetchMock();

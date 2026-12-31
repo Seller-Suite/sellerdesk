@@ -15,6 +15,7 @@ import {
   useInboxFilters,
   useInboxSearch,
 } from '../filters';
+import { useInboxRefreshCoordinator } from '../lifecycle/inboxRefreshBoundary';
 import { InboxScreen } from '../inboxScreen';
 
 import { ConversationDetail } from './conversationDetail';
@@ -30,6 +31,7 @@ type ReceivedInboxProps = { scope: InboxScope };
 export function ReceivedInbox({ scope }: ReceivedInboxProps) {
   const isWide = useIsWideLayout();
   const queryClient = useQueryClient();
+  const lifecycle = useInboxRefreshCoordinator();
   const { top } = useSafeAreaInsets();
   const [tab, setTab] = useState<InboxTab>(InboxTab.ALL);
   const [selectedId, setSelectedId] = useState<string>();
@@ -87,13 +89,16 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
   const renderEpoch = query.epoch;
   // True only while this exact reader epoch is the registered one and the visit is open and not refused.
   const isReaderCurrent = (epoch: number) =>
-    listVisit.isCurrent() && rendered.current.epoch === epoch;
+    listVisit.isCurrent() &&
+    (!lifecycle || lifecycle.isActive()) &&
+    rendered.current.epoch === epoch;
 
   // Reloads the list, the counts and the open thread together, so a refresh never leaves the thread behind the list.
   // A handler kept from an earlier epoch, a retired visit or an unregistered reader dispatches nothing.
   function refreshInbox() {
     if (!isReaderCurrent(renderEpoch)) return;
-    void queryClient.invalidateQueries({ queryKey: inboxKeys.scope(scope) });
+    if (lifecycle) lifecycle.requestRefresh();
+    else void queryClient.invalidateQueries({ queryKey: inboxKeys.scope(scope) });
   }
 
   // Opens a thread only for a row this render drew, in this exact reader epoch, while the visit is open.
@@ -106,14 +111,21 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
   // A thread that no longer exists here is closed and the list is refreshed. Its own reads are collected as soon as it unmounts.
   const handleThreadGone = useCallback(
     (conversationId: string) => {
-      if (!listVisit.isCurrent() || rendered.current.epoch === -1) return;
+      if (
+        !listVisit.isCurrent() ||
+        (lifecycle && !lifecycle.isActive()) ||
+        rendered.current.epoch === -1
+      )
+        return;
       setSelectedId((current) => (current === conversationId ? undefined : current));
       setNotice(receivedStrings.threadGone);
-      void queryClient.invalidateQueries({
-        queryKey: [...inboxKeys.scope(scope), 'conversations'],
-      });
+      if (lifecycle) lifecycle.requestRefresh();
+      else
+        void queryClient.invalidateQueries({
+          queryKey: [...inboxKeys.scope(scope), 'conversations'],
+        });
     },
-    [queryClient, scope, listVisit]
+    [queryClient, scope, listVisit, lifecycle]
   );
 
   // Going offline drops every cached read of this visit, so nothing stale can be shown or marked read once the connection returns.

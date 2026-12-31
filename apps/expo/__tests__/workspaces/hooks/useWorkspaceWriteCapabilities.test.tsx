@@ -314,14 +314,13 @@ it('refuses a replaced QueryClient provider until the original client is restore
   await act(async () => replacement.clear());
 });
 
-it('retains a delayed 401 across session refetch cancellation and never exposes a newer success from the same visit', async () => {
+it('latches an already-received 401 before its shared recheck settles when session refetch cancels the caller', async () => {
   const recheck = deferred<void>();
   const onUnauthorized = jest.fn(() => recheck.promise);
   const fetchMock = jest
     .fn()
     .mockImplementationOnce(async () => response())
     .mockImplementationOnce(async () => refusal(401))
-    .mockImplementationOnce(async () => response())
     .mockImplementationOnce(async () => response());
   const { result, rerender } = await setup(fetchMock, props, {
     usesBrowserCookies: true,
@@ -339,22 +338,93 @@ it('retains a delayed 401 across session refetch cancellation and never exposes 
   await rerender(props);
   expect(result.current.capability).toBeNull();
   expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+  // The HTTP refusal is already known. Cancellation of this caller's shared recheck
+  // wait preserves its status immediately, without returning the retired response body.
+  await waitFor(() =>
+    expect(result.current.error).toMatchObject({
+      status: 401,
+      code: 'unknown_error',
+      message: 'Request failed',
+    })
+  );
+  expect(await refreshing).toBeNull();
+  mockSession = session();
+  await rerender(props);
+  expect(result.current.capability).toBeNull();
+  expect(oldCurrent(oldProof)).toBe(false);
+  expect(await result.current.refresh()).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await act(async () => recheck.resolve());
+  expect(result.current.error).toMatchObject({ status: 401 });
+  expect(result.current.capability).toBeNull();
+  expect(await result.current.refresh()).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await rerender({ ...props, visitId: 'new-visit' });
+  await waitFor(() => expect(result.current.canCreateOrder).toBe(true));
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(onUnauthorized).toHaveBeenCalledTimes(1);
+});
+
+it('retains a genuinely late transport 401 after a newer same-visit read starts without rechecking the retired caller', async () => {
+  const oldResponse = deferred<Response>();
+  const newerResponse = deferred<Response>();
+  const onUnauthorized = jest.fn();
+  const fetchMock = jest
+    .fn()
+    .mockImplementationOnce(async () => response())
+    .mockImplementationOnce(() => oldResponse.promise)
+    .mockImplementationOnce(() => newerResponse.promise)
+    .mockImplementationOnce(async () => response());
+  const { result, rerender } = await setup(fetchMock, props, {
+    usesBrowserCookies: true,
+    onUnauthorized,
+  });
+  await waitFor(() => expect(result.current.canCreateOrder).toBe(true));
+  const oldProof = result.current.capability;
+  const oldCurrent = result.current.isCurrent;
+  let refreshing!: Promise<WorkspaceWriteCapabilities | null>;
+  await act(async () => {
+    refreshing = result.current.refresh();
+  });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  mockSession = { ...session(), isRefetching: true };
+  await rerender(props);
+  expect(result.current.capability).toBeNull();
+  expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
   mockSession = session();
   await rerender(props);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
   expect(result.current.capability).toBeNull();
   expect(oldCurrent(oldProof)).toBe(false);
-  await act(async () => {
-    recheck.resolve();
-  });
-  await waitFor(() => expect(result.current.error).toMatchObject({ status: 401 }));
+  // The synthetic underlying transport ignores abort and returns an actual refusal later.
+  await act(async () =>
+    oldResponse.resolve(
+      Response.json(
+        { error: { code: 'denied', message: 'TEST-ONLY retired private failure' } },
+        { status: 401 }
+      )
+    )
+  );
+  await waitFor(() =>
+    expect(result.current.error).toMatchObject({
+      status: 401,
+      code: 'unknown_error',
+      message: 'Request failed',
+    })
+  );
+  expect(onUnauthorized).not.toHaveBeenCalled();
   expect(await refreshing).toBeNull();
+  await act(async () => newerResponse.resolve(response()));
   expect(result.current.capability).toBeNull();
+  expect(result.current.canCreateOrder).toBe(false);
+  expect(result.current.canCreateProduct).toBe(false);
+  expect(result.current.canAdjustStock).toBe(false);
   expect(await result.current.refresh()).toBeNull();
   expect(fetchMock).toHaveBeenCalledTimes(3);
   await rerender({ ...props, visitId: 'new-visit' });
   await waitFor(() => expect(result.current.canCreateOrder).toBe(true));
   expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(onUnauthorized).not.toHaveBeenCalled();
 });
 
 it('fresh proof invalidates the old currency and rejects unsupported monetary availability', async () => {

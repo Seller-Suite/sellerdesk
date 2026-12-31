@@ -1,6 +1,7 @@
 import { listInboxConversations, type ApiClient } from '@repo/api-client';
 import type { InboxConversationsPage, InboxTab } from '@repo/contracts';
 import {
+  onlineManager,
   useInfiniteQuery,
   useQueryClient,
   type InfiniteData,
@@ -8,6 +9,12 @@ import {
 } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { refreshInboxFirstPage } from '../lifecycle/firstPage';
+import {
+  useInboxRefreshActive,
+  useInboxRefreshCoordinator,
+  useInboxRefreshTarget,
+} from '../lifecycle/inboxRefreshBoundary';
 import { searchInboxConversations } from '../received/api';
 import { isRefusalError } from '../received/visit';
 
@@ -76,6 +83,8 @@ export function useInboxConversationList({
   generation,
 }: InboxConversationListParams) {
   const queryClient = useQueryClient();
+  const lifecycle = useInboxRefreshCoordinator();
+  const lifecycleActive = useInboxRefreshActive();
   const instance = useId();
   const boundMember = useRef<string | undefined>(undefined);
   const { channelId, from, to } = filters;
@@ -131,65 +140,75 @@ export function useInboxConversationList({
       to,
     ]
   );
+  const readPage = async (pageParam: string | undefined, signal: AbortSignal) => {
+    // Live means: still this mounted reader's epoch, ready, an open visit and an unaborted request.
+    const isLive = () =>
+      !signal.aborted &&
+      ready &&
+      (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline())) &&
+      live.current.mounted &&
+      live.current.epoch === epoch &&
+      visit.isCurrent();
+    if (!isLive()) throw new StaleInboxReadError();
+    try {
+      // A search goes only through the POST body helper; the GET list never carries a term.
+      const page =
+        search === undefined
+          ? await listInboxConversations(
+              client,
+              workspaceId,
+              { limit: INBOX_LIST_PAGE_SIZE, cursor: pageParam, tab, channelId, from, to },
+              { signal }
+            )
+          : await searchInboxConversations(
+              client,
+              workspaceId,
+              {
+                q: search,
+                limit: INBOX_LIST_PAGE_SIZE,
+                cursor: pageParam,
+                tab,
+                channelId,
+                from,
+                to,
+              },
+              { signal }
+            );
+      // A late success from a retired read is dropped before it can touch rows or the member binding.
+      if (!isLive()) throw new StaleInboxReadError();
+      // Rows must belong to the chosen channel as well as the server-verified workspace.
+      if (
+        channelId &&
+        page.items.some((item) => item.channelId.toLowerCase() !== channelId.toLowerCase())
+      )
+        throw new Error('Unexpected conversation page.');
+      // Every page of one visit belongs to the same server-resolved member; a change is an identity break.
+      const memberId = page.counts.currentMemberId;
+      if (boundMember.current && boundMember.current !== memberId) {
+        visit.refuse();
+        throw new Error('Unexpected conversation member.');
+      }
+      boundMember.current = memberId;
+      return page;
+    } catch (error) {
+      // A late denial from the same identity still latches it, even when its read has been retired.
+      if (isRefusalError(error)) visit.refuse();
+      throw error;
+    }
+  };
   const query = useInfiniteQuery({
     queryKey,
-    enabled: ready && !visit.refused,
+    enabled: ready && !visit.refused && lifecycleActive,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam, signal }) => {
-      // Live means: still this mounted reader's epoch, ready, an open visit and an unaborted request.
-      const isLive = () =>
-        !signal.aborted &&
-        ready &&
-        live.current.mounted &&
-        live.current.epoch === epoch &&
-        visit.isCurrent();
-      if (!isLive()) throw new StaleInboxReadError();
-      try {
-        // A search goes only through the POST body helper; the GET list never carries a term.
-        const page =
-          search === undefined
-            ? await listInboxConversations(
-                client,
-                workspaceId,
-                { limit: INBOX_LIST_PAGE_SIZE, cursor: pageParam, tab, channelId, from, to },
-                { signal }
-              )
-            : await searchInboxConversations(
-                client,
-                workspaceId,
-                {
-                  q: search,
-                  limit: INBOX_LIST_PAGE_SIZE,
-                  cursor: pageParam,
-                  tab,
-                  channelId,
-                  from,
-                  to,
-                },
-                { signal }
-              );
-        // A late success from a retired read is dropped before it can touch rows or the member binding.
-        if (!isLive()) throw new StaleInboxReadError();
-        // Rows must belong to the chosen channel as well as the server-verified workspace.
-        if (
-          channelId &&
-          page.items.some((item) => item.channelId.toLowerCase() !== channelId.toLowerCase())
-        )
-          throw new Error('Unexpected conversation page.');
-        // Every page of one visit belongs to the same server-resolved member; a change is an identity break.
-        const memberId = page.counts.currentMemberId;
-        if (boundMember.current && boundMember.current !== memberId) {
-          visit.refuse();
-          throw new Error('Unexpected conversation member.');
+    queryFn: ({ pageParam, signal }) => readPage(pageParam, signal),
+    ...(lifecycle
+      ? {
+          staleTime: Infinity,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+          networkMode: 'always' as const,
         }
-        boundMember.current = memberId;
-        return page;
-      } catch (error) {
-        // A late denial from the same identity still latches it, even when its read has been retired.
-        if (isRefusalError(error)) visit.refuse();
-        throw error;
-      }
-    },
+      : {}),
     // The cursor guard ends paging at the last page, at a cursor already requested (a server loop) and at the page cap.
     getNextPageParam: nextInboxPageParam,
     gcTime: 0,
@@ -212,16 +231,39 @@ export function useInboxConversationList({
   // A callback from an earlier epoch, an unmounted reader, a lost readiness or a closed visit does nothing.
   const isCurrent = () =>
     ready &&
+    (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline())) &&
     live.current.mounted &&
     live.current.epoch === epoch &&
     visit.isCurrent() &&
     !accessLost;
+  // The lifecycle's exact key uses only page 1 and never interrupts an active load-more.
+  const refreshHead = async (requestedAt?: number | null) => {
+    await refreshInboxFirstPage({
+      queryClient,
+      queryKey,
+      read: readPage,
+      next: nextInboxPageParam,
+      isCurrent,
+      requestedAt,
+    });
+  };
+  useInboxRefreshTarget(queryKey, {
+    refresh: refreshHead,
+    cancel: () => {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+    },
+  });
   const rows = useMemo(() => {
     if (accessLost) return [];
     const byId = new Map<string, Conversation>();
-    for (const page of query.data?.pages ?? []) for (const row of page.items) byId.set(row.id, row);
+    for (const page of query.data?.pages ?? []) {
+      for (const row of page.items) {
+        // During head-only refresh, the authoritative newest copy wins over a duplicate in a retained tail.
+        if (!lifecycle || !byId.has(row.id)) byId.set(row.id, row);
+      }
+    }
     return [...byId.values()];
-  }, [query.data, accessLost]);
+  }, [query.data, accessLost, lifecycle]);
   const pages = accessLost ? [] : (query.data?.pages ?? []);
   // Limited means the cap stopped a list that still had more: the last cursor is new but the loaded pages are at the cap.
   const limited =
@@ -237,7 +279,7 @@ export function useInboxConversationList({
   return {
     epoch,
     rows,
-    counts: pages.at(-1)?.counts,
+    counts: (lifecycle ? pages[0] : pages.at(-1))?.counts,
     isPending: query.isPending,
     isFetching: query.isFetching,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -263,10 +305,14 @@ export function useInboxConversationList({
       const state = readLiveListState(queryClient, queryKey);
       if (state.failedNextPage) {
         if (state.pageCount < INBOX_LIST_MAX_PAGES && state.idle) void query.fetchNextPage();
-      } else void query.refetch();
+      } else if (lifecycle) void refreshHead().catch(() => undefined);
+      else void query.refetch();
     },
     refresh: () => {
-      if (isCurrent()) void query.refetch();
+      if (isCurrent()) {
+        if (lifecycle) void refreshHead().catch(() => undefined);
+        else void query.refetch();
+      }
     },
   };
 }
