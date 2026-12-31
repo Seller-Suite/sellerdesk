@@ -413,4 +413,39 @@ describe('useCodeVerification', () => {
       expect(options.onVerified).not.toHaveBeenCalled();
     }
   );
+
+  it('treats a thrown verify as uncertain instead of accepting the code or retrying automatically', async () => {
+    const { options, view } = await renderVerification({
+      verifyCode: jest.fn().mockRejectedValue(new Error('TEST-ONLY lost verify')),
+    });
+    await typeCode(view, SAMPLE_CODE);
+    await submit(view);
+    expect(view.result.current.notice).toBe(
+      'Unable to connect. Check your internet connection and try again.'
+    );
+    expect(view.result.current.isVerifying).toBe(false);
+    expect(options.onVerified).not.toHaveBeenCalled();
+    expect(options.verifyCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('never retargets an old verify handler to a replaced action in the same challenge', async () => {
+    const former = jest.fn(async () => SUCCESS_RESULT);
+    const current = jest.fn(async () => SUCCESS_RESULT);
+    const onVerified = jest.fn();
+    const resendCode = jest.fn(async () => SUCCESS_RESULT);
+    const view = await renderHook(
+      ({ verifyCode }: { verifyCode: CodeVerificationOptions['verifyCode'] }) =>
+        useCodeVerification({ verifyCode, resendCode, onVerified }),
+      { initialProps: { verifyCode: former } }
+    );
+    await typeCode(view, SAMPLE_CODE);
+    const old = view.result.current.submitCode;
+    await view.rerender({ verifyCode: current });
+    await act(async () => old());
+    expect(former).not.toHaveBeenCalled();
+    expect(current).not.toHaveBeenCalled();
+    await submit(view);
+    expect(current).toHaveBeenCalledWith(SAMPLE_CODE);
+    expect(onVerified).toHaveBeenCalledTimes(1);
+  });
 });

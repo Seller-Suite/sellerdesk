@@ -71,10 +71,23 @@ jest.mock(
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
 
+const mockAccountApiClient = {};
+jest.mock('@repo/api-client', () => ({
+  ...jest.requireActual('@repo/api-client'),
+  useApiClient: () => mockAccountApiClient,
+}));
+
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: jest.fn(() => ({
-      data: { user: { id: 'user-seller-1', name: 'Asha Rao', email: 'asha@example.test' } },
+      data: {
+        user: { id: 'user-seller-1', name: 'Asha Rao', email: 'asha@example.test' },
+        session: { id: 'session-test', userId: 'user-seller-1' },
+      },
+      isPending: false,
+      isRefetching: false,
+      error: null,
+      refetch: jest.fn(),
     })),
     signOut: jest.fn(),
   },

@@ -1,17 +1,29 @@
 type SessionRefetch = () => Promise<unknown> | unknown;
+type Registration = { refetch: SessionRefetch };
 
-let refetchSession: SessionRefetch | null = null;
+let registration: Registration | null = null;
 
-// Registers the function that re-reads the Better Auth session; returns a cleanup that unregisters it.
+// Registers a unique visit, even when the same callback is reused by a later mount.
 export function registerSessionRefetch(refetch: SessionRefetch): () => void {
-  refetchSession = refetch;
+  const entry: Registration = { refetch };
+  registration = entry;
 
   return () => {
-    if (refetchSession === refetch) refetchSession = null;
+    if (registration === entry) registration = null;
   };
 }
 
-// Re-reads the session after the API answers 401 so an expired session signs the user out of the app.
+// Captures the current registration: a delayed 401 from an earlier visit cannot refresh its replacement.
+// Central transport owners can capture this at dispatch without changing the existing root adapter.
+export function captureSessionRecheck(): () => Promise<void> {
+  const entry = registration;
+  return async () => {
+    if (!entry || registration !== entry) return;
+    await entry.refetch();
+  };
+}
+
+// Re-reads the current session after a 401. The API transport owns its existing bounded coalescing/deadline.
 export async function recheckSession(): Promise<void> {
-  await refetchSession?.();
+  await captureSessionRecheck()();
 }

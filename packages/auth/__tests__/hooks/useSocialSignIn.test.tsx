@@ -135,4 +135,61 @@ describe('useSocialSignIn', () => {
     await act(async () => result.current.signInWith('facebook'));
     expect(current).toHaveBeenCalledWith('facebook');
   });
+
+  it('retires old provider controls across a configuration A-B-A and ignores a late failure from A', async () => {
+    let reject!: (error: Error) => void;
+    const action = jest
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, fail) => {
+            reject = fail;
+          })
+      )
+      .mockResolvedValue(SUCCESS_RESULT);
+    const { result, rerender } = await renderHook(
+      ({ providers }: { providers: readonly ('google' | 'facebook')[] }) =>
+        useSocialSignIn(providers, action),
+      { initialProps: { providers: BOTH_PROVIDERS } }
+    );
+    const old = result.current.signInWith;
+    let work: Promise<void> = Promise.resolve();
+    await act(async () => {
+      work = old('google');
+    });
+    await rerender({ providers: ['facebook'] });
+    await act(async () => {
+      reject(new Error('TEST-ONLY late failure'));
+      await work;
+    });
+    expect(result.current.error).toBeUndefined();
+    await rerender({ providers: BOTH_PROVIDERS });
+    await act(async () => old('facebook'));
+    expect(action).toHaveBeenCalledTimes(1);
+    await act(async () => result.current.signInWith('facebook'));
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it('never publishes a late rejected provider request once its owning hook unmounted', async () => {
+    let reject!: (error: Error) => void;
+    const action = jest.fn(
+      () =>
+        new Promise<typeof SUCCESS_RESULT>((_resolve, fail) => {
+          reject = fail;
+        })
+    );
+    const { result, unmount } = await renderHook(() => useSocialSignIn(BOTH_PROVIDERS, action));
+    const retained = result.current.signInWith;
+    let work: Promise<void> = Promise.resolve();
+    await act(async () => {
+      work = retained('google');
+    });
+    await unmount();
+    await act(async () => {
+      reject(new Error('TEST-ONLY late failure'));
+      await work;
+      await retained('facebook');
+    });
+    expect(action).toHaveBeenCalledTimes(1);
+  });
 });

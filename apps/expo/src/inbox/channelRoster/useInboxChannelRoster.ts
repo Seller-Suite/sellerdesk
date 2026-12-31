@@ -1,10 +1,15 @@
 import { listInboxChannelRoster, type ApiClient } from '@repo/api-client';
 import { INBOX_CHANNEL_ROSTER_MAX_PAGES, type InboxChannelRosterItem } from '@repo/contracts';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { InboxReadVisit } from '../filters/types';
 import { StaleInboxReadError } from '../filters/utils';
+import {
+  useInboxRefreshActive,
+  useInboxRefreshCoordinator,
+  useInboxRefreshTarget,
+} from '../lifecycle/inboxRefreshBoundary';
 import { isRefusalError } from '../received/visit';
 
 import type {
@@ -38,6 +43,8 @@ export function useInboxChannelRoster({
   ready,
 }: InboxChannelRosterParams): InboxChannelRosterView & { epoch: number } {
   const queryClient = useQueryClient();
+  const lifecycle = useInboxRefreshCoordinator();
+  const lifecycleActive = useInboxRefreshActive();
   const instance = useId();
   const prefixSignature = JSON.stringify(keyPrefix);
   const signature = JSON.stringify([prefixSignature, workspaceId, ready]);
@@ -62,12 +69,14 @@ export function useInboxChannelRoster({
   );
   const query = useQuery<InboxChannelRosterRead>({
     queryKey,
-    enabled: ready && !visit.refused,
+    enabled: ready && !visit.refused && lifecycleActive,
+    ...(lifecycle ? { networkMode: 'always' as const } : {}),
     queryFn: async ({ signal }) => {
       // Live means: still this mounted reader's epoch, ready, an open visit and an unaborted request.
       const isLive = () =>
         !signal.aborted &&
         ready &&
+        (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline())) &&
         live.current.mounted &&
         live.current.epoch === epoch &&
         visit.isCurrent();
@@ -98,7 +107,7 @@ export function useInboxChannelRoster({
     },
     gcTime: 0,
     retry: false,
-    staleTime: 0,
+    staleTime: lifecycle ? Infinity : 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -119,6 +128,7 @@ export function useInboxChannelRoster({
   // A callback from an earlier epoch, an unmounted reader, a lost readiness or a closed visit does nothing.
   const isCurrent = () =>
     ready &&
+    (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline())) &&
     live.current.mounted &&
     live.current.epoch === epoch &&
     visit.isCurrent() &&
@@ -140,8 +150,26 @@ export function useInboxChannelRoster({
   };
   // Asks for a fresh read only from the current epoch and only when none is already running.
   const refetchNow = () => {
-    if (isCurrent() && !query.isFetching) void query.refetch();
+    if (!isCurrent()) return;
+    if (lifecycle) {
+      if (queryClient.getQueryState(queryKey)?.fetchStatus === 'idle')
+        void query.refetch({ cancelRefetch: false });
+    } else if (!query.isFetching) void query.refetch();
   };
+  useInboxRefreshTarget(queryKey, {
+    refresh: async (requestedAt) => {
+      const state = queryClient.getQueryState(queryKey);
+      if (
+        isCurrent() &&
+        state?.fetchStatus === 'idle' &&
+        (requestedAt === null || state.status !== 'success' || state.dataUpdatedAt < requestedAt)
+      )
+        await query.refetch({ cancelRefetch: false });
+    },
+    cancel: () => {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+    },
+  });
   return {
     epoch,
     status,

@@ -1,3 +1,5 @@
+import { ApiClientProvider, createApiClient } from '@repo/api-client';
+
 import { InboxScreen } from '@/inbox/inboxScreen';
 import { ThemeModeProvider, ToastProvider, type ThemeModeStorage } from '@repo/ui';
 import { fireEvent, render, screen } from '@testing-library/react-native';
@@ -17,10 +19,22 @@ const WIDE_WIDTH = 1280;
 const NARROW_WIDTH = 393;
 const LG_BREAKPOINT_WIDTH = 1024;
 
+const mockFetch = jest.fn(async () => {
+  throw new Error('Unexpected synthetic API request');
+});
+const API_CLIENT = createApiClient('http://api.test', { fetch: mockFetch });
+
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: jest.fn(() => ({
-      data: { user: { id: 'user-seller-1', name: 'Asha Rao', email: 'asha@example.test' } },
+      data: {
+        user: { id: 'user-seller-1', name: 'Asha Rao', email: 'asha@example.test' },
+        session: { id: 'session-inbox-test', userId: 'user-seller-1' },
+      },
+      isPending: false,
+      isRefetching: false,
+      error: null,
+      refetch: jest.fn(),
     })),
     signOut: jest.fn(),
   },
@@ -60,7 +74,9 @@ async function renderInboxScreen(width: number) {
     return (
       <ThemeModeProvider storage={themeStorage}>
         <ToastProvider>
-          <ShellWrapper>{children}</ShellWrapper>
+          <ApiClientProvider client={API_CLIENT}>
+            <ShellWrapper>{children}</ShellWrapper>
+          </ApiClientProvider>
         </ToastProvider>
       </ThemeModeProvider>
     );
@@ -72,7 +88,10 @@ async function renderInboxScreen(width: number) {
 describe('InboxScreen', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    expect(mockFetch).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
   afterAll(() => setWindowWidth(NARROW_WIDTH));
 
   it('leaves out the masthead and the Inbox heading on wide screens, where the global header sits instead', async () => {
@@ -88,6 +107,7 @@ describe('InboxScreen', () => {
     await renderInboxScreen(NARROW_WIDTH);
 
     expect(screen.getByTestId('shell-header')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Account: Asha Rao' })).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'Inbox' })).toBeOnTheScreen();
     expect(screen.getByText('All your customer conversations')).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'Connect your first channel' })).toBeOnTheScreen();
