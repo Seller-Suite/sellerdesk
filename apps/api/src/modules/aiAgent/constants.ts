@@ -17,3 +17,16 @@ export const AGENT_HANDOFF_SUMMARIES = {
   catalog_unavailable: 'Product availability could not be checked. Please check stock manually.',
   item_unavailable: 'A requested item is not available in the requested quantity.',
 } as const;
+
+/** Fixed, non-sensitive messages for each way a proposal request is refused. */
+export const AI_COPILOT_MESSAGES = {
+  CONVERSATION_NOT_FOUND: 'Conversation not found.',
+  FORBIDDEN: 'You do not have access to the assistant.',
+  UNAUTHORIZED: 'Sign in again to use the assistant.',
+  WORKSPACE_NOT_FOUND: 'Workspace not found.',
+  NOT_CONFIGURED: 'The assistant is not set up for this workspace yet.',
+  NO_READABLE_MESSAGES: 'This conversation has no messages the assistant can read yet.',
+} as const;
+
+/** Match the unified inbox's catalog status values so a resolver row maps to the agent's own schema. */
+export const ARCHIVED_STATUS = 'archived';

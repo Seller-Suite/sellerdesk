@@ -1,5 +1,6 @@
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
+import { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
 import { createInventoryRoutes, readStockHistory } from './modules/inventory';
 import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
@@ -32,6 +33,8 @@ import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
 import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
+import { createAiAgentRoutes } from './modules/aiAgent/routes';
+import { createAgentConversationAccess } from './modules/aiAgent/repository';
 import { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import { changeMemberRole } from './modules/workspaceMembers/changeMemberRole';
 import { readMemberRoster } from './modules/workspaceMembers/readMemberRoster';
@@ -146,6 +149,11 @@ const inboxRoutes = createInboxRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
+const templateChooserRoutes = createTemplateChooserRoutes({
+  db,
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+});
 // Setup readiness reads presence flags only; it never receives a secret value or calls Meta.
 const receiptHealthRoutes = createReceiptHealthRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
@@ -219,6 +227,13 @@ const workspaceMemberRoutes = createWorkspaceMemberRoutes({
   removeMember: (request) => removeMember(db, request),
   writesEnabled: false,
 });
+// The copilot is draft-only and has no approved provider yet, so `agent` stays null and the route answers 503.
+const aiAgentRoutes = createAiAgentRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  conversationAccess: createAgentConversationAccess(db),
+  agent: null,
+});
 const app = createApp({
   webhookRoutes: metaWebhook({
     db,
@@ -228,6 +243,7 @@ const app = createApp({
   corsOrigins,
   authHandler: authRouter,
   inboxRoutes,
+  templateChooserRoutes,
   receiptHealthRoutes,
   productRoutes,
   workspaceRoutes,
@@ -237,6 +253,7 @@ const app = createApp({
   orderPaymentRoutes,
   workspaceMemberRoutes,
   inventoryRoutes,
+  aiAgentRoutes,
 });
 
 const server = Bun.serve({

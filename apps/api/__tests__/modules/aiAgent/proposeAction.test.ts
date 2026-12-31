@@ -3,7 +3,11 @@ import {
   MAX_DRAFT_QUANTITY,
   MAX_TEXT_LENGTH,
 } from '../../../src/modules/aiAgent/constants';
-import { AgentContextError, AgentTimeoutError } from '../../../src/modules/aiAgent/errors';
+import {
+  AgentAccessLostError,
+  AgentContextError,
+  AgentTimeoutError,
+} from '../../../src/modules/aiAgent/errors';
 import { proposeAgentAction } from '../../../src/modules/aiAgent/proposeAction';
 import type {
   AgentCatalogResolver,
@@ -387,5 +391,61 @@ describe('timeout helpers', () => {
     await expect(withTimeout(never, 10)).rejects.toBeInstanceOf(AgentTimeoutError);
     expect(clear).toHaveBeenCalledTimes(3);
     clear.mockRestore();
+  });
+});
+
+describe('proposeAgentAction: revalidate', () => {
+  it('runs after the history and before the provider, and again before the catalog read', async () => {
+    const order: string[] = [];
+    const { deps, provider, history, catalog } = build({
+      proposal: draft([{ variantId: variantA, quantity: 1 }]),
+    });
+    history.readHistory.mockImplementation(async () => {
+      order.push('history');
+      return [message];
+    });
+    provider.propose.mockImplementation(async () => {
+      order.push('provider');
+      return draft([{ variantId: variantA, quantity: 1 }]);
+    });
+    catalog.resolveVariants.mockImplementation(async () => {
+      order.push('catalog');
+      return [row()];
+    });
+    const revalidate = jest.fn(async () => {
+      order.push('check');
+    });
+    await proposeAgentAction({ ...deps, revalidate }, scope);
+    expect(order).toEqual(['history', 'check', 'provider', 'check', 'catalog']);
+  });
+
+  it('refuses before the provider when the first check fails, never turning it into a handoff', async () => {
+    const { deps, provider } = build();
+    const refusal = new AgentAccessLostError('unauthorized');
+    await expect(
+      proposeAgentAction({ ...deps, revalidate: jest.fn().mockRejectedValue(refusal) }, scope)
+    ).rejects.toBe(refusal);
+    expect(provider.propose).not.toHaveBeenCalled();
+  });
+
+  it('refuses before the catalog is read when the check after the provider fails', async () => {
+    const { deps, catalog } = build({ proposal: draft([{ variantId: variantA, quantity: 1 }]) });
+    const revalidate = jest
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new AgentAccessLostError('forbidden'));
+    await expect(proposeAgentAction({ ...deps, revalidate }, scope)).rejects.toMatchObject({
+      kind: 'forbidden',
+    });
+    expect(catalog.resolveVariants).not.toHaveBeenCalled();
+  });
+
+  it('does not run a check when the context is invalid, since the provider is never reached', async () => {
+    const { deps } = build({ history: [] });
+    const revalidate = jest.fn();
+    await expect(proposeAgentAction({ ...deps, revalidate }, scope)).rejects.toBeInstanceOf(
+      AgentContextError
+    );
+    expect(revalidate).not.toHaveBeenCalled();
   });
 });

@@ -106,12 +106,17 @@ export async function proposeAgentAction(
     throw new AgentContextError();
   }
 
+  // Access can change while the history was read, so authorize again before any provider is invoked.
+  await deps.revalidate?.();
+
   let proposal: unknown;
   try {
     proposal = await withTimeout((options) => deps.provider.propose(context, options), timeoutMs);
   } catch (error) {
     return systemHandoff(scope, providerFailureCause(error), 'unavailable_data');
   }
+  // The provider can be slow: authorize again before its output is used or the catalog is read.
+  await deps.revalidate?.();
   let action: AgentAction;
   try {
     action = validateAgentAction(scope, proposal).action;

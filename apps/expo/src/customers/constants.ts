@@ -13,6 +13,9 @@ export const NOT_PROVIDED = 'Not provided';
 
 export const CUSTOMER_MESSAGES = {
   loading: 'Loading customers…',
+  loadingProfile: 'Loading customer…',
+  profileOpened: 'Customer profile',
+  listShown: 'Customers',
   signedOut: 'Sign in and select a workspace to view customers.',
   forbidden: 'You do not have access to customers in this workspace.',
   emptyDirectory: 'No customers yet',

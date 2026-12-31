@@ -13,7 +13,7 @@ type MemberRowProps = {
   onRemove: (member: ManagedMember) => void;
 };
 
-/** Shows one member and only the actions the server says the signed-in member may take on them; the actions wrap on narrow screens. */
+/** Shows one member (announced as one summary, with the avatar hidden from assistive technology) and only the actions the server says the signed-in member may take on them; the actions wrap on narrow screens. */
 export function MemberRow({
   member,
   disabled,
@@ -22,12 +22,19 @@ export function MemberRow({
   onRemove,
 }: MemberRowProps) {
   const removeLabel = member.isCurrent ? MEMBERS_COPY.leave : MEMBERS_COPY.remove;
+  // One spoken summary per member, so the name is not read twice (avatar and text) and role and join date stay with it.
+  const summaryLabel = `${member.displayName}${member.isCurrent ? `, ${MEMBERS_COPY.you}` : ''}, ${ROLE_LABELS[member.role]}, ${MEMBERS_COPY.joined} ${formatJoinedDate(member.joinedAt)}`;
 
   return (
     <Card className="gap-3 md:flex-row md:items-center" testID={`member-row-${member.id}`}>
       <Box className="flex-1 flex-row items-center gap-3">
-        <Avatar name={member.displayName} />
-        <Box className="flex-1">
+        <Avatar
+          accessibilityElementsHidden
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          name={member.displayName}
+        />
+        <Box accessibilityLabel={summaryLabel} accessible className="flex-1">
           <Text variant="label">
             {member.displayName}
             {member.isCurrent ? ` (${MEMBERS_COPY.you})` : ''}

@@ -13,6 +13,7 @@ export function createApp({
   corsOrigins,
   authHandler,
   inboxRoutes,
+  templateChooserRoutes = new Hono<WorkspaceContext>(),
   productRoutes,
   workspaceRoutes,
   orderCustomerRoutes = new Hono<WorkspaceContext>(),
@@ -22,6 +23,7 @@ export function createApp({
   receiptHealthRoutes = new Hono<WorkspaceContext>(),
   workspaceMemberRoutes = new Hono<WorkspaceContext>(),
   inventoryRoutes = new Hono<WorkspaceContext>(),
+  aiAgentRoutes = new Hono<WorkspaceContext>(),
   webhookRoutes = new Hono<RequestContext>(),
 }: AppDependencies) {
   return new Hono<RequestContext>()
@@ -32,6 +34,7 @@ export function createApp({
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
     .route('/', inboxRoutes)
+    .route('/', templateChooserRoutes)
     .route('/', receiptHealthRoutes)
     .route('/', orderCustomerRoutes)
     .route('/', customerDirectoryRoutes)
@@ -40,6 +43,7 @@ export function createApp({
     .route('/', orderPaymentRoutes)
     .route('/', workspaceMemberRoutes)
     .route('/', inventoryRoutes)
+    .route('/', aiAgentRoutes)
     .route(WORKSPACES_BASE_PATH, workspaceRoutes);
 }
 
