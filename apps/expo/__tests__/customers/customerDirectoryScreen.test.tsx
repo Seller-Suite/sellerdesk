@@ -6,7 +6,7 @@ import { useEffect, useState, type PropsWithChildren } from 'react';
 import * as ReactNative from 'react-native';
 
 import { CustomerDirectoryScreen } from '@/customers/customerDirectoryScreen';
-import type { CustomerDirectoryReader } from '@/customers/types';
+import type { CustomerDirectoryReader, CustomerDirectoryScope } from '@/customers/types';
 
 import {
   TEST_CUSTOMER_ID,
@@ -399,10 +399,11 @@ describe('privacy and isolation', () => {
       .map((query) => query.queryKey);
     expect(keys.length).toBeGreaterThan(0);
     for (const key of keys)
-      expect(key.slice(0, 6)).toEqual([
+      expect(key.slice(0, 7)).toEqual([
         'customer-directory',
         'test-user',
         'test-session',
+        'test-user',
         0,
         'workspace-test-1',
         'inbox.read',
@@ -411,13 +412,18 @@ describe('privacy and isolation', () => {
 
   it('drops the old identity entirely when the workspace, user or permissions change', async () => {
     const { rerender } = await renderDirectory();
+    const widerPermissions: CustomerDirectoryScope = {
+      ...TEST_SCOPE,
+      permissions: ['inbox.read', 'orders.read'],
+    };
 
     for (const scope of [
       { ...TEST_SCOPE, workspaceId: 'workspace-test-2' },
       { ...TEST_SCOPE, userId: 'other-user' },
       { ...TEST_SCOPE, sessionId: 'other-session' },
+      { ...TEST_SCOPE, sessionUserId: 'other-session-user' },
       { ...TEST_SCOPE, clientRevision: 1 },
-      { ...TEST_SCOPE, permissions: ['inbox.read', 'orders.read'] },
+      widerPermissions,
     ]) {
       await rerender(<CustomerDirectoryScreen scope={TEST_SCOPE} ready reader={reader} />);
       await screen.findByRole('button', FIRST_ROW);

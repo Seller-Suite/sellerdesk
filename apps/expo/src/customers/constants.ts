@@ -1,7 +1,14 @@
-import { CUSTOMER_DIRECTORY_SEARCH_MAX, CUSTOMER_DIRECTORY_SEARCH_MIN } from '@repo/contracts';
+import {
+  CUSTOMER_DIRECTORY_SEARCH_MAX,
+  CUSTOMER_DIRECTORY_SEARCH_MIN,
+  type Permission,
+} from '@repo/contracts';
 
 /** The existing customer visibility permission (docs/unified-inbox/08: "customer panel"); no customers.read exists. */
 export const CUSTOMER_DIRECTORY_PERMISSIONS = ['inbox.read'] as const;
+
+/** The one permission that shows the erasure impact review on a profile; the server decides again on every read. */
+export const CUSTOMER_ERASURE_REVIEW_PERMISSION = 'customers.erase' satisfies Permission;
 
 export const CUSTOMER_SEARCH_MIN = CUSTOMER_DIRECTORY_SEARCH_MIN;
 export const CUSTOMER_SEARCH_MAX = CUSTOMER_DIRECTORY_SEARCH_MAX;
