@@ -3,6 +3,9 @@ import { Stack, usePathname, useRouter, type Href } from 'expo-router';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BUSINESS_SETTINGS_STRINGS } from '@/settings/constants';
+import { MEMBERS_COPY } from '@/workspaceMembers/constants';
+
 import { SHELL_BOTTOM_NAV_CLEARANCE, SHELL_MODULES } from './constants';
 import { ShellBottomNav } from './shellBottomNav';
 import { ShellCover } from './shellCover';
@@ -62,12 +65,18 @@ export function WorkspaceShell() {
               <Stack.Screen name="home" options={{ title: shellStrings.overviewScreenTitle }} />
               <Stack.Screen name="inbox" options={{ headerShown: false }} />
               <Stack.Screen name="orders" options={{ title: shellStrings.navOrders }} />
+              <Stack.Screen name="orders/[orderId]" options={{ title: shellStrings.navOrders }} />
               <Stack.Screen name="products" options={{ title: shellStrings.navProducts }} />
               <Stack.Screen name="inventory" options={{ title: shellStrings.navInventory }} />
               <Stack.Screen name="customers" options={{ title: shellStrings.navCustomers }} />
               <Stack.Screen
                 name="account-settings"
                 options={{ title: shellStrings.accountSettingsScreenTitle }}
+              />
+              <Stack.Screen name="members" options={{ title: MEMBERS_COPY.title }} />
+              <Stack.Screen
+                name="business-settings"
+                options={{ title: BUSINESS_SETTINGS_STRINGS.title }}
               />
               <Stack.Screen name="index" options={{ title: shellStrings.indexScreenTitle }} />
             </Stack>

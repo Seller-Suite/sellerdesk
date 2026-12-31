@@ -109,12 +109,40 @@ export function buildMobileNavItems(
   ];
 }
 
-// Key of the built module whose route is the current path, or undefined on a screen that belongs to no module.
+// Workspace screens that sit outside their module's own route but belong to it, by path and owning module key.
+// Keys, not routes, so the module's route can change without this list following.
+const SCREEN_MODULE_KEYS: Readonly<Record<string, string>> = {
+  '/members': 'settings',
+  '/business-settings': 'settings',
+};
+
+// The path without a trailing slash, so "/orders/" is the same screen as "/orders"; the root path stays "/".
+function trimTrailingSlash(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') || '/' : pathname;
+}
+
+// Key of the built module that owns the current path, or undefined on a screen that belongs to no module.
+// A path belongs to a module when it is the module's route, a screen below it ("/orders/o-1") or a listed screen of that module.
+// Matching is by whole path segment, so "/ordersx" does not belong to "/orders".
 export function resolveActiveModuleKey(
   modules: readonly ShellModule[],
   pathname: string
 ): string | undefined {
-  return getBuiltModules(modules).find((module) => module.href === pathname)?.key;
+  const path = trimTrailingSlash(pathname);
+  const builtModules = getBuiltModules(modules);
+  const ownerKey = SCREEN_MODULE_KEYS[path];
+  const listedModule = ownerKey
+    ? builtModules.find((module) => module.key === ownerKey)
+    : undefined;
+  if (listedModule) return listedModule.key;
+  const matches = builtModules.filter(
+    (module) =>
+      typeof module.href === 'string' &&
+      (path === trimTrailingSlash(module.href) ||
+        path.startsWith(`${trimTrailingSlash(module.href)}/`))
+  );
+  // The longest matching route wins, so a module nested under another still gets its own screens.
+  return matches.sort((a, b) => String(b.href).length - String(a.href).length)[0]?.key;
 }
 
 // Key that the mobile bar should highlight: the primary tab itself, or More when the open screen is in the More menu.

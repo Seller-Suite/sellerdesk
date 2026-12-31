@@ -287,6 +287,46 @@ describe('navigation model helpers', () => {
     expect(resolveActiveModuleKey(SHELL_MODULES, '/inventory')).toBe('inventory');
   });
 
+  it('keeps a module active on the screens below its route, matching whole path segments only', () => {
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/orders/o-1')).toBe('orders');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/orders/o-1/')).toBe('orders');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/orders/')).toBe('orders');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/ordersx')).toBeUndefined();
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/ordersx/o-1')).toBeUndefined();
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/order')).toBeUndefined();
+  });
+
+  it('prefers the longest matching route when one built module sits below another', () => {
+    const modules: ShellModule[] = [
+      builtModule('orders', { href: '/orders' }),
+      builtModule('returns', { href: '/orders/returns' }),
+    ];
+
+    expect(resolveActiveModuleKey(modules, '/orders/o-1')).toBe('orders');
+    expect(resolveActiveModuleKey(modules, '/orders/returns')).toBe('returns');
+    expect(resolveActiveModuleKey(modules, '/orders/returns/r-1')).toBe('returns');
+  });
+
+  it('keeps the settings module active on the members and business settings screens, by key rather than route', () => {
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/members')).toBe('settings');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/members/')).toBe('settings');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/business-settings')).toBe('settings');
+
+    const movedSettings: ShellModule[] = [builtModule('settings', { href: '/home' })];
+    expect(resolveActiveModuleKey(movedSettings, '/members')).toBe('settings');
+  });
+
+  it('names no module for these screens when the owning module is planned or absent, or for an unknown path', () => {
+    expect(resolveActiveModuleKey([plannedModule('settings')], '/members')).toBeUndefined();
+    expect(
+      resolveActiveModuleKey([builtModule('inbox', { href: '/inbox' })], '/members')
+    ).toBeUndefined();
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/members-x')).toBeUndefined();
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/unknown/screen')).toBeUndefined();
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/')).toBeUndefined();
+    expect(resolveActiveModuleKey(SHELL_MODULES, '')).toBeUndefined();
+  });
+
   it('highlights More when the open screen belongs to the More menu, and nothing otherwise', () => {
     const primary = [builtModule('inbox')];
     const more = [builtModule('settings', { mobileTab: 'more' })];
