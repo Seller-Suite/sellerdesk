@@ -71,3 +71,15 @@ export {
   type MemberChangeOptions,
   type WorkspaceMemberScope,
 } from './workspaceMembers';
+
+export {
+  ASSIGNMENT_RESPONSE_MISMATCH_MESSAGE,
+  AssignmentResponseMismatchError,
+  changeConversationAssignment,
+  createInboxAssignmentClient,
+  getConversationAssignment,
+  listAssignableMembers,
+  type AssignmentRequestOptions,
+  type ConversationScope,
+  type InboxAssignmentClient,
+} from './inboxAssignment';

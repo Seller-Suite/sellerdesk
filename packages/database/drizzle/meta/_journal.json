@@ -162,6 +162,13 @@
       "when": 1798622122970,
       "tag": "0022_stock_history_keyset_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798664071624,
+      "tag": "0023_inbox_assignment_revision",
+      "breakpoints": true
     }
   ]
 }
