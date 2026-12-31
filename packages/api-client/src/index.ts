@@ -64,6 +64,8 @@ export { listApprovedTemplates, type TemplateChooserFilters } from './templateCh
 
 export { getWorkspaceWriteCapabilities } from './workspaceWriteCapabilities';
 
+export { getCustomerErasureImpact, type CustomerPrivacyScope } from './customerPrivacy';
+
 export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from './adjustStock';
 
 export {
