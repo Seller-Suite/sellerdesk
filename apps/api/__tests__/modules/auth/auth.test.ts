@@ -7,6 +7,7 @@ import { createProductRoutes } from '../../../src/modules/products/routes';
 import { createFakeDatabase } from '../../utils/fakeDatabase';
 import { WorkspaceRole } from '@repo/contracts';
 import { randomUUID } from 'node:crypto';
+import { Hono } from 'hono';
 
 import { createApp } from '../../../src/app';
 import { metaWebhook } from '../../../src/webhooks/metaWebhook';
@@ -20,6 +21,8 @@ import { UNUSED_FULFILMENT_STEPS } from '../../utils/fulfilmentRouteStubs';
 const origin = 'http://localhost:8081';
 const productWorkspaceId = randomUUID();
 const productWorkspaceOrderId = randomUUID();
+// The session user the inbox reads revalidate: a real account id, since an actor that is not a UUID is refused.
+const inboxActorUserId = randomUUID();
 
 /** Rollout gates and member role for a composed app; every gate defaults to off. */
 type SetupOptions = { catalogEnabled?: boolean; ordersEnabled?: boolean; role?: WorkspaceRole };
@@ -30,14 +33,18 @@ function setupApp(memberId?: string, options: SetupOptions = {}) {
   const role = options.role ?? WorkspaceRole.AGENT;
   // Refunds need the owner or admin permission, so the payment router defaults to an owner.
   const ledgerRole = options.role ?? WorkspaceRole.OWNER;
+  // A read revalidates the actor in its own snapshot: first the active workspace, then the member's current role and join time
+  // (both rows belong to the authorized agent that findMembership names below), and only then the counts.
   const { db } = createFakeDatabase([
-    [{ joinedAt: new Date(0) }],
+    [{ status: 'active' }],
+    [{ role: WorkspaceRole.AGENT, joinedAt: new Date(0) }],
     [{ all: 0, unread: 0, resolved: 0, needsAction: 0 }],
   ]);
   const inboxRoutes = createInboxRoutes({
     db,
     outbound: { providerSends: true, sendMessage: jest.fn(), retryMessage: jest.fn() },
-    getSessionUser: async () => (memberId ? { id: 'user', name: 'Seller', role: 'user' } : null),
+    getSessionUser: async () =>
+      memberId ? { id: inboxActorUserId, name: 'Seller', role: 'user' } : null,
     findMembership: async () => (memberId ? { memberId, role: WorkspaceRole.AGENT } : null),
   });
   const productDb = createFakeDatabase([[], []]);
@@ -175,6 +182,32 @@ describe('auth routing', () => {
       needsAction: 0,
     });
     expect(authHandler).not.toHaveBeenCalled();
+  });
+  it('keeps refusing the inbox counts for an actor that is not the bound, active member', async () => {
+    const memberId = randomUUID();
+    const routes = (actorUserId: string, queue: unknown[]) => {
+      const { db, calls } = createFakeDatabase(queue);
+      const app = new Hono().route(
+        '/',
+        createInboxRoutes({
+          db,
+          outbound: { providerSends: true, sendMessage: jest.fn(), retryMessage: jest.fn() },
+          getSessionUser: async () => ({ id: actorUserId, name: 'Seller', role: 'user' }),
+          findMembership: async () => ({ memberId, role: WorkspaceRole.AGENT }),
+        })
+      );
+      return { app, calls };
+    };
+    const path = '/api/workspaces/' + randomUUID() + '/inbox/counts';
+    // A session user that is not an account id is refused before anything is read.
+    const notAnAccount = routes('user', []);
+    expect((await notAnAccount.app.request(path)).status).toBe(403);
+    expect(notAnAccount.calls).toHaveLength(0);
+    // A member row that is gone, removed or bound to another user is the same not-found as a non-member.
+    const unbound = routes(randomUUID(), [[{ status: 'active' }], []]);
+    const refused = await unbound.app.request(path);
+    expect(refused.status).toBe(404);
+    expect((await refused.json()).error.code).toBe('workspace_not_found');
   });
   it('serves order reads and both catalog reads while gated order create, confirm, cancel, payment and refund stay closed', async () => {
     const path = '/api/workspaces/' + productWorkspaceId + '/products';

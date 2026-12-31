@@ -52,6 +52,12 @@ export {
 export { searchOrderCustomers } from './customerPicker';
 export { getBusinessSettings, updateBusinessSettings } from './businessSettings';
 export { getCustomerDirectoryDetail, listCustomerDirectory } from './customerDirectory';
+export {
+  createCustomerSegmentClient,
+  listCustomerSegmentTags,
+  searchCustomerSegment,
+  type CustomerSegmentClient,
+} from './customerSegments';
 
 export {
   createProduct,
