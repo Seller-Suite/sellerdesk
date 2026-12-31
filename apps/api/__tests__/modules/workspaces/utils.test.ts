@@ -1,6 +1,7 @@
 import { AuditAction, PLAN_CATALOGUE, WorkspaceRole } from '@repo/contracts';
 
 import type { SessionUser } from '../../../src/middleware/types';
+import { WorkspaceListActorGoneError } from '../../../src/modules/workspaces/list/listWorkspaces';
 import { createWorkspacesDependencies } from '../../../src/modules/workspaces/utils';
 import { argsOf, createFakeDatabase } from '../../utils/fakeDatabase';
 import { MEMBER_ID, TEST_USER, WORKSPACE_ID } from '../../utils/workspaceTestApp';
@@ -47,13 +48,28 @@ describe('findMembership', () => {
 });
 
 describe('listWorkspaces', () => {
-  it("adds the role's permissions to each workspace", async () => {
-    const { dependencies } = setup([[{ ...workspaceRow, role: 'agent' }]]);
-    const [workspace] = await dependencies.listWorkspaces(TEST_USER.id);
+  const LISTED_USER_ID = '33333333-3333-4333-8333-333333333333';
+
+  it("adds the role's permissions to each workspace, after re-reading the account", async () => {
+    const { dependencies } = setup([
+      [{ id: LISTED_USER_ID }],
+      [{ ...workspaceRow, role: 'agent' }],
+    ]);
+    const [workspace] = await dependencies.listWorkspaces(LISTED_USER_ID);
 
     expect(workspace).toMatchObject({ id: WORKSPACE_ID, role: 'agent' });
     expect(workspace?.permissions).toContain('inbox.reply');
     expect(workspace?.permissions).not.toContain('channels.manage');
+  });
+
+  it('refuses, instead of listing nothing, when the account is no longer there', async () => {
+    const { dependencies, calls } = setup([[]]);
+
+    await expect(dependencies.listWorkspaces(LISTED_USER_ID)).rejects.toBeInstanceOf(
+      WorkspaceListActorGoneError
+    );
+    // Only the account was read; no membership is touched once it is gone.
+    expect(argsOf(calls, 'from')).toHaveLength(1);
   });
 });
 

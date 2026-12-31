@@ -6,7 +6,6 @@ import {
   WORKSPACE_NAME_MAX_LENGTH,
   WorkspaceRole,
   WorkspaceStatus,
-  type WorkspaceListItem,
 } from '@repo/contracts';
 import {
   auditEvents,
@@ -19,6 +18,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
 import { ensureBillingAccount, getWorkspaceLimit, lockBillingAccount } from '../entitlements/utils';
 import { DEFAULT_OWNER_DISPLAY_NAME, MEMBERS_LIST_LIMIT } from './constants';
+import { listWorkspacesForUser } from './list/listWorkspaces';
 import { createWriteCapabilitySnapshotReader } from './readWriteCapabilitySnapshot';
 import type { WorkspacesDependencies } from './types';
 
@@ -63,30 +63,9 @@ export function createWorkspacesDependencies(
 
     readWriteCapabilitySnapshot: createWriteCapabilitySnapshotReader(db),
 
-    /** Lists the workspaces the user actively belongs to, oldest membership first. */
+    /** Lists the workspaces the user actively belongs to, oldest membership first, after re-checking the account in the same snapshot. */
     async listWorkspaces(userId) {
-      const rows = await db
-        .select({
-          id: workspaces.id,
-          name: workspaces.name,
-          timezone: workspaces.timezone,
-          role: workspaceMembers.role,
-        })
-        .from(workspaceMembers)
-        .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-        .where(
-          and(
-            eq(workspaceMembers.userId, userId),
-            isNull(workspaceMembers.removedAt),
-            eq(workspaces.status, WorkspaceStatus.ACTIVE)
-          )
-        )
-        .orderBy(asc(workspaceMembers.joinedAt), asc(workspaces.id));
-
-      return rows.map((row): WorkspaceListItem => {
-        const role = toWorkspaceRole(row.role);
-        return { ...row, role, permissions: permissionsForRole(role) };
-      });
+      return listWorkspacesForUser(db, userId);
     },
 
     /** Creates a workspace and makes the caller its owner in one transaction; a full account returns its limit and count, a repeated key returns the first workspace, and the audit write is best-effort. */

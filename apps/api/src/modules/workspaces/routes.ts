@@ -15,6 +15,7 @@ import { requireWorkspace } from '../../middleware/requireWorkspace';
 import type { WorkspaceContext } from '../../middleware/types';
 import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { WORKSPACES_MESSAGES } from './constants';
+import { createWorkspaceListHandler } from './list/handler';
 import type { WorkspacesDependencies } from './types';
 import {
   resolveWorkspaceWriteCapabilities,
@@ -34,7 +35,7 @@ export function createWorkspaceRoutes({
 }: WorkspacesDependencies & { writeGates?: WorkspaceWriteGates }) {
   return new Hono<WorkspaceContext>()
     .use('*', requireAuth(getSessionUser))
-    .get('/', async (c) => c.json({ workspaces: await listWorkspaces(c.get('user').id) }))
+    .get('/', createWorkspaceListHandler(listWorkspaces))
     .post(
       '/',
       requireJsonBody,

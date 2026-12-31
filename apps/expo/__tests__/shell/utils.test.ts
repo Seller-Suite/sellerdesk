@@ -5,7 +5,12 @@ import {
   SWITCHER_CREATE_BUSINESS_KEY,
 } from '../../src/shell/constants';
 import { shellStrings } from '../../src/shell/strings';
-import type { BuiltShellModule, ShellModule } from '../../src/shell/types';
+import type {
+  BuiltShellModule,
+  SelectionState,
+  ShellModule,
+  WorkspaceSelectionStorage,
+} from '../../src/shell/types';
 import {
   buildBusinessMenuItems,
   buildMobileNavItems,
@@ -16,10 +21,15 @@ import {
   getMoreMenuModules,
   getPrimaryTabModules,
   isBuiltModule,
+  isSelectionForSignIn,
+  normalizeWorkspaceId,
   resolveActiveModuleKey,
+  resolveCoherentSessionId,
   resolveMobileActiveKey,
   resolveSelectedWorkspace,
+  serializeSelectionStorage,
 } from '../../src/shell/utils';
+import { createDeferred } from '../utils/deferredPromise';
 import { ACME_WORKSPACE, GLOBEX_WORKSPACE } from '../utils/shellTestProviders';
 
 // A built module with the given placement, for tests that need modules the shipped navigation does not have yet.
@@ -342,5 +352,274 @@ describe('navigation model helpers', () => {
 
     expect(resolveMobileActiveKey(primary, more, 'inbox')).toBe('inbox');
     expect(resolveMobileActiveKey(primary, more, 'settings')).toBe(SHELL_MORE_KEY);
+  });
+});
+
+describe('normalizeWorkspaceId', () => {
+  it('keeps a non-empty string and treats anything else as nothing saved', () => {
+    expect(normalizeWorkspaceId(ACME_WORKSPACE.id)).toBe(ACME_WORKSPACE.id);
+    expect(normalizeWorkspaceId('')).toBeNull();
+    expect(normalizeWorkspaceId(null)).toBeNull();
+    expect(normalizeWorkspaceId(undefined)).toBeNull();
+    expect(normalizeWorkspaceId(42)).toBeNull();
+    expect(normalizeWorkspaceId({ id: ACME_WORKSPACE.id })).toBeNull();
+  });
+});
+
+describe('serializeSelectionStorage', () => {
+  const KEY = buildSelectedWorkspaceStorageKey('user-seller-1');
+  const OTHER_KEY = buildSelectedWorkspaceStorageKey('user-other-2');
+
+  it('passes the key and the raw business id through unchanged, so older builds read the same value', async () => {
+    const values = new Map<string, string>();
+    const storage: WorkspaceSelectionStorage = {
+      read: jest.fn(async (storageKey) => values.get(storageKey) ?? null),
+      write: jest.fn(async (storageKey, workspaceId) => {
+        values.set(storageKey, workspaceId);
+      }),
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    await serialized.write(KEY, ACME_WORKSPACE.id);
+
+    expect(storage.write).toHaveBeenCalledWith(KEY, ACME_WORKSPACE.id);
+    expect(values.get(KEY)).toBe(ACME_WORKSPACE.id);
+    await expect(serialized.read(KEY)).resolves.toBe(ACME_WORKSPACE.id);
+    expect(storage.read).toHaveBeenCalledWith(KEY);
+  });
+
+  it('returns the same queue for the same storage, and a separate one for another storage', () => {
+    const storage: WorkspaceSelectionStorage = {
+      read: async () => null,
+      write: async () => undefined,
+    };
+    const anotherStorage: WorkspaceSelectionStorage = { ...storage };
+
+    expect(serializeSelectionStorage(storage)).toBe(serializeSelectionStorage(storage));
+    expect(serializeSelectionStorage(anotherStorage)).not.toBe(serializeSelectionStorage(storage));
+  });
+
+  it('lets the last write land last even when an earlier write is slow', async () => {
+    const landed: string[] = [];
+    const firstWrite = createDeferred<void>();
+    const storage: WorkspaceSelectionStorage = {
+      read: async () => null,
+      write: jest.fn(async (_storageKey, workspaceId) => {
+        if (workspaceId === ACME_WORKSPACE.id) await firstWrite.promise;
+        landed.push(workspaceId);
+      }),
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    const first = serialized.write(KEY, ACME_WORKSPACE.id);
+    const second = serialized.write(KEY, GLOBEX_WORKSPACE.id);
+    await Promise.resolve();
+    // The second write has not even started while the first is open.
+    expect(storage.write).toHaveBeenCalledTimes(1);
+
+    firstWrite.resolve();
+    await Promise.all([first, second]);
+
+    expect(landed).toEqual([ACME_WORKSPACE.id, GLOBEX_WORKSPACE.id]);
+  });
+
+  it('makes a read wait for the writes made before it, so it sees the latest saved value', async () => {
+    const values = new Map<string, string>();
+    const slowWrite = createDeferred<void>();
+    const storage: WorkspaceSelectionStorage = {
+      read: async (storageKey) => values.get(storageKey) ?? null,
+      write: async (storageKey, workspaceId) => {
+        await slowWrite.promise;
+        values.set(storageKey, workspaceId);
+      },
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    void serialized.write(KEY, GLOBEX_WORKSPACE.id);
+    const read = serialized.read(KEY);
+    slowWrite.resolve();
+
+    await expect(read).resolves.toBe(GLOBEX_WORKSPACE.id);
+  });
+
+  it('keeps the queue moving after a failed write, and reports the failure to that caller only', async () => {
+    const writes: string[] = [];
+    const storage: WorkspaceSelectionStorage = {
+      read: async () => null,
+      write: jest.fn(async (_storageKey, workspaceId) => {
+        if (workspaceId === ACME_WORKSPACE.id) throw new Error('keychain locked');
+        writes.push(workspaceId);
+      }),
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    const failed = serialized.write(KEY, ACME_WORKSPACE.id);
+    const next = serialized.write(KEY, GLOBEX_WORKSPACE.id);
+
+    await expect(failed).rejects.toThrow('keychain locked');
+    await expect(next).resolves.toBeUndefined();
+    expect(writes).toEqual([GLOBEX_WORKSPACE.id]);
+  });
+
+  it('does not make a read wait for another read', async () => {
+    const firstRead = createDeferred<string | null>();
+    let readCount = 0;
+    const storage: WorkspaceSelectionStorage = {
+      read: jest.fn(async () => {
+        readCount += 1;
+        return readCount === 1 ? firstRead.promise : GLOBEX_WORKSPACE.id;
+      }),
+      write: async () => undefined,
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    const hungRead = serialized.read(KEY);
+    await expect(serialized.read(KEY)).resolves.toBe(GLOBEX_WORKSPACE.id);
+
+    firstRead.resolve(null);
+    await hungRead;
+  });
+
+  it('turns a synchronous storage failure into a rejection instead of throwing', async () => {
+    const storage: WorkspaceSelectionStorage = {
+      read: () => {
+        throw new Error('no keychain');
+      },
+      write: async () => undefined,
+    };
+
+    await expect(serializeSelectionStorage(storage).read(KEY)).rejects.toThrow('no keychain');
+  });
+
+  it('does not make one key wait for another key', async () => {
+    const slowWrite = createDeferred<void>();
+    const storage: WorkspaceSelectionStorage = {
+      read: async () => null,
+      write: jest.fn(async (storageKey) => {
+        if (storageKey === KEY) await slowWrite.promise;
+      }),
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    void serialized.write(KEY, ACME_WORKSPACE.id);
+    await serialized.write(OTHER_KEY, GLOBEX_WORKSPACE.id);
+
+    expect(storage.write).toHaveBeenCalledWith(OTHER_KEY, GLOBEX_WORKSPACE.id);
+    slowWrite.resolve();
+  });
+});
+
+describe('resolveCoherentSessionId', () => {
+  it('names the session only when it belongs to the signed-in user', () => {
+    expect(
+      resolveCoherentSessionId({
+        user: { id: 'user-1' },
+        session: { id: 'session-1', userId: 'user-1' },
+      })
+    ).toBe('session-1');
+  });
+
+  it.each([
+    ['no data', null],
+    ['no user', { session: { id: 'session-1', userId: 'user-1' } }],
+    ['no session', { user: { id: 'user-1' } }],
+    ['a session without an id', { user: { id: 'user-1' }, session: { userId: 'user-1' } }],
+    [
+      'a session of another user',
+      { user: { id: 'user-1' }, session: { id: 'session-1', userId: 'user-2' } },
+    ],
+    ['an empty user id', { user: { id: '' }, session: { id: 'session-1', userId: '' } }],
+  ])('has no coherent session for %s', (_label, data) => {
+    expect(resolveCoherentSessionId(data)).toBeUndefined();
+  });
+});
+
+describe('isSelectionForSignIn', () => {
+  const client = {};
+  const selection: SelectionState = {
+    userId: 'user-1',
+    sessionId: 'session-1',
+    client,
+    generation: 0,
+    workspaceId: null,
+    isLoaded: false,
+  };
+
+  it('holds only for the same user, session and client', () => {
+    expect(isSelectionForSignIn(selection, 'user-1', { sessionId: 'session-1', client })).toBe(
+      true
+    );
+    expect(isSelectionForSignIn(selection, 'user-2', { sessionId: 'session-1', client })).toBe(
+      false
+    );
+    expect(isSelectionForSignIn(selection, 'user-1', { sessionId: 'session-2', client })).toBe(
+      false
+    );
+    expect(isSelectionForSignIn(selection, 'user-1', { sessionId: 'session-1', client: {} })).toBe(
+      false
+    );
+    expect(isSelectionForSignIn(selection, 'user-1', null)).toBe(false);
+  });
+
+  it('treats no host as no session and no client', () => {
+    const unboundSelection = { ...selection, sessionId: undefined, client: undefined };
+
+    expect(isSelectionForSignIn(unboundSelection, 'user-1', null)).toBe(true);
+  });
+});
+
+describe('serializeSelectionStorage guarded writes', () => {
+  const KEY = buildSelectedWorkspaceStorageKey('user-seller-1');
+
+  it('checks the guard when the write’s turn comes, not only when it is queued', async () => {
+    const firstWrite = createDeferred<void>();
+    const writes: string[] = [];
+    const storage: WorkspaceSelectionStorage = {
+      read: async () => null,
+      write: jest.fn(async (_storageKey, workspaceId) => {
+        if (workspaceId === ACME_WORKSPACE.id) await firstWrite.promise;
+        writes.push(workspaceId);
+      }),
+    };
+    const serialized = serializeSelectionStorage(storage);
+    let isCurrent = true;
+
+    const first = serialized.writeIfCurrent(KEY, ACME_WORKSPACE.id, () => true);
+    const second = serialized.writeIfCurrent(KEY, GLOBEX_WORKSPACE.id, () => isCurrent);
+    isCurrent = false;
+    firstWrite.resolve();
+
+    await expect(first).resolves.toBe(true);
+    await expect(second).resolves.toBe(false);
+    expect(writes).toEqual([ACME_WORKSPACE.id]);
+    expect(storage.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the order of the writes that are still current', async () => {
+    const writes: string[] = [];
+    const storage: WorkspaceSelectionStorage = {
+      read: async () => null,
+      write: async (_storageKey, workspaceId) => {
+        writes.push(workspaceId);
+      },
+    };
+    const serialized = serializeSelectionStorage(storage);
+
+    await Promise.all([
+      serialized.writeIfCurrent(KEY, ACME_WORKSPACE.id, () => true),
+      serialized.writeIfCurrent(KEY, GLOBEX_WORKSPACE.id, () => true),
+    ]);
+
+    expect(writes).toEqual([ACME_WORKSPACE.id, GLOBEX_WORKSPACE.id]);
+  });
+
+  it('does not touch storage when the guard is already false at the queue', async () => {
+    const storage: WorkspaceSelectionStorage = { read: async () => null, write: jest.fn() };
+
+    await expect(
+      serializeSelectionStorage(storage).writeIfCurrent(KEY, ACME_WORKSPACE.id, () => false)
+    ).resolves.toBe(false);
+
+    expect(storage.write).not.toHaveBeenCalled();
   });
 });
