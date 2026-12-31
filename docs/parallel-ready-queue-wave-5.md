@@ -1,0 +1,44 @@
+# Parallel ready queue — wave 5: foundation reliability
+
+Checkpoint: actual main `c9501525debf98859a96eae1bb2f54c256731f1b`; reverify current main before dispatch.
+Supplement to the [module roadmap](module-pr-roadmap.md), [Wave 2 and 3](parallel-ready-queue-wave-2.md) and [Wave 4](parallel-ready-queue-wave-4.md). These are planned complete modules, **not active workers or additional capacity**. Respect the owner’s 95M credit cap; prefer the existing isolated Wibey worktrees, do not launch speculative work or duplicate an existing owner. A ready source packet may be developed/tested independently; a central integration or provider/policy prerequisite stays queued.
+
+## W50 Authenticated route bootstrap and sign-out lifecycle — ready source; central host queued
+
+**Existing:** `apps/expo/src/app/_layout.tsx` gates routes from cached session user; `lib/sessionRecheck.ts` registers a session refresh for API 401; `shell/accountControl.tsx` calls sign-out and clears the query client on success. Session coherence, readiness and stale completion must be one authoritative boundary, not inferred from cached user alone.
+
+**Complete:** own `apps/expo/src/auth/utils.ts`, `lib/sessionRecheck.ts`, `shell/accountControl.tsx` and corresponding auth/shell/provider tests. Coordinate a single root-layout integration owner after W19 onboarding, W20 selection, W30 authoritative list and W32 global admin. Use coherent settled current user/session/actual client proof; retire scopes and cancel/purge private queries on confirmed identity change/refusal; fail closed without treating transient transport failure as conclusive logout. Exact-opening single-flight sign-out; an ambiguous outcome requires authoritative session reconciliation, never an automatic retry or clearing a later account’s cache. Preserve current authentication semantics and app storage/protocol identifiers. Test actual synthetic Better Auth/API responses and mounted route behavior, A→B→A, pending/refetch/error, 401, retained callbacks/late resolution, retry, accessible narrow/wide sign-out states. No real account action, credentials, new authentication policy or native install. Central host integration waits for the workspace owner.
+
+## W51 Sign-in challenge lifecycle — ready independently
+
+**Existing:** `packages/auth/src/screens/signInScreen.tsx`, `components/signInCodePanel`, `hooks/useSocialSignIn` and `apps/expo/src/auth/authActions.ts` already implement email challenge and social entry. Awaited challenge responses must not update a retired challenge/opening; the established server OTP/rate/expiry rules remain authoritative.
+
+**Complete:** own those auth package paths, the Expo sign-in route/transport bridge and their tests; coordinate W50 only at the actual settled-session navigation boundary. Bind send/resend/verify/social completions and retained callbacks to exact opening and current challenge. Single-flight and cancellation where supported; distinguish explicit rejection from uncertain transport without automatically sending another email or attempting another sign-in; successful current proof is required before navigation. Preserve recovery, email editing, focus, paste, screen-reader errors and responsive layout. Exercise synthetic successful/refused/late responses, changing email, resend/verify collision, social callback, teardown and account switch, including actual typed transport. No new identity provider, live mail, account login, real credentials or changes to OTP semantics.
+
+## W52 Authenticated request/response boundary — ready source; central mount queued
+
+**Existing:** `apps/api/src/middleware/{requireAuth,requireJsonBody,errorHandler,requestId,cors}.ts` and `packages/api-client/src/{client,errors}.ts` implement private responses, JSON parsing, correlation and error envelopes. The HTTP-exception path returns its message; the JSON guard clones/parses the request. Verify actual reachable behavior before changing it.
+
+**Complete:** own those middleware/client paths and boundary tests; one API app mount owner. Prove private no-store on authenticated success, refusal and error; generic unexpected errors with redacted diagnostics and generated safe correlation IDs. Validate malformed/type-invalid bodies, bounded responses and any existing route-specific body limits. Do not invent a new global size limit, error code, CORS policy or exception allowlist. Preserve existing strict typed error contract and abort behavior. Actual Hono synthetic transport acceptance for malformed requests, unauthorized/forbidden, failure/log correlation, retained/aborted client and UI safe error/retry behavior through an existing host. No production calls, secrets, dependency changes or bypass; shared changes require broad integration CI.
+
+## W53 Webhook receipt crash and recovery acceptance — ready synthetic
+
+**Existing:** `apps/api/src/modules/inbox/loops/{webhookDrain,inboxLoops}.ts`, current receipt repository and `receiveReceipt` implement WhatsApp claim fencing, lease expiry and retry/backoff. Product roadmap §3 requires reliable ingestion and dead-receipt evidence before intake. W40 owns readiness UI/health; W49 is distinct provider work.
+
+**Complete:** own the receipt worker/repository test boundary and dedicated disposable-PG acceptance tests; change runtime only for proved defects, with canonical Inbox owner. Verify exact workspace/channel/source binding, duplicate inbound/echo/status receipt, stale lease, process death and reclaim, old-worker fencing, held identity, retry exhaustion/dead state and shutdown. Commit-consistent redacted aggregate evidence through the existing receipt health reader; coordinate W40, do not duplicate its diagnostics. Synthetic signed fixtures and fake provider/clock only, dedicated local disposable PG, no real webhook, live route, worker activation, external send, receipt replay endpoint or invented retention/retry policy.
+
+## W54 Canonical Inbox focus, reconnect and polling lifecycle — source ready; mounted integration queued
+
+**Existing:** [frontend spec](unified-inbox/04-frontend.md) FE-D11 §5.6/TA-14 explicitly defines P0 focus/reconnect/online refetch of list page 1, open thread page 1/detail, counts and channels, with 20-second polling while active and visible. No push. Wait for the actual #147/W27 mounted integration and authoritative workspace readiness.
+
+**Complete:** own the canonical `packages/inbox` reader query/refresh layer and Expo Inbox lifecycle bridge; avoid composer/attachment/provider owners. Bind refresh to current session/client/workspace/visit, coalesce current refreshes without stale overwrite, pause on hidden/background/offline, purge retired scopes/refusals, refetch on recovery, preserve existing draft/pagination and empty/error semantics. Verify actual native AppState and web visibility adapters with fake timers, synthetic typed transport, mounted acceptance for focus/foreground/reconnect, exact query set, scope changes, failure/denial and late replies. No live provider, PII payload, push, external messages or changed polling semantics. Integration owner combines final source with the actual mounted reader.
+
+## W55 Hints-only realtime SSE — post-launch queued; no implementation now
+
+**Existing:** Unified Inbox DEC-8, database spec §3 and REL-04 define API-hosted authenticated SSE, Redis pub/sub and an injected realtime source, with polling fallback; native session transport SP-07 and revocation cadence remain prerequisites. P0 is polling (W54).
+
+**Complete after approval:** dedicated API stream/publisher, typed hints port and Expo client adapter; exact current actor/membership/topic binding, after-commit best-effort publication, no message content or PII, revocation/retired connections, reconnect/fallback and duplicate/out-of-order hint versions. Synthetic transport and local disposable backing services, native cookie/stream proof before claiming support, mounted UI tests preserve existing polling and refetch policy. Do not invent unresolved cadence or activate push, network connections, production Redis or provider credentials. No new migration unless independently approved and centrally sequenced.
+
+## Dispatch and evidence
+
+Reverify main and feature ownership before starting a lane. Keep large complete flow packets independent; hold shared startup, route adapters, exports, canonical host and migration journal behind their single owner. Keep W19/W20/W30 and #147/W27 integration boundaries together, never publish merely staged wiring as live. Every code PR requires exact source review, `@coderabbitai full review` once and fresh required CI before ordinary merge; fallback independent exact-head review if CodeRabbit unavailable. Installs only in approved cloud environment; all real account/provider actions, production routes/flags, deployment, spend and unapproved policies remain held. Report actual active workers and credit use separately.
