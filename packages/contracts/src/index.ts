@@ -197,6 +197,7 @@ export * from './orders/customerPicker';
 export * from './orders/catalogCreate';
 
 export * from './workspaceWriteCapabilities';
+export * from './customerPrivacy';
 
 export * from './orders/stockAdjustment';
 
@@ -206,5 +207,7 @@ export * from './workspaceMembers';
 
 export * from './aiCopilot/constants';
 export * from './aiCopilot/proposal';
+
+export * from './inboxAssignment';
 
 export * from './receiptHealth';

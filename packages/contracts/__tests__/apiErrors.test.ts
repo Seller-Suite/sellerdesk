@@ -23,6 +23,8 @@ describe('API_ERROR_CODES', () => {
         'sku_conflict',
         'stock_conflict',
         'order_version_conflict',
+        'assignment_conflict',
+        'assignee_unavailable',
         'retry_not_allowed',
         'connect_attempt_invalid',
         'window_expired',

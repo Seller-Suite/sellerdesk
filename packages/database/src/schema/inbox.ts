@@ -316,6 +316,7 @@ export const inboxConversations = pgTable(
     snoozedUntil: timestamp('snoozed_until', { withTimezone: true, precision: 3 }),
     priority: text('priority', { enum: domain.CONVERSATION_PRIORITIES }),
     assigneeMemberId: uuid('assignee_member_id'),
+    assignmentRevision: integer('assignment_revision').notNull().default(0),
     labels: text('labels').array().notNull().default([]),
     sortAt: timestamp('sort_at', { withTimezone: true, precision: 3 }).notNull(),
     lastIncomingAt: timestamp('last_incoming_at', { withTimezone: true, precision: 3 }),
@@ -355,6 +356,7 @@ export const inboxConversations = pgTable(
     }),
     check('inbox_conversations_status_valid', inList('status', domain.CONVERSATION_STATES)),
     check('inbox_conversations_priority_valid', inList('priority', domain.CONVERSATION_PRIORITIES)),
+    check('inbox_conversations_assignment_revision_valid', sql`assignment_revision>=0`),
     foreignKey({
       name: 'inbox_conversations_assignee_member_id_fk',
       columns: [t.workspaceId, t.assigneeMemberId],
