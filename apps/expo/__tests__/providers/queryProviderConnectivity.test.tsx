@@ -5,7 +5,7 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { useEffect } from 'react';
+import { Component, useEffect, type PropsWithChildren } from 'react';
 import { AppState, Platform, Text, type AppStateStatus } from 'react-native';
 
 import { QueryProvider, createQueryClient } from '@/providers/queryProvider';
@@ -208,8 +208,9 @@ describe('QueryProvider startup connectivity', () => {
         <PrivateChild />
       </QueryProvider>
     );
-    fake.resolveRead(ONLINE);
-    await settle();
+    // A link event opens the tree while the initial forced read remains genuinely pending.
+    await act(async () => fake.emit(ONLINE));
+    expect(fake.pendingReads).toHaveLength(1);
 
     await act(async () => appState.send('background'));
     expect(onlineManager.isOnline()).toBe(false);
@@ -236,8 +237,9 @@ describe('QueryProvider startup connectivity', () => {
         <PrivateChild />
       </QueryProvider>
     );
-    fake.resolveRead(ONLINE);
-    await settle();
+    // A link event opens the tree while the initial forced read remains genuinely pending.
+    await act(async () => fake.emit(ONLINE));
+    expect(fake.pendingReads).toHaveLength(1);
     expect(appState.listenerCount()).toBe(2);
 
     await view.unmount();
@@ -340,6 +342,55 @@ describe('QueryProvider startup connectivity', () => {
     await act(async () => fake.emit(ONLINE));
     await settle();
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects late native source changes before mounting an offline mutation under the old default', async () => {
+    const fake = createFakeConnectivityPort();
+    const send = jest.fn().mockRejectedValue(new Error('offline'));
+    const rendered = jest.fn();
+    class SourceErrorBoundary extends Component<PropsWithChildren, { failed: boolean }> {
+      state = { failed: false };
+      static getDerivedStateFromError() {
+        return { failed: true };
+      }
+      render() {
+        return this.state.failed ? <Text>source change rejected</Text> : this.props.children;
+      }
+    }
+    function Writer() {
+      const mutation = useMutation({ mutationFn: send });
+      rendered();
+      return <Text onPress={() => mutation.mutate(undefined)}>writer</Text>;
+    }
+    const view = await render(
+      <SourceErrorBoundary>
+        <QueryProvider>
+          <PrivateChild />
+        </QueryProvider>
+      </SourceErrorBoundary>
+    );
+    await act(async () => onlineManager.setOnline(false));
+    await view.rerender(
+      <SourceErrorBoundary>
+        <QueryProvider connectivity={fake.port}>
+          <Writer />
+        </QueryProvider>
+      </SourceErrorBoundary>
+    );
+    // An implementation that accepts the late source will expose a writer after the first proof.
+    // Attempt an offline press if exposed, then reconnect: the old default must never replay it.
+    await act(async () => fake.emit(ONLINE));
+    await act(async () => fake.emit(OFFLINE));
+    const writer = screen.queryByText('writer');
+    if (writer) await fireEvent.press(writer);
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => fake.emit(ONLINE));
+    await act(async () => onlineManager.setOnline(true));
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByText('source change rejected')).toBeOnTheScreen();
+    expect(fake.port.subscribe).not.toHaveBeenCalled();
+    expect(rendered).not.toHaveBeenCalled();
   });
 
   it('builds mutations that never wait for the network', () => {

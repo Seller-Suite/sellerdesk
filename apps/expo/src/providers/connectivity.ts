@@ -51,7 +51,13 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
 
   // Reads the network once and applies the answer only if nothing newer happened meanwhile; a failed read means unknown.
   function refresh() {
-    if (!isRunning || !isForeground || !feedReady) return;
+    if (!isRunning || !isForeground) return;
+    // The explicit retry can recreate a temporarily failed subscription. beginForeground()
+    // calls refresh only after the new feed has subscribed successfully.
+    if (!feedReady) {
+      beginForeground();
+      return;
+    }
     const readGeneration = ++generation;
     const readRun = runId;
     const isCurrent = () => readRun === runId && readGeneration === generation;

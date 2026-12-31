@@ -183,4 +183,114 @@ describe('staged native link and first-party reachability adapter', () => {
     send(connected);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it('queues one fresh proof after a reconnect retires a pending refresh, ignoring its own broadcasts', async () => {
+    const first = deferred<NetInfoState>();
+    const recovery = deferred<NetInfoState>();
+    jest
+      .mocked(NetInfo.refresh)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(recovery.promise);
+    const fetcher = jest.fn().mockResolvedValue(healthResponse());
+    let send: (state: NetInfoState) => void = () => undefined;
+    jest.mocked(NetInfo.addEventListener).mockImplementation((listener) => {
+      send = listener;
+      listener(connected);
+      return jest.fn();
+    });
+    const monitor = createConnectivityMonitor(createNetInfoConnectivityPort(base, { fetcher }));
+    try {
+      monitor.start('active');
+      await flush();
+      send(offline);
+      send(connected);
+      send(connected);
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(fetcher).not.toHaveBeenCalled();
+      first.resolve(connected);
+      await flush();
+      expect(NetInfo.refresh).toHaveBeenCalledTimes(2);
+      expect(fetcher).not.toHaveBeenCalled();
+      // The recovery's own broadcast is not proof and does not create another recovery.
+      send(connected);
+      recovery.resolve(connected);
+      await flush();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(NetInfo.refresh).toHaveBeenCalledTimes(2);
+      expect(onlineManager.isOnline()).toBe(true);
+    } finally {
+      monitor.stop();
+      first.resolve(connected);
+      recovery.resolve(connected);
+      await flush();
+    }
+  });
+
+  it.each(['offline', 'inactive'] as const)(
+    'retires queued reconnect proof on a newer %s before the outstanding SDK refresh settles',
+    async (retirement) => {
+      const first = deferred<NetInfoState>();
+      jest.mocked(NetInfo.refresh).mockReturnValueOnce(first.promise);
+      const fetcher = jest.fn().mockResolvedValue(healthResponse());
+      let send: (state: NetInfoState) => void = () => undefined;
+      jest.mocked(NetInfo.addEventListener).mockImplementation((listener) => {
+        send = listener;
+        listener(connected);
+        return jest.fn();
+      });
+      const monitor = createConnectivityMonitor(createNetInfoConnectivityPort(base, { fetcher }));
+      try {
+        monitor.start('active');
+        await flush();
+        send(offline);
+        send(connected);
+        if (retirement === 'offline') send(offline);
+        else monitor.handleAppState('inactive');
+        first.resolve(connected);
+        await flush();
+        expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(onlineManager.isOnline()).toBe(false);
+      } finally {
+        monitor.stop();
+        first.resolve(connected);
+        await flush();
+      }
+    }
+  );
+
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])(
+    'newer offline delivery wins when a health continuation and the event interleave at microtask %s',
+    async (boundary) => {
+      const check = deferred<Response>();
+      const fetcher = jest
+        .fn()
+        .mockResolvedValueOnce(healthResponse())
+        .mockReturnValueOnce(check.promise);
+      jest.mocked(NetInfo.refresh).mockResolvedValue(connected);
+      let send: (state: NetInfoState) => void = () => undefined;
+      jest.mocked(NetInfo.addEventListener).mockImplementation((listener) => {
+        send = listener;
+        listener(connected);
+        return jest.fn();
+      });
+      const monitor = createConnectivityMonitor(createNetInfoConnectivityPort(base, { fetcher }));
+      try {
+        monitor.start('active');
+        await flush();
+        expect(onlineManager.isOnline()).toBe(true);
+        send(connected);
+        expect(onlineManager.isOnline()).toBe(false);
+        check.resolve(healthResponse());
+        let delivery = Promise.resolve();
+        for (let step = 0; step < boundary; step += 1) delivery = delivery.then(() => undefined);
+        await delivery.then(() => send(offline));
+        await flush();
+        expect(onlineManager.isOnline()).toBe(false);
+        expect(monitor.getStatus()).toBe('offline');
+      } finally {
+        monitor.stop();
+      }
+    }
+  );
 });

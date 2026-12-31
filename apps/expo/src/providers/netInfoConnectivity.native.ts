@@ -11,15 +11,19 @@ let pendingRefreshes = 0;
 
 function refreshLink(isCurrent: () => boolean) {
   pendingRefreshes += 1;
-  const next = refreshTail.then(() => (isCurrent() ? NetInfo.refresh() : undefined));
+  const next = refreshTail
+    .then(() => (isCurrent() ? NetInfo.refresh() : undefined))
+    .finally(() => {
+      pendingRefreshes -= 1;
+    });
   refreshTail = next.catch(() => undefined);
-  return next.finally(() => {
-    pendingRefreshes -= 1;
-  });
+  return next;
 }
 
 type Feed = {
   generation: number;
+  reconnectAfterRetire: boolean;
+  recovering: boolean;
   controller?: AbortController;
   release?: () => void;
 };
@@ -39,6 +43,7 @@ export function createNetInfoConnectivityPort(
 
   function retire(feed: Feed) {
     feed.generation += 1;
+    feed.reconnectAfterRetire = false;
     feed.controller?.abort();
     feed.controller = undefined;
   }
@@ -66,6 +71,37 @@ export function createNetInfoConnectivityPort(
     }
   }
 
+  // read() checks generation before returning; the continuation must check again
+  // because a newer offline event can run between resolution and delivery.
+  async function readAndDeliver(
+    feed: Feed,
+    listener: (reading: ConnectivityReading) => void,
+    event?: NetInfoState
+  ) {
+    const pending = read(feed, event);
+    const generation = feed.generation;
+    const result = await pending;
+    if (result && current === feed && feed.generation === generation) listener(result);
+  }
+
+  // A positive event after a newer negative retired a pending SDK refresh is a
+  // trigger only, not proof. Wait for the serialized queue, then force exactly one
+  // fresh read of the still-current feed. Own recovery broadcasts cannot recurse.
+  async function recoverAfterRefresh(
+    feed: Feed,
+    listener: (reading: ConnectivityReading) => void,
+    generation: number
+  ) {
+    while (pendingRefreshes > 0) await refreshTail;
+    if (current !== feed || feed.generation !== generation || feed.recovering) return;
+    feed.recovering = true;
+    try {
+      await readAndDeliver(feed, listener);
+    } finally {
+      feed.recovering = false;
+    }
+  }
+
   return {
     fetch: async () => (current ? ((await read(current)) ?? UNKNOWN) : UNKNOWN),
     subscribe: (listener) => {
@@ -75,7 +111,7 @@ export function createNetInfoConnectivityPort(
         prior.release?.();
         prior.release = undefined;
       }
-      const feed: Feed = { generation: 0 };
+      const feed: Feed = { generation: 0, reconnectAfterRetire: false, recovering: false };
       current = feed;
       let first = true;
       try {
@@ -89,18 +125,25 @@ export function createNetInfoConnectivityPort(
           }
           if (!positive) {
             retire(feed);
+            // Only a negative that retired an outstanding SDK refresh can earn
+            // a deferred reconnect check; not another cycle from our own recovery.
+            feed.reconnectAfterRetire = pendingRefreshes > 0 && !feed.recovering;
             listener({
               isConnected: state.isConnected === false ? false : null,
               isServiceReachable: null,
             });
             return;
           }
-          if (pendingRefreshes > 0) return;
+          if (pendingRefreshes > 0) {
+            if (feed.reconnectAfterRetire && !feed.recovering) {
+              feed.reconnectAfterRetire = false;
+              void recoverAfterRefresh(feed, listener, feed.generation);
+            }
+            return;
+          }
           // A link change invalidates its prior proof immediately, then earns a new service proof.
           listener({ isConnected: true, isServiceReachable: null });
-          void read(feed, state).then((result) => {
-            if (result && current === feed) listener(result);
-          });
+          void readAndDeliver(feed, listener, state);
         });
       } catch (error) {
         current = undefined;

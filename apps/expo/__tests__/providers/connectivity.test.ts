@@ -99,6 +99,30 @@ describe('createConnectivityMonitor', () => {
     noFeedMonitor.stop();
   });
 
+  it('retries a failed subscription only while active and fetches only after the new feed succeeds', async () => {
+    const fake = createFakeConnectivityPort();
+    jest.mocked(fake.port.subscribe).mockImplementationOnce(() => {
+      throw new Error('temporary feed failure');
+    });
+    const monitor = createConnectivityMonitor(fake.port);
+    try {
+      monitor.start('active');
+      expect(fake.port.subscribe).toHaveBeenCalledTimes(1);
+      expect(fake.port.fetch).not.toHaveBeenCalled();
+      monitor.refresh();
+      expect(fake.port.subscribe).toHaveBeenCalledTimes(2);
+      expect(fake.port.fetch).toHaveBeenCalledTimes(1);
+      fake.resolveRead(ONLINE);
+      await flush();
+      expect(onlineManager.isOnline()).toBe(true);
+      monitor.handleAppState('inactive');
+      monitor.refresh();
+      expect(fake.port.subscribe).toHaveBeenCalledTimes(2);
+    } finally {
+      monitor.stop();
+    }
+  });
+
   it('follows change events and treats a malformed event as unknown', () => {
     const fake = createFakeConnectivityPort();
     const monitor = createConnectivityMonitor(fake.port);

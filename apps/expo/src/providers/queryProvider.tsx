@@ -75,8 +75,8 @@ function ConnectivityWaitScreen({ onRetry }: { onRetry: () => void }) {
 
 type QueryProviderProps = PropsWithChildren<{
   userId?: string;
-  // Native network source. When given, nothing below the provider mounts until it reports online; unknown, offline or a failed
-  // read keep the app closed. Ignored on web, which keeps the browser's own online and offline events.
+  // Native network source, fixed for the entire provider mount (remount to change it). Unknown, offline or a failed
+  // read keep the app closed until the first proof. Ignored on web, which keeps the browser's own online and offline events.
   connectivity?: ConnectivityPort;
   // Replaces the default waiting screen while startup is blocked.
   connectivityFallback?: ReactNode;
@@ -89,8 +89,19 @@ export function QueryProvider({
   connectivity,
   connectivityFallback,
 }: QueryProviderProps) {
-  const [queryClient] = useState(() => createQueryClient(!!connectivity));
-  const gate = useConnectivityGate(Platform.OS === 'web' ? undefined : connectivity);
+  const source = Platform.OS === 'web' ? undefined : connectivity;
+  const [binding] = useState(() => ({
+    source,
+    queryClient: createQueryClient(!!source),
+  }));
+  // A QueryClient's mutation policy is fixed for its lifetime: a late native source
+  // must never turn its old online-only mutation queue into a reconnect replay. The
+  // caller must remount the provider with a new client instead of changing the source.
+  const gate = useConnectivityGate(binding.source);
+  if (source !== binding.source) {
+    throw new Error('QueryProvider connectivity cannot change during a mount.');
+  }
+  const { queryClient } = binding;
 
   return (
     <QueryClientProvider client={queryClient}>
