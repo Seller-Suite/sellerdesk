@@ -4,6 +4,8 @@ import {
   calculateOrderTotals,
   derivePaymentStatus,
   orderDetailSchema,
+  invoiceDraftOrderSchema,
+  type InvoiceDraftOrder,
   toOrderPaymentSummary,
   type OrderDetail,
   type Permission,
@@ -37,7 +39,16 @@ export type InvoiceDraftPreview = {
 export function buildInvoiceDraftPreview(input: unknown): InvoiceDraftPreview | null {
   const parsed = orderDetailSchema.safeParse(input);
   if (!parsed.success) return null;
-  const order = parsed.data;
+  return buildValidatedInvoiceDraftPreview(parsed.data);
+}
+
+/** Dedicated actor-attested transport projection: no full OrderDetail reconstruction or fallback. */
+export function buildProjectedInvoiceDraftPreview(input: unknown): InvoiceDraftPreview | null {
+  const parsed = invoiceDraftOrderSchema.safeParse(input);
+  return parsed.success ? buildValidatedInvoiceDraftPreview(parsed.data) : null;
+}
+
+function buildValidatedInvoiceDraftPreview(order: InvoiceDraftOrder): InvoiceDraftPreview | null {
   if (new Set(order.items.map((line) => line.lineId)).size !== order.items.length) return null;
   try {
     for (const line of order.items) {
@@ -133,6 +144,12 @@ export type InvoiceDraftReadSnapshot =
       opening: InvoiceDraftOpening;
       permissions: readonly Permission[];
       order: OrderDetail;
+    }
+  | {
+      state: 'projected';
+      opening: InvoiceDraftOpening;
+      permissions: readonly Permission[];
+      order: InvoiceDraftOrder;
     };
 
 /**
@@ -153,7 +170,7 @@ export function readInvoiceDraftPreview(
   currentEpoch: number
 ): InvoiceDraftPreview | null {
   if (
-    snapshot.state !== 'ready' ||
+    (snapshot.state !== 'ready' && snapshot.state !== 'projected') ||
     snapshot.opening !== opening ||
     opening.epoch !== currentEpoch ||
     !Number.isSafeInteger(currentEpoch) ||
@@ -169,7 +186,9 @@ export function readInvoiceDraftPreview(
   ) {
     return null;
   }
-  return buildInvoiceDraftPreview(snapshot.order);
+  return snapshot.state === 'projected'
+    ? buildProjectedInvoiceDraftPreview(snapshot.order)
+    : buildInvoiceDraftPreview(snapshot.order);
 }
 
 /**
@@ -197,6 +216,18 @@ export function createInvoiceDraftReadController() {
       return () => listeners.delete(listener);
     },
   };
+  function publishSnapshot(
+    next: Extract<InvoiceDraftReadSnapshot, { state: 'ready' | 'projected' }>
+  ): boolean {
+    if (current !== next.opening || epoch !== next.opening.epoch) return false;
+    if (!readInvoiceDraftPreview(next, next.opening, epoch)) {
+      retire();
+      return false;
+    }
+    snapshot = next;
+    notify();
+    return true;
+  }
   return {
     source,
     retire,
@@ -213,15 +244,26 @@ export function createInvoiceDraftReadController() {
       permissions: readonly Permission[],
       order: OrderDetail
     ): boolean {
+      return publishSnapshot({ state: 'ready', opening, permissions, order });
+    },
+    publishProjection(
+      opening: InvoiceDraftOpening,
+      permissions: readonly Permission[],
+      order: InvoiceDraftOrder
+    ): boolean {
+      // Strict parsing strips nothing: a response with private or unexpected fields is rejected.
       if (current !== opening || epoch !== opening.epoch) return false;
-      const next: InvoiceDraftReadSnapshot = { state: 'ready', opening, permissions, order };
-      if (!readInvoiceDraftPreview(next, opening, epoch)) {
+      const parsed = invoiceDraftOrderSchema.safeParse(order);
+      if (!parsed.success) {
         retire();
         return false;
       }
-      snapshot = next;
-      notify();
-      return true;
+      return publishSnapshot({
+        state: 'projected',
+        opening,
+        permissions,
+        order: parsed.data,
+      });
     },
   };
 }
