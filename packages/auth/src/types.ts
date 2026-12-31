@@ -52,3 +52,19 @@ export type SignInCodePanelProps = {
   onSignedIn: () => void;
   onPasteFromClipboard?: PasteFromClipboard;
 };
+
+/** The coherent session, account and API client an administrator read belongs to; a change to any field retires it. */
+export type AdminReadScope = {
+  adminId: string;
+  sessionId: string;
+  clientRevision: number;
+};
+
+/** Props for the administrator user list; a null scope means no authorized proof exists for this session. */
+export type AdminUsersScreenProps = {
+  scope: AdminReadScope | null;
+  /** False while the session is pending, refetching or errored: nothing is read or shown, and earlier pages are dropped. */
+  ready: boolean;
+  /** Called once when the server refuses the read, so the host can re-prove the session. */
+  onAccessLost?: () => void;
+};

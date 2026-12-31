@@ -2,6 +2,7 @@ import { AUTH_ERROR_MESSAGES, AUTH_ERROR_CODES } from '@repo/contracts';
 
 import { AUTH_NETWORK_ERROR_MESSAGE } from '../src/constants';
 import {
+  adminReadScopeKey,
   describeAuthError,
   formatCountdown,
   formatMinutes,
@@ -71,5 +72,19 @@ describe('toFieldValidation', () => {
 
   it('falls back to a generic message when no issue is reported', () => {
     expect(toFieldValidation({ success: false })).toBe('Enter a valid value.');
+  });
+});
+
+describe('adminReadScopeKey', () => {
+  it('differs when the account, session or client revision differs', () => {
+    const base = { adminId: 'a', sessionId: 's', clientRevision: 0 };
+    const keys = [
+      adminReadScopeKey(base),
+      adminReadScopeKey({ ...base, adminId: 'b' }),
+      adminReadScopeKey({ ...base, sessionId: 't' }),
+      adminReadScopeKey({ ...base, clientRevision: 1 }),
+    ];
+    expect(new Set(keys).size).toBe(4);
+    expect(adminReadScopeKey({ ...base })).toBe(keys[0]);
   });
 });

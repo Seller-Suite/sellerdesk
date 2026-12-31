@@ -1,5 +1,6 @@
 export { useUsers } from './hooks/useUsers';
 export { AdminUsersScreen } from './screens/adminUsersScreen';
+export type { AdminReadScope, AdminUsersScreenProps } from './types';
 
 export { BrandHeader, Wordmark } from './components/brandHeader';
 export { AuthCornerWash } from './components/emailSignInLayout/authCornerWash';

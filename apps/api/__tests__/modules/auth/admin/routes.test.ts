@@ -59,4 +59,97 @@ describe('admin users API', () => {
     expect((await app.request(path + '?page=0')).status).toBe(400);
     expect(listUsers).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [null, 401],
+    [UserRole.USER, 403],
+    [UserRole.ADMIN, 200],
+  ] as const)('marks every response private for role %s', async (role, status) => {
+    const { app } = setup(role);
+    const response = await app.request(path);
+
+    expect(response.status).toBe(status);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  });
+
+  it('refuses a non-administrator before it validates the page', async () => {
+    const { app, listUsers } = setup(UserRole.USER);
+
+    expect((await app.request(path + '?page=0')).status).toBe(403);
+    expect(listUsers).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'ADMIN', 'superadmin', 'admin '])(
+    'refuses the unknown role %j without reading users',
+    async (role) => {
+      const getSessionUser = jest.fn(async () => ({ role }));
+      const listUsers = jest.fn(async () => []);
+      const app = new Hono().route(
+        '/api/auth/admin',
+        createAdminRoutes({ getSessionUser, listUsers })
+      );
+      const response = await app.request(path);
+
+      expect(response.status).toBe(403);
+      expect(listUsers).not.toHaveBeenCalled();
+    }
+  );
+
+  it('proves the session again on every request, so a revoked role loses the next read', async () => {
+    const getSessionUser = jest
+      .fn()
+      .mockResolvedValueOnce({ role: UserRole.ADMIN })
+      .mockResolvedValueOnce({ role: UserRole.USER })
+      .mockResolvedValueOnce(null);
+    const listUsers = jest.fn(async () => [account]);
+    const app = new Hono().route(
+      '/api/auth/admin',
+      createAdminRoutes({ getSessionUser, listUsers })
+    );
+
+    expect((await app.request(path)).status).toBe(200);
+    expect((await app.request(path)).status).toBe(403);
+    expect((await app.request(path)).status).toBe(401);
+    expect(getSessionUser).toHaveBeenCalledTimes(3);
+    expect(listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('judges each request by its own session credentials, never one carried over', async () => {
+    const sessions: Record<string, { role: string } | null> = {
+      'better-auth.session_token=admin': { role: UserRole.ADMIN },
+      'better-auth.session_token=member': { role: UserRole.USER },
+    };
+    const getSessionUser = jest.fn(
+      async (headers: Headers) => sessions[headers.get('Cookie') ?? ''] ?? null
+    );
+    const listUsers = jest.fn(async () => [account]);
+    const app = new Hono().route(
+      '/api/auth/admin',
+      createAdminRoutes({ getSessionUser, listUsers })
+    );
+    const request = (cookie: string) => app.request(path, { headers: { Cookie: cookie } });
+
+    expect((await request('better-auth.session_token=admin')).status).toBe(200);
+    expect((await request('better-auth.session_token=member')).status).toBe(403);
+    expect((await request('better-auth.session_token=expired')).status).toBe(401);
+    expect((await request('better-auth.session_token=admin')).status).toBe(200);
+    expect(listUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not read users when the session lookup fails', async () => {
+    const getSessionUser = jest.fn(async () => {
+      throw new Error('session store down');
+    });
+    const listUsers = jest.fn(async () => [account]);
+    const app = new Hono().route(
+      '/api/auth/admin',
+      createAdminRoutes({ getSessionUser, listUsers })
+    );
+    app.onError((_error, c) => c.json({ error: 'internal' }, 500));
+    const response = await app.request(path);
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain('session store down');
+    expect(listUsers).not.toHaveBeenCalled();
+  });
 });

@@ -7,8 +7,8 @@ import {
 } from '@repo/contracts';
 
 import { SOCIAL_PROVIDER_LABELS } from './components/socialSignInRow/constants';
-import { AUTH_NETWORK_ERROR_MESSAGE } from './constants';
-import type { AuthActionError } from './types';
+import { ADMIN_USERS_QUERY_KEY, AUTH_NETWORK_ERROR_MESSAGE } from './constants';
+import type { AdminReadScope, AuthActionError } from './types';
 
 /** Shared copy that replaces the contracts text for specific codes on every screen. */
 const SHARED_ERROR_OVERRIDES: Partial<Record<AuthErrorCode, string>> = {
@@ -59,4 +59,14 @@ export function toFieldValidation(result: {
 /** Banner text for a social provider with no sign-in configured; it points the person to email sign-in. */
 export function describeProviderUnavailable(provider: SocialProvider): string {
   return `${SOCIAL_PROVIDER_LABELS[provider]} sign-in isn’t available yet. Use your email instead.`;
+}
+
+/** Builds the key that identifies one administrator read scope, so a changed account, session or client remounts it. */
+export function adminReadScopeKey({ adminId, sessionId, clientRevision }: AdminReadScope): string {
+  return JSON.stringify([adminId, sessionId, clientRevision]);
+}
+
+/** Builds the query key prefix that holds every cached page of one administrator read scope. */
+export function adminUsersScopeQueryKey({ adminId, sessionId, clientRevision }: AdminReadScope) {
+  return [...ADMIN_USERS_QUERY_KEY, adminId, sessionId, clientRevision] as const;
 }
