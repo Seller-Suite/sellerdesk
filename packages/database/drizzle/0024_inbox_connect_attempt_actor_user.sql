@@ -1,0 +1,2 @@
+ALTER TABLE "inbox_connect_attempts" ADD COLUMN "actor_user_id" uuid;--> statement-breakpoint
+ALTER TABLE "inbox_connect_attempts" ADD CONSTRAINT "inbox_connect_attempts_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;

@@ -1,0 +1,22 @@
+// User-facing copy of the WhatsApp setup page; the wording is reviewed in one place.
+export const whatsappConnectStrings = {
+  title: 'Connect WhatsApp',
+  subtitle: 'Link your WhatsApp Business number to your SellerDesk inbox.',
+  start: 'Continue with WhatsApp',
+  waiting: 'Finish connecting in the WhatsApp window. You can leave this page open.',
+  submitting: 'Connecting your number…',
+  unavailable: 'WhatsApp setup is not available right now. Try again later from SellerDesk.',
+  invalidLink: 'This setup link is no longer valid.',
+  invalidLinkHint: 'Start again from SellerDesk to get a new link.',
+  dismissed: 'The WhatsApp window was closed before it finished.',
+  dismissedHint: 'Nothing was connected. Start again from SellerDesk when you are ready.',
+  failed: 'WhatsApp could not finish connecting.',
+  failedHint: 'Nothing was connected. Start again from SellerDesk.',
+  requestFailed: 'We could not reach SellerDesk, so we do not know if your number was connected.',
+  requestFailedHint: 'Open SellerDesk to check the connection status before starting again.',
+  finishedCompleted: 'Your WhatsApp number is connected.',
+  finishedFailed: 'Your WhatsApp number could not be connected.',
+  finishedUnknown: 'We are still confirming your connection.',
+  returning: 'Returning to SellerDesk…',
+  returnToSellerDesk: 'Return to SellerDesk',
+} as const;

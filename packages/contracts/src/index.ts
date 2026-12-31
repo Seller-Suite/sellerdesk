@@ -197,6 +197,7 @@ export { COUNTRY_DEFAULT_CURRENCY } from './countryCurrencies';
 export * from './inbox/constants';
 export * from './inbox/conversationList';
 export * from './inbox/templateChooser';
+export * from './inbox/whatsappConnect';
 export * from './orders/constants';
 export * from './orders/types';
 export { OrderDomainError } from './orders/errors';
