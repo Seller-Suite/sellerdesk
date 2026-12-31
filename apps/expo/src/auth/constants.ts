@@ -14,7 +14,7 @@ export const AUTH_STACK_FILL_STYLE = { flex: 1 } as const;
 /** Platform where the paste action is not offered, because browsers gate clipboard reads behind a permission prompt. */
 export const PASTE_UNAVAILABLE_PLATFORM = 'web';
 
-/** Message shown when a request never reaches the API. */
+/** Message shown when a transport failure leaves the outcome uncertain. */
 export const NETWORK_ERROR_MESSAGE =
   'Unable to connect. Check your internet connection and try again.';
 
@@ -22,7 +22,7 @@ export const NETWORK_ERROR_MESSAGE =
 export const SOCIAL_SIGN_IN_FAILED_MESSAGE =
   'Could not finish social sign-in. Try again or use your email.';
 
-/** Error returned for a request that failed before reaching the API. */
+/** Error returned for an uncertain transport outcome; the server may have received the request. */
 export const NETWORK_FAILURE_ERROR: AuthActionError = {
   code: AUTH_ERROR_CODES.NETWORK_ERROR,
   message: NETWORK_ERROR_MESSAGE,
