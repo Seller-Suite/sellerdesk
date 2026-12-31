@@ -113,3 +113,5 @@ export {
   type WhatsAppConnectClientOptions,
   type WhatsAppConnectStartOptions,
 } from './whatsappConnect';
+
+export { listInboxChannelRoster } from './inboxChannelRoster';

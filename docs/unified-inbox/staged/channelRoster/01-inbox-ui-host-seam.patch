@@ -1,0 +1,569 @@
+diff --git a/apps/expo/__tests__/inbox/filters/utils.test.ts b/apps/expo/__tests__/inbox/filters/utils.test.ts
+index 740c52d2..35953093 100644
+--- a/apps/expo/__tests__/inbox/filters/utils.test.ts
++++ b/apps/expo/__tests__/inbox/filters/utils.test.ts
+@@ -1,8 +1,4 @@
+-import {
+-  INBOX_CHANNEL_FILTER_READ_GAP,
+-  INITIAL_INBOX_FILTER_STATE,
+-  INITIAL_INBOX_SEARCH_STATE,
+-} from '@/inbox/filters/constants';
++import { INITIAL_INBOX_FILTER_STATE, INITIAL_INBOX_SEARCH_STATE } from '@/inbox/filters/constants';
+ import type { InboxFilterState } from '@/inbox/filters/types';
+ import {
+   areInboxFiltersEqual,
+@@ -186,12 +182,6 @@ describe('reduceInboxFilters', () => {
+   });
+ });
+ 
+-describe('the channel read gap', () => {
+-  it('is recorded rather than filled from page data', () => {
+-    expect(INBOX_CHANNEL_FILTER_READ_GAP).toMatch(/roster/);
+-  });
+-});
+-
+ describe('parseInboxSearchDraft', () => {
+   it('trims a valid term and refuses an invalid one', () => {
+     expect(parseInboxSearchDraft('  asha  ')).toBe('asha');
+diff --git a/apps/expo/__tests__/inbox/received/inboxChannelFilter.test.tsx b/apps/expo/__tests__/inbox/received/inboxChannelFilter.test.tsx
+new file mode 100644
+index 00000000..b77895ca
+--- /dev/null
++++ b/apps/expo/__tests__/inbox/received/inboxChannelFilter.test.tsx
+@@ -0,0 +1,315 @@
++import { InboxHome } from '@/inbox/inboxHome';
++import { ThemeModeProvider, ToastProvider } from '@repo/ui';
++import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
++import { useEffect, useState, type PropsWithChildren } from 'react';
++import { Dimensions } from 'react-native';
++
++import { buildRosterChannel, withChannelRoster } from '../../utils/fakeChannelRoster';
++import { buildConversation, createFakeInbox, setAppState, uuid } from '../../utils/fakeInboxServer';
++
++const WORKSPACE_A = uuid(7001);
++const WIDE = { width: 1280, height: 900, scale: 1, fontScale: 1 };
++const NARROW = { width: 393, height: 852, scale: 1, fontScale: 1 };
++const WHATSAPP_CHANNEL = uuid(100);
++const INSTAGRAM_CHANNEL = uuid(101);
++
++let mockFake = createFakeInbox();
++let mockRoster = withChannelRoster(mockFake, {});
++let mockWorkspace: { id: string; timezone: string; permissions: string[] } | undefined;
++
++jest.mock('@/shell/workspaceContext', () => ({
++  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
++}));
++jest.mock('@/lib/authClient', () => ({
++  authClient: {
++    useSession: () => ({
++      data: {
++        user: { id: 'user-seller-1' },
++        session: { id: 'session-1', userId: 'user-seller-1' },
++      },
++      isPending: false,
++      isRefetching: false,
++      error: null,
++    }),
++  },
++}));
++jest.mock('@/shell/shellHeader', () => ({ ShellHeader: () => null }));
++jest.mock('@repo/api-client', () => ({
++  ...jest.requireActual('@repo/api-client'),
++  useApiClient: () => mockRoster.client,
++}));
++jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
++jest.mock(
++  'react-native-safe-area-context',
++  () => jest.requireActual('react-native-safe-area-context/jest/mock').default
++);
++
++// Switches the window size the layout reads, so one suite runs against the desktop and the narrow layout.
++function setWindow(size: typeof WIDE) {
++  Dimensions.set({ window: size, screen: size });
++}
++
++// Mounts the real route content under a fresh query cache that keeps nothing between tests.
++function Wrapper({ children }: PropsWithChildren) {
++  const [client] = useState(
++    () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
++  );
++  useEffect(() => () => client.clear(), [client]);
++  return (
++    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
++      <ToastProvider>
++        <QueryClientProvider client={client}>{children}</QueryClientProvider>
++      </ToastProvider>
++    </ThemeModeProvider>
++  );
++}
++
++// Two threads on the WhatsApp channel and one on the Instagram channel; a third channel has no thread at all.
++function seedChannels() {
++  const rows = [
++    { n: 1, name: 'Asha Rao', channelId: WHATSAPP_CHANNEL, type: 'whatsapp' as const },
++    { n: 2, name: 'Bela Shah', channelId: INSTAGRAM_CHANNEL, type: 'instagram' as const },
++    { n: 3, name: 'Chitra Nair', channelId: WHATSAPP_CHANNEL, type: 'whatsapp' as const },
++  ];
++  for (const row of rows)
++    mockFake.addConversation(WORKSPACE_A, {
++      item: buildConversation(row.n, {
++        channelId: row.channelId,
++        channelType: row.type,
++        customer: { id: uuid(300 + row.n), displayName: row.name },
++        sortAt: `2026-12-${27 + row.n}T10:00:00.000Z`,
++        lastMessagePreview: `Blue kurta ${row.name}`,
++      }),
++    });
++}
++
++// Opens the filter sheet and waits for the roster choices to be there.
++async function openFilters() {
++  await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++  await screen.findByRole('radio', { name: 'All channels' });
++}
++
++// Chooses a channel in the open sheet and presses Apply.
++async function applyChannel(name: RegExp) {
++  await fireEvent.press(screen.getByRole('radio', { name }));
++  await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++}
++
++beforeEach(() => {
++  jest.clearAllMocks();
++  mockFake = createFakeInbox();
++  mockRoster = withChannelRoster(mockFake, {
++    [WORKSPACE_A]: [
++      buildRosterChannel(100, { displayName: 'Asha Boutique' }),
++      buildRosterChannel(101, { type: 'instagram', displayName: 'Asha Insta' }),
++      buildRosterChannel(102, { displayName: 'Quiet Shop' }),
++    ],
++  });
++  mockWorkspace = {
++    id: WORKSPACE_A,
++    timezone: 'Asia/Kolkata',
++    permissions: ['inbox.read', 'inbox.reply'],
++  };
++  setAppState('active');
++  onlineManager.setOnline(true);
++});
++afterEach(() => onlineManager.setOnline(true));
++afterAll(() => setWindow(NARROW));
++
++describe.each([
++  ['desktop', WIDE],
++  ['narrow', NARROW],
++])('the Inbox channel filter on the %s route', (_layout, size) => {
++  beforeEach(() => setWindow(size));
++
++  it('offers exactly the roster channels, including one with no conversations, read only from the roster', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    expect(screen.getAllByRole('radio')).toHaveLength(4);
++    expect(
++      screen.getByRole('radio', { name: 'Quiet Shop, WhatsApp, Connected' })
++    ).toBeOnTheScreen();
++    expect(
++      screen.getByRole('radio', { name: 'Asha Insta, Instagram, Connected' })
++    ).toBeOnTheScreen();
++    expect(mockRoster.calls.length).toBeGreaterThanOrEqual(1);
++    for (const call of mockRoster.calls) {
++      expect(call).toMatchObject({ workspaceId: WORKSPACE_A, limit: '50' });
++      expect(call).not.toHaveProperty('channelId');
++    }
++  });
++
++  it('filters the list by the chosen channel, shows a named chip, and sends only supported filters', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    await applyChannel(/Asha Insta/);
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    expect(mockFake.callsOf('list')[1]).toMatchObject({ channelId: INSTAGRAM_CHANNEL, tab: 'all' });
++    expect(await screen.findByText('Bela Shah')).toBeOnTheScreen();
++    await waitFor(() => expect(screen.queryByText('Asha Rao')).toBeNull());
++    expect(screen.getByText('Channel Asha Insta')).toBeOnTheScreen();
++    for (const call of mockFake.callsOf('list'))
++      for (const key of ['assignee', 'assigneeId', 'label', 'labels', 'priority'])
++        expect(call).not.toHaveProperty(key);
++  });
++
++  it('applies the channel together with dates in one read, and keeps the channel when only dates change', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-29');
++    await applyChannel(/Asha Boutique/);
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    expect(mockFake.callsOf('list')[1]).toMatchObject({
++      channelId: WHATSAPP_CHANNEL,
++      from: '2026-12-29',
++    });
++    expect(await screen.findByText('Chitra Nair')).toBeOnTheScreen();
++    await waitFor(() => expect(screen.queryByText('Asha Rao')).toBeNull());
++    await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++    await screen.findByRole('radio', { name: 'All channels' });
++    await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-28');
++    await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(3));
++    expect(mockFake.callsOf('list')[2]).toMatchObject({
++      channelId: WHATSAPP_CHANNEL,
++      from: '2026-12-28',
++    });
++  });
++
++  it('keeps the private POST search: the term goes only in the body, with the channel', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    await applyChannel(/Asha Boutique/);
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    await fireEvent.changeText(screen.getByLabelText('Search conversations'), 'kurta Chitra');
++    await fireEvent.press(screen.getByRole('button', { name: 'Find' }));
++    await waitFor(() => expect(mockFake.callsOf('search')).toHaveLength(1));
++    expect(mockFake.callsOf('search')[0]).toMatchObject({
++      q: 'kurta Chitra',
++      channelId: WHATSAPP_CHANNEL,
++    });
++    for (const call of mockFake.callsOf('list')) expect(call).not.toHaveProperty('q');
++    for (const call of mockRoster.calls) expect(JSON.stringify(call)).not.toContain('Chitra');
++    expect(await screen.findByText('Chitra Nair')).toBeOnTheScreen();
++    await waitFor(() => expect(screen.queryByText('Asha Rao')).toBeNull());
++  });
++
++  it('resets the channel with the other filters and drops the chip', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    await applyChannel(/Asha Insta/);
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    await openFilters();
++    await fireEvent.press(screen.getByRole('button', { name: 'Reset filters' }));
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(3));
++    expect(mockFake.callsOf('list')[2]).not.toHaveProperty('channelId');
++    expect(screen.queryByText('Channel Asha Insta')).toBeNull();
++    expect(await screen.findByText('Asha Rao')).toBeOnTheScreen();
++  });
++
++  it('refuses to apply a channel the roster no longer has, and reads nothing new', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    await applyChannel(/Asha Insta/);
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    // The channel disappears from the workspace; the next roster read, made when the sheet opens, says so.
++    mockRoster.setRoster(WORKSPACE_A, [buildRosterChannel(100, { displayName: 'Asha Boutique' })]);
++    await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++    expect(
++      await screen.findByText(
++        'The selected channel is no longer available. Choose another or all channels.'
++      )
++    ).toBeOnTheScreen();
++    expect(screen.queryByRole('radio', { name: /Asha Insta/ })).toBeNull();
++    await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++    expect(screen.getByText('Filter conversations')).toBeOnTheScreen();
++    expect(mockFake.callsOf('list')).toHaveLength(2);
++    // Choosing All channels is accepted and clears the stale filter.
++    await fireEvent.press(screen.getByRole('radio', { name: 'All channels' }));
++    await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(3));
++    expect(mockFake.callsOf('list')[2]).not.toHaveProperty('channelId');
++  });
++
++  it('clears a selected channel that disappeared when the roster is now empty, keeping the date filter', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await openFilters();
++    await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-28');
++    await applyChannel(/Asha Insta/);
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    expect(mockFake.callsOf('list')[1]).toMatchObject({
++      channelId: INSTAGRAM_CHANNEL,
++      from: '2026-12-28',
++    });
++    // Every channel is gone; the next roster read, made when the sheet opens, says so.
++    mockRoster.setRoster(WORKSPACE_A, []);
++    await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++    expect(await screen.findByText('No channels are connected yet.')).toBeOnTheScreen();
++    expect(
++      screen.getByText(
++        'The selected channel is no longer available. Choose another or all channels.'
++      )
++    ).toBeOnTheScreen();
++    expect(screen.getAllByRole('radio')).toHaveLength(1);
++    expect(screen.getByLabelText('From date (included)')).toHaveProp('value', '2026-12-28');
++    // Applying while the stale choice is still the draft is refused: nothing is read and the sheet stays open.
++    await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++    expect(screen.getByText('Filter conversations')).toBeOnTheScreen();
++    expect(mockFake.callsOf('list')).toHaveLength(2);
++    // All channels clears the stale channel and the date range is kept.
++    await fireEvent.press(screen.getByRole('radio', { name: 'All channels' }));
++    await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(3));
++    expect(mockFake.callsOf('list')[2]).toMatchObject({ from: '2026-12-28' });
++    expect(mockFake.callsOf('list')[2]).not.toHaveProperty('channelId');
++    expect(screen.queryByText('Channel Asha Insta')).toBeNull();
++    expect(screen.queryByText('Channel filter')).toBeNull();
++    expect(screen.getByText('From 2026-12-28')).toBeOnTheScreen();
++  });
++
++  it('shows a roster failure inline, keeps the dates usable, and recovers on retry', async () => {
++    seedChannels();
++    // The read at mount and the reads made as the sheet opens twice all fail; the retry then succeeds.
++    mockRoster.networkFailNext(3);
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++    expect(
++      await screen.findByText('Channels could not be loaded. You can still filter by date.')
++    ).toBeOnTheScreen();
++    expect(screen.queryByRole('radio')).toBeNull();
++    await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-29');
++    await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
++    await waitFor(() => expect(mockFake.callsOf('list')).toHaveLength(2));
++    expect(mockFake.callsOf('list')[1]).not.toHaveProperty('channelId');
++    await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++    await fireEvent.press(await screen.findByRole('button', { name: 'Retry loading channels' }));
++    expect(await screen.findByRole('radio', { name: 'All channels' })).toBeOnTheScreen();
++  });
++
++  it('closes the whole visit when the roster read is refused late, as the list does', async () => {
++    seedChannels();
++    await render(<InboxHome />, { wrapper: Wrapper });
++    await screen.findByText('Chitra Nair');
++    mockRoster.failNext(403, 'forbidden');
++    await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
++    expect(await screen.findByTestId('inbox-access-changed')).toBeOnTheScreen();
++    expect(screen.queryByText('Chitra Nair')).toBeNull();
++    expect(screen.queryByRole('radio')).toBeNull();
++  });
++});
+diff --git a/apps/expo/__tests__/inbox/received/inboxFilters.test.tsx b/apps/expo/__tests__/inbox/received/inboxFilters.test.tsx
+index 44778b35..0bcce612 100644
+--- a/apps/expo/__tests__/inbox/received/inboxFilters.test.tsx
++++ b/apps/expo/__tests__/inbox/received/inboxFilters.test.tsx
+@@ -212,12 +212,12 @@ describe.each([
+     expect(mockFake.callsOf('list')).toHaveLength(before);
+   });
+ 
+-  it('offers dates only: no channel, assignee, label or priority control or parameter', async () => {
++  it('offers the channel roster and dates only: no assignee, label or priority control or parameter', async () => {
+     seedThreeDays();
+     await render(<InboxHome />, { wrapper: Wrapper });
+     await screen.findByText('Chitra Nair');
+     await fireEvent.press(screen.getByRole('button', { name: 'Filters' }));
+-    expect(screen.queryByText(/channel|assign|label|priority|team/i)).toBeNull();
++    expect(screen.queryByText(/assign|label|priority|team/i)).toBeNull();
+     await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-29');
+     await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
+     await listCalls(2);
+diff --git a/apps/expo/src/inbox/filters/constants.ts b/apps/expo/src/inbox/filters/constants.ts
+index 16044334..e1731b7c 100644
+--- a/apps/expo/src/inbox/filters/constants.ts
++++ b/apps/expo/src/inbox/filters/constants.ts
+@@ -4,16 +4,6 @@ import type { InboxFilterState, InboxSearchState } from './types';
+ export const INBOX_LIST_PAGE_SIZE = 30;
+ export const INBOX_LIST_MAX_PAGES = 20;
+ 
+-/**
+- * Channel read gap (staged, not a defect): the list route accepts `channelId`, but no authorized read
+- * returns the workspace's channel roster (`inboxChannelSchema` is still an id-only stub and no channels
+- * route exists). The sheet therefore offers dates only and never derives channel choices from loaded
+- * conversation pages, which would hide channels without recent conversations. Offer the channel filter
+- * only once a real, workspace-authorized channel list read exists.
+- */
+-export const INBOX_CHANNEL_FILTER_READ_GAP =
+-  'No authorized channel roster read exists yet; the channel filter stays hidden.';
+-
+ export const INBOX_FILTER_STRINGS = {
+   open: 'Filters',
+   openActive: (count: number) => `Filters, ${count} active`,
+diff --git a/apps/expo/src/inbox/filters/inboxFilterControl.tsx b/apps/expo/src/inbox/filters/inboxFilterControl.tsx
+index 8eaccfd5..24366f5b 100644
+--- a/apps/expo/src/inbox/filters/inboxFilterControl.tsx
++++ b/apps/expo/src/inbox/filters/inboxFilterControl.tsx
+@@ -1,6 +1,8 @@
+ import { Button, Chip } from '@repo/ui';
+ import { View } from 'react-native';
+ 
++import { channelChipLabel, type InboxChannelRosterView } from '../channelRoster';
++
+ import { INBOX_FILTER_STRINGS } from './constants';
+ import { InboxFilterSheet } from './inboxFilterSheet';
+ import type { useInboxFilters } from './useInboxFilters';
+@@ -9,7 +11,13 @@ import type { useInboxFilters } from './useInboxFilters';
+  * The Filters button, the chips for what is applied, and the sheet. The sheet callbacks are bound to the
+  * opening they were rendered for, so a handler kept after the sheet closed cannot change the filter.
+  */
+-export function InboxFilterControl({ filters }: { filters: ReturnType<typeof useInboxFilters> }) {
++export function InboxFilterControl({
++  filters,
++  roster,
++}: {
++  filters: ReturnType<typeof useInboxFilters>;
++  roster?: InboxChannelRosterView;
++}) {
+   const { applied, sheetSession, activeCount, open, close, apply, reset } = filters;
+   const fromLabel = applied.from ? INBOX_FILTER_STRINGS.chipFrom(applied.from) : undefined;
+   const toLabel = applied.to ? INBOX_FILTER_STRINGS.chipTo(applied.to) : undefined;
+@@ -21,8 +29,14 @@ export function InboxFilterControl({ filters }: { filters: ReturnType<typeof use
+           label={
+             activeCount ? INBOX_FILTER_STRINGS.openActive(activeCount) : INBOX_FILTER_STRINGS.open
+           }
+-          onPress={open}
++          onPress={() => {
++            roster?.refresh();
++            open();
++          }}
+         />
++        {applied.channelId ? (
++          <Chip label={channelChipLabel(roster?.channels ?? [], applied.channelId)} />
++        ) : null}
+         {fromLabel ? <Chip label={fromLabel} /> : null}
+         {toLabel ? <Chip label={toLabel} /> : null}
+       </View>
+@@ -33,6 +47,7 @@ export function InboxFilterControl({ filters }: { filters: ReturnType<typeof use
+         onApply={(value) => sheetSession !== null && apply(sheetSession, value)}
+         onReset={() => sheetSession !== null && reset(sheetSession)}
+         onClose={() => sheetSession !== null && close(sheetSession)}
++        roster={roster}
+       />
+     </View>
+   );
+diff --git a/apps/expo/src/inbox/filters/inboxFilterSheet.tsx b/apps/expo/src/inbox/filters/inboxFilterSheet.tsx
+index 01570e29..ec8fe5fb 100644
+--- a/apps/expo/src/inbox/filters/inboxFilterSheet.tsx
++++ b/apps/expo/src/inbox/filters/inboxFilterSheet.tsx
+@@ -3,6 +3,8 @@ import { useState } from 'react';
+ import { View } from 'react-native';
+ import { useSafeAreaInsets } from 'react-native-safe-area-context';
+ 
++import { InboxChannelFilterField, resolveChannelForApply } from '../channelRoster';
++import type { InboxChannelRosterView } from '../channelRoster';
+ import { INBOX_DATE_FIELD_MAX_LENGTH, INBOX_FILTER_STRINGS } from './constants';
+ import type { InboxFilterDraft, InboxFilterErrors, InboxFilterValue } from './types';
+ import { draftFromInboxFilter, validateInboxFilterDraft } from './utils';
+@@ -13,11 +15,13 @@ export type InboxFilterSheetProps = {
+   onApply: (value: InboxFilterValue) => void;
+   onReset: () => void;
+   onClose: () => void;
++  /** The channel roster read for this visit; without it the sheet edits dates only and keeps the applied channel. */
++  roster?: InboxChannelRosterView;
+ };
+ 
+ /**
+- * Edits the supported secondary filters: a from date and a before date. Typed dates are checked inline and
+- * applied only when valid; the channel filter is absent by design until a real channel roster read exists.
++ * Edits the supported secondary filters: a channel chosen from the server's channel roster, a from date and a before date.
++ * Typed dates are checked inline and applied only when valid; a channel is applied only when the current roster contains it.
+  */
+ export function InboxFilterSheet({
+   visible,
+@@ -25,16 +29,27 @@ export function InboxFilterSheet({
+   onApply,
+   onReset,
+   onClose,
++  roster,
+ }: InboxFilterSheetProps) {
+   const { bottom: bottomInset } = useSafeAreaInsets();
+   const [draft, setDraft] = useState<InboxFilterDraft>(() => draftFromInboxFilter(value));
+   const [errors, setErrors] = useState<InboxFilterErrors>({});
++  const [channelId, setChannelId] = useState<string | undefined>(value.channelId);
+   // Validates the typed dates and hands a valid filter to the owner; invalid text stays on screen with its message.
+   const applyDraft = () => {
+     const result = validateInboxFilterDraft(draft, value);
+     if (result.ok) {
++      const channel = roster
++        ? resolveChannelForApply({
++            draft: channelId,
++            applied: value.channelId,
++            status: roster.status,
++            channels: roster.channels,
++          })
++        : { ok: true as const, channelId: value.channelId };
++      if (!channel.ok) return;
+       setErrors({});
+-      onApply(result.value);
++      onApply({ ...result.value, channelId: channel.channelId });
+     } else {
+       setErrors(result.errors);
+     }
+@@ -54,6 +69,9 @@ export function InboxFilterSheet({
+     >
+       <View className="gap-4">
+         <Text className="text-muted-foreground">{INBOX_FILTER_STRINGS.intro}</Text>
++        {roster ? (
++          <InboxChannelFilterField roster={roster} value={channelId} onChange={setChannelId} />
++        ) : null}
+         <FormField
+           label={INBOX_FILTER_STRINGS.fromLabel}
+           error={errors.from}
+diff --git a/apps/expo/src/inbox/received/hooks.ts b/apps/expo/src/inbox/received/hooks.ts
+index af270183..e18695a3 100644
+--- a/apps/expo/src/inbox/received/hooks.ts
++++ b/apps/expo/src/inbox/received/hooks.ts
+@@ -28,6 +28,7 @@ export const inboxKeys = {
+   }: Pick<InboxScope, 'userId' | 'workspaceId' | 'visitId'>) =>
+     [INBOX_QUERY_ROOT, userId, workspaceId, visitId] as const,
+   conversations: (scope: InboxScope) => [...inboxKeys.scope(scope), 'conversations'] as const,
++  channels: (scope: InboxScope) => [...inboxKeys.scope(scope), 'channels'] as const,
+   conversation: (scope: InboxScope, conversationId: string) =>
+     [...inboxKeys.scope(scope), 'conversation', conversationId] as const,
+   timeline: (scope: InboxScope, conversationId: string) =>
+diff --git a/apps/expo/src/inbox/received/receivedInbox.tsx b/apps/expo/src/inbox/received/receivedInbox.tsx
+index a8934662..20c8d6e8 100644
+--- a/apps/expo/src/inbox/received/receivedInbox.tsx
++++ b/apps/expo/src/inbox/received/receivedInbox.tsx
+@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
+ 
+ import { ShellHeader } from '@/shell/shellHeader';
+ 
++import { useInboxChannelRoster } from '../channelRoster';
+ import {
+   InboxFilterControl,
+   useInboxConversationList,
+@@ -40,6 +41,15 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
+   const filters = useInboxFilters(listVisit);
+   const search = useInboxSearch(listVisit);
+   const keyPrefix = useMemo(() => inboxKeys.conversations(scope), [scope]);
++  const channelsKeyPrefix = useMemo(() => inboxKeys.channels(scope), [scope]);
++  // The channel roster for the filter selector: read-only, one visit, never inferred from conversations.
++  const roster = useInboxChannelRoster({
++    client,
++    workspaceId: scope.workspaceId,
++    keyPrefix: channelsKeyPrefix,
++    visit: listVisit,
++    ready: online,
++  });
+   // The list reader is not ready while offline: it then purges its pages and reads nothing, and the first read after the
+   // connection returns is a new epoch, so no page from before the outage can come back.
+   const query = useInboxConversationList({
+@@ -163,7 +173,7 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
+             counts={counts}
+             failed={listUnavailable}
+             offline={offline && !query.isError}
+-            filterControl={<InboxFilterControl filters={filters} />}
++            filterControl={<InboxFilterControl filters={filters} roster={roster} />}
+             hasActiveFilters={filters.activeCount > 0}
+             onSearchClear={search.clear}
+             onSearchDraftChange={search.edit}
+diff --git a/docs/unified-inbox/04-frontend.md b/docs/unified-inbox/04-frontend.md
+index 7cf01e11..f50638e1 100644
+--- a/docs/unified-inbox/04-frontend.md
++++ b/docs/unified-inbox/04-frontend.md
+@@ -305,6 +305,7 @@ Phase 2 coalesces per key over 250 ms and dedupes by id. Native push lifecycle (
+ - `onlineManager` needs a network-status source. AGENTS §5 requires one, so `expo-network` is added (§8.4). Web: `navigator.onLine` events in an effect.
+ - Status of that source (received-message inbox, as built): the inbox subscribes to `onlineManager`. The moment it turns offline the inbox hides its cached list, thread, contact and counts and removes everything the current visit cached; when it returns, the reads start again and nothing cached before the outage is shown or marked read. That is real on web (the browser's online and offline events feed `onlineManager`). **On native no network source is wired yet** (`expo-network` is not installed), so `onlineManager` stays online there: an outage on native is only noticed when a request fails (the error state hides the cached view) and not before. Marking a thread read never depends on this: it needs both reads settled and successful in the cache, the newest message to match, and the device online, and it never waits to replay later.
+ - Date filter (received-message inbox, as built): the list screen shows a Filters control with a from date (included) and a before date (excluded), plain calendar dates read in the workspace time zone. It runs inside the same visit as the rest of the inbox (`apps/expo/src/inbox/received/visit.tsx`): there is no second scope or refusal latch. The list reader (`filters/useInboxConversationList.ts`) keeps a per-reader epoch that rises whenever the visit prefix, filter generation, tab, search, a filter or readiness changes; the epoch is in the query key and every callback, so a late answer or a callback kept from an earlier epoch (including A, B, A) does nothing. A late 401, 403 or workspace 404 from a retired read still latches the identity; any other 404 does not. Offline makes the reader not ready (pages purged, fresh read on return). The reader stops at 20 pages of 30; load-more and retry decide that from the live query cache at dispatch, never from the render that created the callback. Search in this screen is explicit and private. The box holds a draft; only Find or Enter applies it (no debounce, no read while typing), a term of 3 to 100 characters with no control characters, checked locally with the same shared contract schema (`inboxConversationSearchRequestSchema`) the server uses. An applied search is read only through `POST /api/workspaces/:workspaceId/inbox/search`: the term, tab, plain dates, limit and cursor travel in a JSON body of at most 2 KB, never in a URL, a log line, telemetry or any stored state. The route refuses any query string (422) before authentication, marks every answer `private, no-store`, runs in the same actor-bound read-only repeatable-read snapshot as the list (fresh member, role, workspace and claimed `inbox.read`), applies the existing `q` semantics (`02` §2.10, `searchPattern()`) unchanged and returns the list page shape with counts that ignore the search. The cache key holds a search generation and a boolean, never the text; the generation rises whenever the applied term changes, joins the reader epoch, and is dropped with the visit. The draft and the applied term live in memory in the visit, are lost with it on a user, session or workspace change, and are ignored when a callback outlives its mount or visit. There is no GET fallback. The GET `/conversations` route still accepts `q` for existing callers; the screen never sends it, and removing it is an open decision. Row open and Refresh handlers are bound to the reader epoch and the rows drawn in that render, and do nothing once the epoch, the visit or the reader registration has moved on. No channel, assignee, label or priority filter is offered: there is no authorized channel roster read yet and the others are P1.
++- Channel filter (received-message inbox, as built): the Filters sheet offers a channel selector only from the workspace's real channel roster, `GET /api/workspaces/:workspaceId/inbox/channels` (API-05 read: `inbox.read`, no tokens). The route sets `private, no-store` before authentication, revalidates the session actor (user, active member, workspace, current role, claimed `inbox.read`) in the same read-only repeatable-read snapshot as the page, and returns only `{ workspaceId, items: [{ id, type, displayName, status }], cursor }`: no provider identity, handle, credential, quality rating, status reason, timestamp or version. Unknown query parameters, a limit above 50 and a forged cursor are 422. The app (`apps/expo/src/inbox/channelRoster/`) validates the page strictly, requires the answer to name the requested workspace, follows the cursor for at most 4 pages of 50, fails closed on a repeated channel, aborts a superseded read, and latches the visit on a late 401, 403 or workspace 404 exactly as the list reader does. Channel choices are never inferred from loaded conversations. The selector is one accessible radio group (All channels first); a chosen channel is applied only while the current roster still contains it, and while the roster is loading or failed the applied channel is carried through unchanged and the date fields stay usable. The list and the private POST search carry the same `channelId` with the tab, plain dates, generation and epoch rules above.
+ - AppState calls `focusManager.setFocused`; web reads visibility in an effect.
+ - Queries retry once only on network errors and 5xx (not 4xx, except 429). This changes the global `retry: 1` in the foundation task. Mutations keep `retry: false`. Errors never cached as data.
+ - Logout: `queryClient.clear()`, drafts, prefs and in-flight store reset. Workspace switch: remove queries whose key[2] differs; reset drafts and in-flight store.
