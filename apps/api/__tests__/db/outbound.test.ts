@@ -24,7 +24,7 @@ import { timeline } from '../../src/modules/inbox/queries';
 import { createInboxRoutes } from '../../src/modules/inbox/routes';
 import type { WhatsappSendInput } from '../../src/modules/integrations/metaNative/whatsapp/whatsappSendMessage';
 import { createSecretBox, createSecretKeyring } from '../../src/secrets';
-import { inboxTenant } from '../utils/inboxFixtures';
+import { inboxTenant, actingAs } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
 const { sendMessage, retryMessage } = createOutbound(true);
@@ -74,7 +74,7 @@ async function fixture() {
   const conversationId = inbound.conversationId;
   const text = (content: string, clientMessageId = randomUUID()) => ({
     conversationId,
-    memberId,
+    ...actingAs(memberId),
     clientMessageId,
     kind: 'text' as const,
     content,
@@ -173,7 +173,7 @@ describe('Outbound WhatsApp send', () => {
     const retried = await retryMessage(workspaceId, db, {
       conversationId,
       messageId: current.message.id,
-      memberId,
+      ...actingAs(memberId),
       acknowledgeDuplicate: false,
     });
     expect(retried.id).toBe(current.message.id);
@@ -181,7 +181,7 @@ describe('Outbound WhatsApp send', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: current.message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
       })
     ).rejects.toThrow('retry_not_allowed');
@@ -222,7 +222,7 @@ describe('Outbound WhatsApp send', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: current.message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
         ...extra,
       });
@@ -276,7 +276,7 @@ describe('Outbound WhatsApp send', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: accepted.message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
         ...extra,
       });
@@ -381,7 +381,7 @@ describe('Outbound WhatsApp send', () => {
     });
     const template = {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'template' as const,
       content: '',
@@ -449,7 +449,7 @@ describe('Outbound WhatsApp send', () => {
       retryMessage(other.workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId: other.memberId,
+        ...actingAs(other.memberId),
         acknowledgeDuplicate: false,
       })
     ).rejects.toThrow('message_not_found');
@@ -457,7 +457,7 @@ describe('Outbound WhatsApp send', () => {
       retryMessage(workspaceId, db, {
         conversationId: randomUUID(),
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
       })
     ).rejects.toThrow('message_not_found');
@@ -466,14 +466,14 @@ describe('Outbound WhatsApp send', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
       })
     ).rejects.toThrow('channel_disconnected');
     await expect(sendMessage(workspaceId, db, text('After'))).rejects.toThrow(
       'channel_disconnected'
     );
-    const items = (await timeline(workspaceId, db, memberId, conversationId)).items;
+    const items = (await timeline(workspaceId, db, actingAs(memberId), conversationId)).items;
     expect(
       JSON.stringify(items, (_key, value) => (typeof value === 'bigint' ? String(value) : value))
     ).not.toContain(TOKEN);
@@ -496,7 +496,7 @@ describe('Template identity retention', () => {
     });
     const input = {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'template' as const,
       content: '',
@@ -527,13 +527,13 @@ describe('Template identity retention', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: accepted.message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
         ...extra,
       });
     // The timeline flag and the replay answer must agree for the same message.
     const eligibility = async () => {
-      const item = (await timeline(workspaceId, db, memberId, conversationId)).items.find(
+      const item = (await timeline(workspaceId, db, actingAs(memberId), conversationId)).items.find(
         (entry) => 'message' in entry && entry.message.id === accepted.message.id
       );
       return {
@@ -613,7 +613,7 @@ describe('Attempt-scoped delivery correlation', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
         content: { kind: 'text', content: input.content },
         ...extra,
@@ -734,7 +734,7 @@ describe('Attempt-scoped delivery correlation', () => {
       await retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content: input.content },
       });
@@ -761,7 +761,7 @@ describe('Attempt-scoped delivery correlation', () => {
       await retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content: input.content },
       });
@@ -863,7 +863,7 @@ describe('Attempt-scoped delivery correlation', () => {
       await retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content: input.content },
       });
@@ -974,7 +974,7 @@ describe('Attempt-scoped delivery correlation', () => {
       await retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content: input.content },
       });
@@ -1029,7 +1029,7 @@ describe('Attempt-scoped delivery correlation', () => {
       await retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content: input.content },
       });
@@ -1110,7 +1110,7 @@ describe('Attempt-scoped delivery correlation', () => {
       retryMessage(workspaceId, db, {
         conversationId,
         messageId: first.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content: input.content },
         ...extra,
@@ -1291,7 +1291,7 @@ describe('No sender configured', () => {
       closed.retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: false,
         content: { kind: 'text', content: accepted.content },
       })
@@ -1308,7 +1308,7 @@ describe('No sender configured', () => {
     await delivery(workspaceId, db, message.id, 'failed', message.providerMessageId!, 'late');
     const eligible = async (offered: boolean) => {
       const items = (
-        await timeline(workspaceId, db, memberId, conversationId, undefined, 30, offered)
+        await timeline(workspaceId, db, actingAs(memberId), conversationId, undefined, 30, offered)
       ).items;
       const item = items.find((entry) => 'message' in entry && entry.message.id === message.id);
       return item && 'retryEligible' in item ? item.retryEligible : undefined;
@@ -1329,6 +1329,7 @@ describe('No sender configured', () => {
     const shouted = {
       ...input,
       conversationId: conversationId.toUpperCase(),
+      ...actingAs(memberId),
       memberId: memberId.toUpperCase(),
       clientMessageId: input.clientMessageId.toUpperCase(),
     };
@@ -1357,13 +1358,13 @@ describe('No sender configured', () => {
   });
 
   it('accepts literal markers in a note over HTTP but refuses them for provider-bound text', async () => {
-    const { db, workspaceId, memberId, conversationId } = await fixture();
+    const { db, workspaceId, memberId, userId, conversationId } = await fixture();
     const app = new Hono().route(
       '/',
       createInboxRoutes({
         db,
         outbound: createOutbound(true),
-        getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+        getSessionUser: async () => ({ id: userId, name: 'Seller', role: 'user' }),
         findMembership: async () => ({ memberId, role: WorkspaceRole.AGENT }),
       })
     );
@@ -1386,13 +1387,13 @@ describe('No sender configured', () => {
   });
 
   it('answers 503 through the mounted router', async () => {
-    const { db, workspaceId, memberId, conversationId } = await fixture();
+    const { db, workspaceId, memberId, userId, conversationId } = await fixture();
     const app = new Hono().route(
       '/',
       createInboxRoutes({
         db,
         outbound: createOutbound(false),
-        getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+        getSessionUser: async () => ({ id: userId, name: 'Seller', role: 'user' }),
         findMembership: async () => ({ memberId, role: WorkspaceRole.AGENT }),
       })
     );
@@ -1412,7 +1413,7 @@ describe('No sender configured', () => {
 
 describe('Outbound HTTP', () => {
   it('accepts, replays, refuses other tenants and retries through the mounted router', async () => {
-    const { deps, provider, db, workspaceId, memberId, conversationId } = await fixture();
+    const { deps, provider, db, workspaceId, memberId, userId, conversationId } = await fixture();
     const other = await inboxTenant(db);
     const members: Record<string, string> = {
       [workspaceId]: memberId,
@@ -1423,7 +1424,7 @@ describe('Outbound HTTP', () => {
       createInboxRoutes({
         db,
         outbound: createOutbound(true),
-        getSessionUser: async () => ({ id: 'user', name: 'Seller', role: 'user' }),
+        getSessionUser: async () => ({ id: userId, name: 'Seller', role: 'user' }),
         findMembership: async (id) =>
           members[id] ? { memberId: members[id], role: WorkspaceRole.AGENT } : null,
       })
@@ -1444,10 +1445,12 @@ describe('Outbound HTTP', () => {
       'conversationId',
       'deliveryStatus',
       'id',
+      'isPrivate',
       'partialDelivery',
       'retryEligible',
       'sendAbandoned',
     ]);
+    expect(body.isPrivate).toBe(false);
     expect((await post('/messages', { clientMessageId, text: 'Hello' })).status).toBe(200);
     const conflict = await post('/messages', { clientMessageId, text: 'Other' });
     expect(conflict.status).toBe(409);
@@ -1487,6 +1490,11 @@ describe('Outbound HTTP', () => {
       isPrivate: true,
     });
     expect(note.status).toBe(201);
+    expect(await note.json()).toMatchObject({
+      isPrivate: true,
+      deliveryStatus: null,
+      retryEligible: false,
+    });
     await db.execute(
       sql`update inbox_conversations set last_incoming_at = now() - interval '2 days'`
     );
@@ -1507,14 +1515,14 @@ describe('Retry eligibility agreement', () => {
       await fixture();
     const eligible = async (clientMessageId: ReturnType<typeof randomUUID>, content: string) => {
       const { message } = await state(clientMessageId);
-      const timelineValue = (await timeline(workspaceId, db, memberId, conversationId)).items.find(
-        (item) => 'message' in item && item.message.id === message.id
-      );
+      const timelineValue = (
+        await timeline(workspaceId, db, actingAs(memberId), conversationId)
+      ).items.find((item) => 'message' in item && item.message.id === message.id);
       const replay = await sendMessage(workspaceId, db, text(content, clientMessageId));
       const attempt = await retryMessage(workspaceId, db, {
         conversationId,
         messageId: message.id,
-        memberId,
+        ...actingAs(memberId),
         acknowledgeDuplicate: true,
         content: { kind: 'text', content },
       }).then(
@@ -1577,7 +1585,7 @@ describe('Retry eligibility agreement', () => {
     await abandonStale(db);
     await db.delete(inboxOutbox);
     const { message } = await state(input.clientMessageId);
-    const item = (await timeline(workspaceId, db, memberId, conversationId)).items.find(
+    const item = (await timeline(workspaceId, db, actingAs(memberId), conversationId)).items.find(
       (entry) => 'message' in entry && entry.message.id === message.id
     );
     expect(item).toMatchObject({ retryEligible: false, message: { sendAbandoned: true } });

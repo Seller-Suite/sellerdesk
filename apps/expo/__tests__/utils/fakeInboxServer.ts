@@ -1,0 +1,322 @@
+import { AppState } from 'react-native';
+import {
+  WindowState,
+  type InboxConversationDetail,
+  type InboxConversationListItem,
+  type InboxCounts,
+  type InboxMessage,
+} from '@repo/contracts';
+
+// Synthetic, in-memory stand-in for the inbox read API. It follows the real routes' filters, paging and error envelope.
+export const SYNTHETIC_PHONE = '+919999999999';
+const MEMBER_ID = uuid(900);
+
+type ConversationRecord = {
+  item: InboxConversationListItem;
+  messages: InboxMessage[];
+  forcedUnread: boolean;
+};
+
+export type RecordedCall = { kind: string; workspaceId: string; [key: string]: unknown };
+
+// A valid version-4 UUID for a number, so the contract schemas accept every fixture id.
+export function uuid(n: number): string {
+  return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+}
+
+// Builds a conversation row; the defaults describe one unread WhatsApp message from an unnamed customer.
+export function buildConversation(
+  n: number,
+  overrides: Partial<InboxConversationListItem> = {}
+): InboxConversationListItem {
+  return {
+    id: uuid(n),
+    channelId: uuid(100),
+    channelType: 'whatsapp',
+    contact: { id: uuid(200 + n), displayName: null, handle: null, phone: SYNTHETIC_PHONE },
+    customer: null,
+    status: 'open',
+    needsAction: true,
+    needsActionReason: 'customer_waiting',
+    unreadCount: 1,
+    sortAt: '2026-12-30T10:00:00.000Z',
+    lastMessagePreview: 'Hello there',
+    lastMessageKind: 'text',
+    lastMessageDirection: 'incoming',
+    version: 1,
+    ...overrides,
+  };
+}
+
+// Builds a text message for a conversation.
+export function buildMessage(
+  n: number,
+  conversationId: string,
+  overrides: Partial<InboxMessage> = {}
+): InboxMessage {
+  return {
+    id: uuid(1000 + n),
+    conversationId,
+    version: 1,
+    clientMessageId: null,
+    origin: 'customer',
+    kind: 'text',
+    direction: 'incoming',
+    content: `Message ${n}`,
+    contentTruncated: false,
+    isPrivate: false,
+    isDeleted: false,
+    senderMemberId: null,
+    providerCreatedAt: `2026-12-30T10:0${n % 10}:00.000Z`,
+    deliveryStatus: null,
+    deliveryError: null,
+    retryEligible: false,
+    partialDelivery: false,
+    sendAbandoned: false,
+    ...overrides,
+  };
+}
+
+function reply(status: number, body: unknown) {
+  return { ok: status < 400, status, json: async () => body };
+}
+
+function failure(status: number, code: string) {
+  return reply(status, { error: { code, message: 'Failed' } });
+}
+
+type Injected = { count: number; status: number; code: string } | { count: number; network: true };
+
+// The fake server and the Hono-shaped client the app's fetchers call.
+export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
+  const workspaces = new Map<string, ConversationRecord[]>();
+  const calls: RecordedCall[] = [];
+  const failures = new Map<string, Injected>();
+  const holds = new Map<string, Promise<void>>();
+
+  // Makes the next calls of one kind answer with a status and error code, like the real routes do.
+  function failNext(kind: string, count = 1, status = 404, code = 'not_found') {
+    failures.set(kind, { count, status, code });
+  }
+  // Makes the next calls of one kind fail as a network outage does, with no response at all.
+  function networkFailNext(kind: string, count = 1) {
+    failures.set(kind, { count, network: true });
+  }
+  // Holds the next call of one kind until the returned function runs, so a test controls when a response lands.
+  function hold(kind: string) {
+    let release = () => {};
+    holds.set(kind, new Promise<void>((resolve) => (release = resolve)));
+    return release;
+  }
+  // Applies a hold and an injected failure to a call; a returned response replaces the real answer.
+  async function intercept(kind: string) {
+    const held = holds.get(kind);
+    if (held) {
+      holds.delete(kind);
+      await held;
+    }
+    const injected = failures.get(kind);
+    if (!injected || injected.count <= 0) return undefined;
+    failures.set(kind, { ...injected, count: injected.count - 1 });
+    if ('network' in injected) throw new TypeError('Network request failed');
+    return failure(injected.status, injected.code);
+  }
+  function addConversation(
+    workspaceId: string,
+    record: Partial<ConversationRecord> & { item: InboxConversationListItem }
+  ) {
+    const list = workspaces.get(workspaceId) ?? [];
+    list.push({ messages: [], forcedUnread: false, ...record });
+    workspaces.set(workspaceId, list);
+  }
+  function countsFor(records: ConversationRecord[]): InboxCounts {
+    return {
+      all: records.length,
+      unread: records.filter((r) => r.item.unreadCount > 0).length,
+      needsAction: records.filter((r) => r.item.needsAction).length,
+      resolved: records.filter((r) => r.item.status === 'resolved').length,
+      currentMemberId: MEMBER_ID,
+    };
+  }
+  function find(workspaceId: string, conversationId: string) {
+    return workspaces.get(workspaceId)?.find((r) => r.item.id === conversationId);
+  }
+
+  type ListQuery = {
+    tab?: string;
+    q?: string;
+    cursor?: string;
+    limit?: string | number;
+    from?: string;
+    to?: string;
+    channelId?: string;
+  };
+
+  // Answers one page of a workspace's conversations for a list or a search, filtered by tab, plain dates and any search term.
+  function pageOf(workspaceId: string, query: ListQuery) {
+    const records = workspaces.get(workspaceId);
+    if (!records) return failure(404, 'workspace_not_found');
+    const matches = records
+      .filter((r) => {
+        if (query.tab === 'unread') return r.item.unreadCount > 0;
+        if (query.tab === 'needs_action') return r.item.needsAction;
+        if (query.tab === 'resolved') return r.item.status === 'resolved';
+        return true;
+      })
+      // Plain dates: from is included and to is excluded, compared on the row's calendar date.
+      .filter((r) => !query.from || r.item.sortAt.slice(0, 10) >= query.from)
+      .filter((r) => !query.to || r.item.sortAt.slice(0, 10) < query.to)
+      .filter(
+        (r) =>
+          !query.q ||
+          (r.item.lastMessagePreview ?? '').toLowerCase().includes(query.q.toLowerCase())
+      )
+      .sort((a, b) => b.item.sortAt.localeCompare(a.item.sortAt));
+    const start = query.cursor ? Number(query.cursor) : 0;
+    const limit = Math.min(Number(query.limit ?? 25), pageSize ?? Infinity);
+    const page = matches.slice(start, start + limit);
+    const next = start + limit < matches.length ? String(start + limit) : null;
+    return reply(200, { items: page.map((r) => r.item), cursor: next, counts: countsFor(records) });
+  }
+
+  const listConversations = async ({
+    param,
+    query,
+  }: {
+    param: { workspaceId: string };
+    query: ListQuery;
+  }) => {
+    const { workspaceId } = param;
+    calls.push({ kind: 'list', workspaceId, ...query });
+    const injected = await intercept('list');
+    if (injected) return injected;
+    return pageOf(workspaceId, query);
+  };
+
+  // The private search: the term arrives only in the JSON body, and the call is recorded with that body.
+  const searchConversations = async ({
+    param,
+    json,
+  }: {
+    param: { workspaceId: string };
+    json: ListQuery;
+  }) => {
+    const { workspaceId } = param;
+    calls.push({ kind: 'search', workspaceId, ...json });
+    const injected = await intercept('search');
+    if (injected) return injected;
+    return pageOf(workspaceId, json);
+  };
+
+  const getConversation = async ({
+    param,
+  }: {
+    param: { workspaceId: string; conversationId: string };
+  }) => {
+    calls.push({ kind: 'detail', ...param });
+    const injected = await intercept('detail');
+    if (injected) return injected;
+    const record = find(param.workspaceId, param.conversationId);
+    if (!record)
+      return failure(
+        404,
+        workspaces.has(param.workspaceId) ? 'conversation_not_found' : 'workspace_not_found'
+      );
+    const detail: InboxConversationDetail = {
+      ...record.item,
+      lastReadMessageId: null,
+      forcedUnread: record.forcedUnread,
+      needsActionManual: false,
+      window: { state: WindowState.OPEN, expiresAt: '2026-12-31T10:00:00.000Z' },
+    };
+    return reply(200, detail);
+  };
+
+  const listTimeline = async ({
+    param,
+    query,
+  }: {
+    param: { workspaceId: string; conversationId: string };
+    query: { cursor?: string; limit?: string };
+  }) => {
+    calls.push({ kind: 'timeline', ...param, ...query });
+    const injected = await intercept('timeline');
+    if (injected) return injected;
+    const record = find(param.workspaceId, param.conversationId);
+    if (!record)
+      return failure(
+        404,
+        workspaces.has(param.workspaceId) ? 'conversation_not_found' : 'workspace_not_found'
+      );
+    const newestFirst = [...record.messages].reverse();
+    const start = query.cursor ? Number(query.cursor) : 0;
+    const limit = Number(query.limit ?? 30);
+    const page = newestFirst.slice(start, start + limit);
+    const next = start + limit < newestFirst.length ? String(start + limit) : null;
+    return reply(200, {
+      items: page.map((message) => ({ kind: 'message', message })),
+      cursor: next,
+    });
+  };
+
+  const markRead = async ({
+    param,
+    json,
+  }: {
+    param: { workspaceId: string; conversationId: string };
+    json: { source: string; throughMessageId?: string };
+  }) => {
+    calls.push({ kind: 'read', ...param, ...json });
+    const injected = await intercept('read');
+    if (injected) return injected;
+    const record = find(param.workspaceId, param.conversationId);
+    if (!record)
+      return failure(
+        404,
+        workspaces.has(param.workspaceId) ? 'conversation_not_found' : 'workspace_not_found'
+      );
+    record.item = { ...record.item, unreadCount: 0 };
+    record.forcedUnread = false;
+    return reply(200, { id: record.item.id });
+  };
+
+  const client = {
+    api: {
+      workspaces: {
+        ':workspaceId': {
+          inbox: {
+            search: { $post: searchConversations },
+            conversations: {
+              $get: listConversations,
+              ':conversationId': {
+                $get: getConversation,
+                timeline: { $get: listTimeline },
+                read: { $post: markRead },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  return {
+    client,
+    calls,
+    workspaces,
+    addConversation,
+    failNext,
+    networkFailNext,
+    hold,
+    callsOf: (kind: string) => calls.filter((call) => call.kind === kind),
+  };
+}
+
+// Jest's React Native mock leaves AppState.currentState unset, so a test states the app state it wants.
+export function setAppState(state: 'active' | 'background') {
+  Object.defineProperty(AppState, 'currentState', {
+    value: state,
+    configurable: true,
+    writable: true,
+  });
+}

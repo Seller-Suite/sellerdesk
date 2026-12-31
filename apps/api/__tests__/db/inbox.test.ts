@@ -14,7 +14,7 @@ import { command } from '../../src/modules/inbox/commands';
 import { receiveReceipt, receive, send, delivery } from '../../src/modules/inbox/messages';
 import { list, timeline } from '../../src/modules/inbox/queries';
 import { disconnect } from '../../src/modules/inbox/repository';
-import { inboxTenant } from '../utils/inboxFixtures';
+import { inboxTenant, actingAs } from '../utils/inboxFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
 describe('Inbox transactions', () => {
@@ -52,13 +52,15 @@ describe('Inbox transactions', () => {
     await expect(command(workspaceId, db, memberId, conversationId, 'resolve')).rejects.toThrow(
       'not_found'
     );
-    await expect(timeline(workspaceId, db, memberId, conversationId)).rejects.toThrow('not_found');
+    await expect(timeline(workspaceId, db, actingAs(memberId), conversationId)).rejects.toThrow(
+      'not_found'
+    );
     await expect(
       db
         .insert(inboxChannelCredentials)
         .values({ workspaceId, channelId, keyId: 'fixture', accessTokenEnc: 'fixture' })
     ).rejects.toThrow();
-    expect((await list(workspaceId, db, memberId)).items).toHaveLength(0);
+    expect((await list(workspaceId, db, actingAs(memberId))).items).toHaveLength(0);
   });
   it('deduplicates concurrent phone echoes without changing the reply window', async () => {
     const { workspaceId, memberId, receipt, db } = await seed();
@@ -73,7 +75,7 @@ describe('Inbox transactions', () => {
       receive(workspaceId, db, echo),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual(['duplicate', 'inserted']);
-    const result = await list(workspaceId, db, memberId);
+    const result = await list(workspaceId, db, actingAs(memberId));
     expect(result.counts).toMatchObject({ needsAction: 0, unread: 1 });
     expect(result.items[0]?.conversation.lastIncomingAt).toEqual(receipt.providerCreatedAt);
   });
@@ -85,7 +87,7 @@ describe('Inbox transactions', () => {
       providerMessageId: 'old',
       providerCreatedAt: new Date(1),
     });
-    expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(1);
+    expect((await list(workspaceId, db, actingAs(memberId))).counts?.needsAction).toBe(1);
   });
   it('surfaces delayed customer messages even after a newer echo was processed', async () => {
     const { workspaceId, db, memberId, receipt } = await seed();
@@ -100,20 +102,27 @@ describe('Inbox transactions', () => {
       providerMessageId: 'late',
       providerCreatedAt: new Date(1),
     });
-    expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(1);
+    expect((await list(workspaceId, db, actingAs(memberId))).counts?.needsAction).toBe(1);
   });
   it('preserves forced unread on arrival and clears it on explicit read', async () => {
     const { workspaceId, memberId, conversationId, db } = await seed();
     await command(workspaceId, db, memberId, conversationId, 'unread');
-    await command(workspaceId, db, memberId, conversationId, 'arrival');
-    expect((await list(workspaceId, db, memberId)).counts?.unread).toBe(1);
-    await command(workspaceId, db, memberId, conversationId, 'read');
-    expect((await list(workspaceId, db, memberId)).counts?.unread).toBe(0);
+    const { actorUserId, permissions } = actingAs(memberId);
+    await command(workspaceId, db, memberId, conversationId, 'arrival', undefined, {
+      actorUserId,
+      permissions,
+    });
+    expect((await list(workspaceId, db, actingAs(memberId))).counts?.unread).toBe(1);
+    await command(workspaceId, db, memberId, conversationId, 'read', undefined, {
+      actorUserId,
+      permissions,
+    });
+    expect((await list(workspaceId, db, actingAs(memberId))).counts?.unread).toBe(0);
   });
   it('queues once, clears waiting on acceptance and replays after disconnect', async () => {
     const { workspaceId, memberId, conversationId, channelId, db } = await seed();
     const input = {
-      memberId,
+      ...actingAs(memberId),
       conversationId,
       kind: 'text',
       content: 'Reply',
@@ -129,12 +138,13 @@ describe('Inbox transactions', () => {
     await expect(send(workspaceId, db, { ...input, content: 'Other' })).rejects.toThrow(
       'idempotency_conflict'
     );
-    expect((await list(workspaceId, db, memberId)).counts?.needsAction).toBe(0);
+    expect((await list(workspaceId, db, actingAs(memberId))).counts?.needsAction).toBe(0);
   });
 
   it('filters by the shared Needs Action tab and keeps workspace counts independent', async () => {
     const { workspaceId, db, memberId, conversationId } = await seed();
-    const filtered = () => list(workspaceId, db, memberId, { tab: InboxTab.NEEDS_ACTION });
+    const filtered = () =>
+      list(workspaceId, db, actingAs(memberId), { tab: InboxTab.NEEDS_ACTION });
     expect((await filtered()).items).toHaveLength(1);
     await command(workspaceId, db, memberId, conversationId, 'resolve');
     expect(await filtered()).toMatchObject({
@@ -168,7 +178,10 @@ describe('Inbox transactions', () => {
         needsActionReason: i >= 101 ? ('manual' as const) : null,
       }))
     );
-    const page = await list(workspaceId, db, memberId, { tab: InboxTab.RESOLVED, limit: 1 });
+    const page = await list(workspaceId, db, actingAs(memberId), {
+      tab: InboxTab.RESOLVED,
+      limit: 1,
+    });
     expect(page.counts).toEqual({ all: 203, unread: 100, needsAction: 100, resolved: 101 });
   });
 
@@ -183,7 +196,7 @@ describe('Inbox transactions', () => {
       await expect(
         send(workspaceId, db, {
           conversationId,
-          memberId,
+          ...actingAs(memberId),
           clientMessageId: randomUUID(),
           kind: 'text',
           isPrivate: false,
@@ -211,7 +224,9 @@ describe('Inbox transactions', () => {
     await expect(
       receiveReceipt(workspaceId, db, event!.id, [card, { ...card, providerPartIndex: 3 }])
     ).rejects.toThrow('invalid_receipt');
-    expect((await timeline(workspaceId, db, memberId, conversationId)).items).toHaveLength(1);
+    expect(
+      (await timeline(workspaceId, db, actingAs(memberId), conversationId)).items
+    ).toHaveLength(1);
     expect(
       (await receiveReceipt(workspaceId, db, event!.id, [card, card])).map((r) => r.status)
     ).toEqual(['inserted', 'inserted']);
@@ -221,7 +236,7 @@ describe('Inbox transactions', () => {
     const { workspaceId, db, memberId, conversationId, receipt } = await seed();
     const seller = await send(workspaceId, db, {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'text',
       isPrivate: false,
@@ -242,18 +257,18 @@ describe('Inbox transactions', () => {
       providerCreatedAt: new Date(),
     } as const;
     await Promise.all([receive(workspaceId, db, echo), receive(workspaceId, db, echo)]);
-    const before = (await list(workspaceId, db, memberId)).items[0]!.conversation;
+    const before = (await list(workspaceId, db, actingAs(memberId))).items[0]!.conversation;
     expect(before.lastMessagePreview).toBe('selleralpha');
     await delivery(workspaceId, db, seller.id, 'sent', 'a');
     await delivery(workspaceId, db, seller.id, 'sent', 'a');
     expect(await receive(workspaceId, db, echo)).toEqual({ status: 'duplicate', id: seller.id });
-    const history = await timeline(workspaceId, db, memberId, conversationId);
+    const history = await timeline(workspaceId, db, actingAs(memberId), conversationId);
     expect(history.items).toMatchObject([
       { message: { origin: 'customer', content: 'Customer Beta' } },
       { message: { id: seller.id, origin: 'seller', deliveryStatus: 'sent' } },
       { message: { content: 'Hello' } },
     ]);
-    const result = await list(workspaceId, db, memberId);
+    const result = await list(workspaceId, db, actingAs(memberId));
     expect(result.items[0]?.conversation).toMatchObject({
       lastMessagePreview: 'Customer Beta',
       lastMessageDirection: 'incoming',
@@ -263,14 +278,16 @@ describe('Inbox transactions', () => {
       sortAt: before.sortAt,
       version: before.version + 1,
     });
-    expect((await list(workspaceId, db, memberId, { q: 'beta' })).items).toHaveLength(1);
-    expect((await list(workspaceId, db, memberId, { q: 'selleralpha' })).items).toHaveLength(0);
+    expect((await list(workspaceId, db, actingAs(memberId), { q: 'beta' })).items).toHaveLength(1);
+    expect(
+      (await list(workspaceId, db, actingAs(memberId), { q: 'selleralpha' })).items
+    ).toHaveLength(0);
   });
   it('merges an early echo into the original seller send and offers a late-failure retry that needs the original request', async () => {
     const { workspaceId, db, memberId, conversationId, receipt } = await seed();
     const msg = await send(workspaceId, db, {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'text',
       isPrivate: false,
@@ -286,7 +303,7 @@ describe('Inbox transactions', () => {
     await delivery(workspaceId, db, msg.id, 'sent', 'echo');
     expect(await receive(workspaceId, db, echo)).toEqual({ status: 'duplicate', id: msg.id });
     await delivery(workspaceId, db, msg.id, 'failed', 'echo');
-    const { items } = await timeline(workspaceId, db, memberId, conversationId);
+    const { items } = await timeline(workspaceId, db, actingAs(memberId), conversationId);
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
       message: { id: msg.id, origin: 'seller' },
@@ -297,14 +314,15 @@ describe('Inbox transactions', () => {
     const { workspaceId, db, memberId, conversationId } = await seed();
     const msg = await send(workspaceId, db, {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'text',
       isPrivate: false,
       content: 'Hi',
     });
     await delivery(workspaceId, db, msg.id, 'failed', 'failure');
-    const latest = async () => (await timeline(workspaceId, db, memberId, conversationId)).items[0];
+    const latest = async () =>
+      (await timeline(workspaceId, db, actingAs(memberId), conversationId)).items[0];
     expect(await latest()).toMatchObject({ retryEligible: true });
     await db
       .update(inboxConversations)
@@ -316,7 +334,7 @@ describe('Inbox transactions', () => {
     const { workspaceId, db, channelId, memberId, conversationId, receipt } = await seed();
     const older = await send(workspaceId, db, {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'text',
       content: 'Older',
@@ -334,7 +352,7 @@ describe('Inbox transactions', () => {
     const newer = await send(workspaceId, db, {
       ...template,
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'template',
       content: '',
@@ -352,17 +370,19 @@ describe('Inbox transactions', () => {
       null,
       null,
     ]);
-    expect((await list(workspaceId, db, memberId)).items[0]?.conversation.lastMessagePreview).toBe(
-      'Template: welcome'
+    expect(
+      (await list(workspaceId, db, actingAs(memberId))).items[0]?.conversation.lastMessagePreview
+    ).toBe('Template: welcome');
+    expect((await list(workspaceId, db, actingAs(memberId), { q: 'welcome' })).items).toHaveLength(
+      1
     );
-    expect((await list(workspaceId, db, memberId, { q: 'welcome' })).items).toHaveLength(1);
   });
 
   it('validates approved templates before queueing and hashes their parameters', async () => {
     const { workspaceId, db, channelId, memberId, conversationId } = await seed();
     const input = {
       conversationId,
-      memberId,
+      ...actingAs(memberId),
       clientMessageId: randomUUID(),
       kind: 'template',
       isPrivate: false,

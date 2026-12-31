@@ -192,6 +192,7 @@ describe('send and retry schemas', () => {
     const result = {
       id: clientMessageId,
       conversationId: clientMessageId,
+      isPrivate: false,
       deliveryStatus: 'pending',
       retryEligible: false,
       partialDelivery: false,
@@ -200,5 +201,29 @@ describe('send and retry schemas', () => {
     expect(sendMessageResultSchema.parse({ ...result, providerMessageId: 'wamid' })).toEqual(
       result
     );
+  });
+
+  it('tells a private note from a provider send by isPrivate alone, never by a null state', () => {
+    const note = {
+      id: UUID,
+      conversationId: UUID,
+      isPrivate: true,
+      deliveryStatus: null,
+      retryEligible: false,
+      partialDelivery: false,
+      sendAbandoned: false,
+    };
+    expect(sendMessageResultSchema.parse(note)).toEqual(note);
+    // A note carries no delivery state and offers nothing to retry.
+    expect(sendMessageResultSchema.safeParse({ ...note, deliveryStatus: 'pending' }).success).toBe(
+      false
+    );
+    expect(sendMessageResultSchema.safeParse({ ...note, retryEligible: true }).success).toBe(false);
+    // A provider send always has a delivery state, and the discriminator is mandatory.
+    expect(
+      sendMessageResultSchema.safeParse({ ...note, isPrivate: false, deliveryStatus: null }).success
+    ).toBe(false);
+    const { isPrivate: _omitted, ...withoutDiscriminator } = note;
+    expect(sendMessageResultSchema.safeParse(withoutDiscriminator).success).toBe(false);
   });
 });
