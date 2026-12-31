@@ -1,0 +1,209 @@
+{
+  "main": {
+    "commit": "7450519c5707d417a832a4193c3e5fa8484d682a",
+    "journalHeadIdx": 22,
+    "journalHeadTag": "0022_stock_history_keyset_indexes",
+    "journalHeadWhen": 1798622122970,
+    "snapshotHeadId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+  },
+  "candidates": [
+    {
+      "key": "assignment",
+      "label": "Inbox conversation assignment revision",
+      "approval": "approved",
+      "sourceCommit": "6d7f4a23381abe2abfadd0fdcf138ef029e2878e",
+      "journalEntry": {
+        "idx": 23,
+        "version": "7",
+        "when": 1798664071624,
+        "tag": "0023_inbox_assignment_revision",
+        "breakpoints": true
+      },
+      "snapshot": {
+        "id": "7188d4e5-eef4-4141-ac91-ef56334a5d65",
+        "prevId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+      },
+      "sqlSha256": "afca883f4aec790f1e1a7c3f7627baab2af15197ab9e60022cd4cbd287b44c7e",
+      "sqlGitBlob": "972cd9af1c80617644a2a95d0bcfe482bf356229",
+      "snapshotGitBlob": "753a0a60cb80b4deb14277bd657c82650adf464e",
+      "objects": {
+        "tables": [],
+        "columns": ["inbox_conversations.assignment_revision"],
+        "indexes": [],
+        "relationConstraints": [],
+        "constraints": ["inbox_conversations_assignment_revision_valid"],
+        "functions": ["inbox_conversations_bump_assignment_revision"],
+        "triggers": ["inbox_conversations_assignment_revision"]
+      }
+    },
+    {
+      "key": "customer",
+      "label": "Named customer create requests",
+      "approval": "unapproved",
+      "sourceCommit": "cbd996ab1176ced72a9a9f0c6d698fa6869ece2d",
+      "journalEntry": {
+        "idx": 23,
+        "version": "7",
+        "when": 1798625722970,
+        "tag": "0023_customer_create_requests",
+        "breakpoints": true
+      },
+      "snapshot": {
+        "id": "e90fe0d3-6389-4297-8eee-250c97bd00fa",
+        "prevId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+      },
+      "sqlSha256": "2dc3c62ee457474a89ddf95b9fec13fc058a78a55931133696b9047f7b81aa29",
+      "sqlGitBlob": "6229f992faca98039d556352a69cfd41dd47e5f3",
+      "snapshotGitBlob": "9fef049415a490d39a995792d511fcdafbf4c2eb",
+      "objects": {
+        "tables": ["customer_create_requests"],
+        "columns": [],
+        "indexes": [],
+        "relationConstraints": ["customer_create_requests_pk", "customer_create_requests_key_0"],
+        "constraints": [
+          "customer_create_requests_pk",
+          "customer_create_requests_key_0",
+          "customer_create_requests_rule_0",
+          "customer_create_requests_rule_1",
+          "customer_create_requests_workspace_id_workspaces_id_fk",
+          "customer_create_requests_customer_id_fk"
+        ],
+        "functions": [],
+        "triggers": []
+      }
+    },
+    {
+      "key": "variant",
+      "label": "Existing variant update requests",
+      "approval": "unapproved",
+      "sourceCommit": "d021f3c62ed91e5eb75cc0c793faed2a0701b092",
+      "journalEntry": {
+        "idx": 23,
+        "version": "7",
+        "when": 1798708522970,
+        "tag": "0023_variant_update_requests",
+        "breakpoints": true
+      },
+      "snapshot": {
+        "id": "fdfffabf-9bc2-45b1-a035-fec98c9693c6",
+        "prevId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+      },
+      "sqlSha256": "b8106690d67c7d2b6f22618fd159399e7ea19fc1e5994bdcbdb6899fe34996cb",
+      "sqlGitBlob": "0bcd7b6d71a5a03e46e9ebbeb561f06c40321b8c",
+      "snapshotGitBlob": "300c0b2220776836d4d010797f02bc1b1ec65e47",
+      "objects": {
+        "tables": ["variant_update_requests"],
+        "columns": [],
+        "indexes": [],
+        "relationConstraints": ["variant_update_requests_pk"],
+        "constraints": [
+          "variant_update_requests_pk",
+          "variant_update_requests_rule_0",
+          "variant_update_requests_rule_1",
+          "variant_update_requests_rule_2",
+          "variant_update_requests_workspace_id_workspaces_id_fk",
+          "variant_update_requests_variant_id_fk"
+        ],
+        "functions": [],
+        "triggers": []
+      }
+    },
+    {
+      "key": "invoices",
+      "label": "Invoices and invoice counters",
+      "approval": "unapproved",
+      "sourceCommit": "46ca4590809773731fd3e30ffb89add143d8b5ed",
+      "journalEntry": {
+        "idx": 23,
+        "version": "7",
+        "when": 1798655273019,
+        "tag": "0023_invoices",
+        "breakpoints": true
+      },
+      "snapshot": {
+        "id": "9dad9096-fe91-4ae7-bbef-f0c8e9d5d93c",
+        "prevId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+      },
+      "sqlSha256": "bb3129b981196b482651cb7011db9929f7b55511e8c4267b6d66b06eabc21806",
+      "sqlGitBlob": "1499135ace7e2dddae5b44fa8af886b6c5dfcbcd",
+      "snapshotGitBlob": "82deabb61855c66916690bd73c0726209c5c3668",
+      "objects": {
+        "tables": ["invoice_counters", "invoices"],
+        "columns": [],
+        "indexes": [],
+        "relationConstraints": [
+          "invoices_key_0",
+          "invoices_key_1",
+          "invoices_key_2",
+          "invoices_key_3",
+          "invoices_key_4"
+        ],
+        "constraints": [
+          "invoice_counters_rule_0",
+          "invoices_key_0",
+          "invoices_key_1",
+          "invoices_key_2",
+          "invoices_key_3",
+          "invoices_key_4",
+          "invoices_currency_valid",
+          "invoices_rule_0",
+          "invoices_rule_1",
+          "invoices_rule_2",
+          "invoices_rule_3",
+          "invoices_rule_4",
+          "invoices_rule_5",
+          "invoices_rule_6",
+          "invoices_rule_7",
+          "invoices_rule_8",
+          "invoices_rule_9",
+          "invoice_counters_workspace_id_workspaces_id_fk",
+          "invoices_workspace_id_workspaces_id_fk",
+          "invoices_order_id_fk",
+          "invoices_created_by_user_id_users_id_fk",
+          "invoices_created_by_member_id_fk"
+        ],
+        "functions": ["allocate_invoice_sequence", "invoices_match_order"],
+        "triggers": ["invoices_append_only", "invoices_match_order"]
+      }
+    },
+    {
+      "key": "whatsapp",
+      "label": "WhatsApp connect attempt actor user",
+      "approval": "unapproved",
+      "sourceCommit": "bb48dc9db353322e20e68ce0e918c4d95e7fc523",
+      "journalEntry": {
+        "idx": 23,
+        "version": "7",
+        "when": 1798668727923,
+        "tag": "0023_inbox_connect_attempt_actor_user",
+        "breakpoints": true
+      },
+      "snapshot": {
+        "id": "3ff0a53c-ebae-4d87-ab96-4a1f92139549",
+        "prevId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+      },
+      "sqlSha256": "f4ef14f4a920433082c512ebde2662cdd68fb603f2762fb7f461108f09a2d5bc",
+      "sqlGitBlob": "8f0b256ddfd69b09ef0ac8a9d5fc2b3728f1dcb3",
+      "snapshotGitBlob": "f32fa5894632e103456c939c2d7f4337b7fa9491",
+      "objects": {
+        "tables": [],
+        "columns": ["inbox_connect_attempts.actor_user_id"],
+        "indexes": [],
+        "relationConstraints": [],
+        "constraints": ["inbox_connect_attempts_actor_user_id_users_id_fk"],
+        "functions": [],
+        "triggers": []
+      }
+    }
+  ],
+  "unavailable": [
+    {
+      "key": "recovery",
+      "reason": "No ref on this repository carries a recovery migration above 0022, so there is nothing to read."
+    },
+    {
+      "key": "invitations",
+      "reason": "No ref on this repository carries an invitation migration above 0022, so there is nothing to read."
+    }
+  ]
+}

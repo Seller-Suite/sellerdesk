@@ -1,0 +1,47 @@
+{
+  "mainCommit": "94810b1bb06842c1704079b1b91336b4427f696f",
+  "head": {
+    "idx": 24,
+    "tag": "0024_inbox_connect_attempt_actor_user",
+    "when": 1798694781949,
+    "snapshotId": "229be0dc-0ad4-4952-bb44-585528ec6e74"
+  },
+  "merged": [
+    {
+      "journalEntry": {
+        "idx": 23,
+        "version": "7",
+        "when": 1798664071624,
+        "tag": "0023_inbox_assignment_revision",
+        "breakpoints": true
+      },
+      "mergeCommit": "ece1a1c623c927150c3906761a630d9bec55a7ed",
+      "candidateKey": "assignment",
+      "sqlSha256": "afca883f4aec790f1e1a7c3f7627baab2af15197ab9e60022cd4cbd287b44c7e",
+      "sqlGitBlob": "972cd9af1c80617644a2a95d0bcfe482bf356229",
+      "snapshot": {
+        "id": "7188d4e5-eef4-4141-ac91-ef56334a5d65",
+        "prevId": "4e9688e1-4174-4b41-acd6-0d9f30af686c"
+      },
+      "snapshotGitBlob": "1194d85d5cfbd36c2d297eb7caa9d8801f689cb0"
+    },
+    {
+      "journalEntry": {
+        "idx": 24,
+        "version": "7",
+        "when": 1798694781949,
+        "tag": "0024_inbox_connect_attempt_actor_user",
+        "breakpoints": true
+      },
+      "mergeCommit": "388a2125aec8eabca3da97f93a3393acf5ff7d43",
+      "candidateKey": "whatsapp",
+      "sqlSha256": "f4ef14f4a920433082c512ebde2662cdd68fb603f2762fb7f461108f09a2d5bc",
+      "sqlGitBlob": "8f0b256ddfd69b09ef0ac8a9d5fc2b3728f1dcb3",
+      "snapshot": {
+        "id": "229be0dc-0ad4-4952-bb44-585528ec6e74",
+        "prevId": "7188d4e5-eef4-4141-ac91-ef56334a5d65"
+      },
+      "snapshotGitBlob": "eba56ce2d308ac499bbd671097a66b654d7b3ad1"
+    }
+  ]
+}
