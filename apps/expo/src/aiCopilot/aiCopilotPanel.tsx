@@ -1,4 +1,3 @@
-import { useApiClient } from '@repo/api-client';
 import { Banner, Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { setStringAsync } from 'expo-clipboard';
@@ -12,9 +11,7 @@ import {
 } from 'react';
 import { View } from 'react-native';
 
-import { authClient } from '@/lib/authClient';
 import { usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
-import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { AI_COPILOT_STRINGS, DRAFT_STALE_AFTER_MS } from './constants';
@@ -22,14 +19,21 @@ import { DraftOrderReview } from './draftOrderReview';
 import { HandoffReview } from './handoffReview';
 import { useAiProposal } from './hooks';
 import { ReplyReview } from './replyReview';
-import type { AiCopilotVisitScope, CopyText } from './types';
-import { AiCopilotRetiredError, canUseAiCopilot, describeProposalFailure } from './utils';
+import type { AiCopilotActorProof, AiCopilotVisitScope, CopyText } from './types';
+import { useAiCopilotIdentity } from './useAiCopilotIdentity';
+import { AiCopilotRetiredError, describeProposalFailure } from './utils';
 
 export type AiCopilotPanelProps = {
   /** The conversation the seller is looking at; the user, session, workspace and grants come from live state. */
   conversationId: string;
+  /** Current canonical workspace membership snapshot and authoritative live check. */
+  actorProof: AiCopilotActorProof;
   /** Clipboard writer; defaults to the device clipboard. Tests inject their own. */
   copyText?: CopyText;
+  /** Told, with the identity the request ran under, when the server refused it; the host latches it across openings. */
+  onAccessDenied?: (scopeKey: string) => void;
+  /** The exact owning host opening is still current; absent only in standalone synthetic reviews. */
+  isHostCurrent?: () => boolean;
 };
 
 type NoticeKind = 'rejected' | 'canceled';
@@ -55,6 +59,8 @@ type ScopedPanelProps = AiCopilotVisitScope & {
   /** The scope key the app is live in right now, or null while it is not ready or not coherent. */
   liveScope: MutableRefObject<string | null>;
   copyText: CopyText;
+  onAccessDenied?: (scopeKey: string) => void;
+  isHostCurrent?: () => boolean;
 };
 
 /**
@@ -71,6 +77,8 @@ function ScopedAiCopilotPanel({
   ready,
   liveScope,
   copyText,
+  onAccessDenied,
+  isHostCurrent,
 }: ScopedPanelProps) {
   const queryClient = useQueryClient();
   const cancelRef = useRef<() => void>(() => undefined);
@@ -94,8 +102,8 @@ function ScopedAiCopilotPanel({
   const { refused, refuse, isCurrent } = visit;
   /** Fresh read at call time: this visit is current and its scope is still the actual one. */
   const isLive = useCallback(
-    () => isCurrent() && liveScope.current === scopeKey,
-    [isCurrent, liveScope, scopeKey]
+    () => isCurrent() && liveScope.current === scopeKey && (isHostCurrent?.() ?? true),
+    [isCurrent, liveScope, scopeKey, isHostCurrent]
   );
   const isAttemptCurrent = useCallback((attempt: number) => liveGeneration.current === attempt, []);
   const proposal = useAiProposal({
@@ -105,6 +113,7 @@ function ScopedAiCopilotPanel({
     isLive,
     isAttemptCurrent,
     onRefusal: refuse,
+    onDenied: onAccessDenied,
   });
   const { mutate, cancel, reset, data, error, isPending, isError, submittedAt } = proposal;
   const [notice, setNotice] = useState<NoticeKind | null>(null);
@@ -166,9 +175,11 @@ function ScopedAiCopilotPanel({
     if (!isCurrentDraft()) {
       return;
     }
+    const attempt = retire();
     setNotice(null);
     setStaleFor(null);
-    mutate(retire());
+    if (!isLive() || !isAttemptCurrent(attempt)) return;
+    mutate(attempt);
   }
 
   /** Aborts the request in flight and says so; its late answer is dropped. */
@@ -282,35 +293,14 @@ function ScopedAiCopilotPanel({
  */
 export function AiCopilotPanel({
   conversationId,
+  actorProof,
   copyText = copyToDeviceClipboard,
+  onAccessDenied,
+  isHostCurrent,
 }: AiCopilotPanelProps) {
-  const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const { data, isPending, isRefetching, error } = authClient.useSession();
-  const client = useApiClient();
-  const [binding, setBinding] = useState({ client, revision: 0 });
-  const revision = binding.client === client ? binding.revision : binding.revision + 1;
-  if (binding.client !== client) {
-    setBinding({ client, revision });
-  }
+  const { scopeKey, ready, authorized, workspaceId, permissions, isProofCurrent } =
+    useAiCopilotIdentity(conversationId, actorProof);
   const liveScope = useRef<string | null>(null);
-
-  const userId = data?.user.id;
-  const sessionId = data?.session?.id;
-  // The session must belong to the user it is presented with; anything else is not a coherent identity.
-  const coherent = !!userId && !!sessionId && data?.session?.userId === userId;
-  const authorized = !!selectedWorkspace && canUseAiCopilot(selectedWorkspace.permissions);
-  const ready = !isPending && !isRefetching && !error && isSelectionReady && coherent;
-  const scopeKey =
-    coherent && selectedWorkspace
-      ? JSON.stringify([
-          userId,
-          sessionId,
-          revision,
-          selectedWorkspace.id,
-          conversationId,
-          [...selectedWorkspace.permissions].sort(),
-        ])
-      : null;
 
   // The live registration: actions compare their visit's scope with this, read fresh when they run.
   useLayoutEffect(() => {
@@ -320,7 +310,7 @@ export function AiCopilotPanel({
     };
   });
 
-  if (!coherent || !selectedWorkspace || !scopeKey) {
+  if (!scopeKey || !workspaceId) {
     return <PanelMessage>{AI_COPILOT_STRINGS.LOADING_SCOPE}</PanelMessage>;
   }
   if (!authorized) {
@@ -334,12 +324,14 @@ export function AiCopilotPanel({
     <ScopedAiCopilotPanel
       key={scopeKey}
       scopeKey={scopeKey}
-      workspaceId={selectedWorkspace.id}
+      workspaceId={workspaceId}
       conversationId={conversationId}
-      permissions={selectedWorkspace.permissions}
+      permissions={permissions}
       ready={ready}
       liveScope={liveScope}
       copyText={copyText}
+      onAccessDenied={onAccessDenied}
+      isHostCurrent={() => isProofCurrent() && (isHostCurrent?.() ?? true)}
     />
   );
 }
