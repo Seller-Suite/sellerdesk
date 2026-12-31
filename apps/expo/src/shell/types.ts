@@ -2,6 +2,8 @@ import type { WorkspaceListItem } from '@repo/contracts';
 import type { IconName } from '@repo/ui';
 import type { Href } from 'expo-router';
 
+import type { WorkspaceSelectionProof } from './selectionProof';
+
 // Where a module appears on mobile: a primary tab in the floating bar, or the More menu.
 export type ShellMobileTab = 'primary' | 'more';
 
@@ -63,4 +65,6 @@ export type WorkspaceContextValue = {
   selectedWorkspace: WorkspaceListItem | undefined;
   isSelectionReady: boolean;
   selectWorkspace: (workspaceId: string) => void;
+  /** Actual provider-owned committed selection proof. Legacy mock/standalone hosts may omit it. */
+  selectionProof?: WorkspaceSelectionProof;
 };

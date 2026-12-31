@@ -101,6 +101,17 @@ export function createWorkspaceRoutes({
           AUTH_MESSAGES.WORKSPACE_NOT_FOUND
         );
       }
+      // The original request session may have expired or been revoked while the live snapshot was read.
+      // Resolve it again using the original headers; never release capabilities to a different actor.
+      const freshUser = await getSessionUser(c.req.raw.headers);
+      if (
+        !freshUser ||
+        typeof freshUser.id !== 'string' ||
+        !freshUser.id.trim() ||
+        freshUser.id !== user.id
+      ) {
+        return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+      }
       return c.json(capabilities);
     })
     .get(
