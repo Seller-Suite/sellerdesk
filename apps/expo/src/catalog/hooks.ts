@@ -19,7 +19,8 @@ export function useCatalogProducts(
   scope: string,
   workspaceId: string,
   search: string,
-  visit: PrivateReadVisit
+  visit: PrivateReadVisit,
+  isReadCurrent?: () => boolean
 ) {
   const client = useApiClient();
   const cache = useQueryClient();
@@ -36,16 +37,22 @@ export function useCatalogProducts(
   const query = useInfiniteQuery({
     queryKey: key,
     enabled: !visit.refused,
+    ...(isReadCurrent ? { networkMode: 'always' as const } : {}),
     retry: false,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       try {
-        return await listCatalogProducts(
+        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
+          throw new Error('Catalog read retired.');
+        const page = await listCatalogProducts(
           client,
           workspaceId,
           { limit: 25, q: search || undefined, cursor: pageParam },
           { signal }
         );
+        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
+          throw new Error('Catalog read retired.');
+        return page;
       } catch (error) {
         // A retired filter can still receive a real refusal for the same authorization visit.
         if (isPrivateReadRefusal(error)) {
@@ -66,13 +73,16 @@ export function useCatalogProducts(
     return (
       active.current &&
       visit.isCurrent() &&
+      (isReadCurrent?.() ?? true) &&
       state?.fetchStatus === 'idle' &&
       state.data === query.data &&
       state.error === query.error
     );
   }
   const products = new Map(
-    query.data?.pages.flatMap((page) => page.items.map((item) => [item.id, item] as const))
+    (isReadCurrent?.() ?? true)
+      ? query.data?.pages.flatMap((page) => page.items.map((item) => [item.id, item] as const))
+      : undefined
   );
   return { query, current, products, isActive: () => active.current && visit.isCurrent() };
 }
@@ -83,7 +93,8 @@ export function useCatalogVariants(
   workspaceId: string,
   search: string,
   productId: string,
-  visit: PrivateReadVisit
+  visit: PrivateReadVisit,
+  isReadCurrent?: () => boolean
 ) {
   const client = useApiClient();
   const cache = useQueryClient();
@@ -103,16 +114,22 @@ export function useCatalogVariants(
   const query = useInfiniteQuery({
     queryKey: key,
     enabled: !visit.refused,
+    // The guarded staged host must never queue a private read for reconnect.
+    ...(isReadCurrent ? { networkMode: 'always' as const } : {}),
     retry: false,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       try {
+        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
+          throw new Error('Catalog read retired.');
         const page = await listCatalogVariants(
           client,
           workspaceId,
           { limit: 25, q: search || undefined, productId, cursor: pageParam },
           { signal }
         );
+        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
+          throw new Error('Catalog read retired.');
         if (page.items.some((item) => item.productId.toLowerCase() !== productId.toLowerCase())) {
           throw new Error('Invalid product variant response');
         }
@@ -135,13 +152,16 @@ export function useCatalogVariants(
     return (
       active.current &&
       visit.isCurrent() &&
+      (isReadCurrent?.() ?? true) &&
       state?.fetchStatus === 'idle' &&
       state.data === query.data &&
       state.error === query.error
     );
   }
   const variants = new Map(
-    query.data?.pages.flatMap((page) => page.items.map((item) => [item.id, item] as const))
+    (isReadCurrent?.() ?? true)
+      ? query.data?.pages.flatMap((page) => page.items.map((item) => [item.id, item] as const))
+      : undefined
   );
   return { query, current, variants, isActive: () => active.current && visit.isCurrent() };
 }
