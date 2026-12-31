@@ -21,6 +21,7 @@ export function createApp({
   customerDirectoryRoutes = new Hono<WorkspaceContext>(),
   orderRoutes = new Hono<WorkspaceContext>(),
   orderPaymentRoutes = new Hono<WorkspaceContext>(),
+  customerPrivacyRoutes = new Hono<WorkspaceContext>(),
   workspaceMemberRoutes = new Hono<WorkspaceContext>(),
   inventoryRoutes = new Hono<WorkspaceContext>(),
   aiAgentRoutes = new Hono<WorkspaceContext>(),
@@ -40,6 +41,7 @@ export function createApp({
     .route('/', orderRoutes)
     .route('/', productRoutes)
     .route('/', orderPaymentRoutes)
+    .route('/', customerPrivacyRoutes)
     .route('/', businessSettingsRoutes)
     .route('/', workspaceMemberRoutes)
     .route('/', inventoryRoutes)
@@ -48,3 +50,4 @@ export function createApp({
 }
 
 export type { AppType } from './types';
+export type { InboxAssignmentAppType } from './modules/inboxAssignment/routes';
