@@ -238,4 +238,5 @@ export * from './inboxAssignment';
 
 export * from './receiptHealth';
 
+export * from './inboxAttachments';
 export * from './inboxChannelRoster';
