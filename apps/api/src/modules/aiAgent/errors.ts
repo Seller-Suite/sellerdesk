@@ -28,3 +28,12 @@ export class AgentAccessLostError extends Error {
     this.kind = kind;
   }
 }
+
+/** The provider call was cancelled, or its answer arrived after cancellation, so the answer is dropped. */
+export class AgentProviderCancelledError extends Error {
+  /** Creates the error with a fixed message and no request or provider content. */
+  constructor() {
+    super('agent_provider_cancelled');
+    this.name = 'AgentProviderCancelledError';
+  }
+}

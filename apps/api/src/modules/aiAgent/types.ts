@@ -30,6 +30,26 @@ export interface AgentCatalogResolver {
   ): Promise<unknown>;
 }
 
+/** One conversation turn as a provider sees it: who spoke and what was said, and nothing else. */
+export type AgentTransportTurn = { readonly role: 'customer' | 'seller'; readonly text: string };
+
+/**
+ * Everything a provider transport receives. It holds no workspace, conversation, actor, customer, catalog,
+ * credential or tool: a transport cannot act on, or even name, the tenant it is answering for.
+ */
+export type AgentTransportRequest = {
+  readonly instructions: string;
+  readonly turns: readonly AgentTransportTurn[];
+};
+
+/**
+ * The injected wire to a text model. It receives one minimal request and returns untrusted data; it has no
+ * way to send a message, change an order or reach stock. A real adapter is chosen by the composition root.
+ */
+export interface AgentProviderTransport {
+  send(request: AgentTransportRequest, options: AgentCallOptions): Promise<unknown>;
+}
+
 export type AgentHandoffCause = keyof typeof AGENT_HANDOFF_SUMMARIES;
 
 /** One draft line with the catalog's current name, price and the stock that was available when checked. */

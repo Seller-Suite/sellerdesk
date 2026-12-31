@@ -67,3 +67,14 @@ export const catalogVariantSchema = z.strictObject({
 });
 
 export type CatalogVariant = z.infer<typeof catalogVariantSchema>;
+
+/**
+ * What a provider transport may answer. Strict, so an answer that smuggles other fields, or that is a bare
+ * action instead of an envelope, is not trusted. A proposal inside it is still parsed as an agent action.
+ */
+export const agentTransportResponseSchema = z.discriminatedUnion('outcome', [
+  z.strictObject({ outcome: z.literal('proposal'), proposal: z.unknown() }),
+  z.strictObject({ outcome: z.literal('refused') }),
+]);
+
+export type AgentTransportResponse = z.infer<typeof agentTransportResponseSchema>;
