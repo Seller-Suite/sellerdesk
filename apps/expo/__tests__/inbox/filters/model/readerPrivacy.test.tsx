@@ -162,13 +162,21 @@ describe('the frozen reader against a server that never stops paging', () => {
     const { transport, result } = await setup();
     await waitFor(() => expect(transport.pending).toHaveLength(1));
     await act(async () => answerPage(transport.pending[0]!, ['TEST-ONLY Row'], 'loop'));
-    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    // The first answer is fully applied (its row shown, nothing in flight) before the next page is asked for.
+    await waitFor(() => {
+      expect(result.current.rows).toHaveLength(1);
+      expect(result.current.isFetching).toBe(false);
+    });
     await act(async () => result.current.loadMore());
     await waitFor(() => expect(transport.pending).toHaveLength(2));
+    expect(transport.pending[1]!.params.cursor).toBe('loop');
     // The second page repeats the cursor that was just requested: that is a server loop and it ends paging.
     await act(async () => answerPage(transport.pending[1]!, ['TEST-ONLY Row'], 'loop'));
-    await waitFor(() => expect(result.current.isFetching).toBe(false));
-    expect(result.current.hasNextPage).toBe(false);
+    // Paging has ended because of this second response, not merely because nothing is fetching.
+    await waitFor(() => {
+      expect(result.current.hasNextPage).toBe(false);
+      expect(result.current.isFetching).toBe(false);
+    });
     expect(result.current.limited).toBe(false);
     for (let attempt = 0; attempt < 3; attempt += 1)
       await act(async () => result.current.loadMore());
@@ -181,20 +189,36 @@ describe('the frozen reader against a server that never stops paging', () => {
     const { transport, result } = await setup();
     await waitFor(() => expect(transport.pending).toHaveLength(1));
     await act(async () => answerPage(transport.pending[0]!, ['TEST-ONLY Row 0'], 'c1'));
-    for (let page = 1; page < INBOX_LIST_MAX_PAGES + 3; page += 1) {
-      await waitFor(() => expect(result.current.isFetching).toBe(false));
+    await waitFor(() => {
+      expect(result.current.rows).toHaveLength(1);
+      expect(result.current.isFetching).toBe(false);
+    });
+    // Each page is asked for only once the previous answer is applied, with the cursor that answer returned,
+    // and is answered only once that exact request has been made.
+    for (let page = 1; page < INBOX_LIST_MAX_PAGES; page += 1) {
       await act(async () => result.current.loadMore());
-      if (transport.pending.length > page) {
-        await act(async () =>
-          answerPage(transport.pending[page]!, [`TEST-ONLY Row ${page}`], `c${page + 1}`)
-        );
-      }
+      await waitFor(() => expect(transport.pending).toHaveLength(page + 1));
+      expect(transport.pending[page]!.params.cursor).toBe(`c${page}`);
+      await act(async () =>
+        answerPage(transport.pending[page]!, [`TEST-ONLY Row ${page}`], `c${page + 1}`)
+      );
+      await waitFor(() => {
+        expect(result.current.rows).toHaveLength(page + 1);
+        expect(result.current.isFetching).toBe(false);
+      });
     }
-    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    // The cap, not the server, ended paging: the last cursor is new, yet the list is limited and closed together.
+    await waitFor(() => {
+      expect(result.current.limited).toBe(true);
+      expect(result.current.hasNextPage).toBe(false);
+    });
+    for (let attempt = 0; attempt < 3; attempt += 1)
+      await act(async () => result.current.loadMore());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
     expect(transport.pending).toHaveLength(INBOX_LIST_MAX_PAGES);
+    expect(result.current.rows).toHaveLength(INBOX_LIST_MAX_PAGES);
     expect(result.current.limited).toBe(true);
     expect(result.current.hasNextPage).toBe(false);
-    expect(result.current.rows).toHaveLength(INBOX_LIST_MAX_PAGES);
   });
 });
 
