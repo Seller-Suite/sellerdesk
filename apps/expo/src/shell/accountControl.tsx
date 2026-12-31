@@ -1,8 +1,7 @@
-import { authClient } from '@/lib/authClient';
+import { useGuardedSignOut } from '@/auth/hooks/useGuardedSignOut';
 import { Avatar, Icon, Menu, Pressable, Text, type MenuItem } from '@repo/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { ACCOUNT_SIGN_OUT_KEY } from './constants';
 import { shellStrings } from './strings';
@@ -21,25 +20,29 @@ export function AccountControl({
   isCompact = false,
   includeBusinessSwitcher = false,
 }: AccountControlProps) {
-  const { data } = authClient.useSession();
+  const { user, phase, visit, isLive, signOut, reconcile } = useGuardedSignOut();
   const { workspaces, selectedWorkspace, selectWorkspace } = useWorkspaceContext();
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isSignOutFailed, setIsSignOutFailed] = useState(false);
-  const user = data?.user;
-
-  // Signs out and clears cached data; a refused or failed sign out keeps the person signed in and shows a message.
-  async function signOut() {
-    setIsSignOutFailed(false);
-    try {
-      const result = await authClient.signOut();
-      if (result.error) setIsSignOutFailed(true);
-      else queryClient.clear();
-    } catch {
-      setIsSignOutFailed(true);
-    }
-  }
+  const [menuOpening, setMenuOpening] = useState<{ visit: typeof visit } | null>(null);
+  const activeMenu = menuOpening?.visit === visit ? menuOpening : null;
+  const isMenuOpen = activeMenu !== null;
+  const committed = useRef<{ opening: typeof activeMenu; phase: typeof phase } | null>(null);
+  useLayoutEffect(() => {
+    committed.current = { opening: activeMenu, phase };
+    return () => {
+      committed.current = null;
+    };
+  }, [activeMenu, phase]);
+  // The shared Menu closes then calls its item in the same event. Retire at the close commit,
+  // so the selected action executes once but a callback kept from that closed opening cannot.
+  const isMenuLive = () => {
+    const current = committed.current;
+    return (
+      isLive() && activeMenu !== null && current?.opening === activeMenu && current.phase === phase
+    );
+  };
+  const isBusy = phase === 'sending' || phase === 'checking';
+  const needsCheck = phase === 'unknown' || phase === 'confirmed';
 
   if (user === undefined) return null;
 
@@ -51,15 +54,25 @@ export function AccountControl({
           selectedWorkspaceId: selectedWorkspace.id,
           onSelectWorkspace: selectWorkspace,
           onCreateBusiness: () => router.push('/workspace/create'),
-        })
+        }).map((item) => ({
+          ...item,
+          onPress: () => {
+            if (isMenuLive()) item.onPress();
+          },
+        }))
       : [];
   const menuItems: MenuItem[] = [
     ...businessItems,
     {
       key: ACCOUNT_SIGN_OUT_KEY,
-      label: shellStrings.signOut,
-      destructive: true,
-      onPress: () => void signOut(),
+      label: needsCheck ? 'Check sign-out status' : shellStrings.signOut,
+      destructive: !needsCheck,
+      disabled: isBusy,
+      onPress: () => {
+        if (!isMenuLive()) return;
+        if (needsCheck) void reconcile();
+        else void signOut();
+      },
     },
   ];
 
@@ -73,7 +86,9 @@ export function AccountControl({
             ? 'min-h-11 items-center justify-center rounded-md'
             : 'min-h-11 flex-row items-center gap-2 rounded-md'
         }
-        onPress={() => setIsMenuOpen(true)}
+        onPress={() => {
+          if (isLive()) setMenuOpening({ visit });
+        }}
       >
         <Avatar name={displayName} size="md" />
         {isCompact ? null : (
@@ -85,15 +100,22 @@ export function AccountControl({
           </>
         )}
       </Pressable>
-      {isSignOutFailed ? (
+      {phase === 'unknown' ? (
         <Text accessibilityRole="alert" className="text-destructive" variant="caption">
-          {shellStrings.signOutFailed}
+          Sign-out outcome is unknown. Check sign-out status before trying again.
+        </Text>
+      ) : null}
+      {isBusy ? (
+        <Text accessibilityLiveRegion="polite" variant="caption">
+          {phase === 'sending' ? 'Signing out…' : 'Checking sign-out status…'}
         </Text>
       ) : null}
       <Menu
         isOpen={isMenuOpen}
         items={menuItems}
-        onClose={() => setIsMenuOpen(false)}
+        onClose={() => {
+          if (isMenuLive()) setMenuOpening(null);
+        }}
         title={shellStrings.accountMenuTitle}
       />
     </>

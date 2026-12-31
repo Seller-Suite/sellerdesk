@@ -1,9 +1,10 @@
+import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as SecureStore from 'expo-secure-store';
 import { Dimensions, Platform } from 'react-native';
-import type { PropsWithChildren, ReactElement, ReactNode } from 'react';
+import { createContext, type PropsWithChildren, type ReactElement, type ReactNode } from 'react';
 
 import * as shellUtils from '../../src/shell/utils';
 import { WorkspaceShell } from '../../src/shell/workspaceShell';
@@ -65,14 +66,29 @@ jest.mock(
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
 
-jest.mock('@/lib/authClient', () => ({
-  authClient: {
-    useSession: jest.fn(() => ({
-      data: { user: { id: 'user-seller-1', name: 'Asha Rao', email: 'asha@example.test' } },
-    })),
-    signOut: jest.fn(),
-  },
-}));
+// Reflect the synthetic route's current actual session rather than a fixed, incoherent mock.
+const mockSessionContext = createContext({ userId: SELLER_USER_ID, sessionId: 'session-1' });
+jest.mock('@/lib/authClient', () => {
+  const { useContext } = jest.requireActual('react');
+  return {
+    authClient: {
+      useSession: jest.fn(function useSession() {
+        const { userId, sessionId } = useContext(mockSessionContext);
+        return {
+          data: {
+            user: { id: userId, name: 'Asha Rao', email: 'asha@example.test' },
+            session: { id: sessionId, userId },
+          },
+          isPending: false,
+          isRefetching: false,
+          error: null,
+          refetch: jest.fn(),
+        };
+      }),
+      signOut: jest.fn(),
+    },
+  };
+});
 
 const THEME_STORAGE = { read: () => null, write: () => undefined };
 const WORKSPACES = [ACME_WORKSPACE, GLOBEX_WORKSPACE];
@@ -88,7 +104,10 @@ function setWindowWidth(width: number) {
   });
 }
 
-const API_CLIENT = {};
+const mockFetch = jest.fn(async () => {
+  throw new Error('Unexpected synthetic API request');
+});
+const API_CLIENT = createApiClient('http://api.test', { fetch: mockFetch });
 
 // The whole shell under the real native storage adapter, for whichever user and session the test signs in.
 function ShellFor({
@@ -101,19 +120,23 @@ function ShellFor({
   sessionId?: string;
 }) {
   return (
-    <ThemeModeProvider storage={THEME_STORAGE}>
-      <QueryClientProvider client={queryClient}>
-        <WorkspaceSelectionHostProvider client={API_CLIENT} sessionId={sessionId}>
-          <WorkspaceProvider
-            storage={workspaceSelectionStorage}
-            userId={userId}
-            workspaces={WORKSPACES}
-          >
-            <WorkspaceShell />
-          </WorkspaceProvider>
-        </WorkspaceSelectionHostProvider>
-      </QueryClientProvider>
-    </ThemeModeProvider>
+    <mockSessionContext.Provider value={{ userId, sessionId }}>
+      <ThemeModeProvider storage={THEME_STORAGE}>
+        <QueryClientProvider client={queryClient}>
+          <ApiClientProvider client={API_CLIENT}>
+            <WorkspaceSelectionHostProvider client={API_CLIENT} sessionId={sessionId}>
+              <WorkspaceProvider
+                storage={workspaceSelectionStorage}
+                userId={userId}
+                workspaces={WORKSPACES}
+              >
+                <WorkspaceShell />
+              </WorkspaceProvider>
+            </WorkspaceSelectionHostProvider>
+          </ApiClientProvider>
+        </QueryClientProvider>
+      </ThemeModeProvider>
+    </mockSessionContext.Provider>
   );
 }
 
@@ -147,6 +170,7 @@ describe.each(LAYOUTS)(
     });
 
     afterEach(() => {
+      expect(mockFetch).not.toHaveBeenCalled();
       buildMenuSpy.mockRestore();
       queryClient.clear();
     });
@@ -158,6 +182,9 @@ describe.each(LAYOUTS)(
       await render(<ShellFor queryClient={queryClient} userId={SELLER_USER_ID} />);
 
       const switcher = await screen.findByRole('button', { name: 'Switch business: Globex' });
+      // The stub Stack mounts no route masthead on narrow layouts; the wide shell itself has AccountControl.
+      if (isWide)
+        expect(screen.getByRole('button', { name: 'Account: Asha Rao' })).toBeOnTheScreen();
       await fireEvent.press(switcher);
       await fireEvent.press(await screen.findByRole('menuitem', { name: 'Acme' }));
 

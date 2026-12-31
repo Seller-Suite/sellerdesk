@@ -21,10 +21,17 @@ import {
 } from '../../utils/shellTestProviders';
 
 const mockUseSession = jest.fn();
+let sessionNumber = 0;
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), navigate: jest.fn(), replace: jest.fn() }),
 }));
+const mockAccountApiClient = {};
+jest.mock('@repo/api-client', () => ({
+  ...jest.requireActual('@repo/api-client'),
+  useApiClient: () => mockAccountApiClient,
+}));
+
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockUseSession(),
@@ -65,7 +72,7 @@ function buildSession(
   return {
     data: {
       user: { id: 'user-1', name: 'Asha Rao', email, emailVerified },
-      session: { id: 'session-1', userId: 'user-1' },
+      session: { id: 'session-' + sessionNumber, userId: 'user-1' },
     },
     isPending: false,
     isRefetching: false,
@@ -77,6 +84,7 @@ function buildSession(
 
 beforeEach(() => {
   jest.resetAllMocks();
+  sessionNumber += 1;
   clearAllUnresolvedVerifications();
   mockUseSession.mockReturnValue(buildSession());
 });
@@ -351,7 +359,7 @@ describe('Account menu accessibility', () => {
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Sign out' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not sign out. Please try again.'
+      'Sign-out outcome is unknown. Check sign-out status before trying again.'
     );
     expect(screen.getByRole('button', { name: 'Account: Asha Rao' })).toBeOnTheScreen();
   });
