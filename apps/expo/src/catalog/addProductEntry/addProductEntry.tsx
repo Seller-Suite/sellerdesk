@@ -10,22 +10,29 @@ import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWr
 import { CatalogScreen } from '../catalogScreen';
 import { useCatalogClientId } from '../hooks';
 import { CreateProductHost } from '../createProductScreen/createProductHost';
-import { ADD_PRODUCT_LABELS } from './constants';
+import { ADD_PRODUCT_LABELS, ADD_PRODUCT_MOUNT_ENABLED } from './constants';
 import type { AddProductOwner } from './types';
 import { getAddProductOwner, nextAddProductOpenId } from './utils';
 
 type OpenVisit = { scope: string; openId: string };
 
+/** The actual Products route is read-only until durable create recovery is verified. */
+export function ProductsWithAddProduct(props: { owner?: AddProductOwner }) {
+  if (!ADD_PRODUCT_MOUNT_ENABLED) {
+    return (
+      <View className="min-h-0 flex-1">
+        <CatalogScreen />
+      </View>
+    );
+  }
+  return <EnabledAddProductRoute {...props} />;
+}
+
 /**
- * Products route: the read-only catalog, plus an Add Product entry only while the server reports the
- * default-off create capability for this member, workspace and currency. The catalog is unmounted
- * while a form is open, so closing always refetches it.
+ * Staged creation flow: the entry additionally needs the server's default-off current capability.
+ * The catalog is unmounted while a form is open, so closing always refetches it.
  */
-export function ProductsWithAddProduct({
-  owner = getAddProductOwner(),
-}: {
-  owner?: AddProductOwner;
-}) {
+function EnabledAddProductRoute({ owner = getAddProductOwner() }: { owner?: AddProductOwner }) {
   const { selectedWorkspace } = useWorkspaceContext();
   const session = authClient.useSession();
   const clientId = useCatalogClientId();

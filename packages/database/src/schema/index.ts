@@ -6,3 +6,5 @@ export * from './inbox';
 export * from './orders';
 
 export * from './catalog';
+
+export * from './operationRecovery';
