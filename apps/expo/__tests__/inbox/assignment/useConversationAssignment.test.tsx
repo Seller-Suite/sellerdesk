@@ -43,9 +43,12 @@ type HookProps = { isOpen: boolean; ready: boolean; permissions: readonly Permis
 const FULL: readonly Permission[] = ['inbox.read', 'inbox.reply'];
 const OPEN: HookProps = { isOpen: true, ready: true, permissions: FULL };
 
+const testClients = new Set<ReturnType<typeof createTestQueryClient>>();
+
 // Renders the hook alone so handlers from earlier renders can be kept and called later, as a retained closure would be.
 async function setup(api: InboxAssignmentApi, { waitForRows = true } = {}) {
   const queryClient = createTestQueryClient();
+  testClients.add(queryClient);
   const onClose = jest.fn();
   const onChanged = jest.fn();
   const renders: {
@@ -102,7 +105,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-afterEach(() => onlineManager.setOnline(true));
+afterEach(() => {
+  onlineManager.setOnline(true);
+  // Dispose mutation-cache timers once the synthetic hook unmounts.
+  for (const client of testClients) client.clear();
+  testClients.clear();
+});
 
 describe('useConversationAssignment retained handlers', () => {
   it.each([
@@ -494,12 +502,14 @@ describe('useConversationAssignment coherence', () => {
     expect(changeAssignment).toHaveBeenCalledTimes(2);
   });
 
-  it('gives a save that finishes during a refetch no callback and no cache until the read settles', async () => {
+  it('gives a save that finishes during a refetch no callback or cache until a post-commit read settles', async () => {
     const reread = deferred<ReturnType<typeof assignment>>();
+    const postCommitRead = deferred<ReturnType<typeof assignment>>();
     const getAssignment = jest
       .fn()
       .mockResolvedValueOnce(assignment(null, 3))
-      .mockReturnValueOnce(reread.promise);
+      .mockReturnValueOnce(reread.promise)
+      .mockReturnValueOnce(postCommitRead.promise);
     const { result, pending, onClose, onChanged, queryClient } = await startSlowSave({
       getAssignment,
     });
@@ -511,7 +521,11 @@ describe('useConversationAssignment coherence', () => {
     expect(onChanged).not.toHaveBeenCalled();
     const [cached] = queryClient.getQueriesData({ queryKey: ['inboxAssignment'] });
     expect(cached![1]).toEqual(assignment(null, 3));
-    await act(async () => reread.resolve(assignment(ASHA, 4)));
+    await waitFor(() => expect(getAssignment).toHaveBeenCalledTimes(3));
+    // The earlier read began before the write committed. Its late response is retired.
+    await act(async () => reread.resolve(assignment(null, 3)));
+    expect(result.current.rows.find((row) => row.title === 'Asha')?.selected).not.toBe(true);
+    await act(async () => postCommitRead.resolve(assignment(ASHA, 4)));
     await waitFor(() =>
       expect(result.current.rows.find((row) => row.title === 'Asha')?.selected).toBe(true)
     );
@@ -558,5 +572,105 @@ describe('useConversationAssignment coherence', () => {
     const [cached] = queryClient.getQueriesData({ queryKey: ['inboxAssignment'] });
     expect(cached![1]).toEqual(assignment(ASHA, 4));
     expect(result.current.isSaving).toBe(false);
+  });
+});
+
+describe('authoritative recovery from ambiguous assignment writes', () => {
+  it('synchronously blocks a retained press after mutation settlement until both fresh reads succeed', async () => {
+    const assignmentRefresh = deferred<ReturnType<typeof assignment>>();
+    const rosterRefresh = deferred<typeof MEMBERS>();
+    let rejectWrite!: (error: Error) => void;
+    const lostWrite = new Promise<AssignConversationResult>((_resolve, reject) => {
+      rejectWrite = reject;
+    });
+    const changeAssignment = jest
+      .fn()
+      .mockImplementationOnce(() => lostWrite)
+      .mockResolvedValue(changeResult(ASHA));
+    const getAssignment = jest
+      .fn()
+      .mockResolvedValueOnce(assignment(null))
+      .mockImplementationOnce(() => assignmentRefresh.promise);
+    const listAssignableMembers = jest
+      .fn()
+      .mockResolvedValueOnce(MEMBERS)
+      .mockImplementationOnce(() => rosterRefresh.promise);
+    const api = createApi({ changeAssignment, getAssignment, listAssignableMembers });
+    const { result, rowFor, queryClient, onClose } = await setup(api);
+    const retained = result.current.assign;
+    const oldRow = rowFor('Asha');
+    let observedSettlement = false;
+    const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+      // Query-core publishes the terminal error synchronously after mutation callbacks,
+      // before the React observer necessarily commits the new recovering state.
+      if (
+        event.type === 'updated' &&
+        event.mutation.state.status === 'error' &&
+        !observedSettlement
+      ) {
+        observedSettlement = true;
+        retained(oldRow);
+      }
+    });
+    try {
+      await act(async () => retained(oldRow));
+      await waitFor(() => expect(changeAssignment).toHaveBeenCalledTimes(1));
+      await act(async () => rejectWrite(new TypeError('lost response')));
+      await waitFor(() => expect(observedSettlement).toBe(true));
+      expect(changeAssignment).toHaveBeenCalledTimes(1);
+      await act(async () => assignmentRefresh.resolve(assignment(null)));
+      await act(async () => retained(oldRow));
+      expect(changeAssignment).toHaveBeenCalledTimes(1);
+      await act(async () => rosterRefresh.resolve(MEMBERS));
+      await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+      await act(async () => result.current.assign(rowFor('Asha')));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(changeAssignment).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('blocks a retained press on the same tick a refetch is requested', async () => {
+    const pending = deferred<ReturnType<typeof assignment>>();
+    const api = createApi({
+      getAssignment: jest
+        .fn()
+        .mockResolvedValueOnce(assignment(null))
+        .mockImplementationOnce(() => pending.promise),
+    });
+    const { result, rowFor } = await setup(api);
+    const retained = result.current.assign;
+    const row = rowFor('Asha');
+    await act(async () => {
+      result.current.retryLoad();
+      retained(row);
+    });
+    expect(api.changeAssignment).not.toHaveBeenCalled();
+    await act(async () => pending.resolve(assignment(null)));
+    await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    await act(async () => result.current.assign(rowFor('Asha')));
+    expect(api.changeAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it('never replaces a newer authoritative assignment with a delayed successful result', async () => {
+    const delayed = deferred<AssignConversationResult>();
+    const changeAssignment = jest.fn(() => delayed.promise);
+    const getAssignment = jest
+      .fn()
+      .mockResolvedValueOnce(assignment(null, 3))
+      .mockResolvedValue(assignment(RAVI, 5));
+    const api = createApi({ changeAssignment, getAssignment });
+    const { result, rowFor, onChanged, onClose } = await setup(api);
+    await act(async () => result.current.assign(rowFor('Asha')));
+    await waitFor(() => expect(changeAssignment).toHaveBeenCalledTimes(1));
+    await act(async () => result.current.retryLoad());
+    await waitFor(() => expect(rowFor('Ravi').selected).toBe(true));
+    await act(async () => delayed.resolve(changeResult(ASHA, 4)));
+    await waitFor(() => expect(result.current.isSaving).toBe(false));
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(rowFor('Ravi').selected).toBe(true);
+    expect(rowFor('Asha').selected).toBe(false);
   });
 });

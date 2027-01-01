@@ -19,7 +19,8 @@ export const assignmentStrings = {
   accessLost: 'You no longer have access to this conversation’s assignment.',
   responseMismatch:
     'The server answered a different change than the one you sent. The list now shows the current assignee.',
-  saveFailed: 'The assignment was not saved. Check your connection and try again.',
+  saveFailed:
+    'We could not verify whether the assignment was saved. Review the current assignee before trying again.',
   rowLabel: (title: string, subtitle: string | undefined, selected: boolean) =>
     [title, subtitle, selected ? 'current assignee' : undefined].filter(Boolean).join(', '),
 } as const;

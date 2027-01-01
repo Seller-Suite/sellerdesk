@@ -1,5 +1,9 @@
 import {
   WorkspaceRole,
+  actorBoundAssignmentRequestSchema,
+  actorBoundAssignmentChangeRequestSchema,
+  actorBoundAssignmentResponseSchema,
+  actorBoundAssignmentRosterResponseSchema,
   assignConversationInputSchema,
   assignConversationResultSchema,
   canChangeConversationAssignment,
@@ -190,5 +194,59 @@ describe('isAssignmentResultForRequest', () => {
     expect(isAssignmentResultForRequest({ ...request, assigneeMemberId: null }, result)).toBe(
       false
     );
+  });
+});
+
+describe('actor-bound assignment projections', () => {
+  const assignment = {
+    conversationId: CONVERSATION_ID,
+    assigneeMemberId: null,
+    assignmentRevision: 0,
+  };
+  const proof = { workspaceId: MEMBER_ID, memberId: CONVERSATION_ID };
+  it('requires a strict expected member without caller role or identity override', () => {
+    expect(
+      actorBoundAssignmentRequestSchema.safeParse({ expectedMemberId: MEMBER_ID }).success
+    ).toBe(true);
+    expect(
+      actorBoundAssignmentRequestSchema.safeParse({
+        expectedMemberId: MEMBER_ID,
+        userId: MEMBER_ID,
+      }).success
+    ).toBe(false);
+    expect(
+      actorBoundAssignmentChangeRequestSchema.safeParse({
+        assigneeMemberId: null,
+        expectedAssignmentRevision: 0,
+      }).success
+    ).toBe(false);
+  });
+  it('requires the exact workspace and actor attestation and excludes unknown fields', () => {
+    expect(actorBoundAssignmentResponseSchema.safeParse({ ...proof, assignment }).success).toBe(
+      true
+    );
+    expect(
+      actorBoundAssignmentResponseSchema.safeParse({ workspaceId: MEMBER_ID, assignment }).success
+    ).toBe(false);
+    const member = {
+      id: MEMBER_ID,
+      displayName: 'Seller',
+      role: WorkspaceRole.AGENT,
+      joinedAt: '2026-05-01T10:00:00.000Z',
+    };
+    expect(
+      actorBoundAssignmentRosterResponseSchema.safeParse({
+        ...proof,
+        conversationId: CONVERSATION_ID,
+        members: [member],
+      }).success
+    ).toBe(true);
+    expect(
+      actorBoundAssignmentRosterResponseSchema.safeParse({
+        ...proof,
+        conversationId: CONVERSATION_ID,
+        members: [{ ...member, email: 'seller@example.test' }],
+      }).success
+    ).toBe(false);
   });
 });

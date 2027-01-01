@@ -1,5 +1,9 @@
 import {
   ASSIGNMENT_RESPONSE_MISMATCH_MESSAGE,
+  getActorBoundAssignment,
+  changeActorBoundAssignment,
+  listActorBoundAssignmentMembers,
+  AssignmentAttemptRetiredError,
   AssignmentResponseMismatchError,
   ApiError,
   changeConversationAssignment,
@@ -227,5 +231,60 @@ describe('listAssignableMembers', () => {
       status: 403,
       code: 'forbidden',
     });
+  });
+});
+
+describe('staged actor-bound assignment', () => {
+  const envelope = { workspaceId: WORKSPACE_ID, memberId: MEMBER_ID, assignment };
+  it('sends exact actor and scope without store or legacy fallback', async () => {
+    const { client, fetchMock } = createClient(Response.json(envelope));
+    const attempt = { ...scope, memberId: MEMBER_ID, client, isCurrent: () => true };
+    await expect(getActorBoundAssignment(client, attempt)).resolves.toEqual(assignment);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toContain('/assignment/actor-bound');
+    expect(init).toMatchObject({
+      method: 'POST',
+      cache: 'no-store',
+      body: JSON.stringify({ expectedMemberId: MEMBER_ID }),
+    });
+  });
+  it('refuses actor or result mismatch and never uses legacy routes', async () => {
+    const { client, fetchMock } = createClient(
+      Response.json({ ...envelope, memberId: OTHER_CONVERSATION_ID })
+    );
+    const attempt = { ...scope, memberId: MEMBER_ID, client, isCurrent: () => true };
+    await expect(getActorBoundAssignment(client, attempt)).rejects.toBeInstanceOf(
+      AssignmentResponseMismatchError
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it('does not decode retired success or dispatch subsequent requests', async () => {
+    const response = Response.json(envelope);
+    const decode = jest.spyOn(response, 'json');
+    const { client, fetchMock } = createClient(response);
+    let current = true;
+    const attempt = { ...scope, memberId: MEMBER_ID, client, isCurrent: () => current };
+    const pending = getActorBoundAssignment(client, attempt);
+    current = false;
+    await expect(pending).rejects.toBeInstanceOf(AssignmentAttemptRetiredError);
+    await expect(listActorBoundAssignmentMembers(client, attempt)).rejects.toBeInstanceOf(
+      AssignmentAttemptRetiredError
+    );
+    expect(decode).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it('preserves retired refusal status without decoding the private body', async () => {
+    const response = Response.json({ private: 'do not decode' }, { status: 403 });
+    const decode = jest.spyOn(response, 'json');
+    const { client } = createClient(response);
+    let current = true;
+    const attempt = { ...scope, memberId: MEMBER_ID, client, isCurrent: () => current };
+    const pending = changeActorBoundAssignment(client, attempt, {
+      assigneeMemberId: null,
+      expectedAssignmentRevision: 5,
+    });
+    current = false;
+    await expect(pending).rejects.toMatchObject({ status: 403 });
+    expect(decode).not.toHaveBeenCalled();
   });
 });

@@ -174,12 +174,17 @@ describe('AssignmentSheet', () => {
     const { onClose } = await renderSheet(api);
     await fireEvent.press(await rowByName(/^Asha/));
     expect(
-      await screen.findByText('The assignment was not saved. Check your connection and try again.')
+      await screen.findByText(
+        'We could not verify whether the assignment was saved. Review the current assignee before trying again.'
+      )
     ).toBeOnTheScreen();
     expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.getAssignment).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.listAssignableMembers).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Asha/ })).toBeEnabled());
     await fireEvent.press(await rowByName(/^Asha/));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByText(/was not saved/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/could not verify/)).toBeNull());
     expect(changeAssignment).toHaveBeenCalledTimes(2);
   });
 

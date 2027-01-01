@@ -4,6 +4,7 @@ import {
   WorkspaceStatus,
   type ConversationAssignment,
   type Permission,
+  type WorkspaceMember,
 } from '@repo/contracts';
 import {
   inboxConversations as conversations,
@@ -11,9 +12,10 @@ import {
   workspaces,
   type Database,
 } from '@repo/database';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
 import { ORDER_READ_TRANSACTION } from '../orders/constants';
+import { MEMBERS_LIST_LIMIT } from '../workspaces/constants';
 import { RETRYABLE_LOCK_ERROR_CODES } from './constants';
 import { AssignmentError } from './errors';
 import type {
@@ -133,6 +135,55 @@ export async function readAssignment(
         );
       if (!row) throw new AssignmentError('not_found');
       return row;
+    }, ORDER_READ_TRANSACTION);
+  } catch (error) {
+    if (isRetryableLockFailure(error)) throw new AssignmentError('conflict');
+    throw error;
+  }
+}
+
+/** Minimal assignment roster, bound to the actor and conversation in the same read snapshot. */
+export async function readAssignmentRoster(
+  workspaceId: string,
+  db: Database,
+  input: AssignmentReadInput
+): Promise<WorkspaceMember[]> {
+  try {
+    return await db.transaction(async (tx) => {
+      const role = await readActiveActorRole(workspaceId, tx, input);
+      const granted = effectivePermissions(role, input.claimedPermissions);
+      if (!granted.includes('inbox.read') || !granted.includes('members.view'))
+        throw new AssignmentError('actor_unavailable');
+      const [conversation] = await tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(
+          and(
+            eq(conversations.workspaceId, workspaceId),
+            eq(conversations.id, input.conversationId)
+          )
+        );
+      if (!conversation) throw new AssignmentError('not_found');
+      const rows = await tx
+        .select({
+          id: members.id,
+          displayName: members.displayName,
+          role: members.role,
+          joinedAt: members.joinedAt,
+        })
+        .from(members)
+        .where(and(eq(members.workspaceId, workspaceId), isNull(members.removedAt)))
+        .orderBy(asc(members.joinedAt), asc(members.id))
+        .limit(MEMBERS_LIST_LIMIT);
+      const roster = rows.flatMap((row) =>
+        isWorkspaceRole(row.role) && isAssignableMemberRole(row.role)
+          ? [{ ...row, role: row.role, joinedAt: row.joinedAt.toISOString() }]
+          : []
+      );
+      // The current member must be present in the bounded roster before the sheet can offer choices.
+      if (!roster.some((member) => member.id === input.memberId))
+        throw new AssignmentError('actor_unavailable');
+      return roster;
     }, ORDER_READ_TRANSACTION);
   } catch (error) {
     if (isRetryableLockFailure(error)) throw new AssignmentError('conflict');
