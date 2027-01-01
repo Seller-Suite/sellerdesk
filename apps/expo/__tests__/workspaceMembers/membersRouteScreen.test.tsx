@@ -5,6 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { AccessibilityInfo, Dimensions } from 'react-native';
 
+import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
+import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
+
 import { MEMBER_MANAGEMENT_QUERY_KEY, MEMBERS_COPY } from '@/workspaceMembers/constants';
 import { MembersRouteScreen } from '@/workspaceMembers/membersRouteScreen';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
@@ -26,13 +29,34 @@ type TestSelection = {
   isSelectionReady: boolean;
 };
 
+const clients = new Set<QueryClient>();
+afterEach(() => {
+  clients.forEach((client) => client.clear());
+  clients.clear();
+});
 const mockPressHandlers = new Map<string, () => void>();
 let mockSession: TestSession;
 let mockSelection: TestSelection;
+let mockSelectionController = createWorkspaceSelectionProof();
+const mockAtomListeners = new Set<() => void>();
+const mockReadSession = () => ({ ...mockSession, isRefetching: mockSession.isRefetching ?? false });
 
 // The auth client wraps the ESM-only Better Auth SDK, which Jest does not transform.
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession },
+  authClient: {
+    useSession: () => mockReadSession(),
+    $store: {
+      atoms: {
+        session: {
+          get: () => mockReadSession(),
+          listen: (notify: () => void) => {
+            mockAtomListeners.add(notify);
+            return () => mockAtomListeners.delete(notify);
+          },
+        },
+      },
+    },
+  },
 }));
 // Records each button's latest press handler so a test can call one a stale render still holds.
 jest.mock('@repo/ui', () => {
@@ -47,7 +71,7 @@ jest.mock('@repo/ui', () => {
   };
 });
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => mockSelection,
+  useWorkspaceContext: () => ({ ...mockSelection, selectionProof: mockSelectionController.proof }),
 }));
 
 type RosterAnswer = () => Response | Promise<Response>;
@@ -109,6 +133,17 @@ function createServer(
 ) {
   const fetchMock = jest.fn<Promise<Response>, FetchCall>(async (input) => {
     const url = String(input);
+    const capability = /\/api\/workspaces\/([^/]+)\/write-capabilities$/.exec(url);
+    if (capability)
+      return Response.json({
+        workspaceId: capability[1],
+        memberId: SELF_ID,
+        currency: 'INR',
+        permissions: mockSelection.selectedWorkspace?.permissions ?? [],
+        canCreateOrder: false,
+        canCreateProduct: false,
+        canAdjustStock: false,
+      });
     const match = /\/api\/workspaces\/([^/]+)\/members\/management$/.exec(url);
     if (match) {
       const answer = rosters[match[1]!];
@@ -119,7 +154,11 @@ function createServer(
   const rosterReads = () =>
     fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/members/management'));
   const writes = () =>
-    fetchMock.mock.calls.filter(([input]) => !String(input).endsWith('/members/management'));
+    fetchMock.mock.calls.filter(
+      ([input]) =>
+        !String(input).endsWith('/members/management') &&
+        !String(input).endsWith('/write-capabilities')
+    );
   return { fetchMock, rosterReads, writes };
 }
 
@@ -128,13 +167,52 @@ async function renderRoute(
   fetchMock: jest.Mock<Promise<Response>, FetchCall>,
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 ) {
+  clients.add(queryClient);
   const storage = { read: async () => null, write: async () => undefined };
   let client: ApiClient = createApiClient('http://api.test', { fetch: fetchMock });
+  const root = createRootSessionProofFixture(mockReadSession);
+  const updateProof = () => {
+    root.notify();
+    mockAtomListeners.forEach((notify) => notify());
+    const selection = mockSelection.selectedWorkspace;
+    const session = mockReadSession();
+    const data = session.data;
+    if (
+      !mockSelection.isSelectionReady ||
+      !selection ||
+      !data?.session.id ||
+      data.user.id !== data.session.userId ||
+      session.isPending ||
+      session.isRefetching ||
+      session.error
+    ) {
+      mockSelectionController.retire();
+      return;
+    }
+    const current = mockSelectionController.proof.getSnapshot();
+    const fingerprint = selection.permissions.slice().sort().join(',');
+    if (
+      current?.workspaceId !== selection.id ||
+      current.permissionFingerprint !== fingerprint ||
+      current.authority?.client !== client ||
+      current.authority.userId !== data.user.id ||
+      current.authority.sessionId !== data.session.id
+    ) {
+      mockSelectionController.commit(selection.id, fingerprint, {
+        client,
+        userId: data.user.id,
+        sessionId: data.session.id,
+      });
+    }
+  };
+  updateProof();
   const tree = () => (
     <ThemeModeProvider storage={storage}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={client}>
-          <MembersRouteScreen />
+          <root.Wrapper>
+            <MembersRouteScreen />
+          </root.Wrapper>
         </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
@@ -142,9 +220,17 @@ async function renderRoute(
   const view = await render(tree());
   return {
     queryClient,
-    rerender: () => view.rerender(tree()),
+    rerender: async () => {
+      await act(async () => {
+        updateProof();
+      });
+      await view.rerender(tree());
+    },
     replaceClient: async () => {
       client = createApiClient('http://api.test', { fetch: fetchMock });
+      await act(async () => {
+        updateProof();
+      });
       await view.rerender(tree());
     },
     unmount: () => view.unmount(),
@@ -170,6 +256,8 @@ function retainedPress(label: string): () => void {
 
 beforeEach(() => {
   mockPressHandlers.clear();
+  mockSelectionController = createWorkspaceSelectionProof();
+  mockAtomListeners.clear();
   mockSession = {
     data: { user: { id: 'user-1' }, session: { id: 'session-1', userId: 'user-1' } },
     isPending: false,
@@ -193,6 +281,17 @@ describe('MembersRouteScreen', () => {
       `http://api.test/api/workspaces/${WORKSPACE_A}/members/management`
     );
     expect(rosterReads()[0]![1]?.cache).toBe('no-store');
+    expect(new Headers(rosterReads()[0]![1]?.headers).get('X-Expected-Member-Id')).toBe(SELF_ID);
+  });
+
+  it('never renders a roster returned for a different member under otherwise identical session and workspace', async () => {
+    const { fetchMock, writes } = createServer({
+      [WORKSPACE_A]: () => Response.json({ ...rosterBody(WORKSPACE_A), currentMemberId: AGENT_ID }),
+    });
+    await renderRoute(fetchMock);
+    expect(await screen.findByText(MEMBERS_COPY.networkFailed)).toBeOnTheScreen();
+    expect(screen.queryByText(/Synthetic/)).not.toBeOnTheScreen();
+    expect(writes()).toHaveLength(0);
   });
 
   describe('asks for nothing until the authorization is settled', () => {
@@ -275,6 +374,11 @@ describe('MembersRouteScreen', () => {
           Response.json(rosterBody(WORKSPACE_B, { ownerName: 'Synthetic Owner B' })),
       });
       const route = await renderRoute(fetchMock);
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some(([input]) => String(input).endsWith('/members/management'))
+        ).toBe(true)
+      );
 
       mockSelection = {
         selectedWorkspace: { id: WORKSPACE_B, permissions: MEMBERS_VIEW },
@@ -297,6 +401,11 @@ describe('MembersRouteScreen', () => {
         [WORKSPACE_B]: () => Response.json(rosterBody(WORKSPACE_B)),
       });
       const route = await renderRoute(fetchMock);
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some(([input]) => String(input).endsWith('/members/management'))
+        ).toBe(true)
+      );
       mockSelection = {
         selectedWorkspace: { id: WORKSPACE_B, permissions: MEMBERS_VIEW },
         isSelectionReady: true,
@@ -421,6 +530,11 @@ describe('MembersRouteScreen', () => {
         },
       });
       const route = await renderRoute(fetchMock);
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some(([input]) => String(input).endsWith('/members/management'))
+        ).toBe(true)
+      );
 
       mockSelection = { ...mockSelection, isSelectionReady: false };
       await route.rerender();
@@ -702,6 +816,38 @@ describe('MembersRouteScreen', () => {
           answer.resolve(changed());
         });
         await waitFor(() => expect(reloadedAnything(invalidate)).toBe(true));
+      });
+    });
+
+    it('retires a confirmation synchronously through selection A→unavailable→A before React commits', async () => {
+      const { writes } = await openConfirmation();
+      const confirm = retainedPress(MEMBERS_COPY.roleChangeConfirm);
+      const receipt = mockSelectionController.proof.getSnapshot()!;
+      await act(async () => {
+        mockSelectionController.retire();
+        mockSelectionController.commit(
+          receipt.workspaceId,
+          receipt.permissionFingerprint,
+          receipt.authority
+        );
+        confirm();
+      });
+      expect(writes()).toHaveLength(0);
+      expect(screen.queryByText(MEMBERS_COPY.roleChangeTitle)).not.toBeOnTheScreen();
+    });
+
+    it('does not permit two synchronous confirmations to send two requests', async () => {
+      const held = deferred<Response>();
+      const { writes } = await openConfirmation(undefined, { write: () => held.promise });
+      const confirm = retainedPress(MEMBERS_COPY.roleChangeConfirm);
+      await act(async () => {
+        confirm();
+        confirm();
+      });
+      await waitFor(() => expect(writes()).toHaveLength(1));
+      expect(new Headers(writes()[0]![1]?.headers).get('X-Expected-Member-Id')).toBe(SELF_ID);
+      await act(async () => {
+        held.resolve(refusal(409, 'member_version_conflict'));
       });
     });
 

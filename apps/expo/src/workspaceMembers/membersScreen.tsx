@@ -2,7 +2,7 @@ import { ApiError } from '@repo/api-client';
 import type { ManagedMember, WorkspaceRole } from '@repo/contracts';
 import { Banner, Box, Button, EmptyState, Screen, SkeletonRow, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { View } from 'react-native';
 
 import { usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
@@ -14,7 +14,7 @@ import { MEMBERS_COPY, ROLE_LABELS, ROLE_SUMMARIES } from './constants';
 import { useMemberChange } from './hooks/useMemberChange';
 import { useMemberManagement } from './hooks/useMemberManagement';
 import { MemberRow } from './memberRow';
-import type { MemberChangeOutcome, PendingMemberAction } from './types';
+import type { MemberChangeOutcome, MemberOpening, PendingMemberAction } from './types';
 import { describeMemberFailure, hasAnyAction, isWorkspaceAccessLost } from './utils';
 
 export type MembersScreenProps = {
@@ -23,6 +23,8 @@ export type MembersScreenProps = {
   scopeKey: string;
   /** False while the session or workspace selection is not settled; nothing private is shown or sent then. */
   ready: boolean;
+  opening: MemberOpening | null;
+  authorityError?: ReactNode;
   /** Called after the signed-in member leaves, so the host can switch workspace; the screen cannot decide where to go next. */
   onLeftWorkspace?: () => void;
 };
@@ -102,6 +104,8 @@ export function MembersScreen({
   workspaceId,
   scopeKey,
   ready,
+  opening,
+  authorityError,
   onLeftWorkspace,
 }: MembersScreenProps) {
   const queryClient = useQueryClient();
@@ -116,13 +120,44 @@ export function MembersScreen({
     setNotice(null);
     void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
-  const roster = useMemberManagement({ scopeKey, workspaceId, ready, visit });
-  const change = useMemberChange({ workspaceId, scopeKey, isActive: roster.isActive });
+  const roster = useMemberManagement({ scopeKey, workspaceId, ready, visit, opening });
   const { query } = roster;
   // The confirmation the live render holds; a handler retained from an older render never matches it.
   const livePending = useRef<PendingMemberAction | null>(null);
+  const claimed = useRef<{
+    action: PendingMemberAction;
+    opening: MemberOpening;
+    signal: AbortSignal;
+  } | null>(null);
   useLayoutEffect(() => {
     livePending.current = pending;
+  });
+  /** Checks the exact still-displayed roster row and action, including the server rollout gate. */
+  function mayDispatch(action: PendingMemberAction) {
+    const row = query.data?.members.find((candidate) => candidate === action.member);
+    return Boolean(
+      roster.current() &&
+      query.data?.writesEnabled &&
+      row &&
+      (action.kind === 'role' ? row.assignableRoles.includes(action.role) : row.canRemove)
+    );
+  }
+  const change = useMemberChange({
+    workspaceId,
+    scopeKey,
+    isActive: roster.isActive,
+    currentSignal: roster.currentSignal,
+    expectedMemberId: opening?.memberId,
+    mayDispatch: (action) =>
+      claimed.current?.action === action &&
+      claimed.current.opening === opening &&
+      claimed.current.signal === roster.currentSignal() &&
+      livePending.current === action &&
+      mayDispatch(action),
+    onSettled: (action) => {
+      if (claimed.current?.action === action) claimed.current = null;
+    },
+    onAccessLost: visit.refuse,
   });
 
   // A temporary readiness outage keeps the latch but lets no confirmation outlive the access it was opened under.
@@ -130,32 +165,46 @@ export function MembersScreen({
 
   /** Opens the confirmation for a role change; nothing is sent until the seller confirms. */
   function askToChangeRole(member: ManagedMember, role: WorkspaceRole) {
-    if (!roster.current()) return;
+    const action: PendingMemberAction = { kind: 'role', member, role };
+    if (claimed.current || !mayDispatch(action)) return;
+    livePending.current = action;
     setNotice(null);
     setDialogError(null);
-    setPending({ kind: 'role', member, role });
+    setPending(action);
   }
 
   /** Opens the confirmation for removing a member, or for leaving when the member is the signed-in one. */
   function askToRemove(member: ManagedMember) {
-    if (!roster.current()) return;
+    const action: PendingMemberAction = { kind: 'remove', member };
+    if (claimed.current || !mayDispatch(action)) return;
+    livePending.current = action;
     setNotice(null);
     setDialogError(null);
-    setPending({ kind: 'remove', member });
+    setPending(action);
   }
 
   /** Closes the confirmation without sending anything. */
   function dismissDialog() {
-    if (change.isPending) return;
+    if (claimed.current || change.isPending || pending !== livePending.current) return;
+    livePending.current = null;
     setPending(null);
     setDialogError(null);
   }
 
   /** Sends the confirmed change if this visit is still live; a late answer after the view retired changes nothing on screen. */
   function confirmChange() {
-    if (!pending || pending !== livePending.current || change.isPending || !roster.current()) {
+    if (
+      !pending ||
+      pending !== livePending.current ||
+      claimed.current ||
+      change.isPending ||
+      !mayDispatch(pending)
+    ) {
       return;
     }
+    const signal = roster.currentSignal();
+    if (!opening || !signal || signal.aborted) return;
+    claimed.current = { action: pending, opening, signal };
     change.mutate(pending, {
       onSuccess: (outcome) => {
         if (!roster.isActive()) return;
@@ -186,7 +235,8 @@ export function MembersScreen({
     });
   }
 
-  if (hasLeft) {
+  if (!ready && authorityError) return authorityError;
+  if (hasLeft && ready) {
     return (
       <Screen>
         <EmptyState description={MEMBERS_COPY.leftDescription} title={MEMBERS_COPY.memberLeft} />
@@ -200,7 +250,15 @@ export function MembersScreen({
   }
 
   // Only a settled, successful roster of a ready visit is shown: while loading, reloading or after a failed reload no names remain.
-  const data = ready && query.isSuccess && !query.isFetching ? query.data : undefined;
+  const data =
+    ready &&
+    opening &&
+    roster.online &&
+    query.isSuccess &&
+    query.fetchStatus === 'idle' &&
+    !visit.refused
+      ? query.data
+      : undefined;
   // A confirmation opened from an earlier roster cannot outlive it.
   if (!data && pending) setPending(null);
   const hasLoadFailed = ready && !data && query.isError;
@@ -229,10 +287,10 @@ export function MembersScreen({
             <Button
               label={MEMBERS_COPY.retry}
               onPress={() => {
-                if (!roster.isActive()) return;
+                if (!roster.mayRetry()) return;
                 // The button disappears while the list reloads, so focus moves to the heading first.
                 focusStepHeading(headingRef.current, MEMBERS_COPY.loadingLabel);
-                void query.refetch();
+                if (roster.mayRetry()) void query.refetch();
               }}
               variant="secondary"
             />

@@ -13,3 +13,10 @@ export type MemberFailure = {
 
 /** What a finished change reports back to the screen. */
 export type MemberChangeOutcome = 'role_changed' | 'removed' | 'left';
+
+/** Exact current root/selection/member proof captured for one roster opening. */
+export type MemberOpening = Readonly<{
+  memberId: string;
+  isCurrent: () => boolean;
+  subscribe: (notify: () => void) => () => void;
+}>;

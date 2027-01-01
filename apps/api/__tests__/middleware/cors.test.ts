@@ -49,7 +49,11 @@ function preflight(
 describe('CORS for the business settings PATCH', () => {
   it('adds PATCH to the allowed methods and nothing else', () => {
     expect(CORS_METHODS).toEqual(['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS']);
-    expect(CORS_ALLOWED_HEADERS).toEqual(['Content-Type', 'Idempotency-Key']);
+    expect(CORS_ALLOWED_HEADERS).toEqual([
+      'Content-Type',
+      'Idempotency-Key',
+      'X-Expected-Member-Id',
+    ]);
   });
 
   it('answers the PATCH preflight from a configured origin, with credentials, before any auth or data access', async () => {
@@ -69,6 +73,19 @@ describe('CORS for the business settings PATCH', () => {
     );
     expect(readBusinessSettings).not.toHaveBeenCalled();
     expect(updateBusinessSettings).not.toHaveBeenCalled();
+  });
+
+  it('allows the exact expected member scope header without widening methods, credentials or origins', async () => {
+    const { app } = setupApp();
+    const allowed = await preflight(app, ALLOWED_ORIGIN, 'GET', 'x-expected-member-id');
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(ALLOWED_ORIGIN);
+    expect(allowed.headers.get('access-control-allow-credentials')).toBe('true');
+    expect(
+      allowed.headers.get('access-control-allow-headers')?.toLowerCase().split(/, */)
+    ).toContain('x-expected-member-id');
+    const denied = await preflight(app, 'https://other.example', 'GET', 'x-expected-member-id');
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
   });
 
   it('does not widen origins or headers: an unlisted origin gets no allowance and Authorization is not allowed', async () => {

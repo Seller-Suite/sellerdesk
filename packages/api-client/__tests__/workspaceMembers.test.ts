@@ -65,6 +65,24 @@ describe('getMemberManagement', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the exact expected actor without moving it into the URL and refuses mismatched answers', async () => {
+    const success = setup(Response.json(roster));
+    await expect(
+      getMemberManagement(success.client, workspaceId, { expectedMemberId: memberId })
+    ).resolves.toEqual(roster);
+    expect(headerOf(success.fetch.mock.calls[0]!, 'X-Expected-Member-Id')).toBe(memberId);
+    expect(String(success.fetch.mock.calls[0]![0])).toBe(`${BASE}/management`);
+    const wrong = setup(Response.json({ ...roster, currentMemberId: otherMemberId }));
+    await expect(
+      getMemberManagement(wrong.client, workspaceId, { expectedMemberId: memberId })
+    ).rejects.toThrow(/different actor/);
+    const bad = setup(Response.json(roster));
+    await expect(
+      getMemberManagement(bad.client, workspaceId, { expectedMemberId: 'invalid' })
+    ).rejects.toThrow();
+    expect(bad.fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects a workspace id that is not a uuid before sending anything', async () => {
     const { client, fetch } = setup(Response.json(roster));
     await expect(getMemberManagement(client, 'not-a-uuid')).rejects.toThrow();
@@ -120,6 +138,20 @@ describe('changeWorkspaceMemberRole', () => {
     expect(call[1]?.cache).toBe('no-store');
     expect(headerOf(call, 'Idempotency-Key')).toBe('key-1');
     expect(JSON.parse(String(call[1]?.body))).toEqual(input);
+  });
+
+  it('binds a role change to the expected actor and rejects a wrong-target success as unknown', async () => {
+    const { client, fetch } = setup(
+      Response.json({ ...changed, member: { ...changed.member, id: memberId } })
+    );
+    await expect(
+      changeWorkspaceMemberRole(client, { workspaceId, memberId: otherMemberId }, input, {
+        idempotencyKey: 'key-1',
+        expectedMemberId: memberId,
+      })
+    ).rejects.toThrow(/Unexpected member change/);
+    expect(headerOf(fetch.mock.calls[0]!, 'X-Expected-Member-Id')).toBe(memberId);
+    expect(headerOf(fetch.mock.calls[0]!, 'Idempotency-Key')).toBe('key-1');
   });
 
   it('throws before sending for a key the server would reject or a body outside the contract', async () => {
@@ -199,4 +231,17 @@ describe('removeWorkspaceMember', () => {
       removeWorkspaceMember(client, scope, { expectedVersion: '1' }, { idempotencyKey: 'k' })
     ).rejects.toMatchObject({ status: 403, code: 'forbidden' });
   });
+});
+
+it('binds a removal to the expected actor and refuses a mismatched outcome', async () => {
+  const { client, fetch } = setup(Response.json({ ...removed, outcome: 'left' }));
+  await expect(
+    removeWorkspaceMember(
+      client,
+      { workspaceId, memberId: otherMemberId },
+      { expectedVersion: '1' },
+      { idempotencyKey: 'key-1', expectedMemberId: memberId }
+    )
+  ).rejects.toThrow(/Unexpected member removal/);
+  expect(headerOf(fetch.mock.calls[0]!, 'X-Expected-Member-Id')).toBe(memberId);
 });

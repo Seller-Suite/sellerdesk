@@ -27,7 +27,17 @@ export type WorkspaceMemberScope = {
 export type MemberChangeOptions = {
   idempotencyKey: string;
   signal?: AbortSignal;
+  expectedMemberId?: string;
 };
+
+const EXPECTED_MEMBER_HEADER = 'X-Expected-Member-Id';
+
+/** The optional current actor claim narrows access; it is never the server's source of authority. */
+function scopeHeaders(expectedMemberId?: string): Record<string, string> {
+  return expectedMemberId === undefined
+    ? {}
+    : { [EXPECTED_MEMBER_HEADER]: workspaceListItemSchema.shape.id.parse(expectedMemberId) };
+}
 
 /** Throws when the key could not pass the server's header check, before anything is sent. */
 function assertIdempotencyKey(idempotencyKey: string): void {
@@ -40,12 +50,12 @@ function assertIdempotencyKey(idempotencyKey: string): void {
 export async function getMemberManagement(
   client: ApiClient,
   workspaceId: string,
-  { signal }: { signal?: AbortSignal } = {}
+  { signal, expectedMemberId }: { signal?: AbortSignal; expectedMemberId?: string } = {}
 ): Promise<MemberManagementResponse> {
   const id = workspaceListItemSchema.shape.id.parse(workspaceId);
   const response = await client.api.workspaces[':workspaceId'].members.management.$get(
     { param: { workspaceId: id } },
-    { init: { signal, cache: 'no-store' } }
+    { headers: scopeHeaders(expectedMemberId), init: { signal, cache: 'no-store' } }
   );
   if (response.status !== 200) {
     throw await toApiError(response);
@@ -53,6 +63,9 @@ export async function getMemberManagement(
   const management = memberManagementResponseSchema.parse(await response.json());
   if (management.workspaceId !== id) {
     throw new Error('The member roster belongs to a different workspace.');
+  }
+  if (expectedMemberId !== undefined && management.currentMemberId !== expectedMemberId) {
+    throw new Error('The member roster belongs to a different actor.');
   }
   return management;
 }
@@ -62,18 +75,27 @@ export async function changeWorkspaceMemberRole(
   client: ApiClient,
   { workspaceId, memberId }: WorkspaceMemberScope,
   input: ChangeMemberRoleInput,
-  { idempotencyKey, signal }: MemberChangeOptions
+  { idempotencyKey, signal, expectedMemberId }: MemberChangeOptions
 ): Promise<ChangeMemberRoleResponse> {
   assertIdempotencyKey(idempotencyKey);
   const json = changeMemberRoleInputSchema.parse(input);
   const response = await client.api.workspaces[':workspaceId'].members[':memberId'].$patch(
     { param: { workspaceId, memberId }, json },
-    { headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey }, init: { signal, cache: 'no-store' } }
+    {
+      headers: { ...scopeHeaders(expectedMemberId), [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      init: { signal, cache: 'no-store' },
+    }
   );
   if (response.status !== 200) {
     throw await toApiError(response);
   }
-  return changeMemberRoleResponseSchema.parse(await response.json());
+  const result = changeMemberRoleResponseSchema.parse(await response.json());
+  if (
+    expectedMemberId !== undefined &&
+    (result.member.id !== memberId || result.member.role !== json.role)
+  )
+    throw new Error('Unexpected member change response.');
+  return result;
 }
 
 /** Removes a member, or lets the signed-in member leave when the target is themselves. */
@@ -81,16 +103,26 @@ export async function removeWorkspaceMember(
   client: ApiClient,
   { workspaceId, memberId }: WorkspaceMemberScope,
   input: RemoveMemberInput,
-  { idempotencyKey, signal }: MemberChangeOptions
+  { idempotencyKey, signal, expectedMemberId }: MemberChangeOptions
 ): Promise<RemoveMemberResponse> {
   assertIdempotencyKey(idempotencyKey);
   const json = removeMemberInputSchema.parse(input);
   const response = await client.api.workspaces[':workspaceId'].members[':memberId'].remove.$post(
     { param: { workspaceId, memberId }, json },
-    { headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey }, init: { signal, cache: 'no-store' } }
+    {
+      headers: { ...scopeHeaders(expectedMemberId), [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      init: { signal, cache: 'no-store' },
+    }
   );
   if (response.status !== 200) {
     throw await toApiError(response);
   }
-  return removeMemberResponseSchema.parse(await response.json());
+  const result = removeMemberResponseSchema.parse(await response.json());
+  if (
+    expectedMemberId !== undefined &&
+    (result.memberId !== memberId ||
+      result.outcome !== (memberId === expectedMemberId ? 'left' : 'removed'))
+  )
+    throw new Error('Unexpected member removal response.');
+  return result;
 }
