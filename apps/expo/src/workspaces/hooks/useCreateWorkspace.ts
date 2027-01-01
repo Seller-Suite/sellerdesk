@@ -13,6 +13,8 @@ import {
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+
 import { WORKSPACES_QUERY_KEY } from '../constants';
 
 // One opening of the create flow: the seller, session and API client it was opened for, fixed until it is retired.
@@ -22,6 +24,8 @@ type CreateOpening = {
   // null: the caller does not bind a session; undefined: it does, but the session is not known yet.
   sessionId: string | null | undefined;
   client: ApiClient;
+  // Undefined only for a standalone hook host. The actual route requires a settled root proof.
+  isDispatchCurrent?: () => boolean;
 };
 
 // What an opening needs while it is live. It is kept beside the opening, not on it, so the opening itself never changes.
@@ -30,10 +34,15 @@ type OpeningLifecycle = { controller: AbortController; retired: boolean };
 // Lifecycles by opening. An opening with no lifecycle has not gone live yet (its effect has not run), and counts as not live.
 const openingLifecycles = new WeakMap<CreateOpening, OpeningLifecycle>();
 
-/** Reports whether an opening has gone live and has not been retired since. */
-function isOpeningLive(opening: CreateOpening) {
+/** Reports whether the local opening is still mounted, before examining the actual SDK root. */
+function isOpeningMounted(opening: CreateOpening) {
   const lifecycle = openingLifecycles.get(opening);
   return lifecycle !== undefined && !lifecycle.retired;
+}
+
+/** Both the local opening and its captured root proof must remain current. */
+function isOpeningLive(opening: CreateOpening) {
+  return isOpeningMounted(opening) && (opening.isDispatchCurrent?.() ?? true);
 }
 
 // What this seller has asked the server to create and has not yet settled. It outlives openings on purpose: a create
@@ -126,12 +135,13 @@ async function sendCreateWorkspace(
   getCurrentOpening: () => CreateOpening | undefined
 ) {
   const signal = openingLifecycles.get(opening)?.controller.signal;
-  if (!signal || signal.aborted || !isOpeningLive(opening) || getCurrentOpening() !== opening) {
+  if (!signal || signal.aborted || !isOpeningMounted(opening) || getCurrentOpening() !== opening) {
     throw new CreateRefusedError('stale');
   }
   if (opening.userId === undefined || opening.sessionId === undefined) {
     throw new CreateRefusedError('not-ready');
   }
+  if (!isOpeningLive(opening)) throw new CreateRefusedError('stale');
   if (!onlineManager.isOnline()) throw new CreateRefusedError('offline');
   intent.attempts += 1;
   const isFirstRequest = intent.attempts === 1;
@@ -139,8 +149,16 @@ async function sendCreateWorkspace(
   try {
     outcome = await createWorkspace(opening.client, input, { idempotencyKey, signal });
   } catch (error) {
-    // Only the key's one and only request can be answered definitively; once another attempt has reached the network, nothing a reply says clears the intent.
-    if (isFirstRequest && intent.attempts === 1 && isDefinitiveRejection(error)) {
+    // Only the first response of the still-current flight can settle the intent. A retired response body
+    // can finish after a successor claimed this same key but before that successor dispatched.
+    if (
+      isFirstRequest &&
+      intent.attempts === 1 &&
+      intent.flightOpening === opening &&
+      getCurrentOpening() === opening &&
+      isOpeningLive(opening) &&
+      isDefinitiveRejection(error)
+    ) {
       settleIntent(opening.userId, intent);
     }
     throw error;
@@ -157,15 +175,31 @@ async function sendCreateWorkspace(
  */
 export function useCreateWorkspace(
   userId: string | undefined,
-  sessionId: string | null | undefined
+  sessionId: string | null | undefined,
+  onCreated?: (workspaceId: string) => boolean | void
 ) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const openingRef = useRef<CreateOpening>(undefined);
-  // One opening per seller, session and client; it only goes live once the effect below has run, and every press is bound to the one it was made under.
+  const root = useRootSessionDispatch();
+  const rootProof = root?.proof;
+  const isRootCurrent = root?.isCurrent;
+  // The actual root's proof is immutable for this opening, even when the same user/session returns.
   const opening = useMemo<CreateOpening>(
-    () => ({ userId, sessionId, client }),
-    [client, userId, sessionId]
+    () => ({
+      userId,
+      sessionId,
+      client,
+      isDispatchCurrent: isRootCurrent
+        ? () =>
+            rootProof?.access?.canUseWorkspace === true &&
+            rootProof.authority.kind === 'signed-in' &&
+            rootProof.authority.userId === userId &&
+            (sessionId === null || rootProof.authority.sessionId === sessionId) &&
+            isRootCurrent(rootProof)
+        : undefined,
+    }),
+    [client, userId, sessionId, rootProof, isRootCurrent]
   );
 
   const mutation = useMutation({
@@ -186,7 +220,9 @@ export function useCreateWorkspace(
         ...current.filter(({ id }) => id !== workspace.id),
         workspace,
       ]);
-      void queryClient.invalidateQueries({ queryKey, exact: true });
+      if (isOpeningLive(submittedOpening) && openingRef.current === submittedOpening) {
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+      }
     },
   });
   const { mutate: rawMutate, mutateAsync, reset, ...mutationState } = mutation;
@@ -210,13 +246,14 @@ export function useCreateWorkspace(
   /** Checks a press against everything that must hold before sending, and claims the seller's single flight; throws a refusal when any check fails. */
   const claimSubmission = useCallback(
     (claimingOpening: CreateOpening, input: CreateWorkspaceRequest) => {
-      if (!isOpeningLive(claimingOpening) || openingRef.current !== claimingOpening) {
+      if (!isOpeningMounted(claimingOpening) || openingRef.current !== claimingOpening) {
         throw new CreateRefusedError('stale');
       }
       const sellerId = claimingOpening.userId;
       if (sellerId === undefined || claimingOpening.sessionId === undefined) {
         throw new CreateRefusedError('not-ready');
       }
+      if (!isOpeningLive(claimingOpening)) throw new CreateRefusedError('stale');
       if (!onlineManager.isOnline()) throw new CreateRefusedError('offline');
       const existing = createIntentsByUser.get(sellerId);
       if (existing?.flightOpening && isOpeningLive(existing.flightOpening)) {
@@ -257,13 +294,15 @@ export function useCreateWorkspace(
         if (!isOpeningLive(submittedOpening) || openingRef.current !== submittedOpening) {
           throw new CreateRefusedError('stale');
         }
+        // Deliver the acknowledgement to the real route in the same current turn before settling its intent.
+        if (onCreated?.(outcome.workspace.id) === false) throw new CreateRefusedError('stale');
         settleIntent(submittedOpening.userId, intent);
         return outcome;
       } finally {
         if (intent.flightOpening === submittedOpening) intent.flightOpening = undefined;
       }
     },
-    [claimSubmission, mutateAsync, opening]
+    [claimSubmission, mutateAsync, opening, onCreated]
   );
 
   // The raw mutate is left out on purpose: it would send without the claim above. Only the guarded mutateAsync is offered.

@@ -10,6 +10,7 @@ import {
   CREATE_WORKSPACE_NETWORK_MESSAGE,
   WORKSPACE_SETUP_FIELDS,
 } from './constants';
+import type { OnboardingAccount } from './types';
 
 /**
  * Decides whether a failed create is tried again: only network failures (fetch rejects with a TypeError)
@@ -112,4 +113,12 @@ export function focusStepHeading(heading: unknown, title: string) {
     return;
   }
   if (hasFocusMethod(heading)) heading.focus();
+}
+
+/** Names the signed-in person for the onboarding account dialog: name and email together, whichever exists alone, or undefined when neither is known. */
+export function formatOnboardingAccount(account: OnboardingAccount | undefined) {
+  const name = account?.name?.trim();
+  const email = account?.email?.trim();
+  if (name && email && name !== email) return `${name} (${email})`;
+  return name || email || undefined;
 }

@@ -53,6 +53,7 @@ describe('CORS for the business settings PATCH', () => {
       'Content-Type',
       'Idempotency-Key',
       'X-Expected-Member-Id',
+      'X-Expected-User-Id',
     ]);
   });
 
@@ -75,16 +76,17 @@ describe('CORS for the business settings PATCH', () => {
     expect(updateBusinessSettings).not.toHaveBeenCalled();
   });
 
-  it('allows the exact expected member scope header without widening methods, credentials or origins', async () => {
+  it('allows the exact expected member and user scope headers without widening methods, credentials or origins', async () => {
     const { app } = setupApp();
-    const allowed = await preflight(app, ALLOWED_ORIGIN, 'GET', 'x-expected-member-id');
+    const headers = 'x-expected-member-id, x-expected-user-id';
+    const allowed = await preflight(app, ALLOWED_ORIGIN, 'GET', headers);
     expect(allowed.status).toBe(204);
     expect(allowed.headers.get('access-control-allow-origin')).toBe(ALLOWED_ORIGIN);
     expect(allowed.headers.get('access-control-allow-credentials')).toBe('true');
-    expect(
-      allowed.headers.get('access-control-allow-headers')?.toLowerCase().split(/, */)
-    ).toContain('x-expected-member-id');
-    const denied = await preflight(app, 'https://other.example', 'GET', 'x-expected-member-id');
+    expect(allowed.headers.get('access-control-allow-headers')?.toLowerCase().split(/, */)).toEqual(
+      ['content-type', 'idempotency-key', 'x-expected-member-id', 'x-expected-user-id']
+    );
+    const denied = await preflight(app, 'https://other.example', 'GET', headers);
     expect(denied.headers.get('access-control-allow-origin')).toBeNull();
   });
 

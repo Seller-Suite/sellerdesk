@@ -97,7 +97,7 @@ async function renderRoute(workspaces: readonly WorkspaceListItem[] = [ACME_WORK
       rendered.rerender(<CreateRouteHarness {...props} />);
     });
   }
-  return { ...rendered, storage, refresh, firstClient };
+  return { ...rendered, storage, refresh, firstClient, proof };
 }
 
 /** The latest props the route handed the onboarding screen. */
@@ -230,6 +230,52 @@ describe('workspace/create route', () => {
       expect(jest.mocked(OnboardingScreen).mock.calls.length).toBeGreaterThan(mountsBefore);
       expect(latestScreenProps()?.userId).toBe(SELLER_USER_ID);
     });
+  });
+
+  it('retires an old created callback across a same-tick SDK proof ABA before the route commits', async () => {
+    const { storage, refresh, proof } = await renderRoute();
+    const retained = latestScreenProps()?.onWorkspaceCreated;
+    const renders = jest.mocked(OnboardingScreen).mock.calls.length;
+
+    await act(async () => {
+      signInAs(SELLER_USER_ID, { isRefetching: true });
+      proof.notify();
+      signInAs(SELLER_USER_ID);
+      proof.notify();
+      expect(jest.mocked(OnboardingScreen).mock.calls).toHaveLength(renders);
+      expect(retained?.(GLOBEX_WORKSPACE.id)).toBe(false);
+    });
+
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    await act(async () => latestScreenProps()?.onWorkspaceCreated?.(GLOBEX_WORKSPACE.id));
+    expect(storage.write).toHaveBeenCalledWith(
+      buildSelectedWorkspaceStorageKey(SELLER_USER_ID),
+      GLOBEX_WORKSPACE.id
+    );
+    await refresh({ workspaces: [ACME_WORKSPACE, GLOBEX_WORKSPACE] });
+    expect(mockReplace).toHaveBeenCalledWith('/inbox');
+  });
+
+  it('does not grant create or navigation when the local session is settled but the root is absent', async () => {
+    const { storage } = createMemoryStorage();
+    const queryClient = createTestQueryClient();
+    const client = createApiClient('http://api.test', { fetch: jest.fn() });
+    await render(
+      <CreateRouteHarness
+        client={client}
+        queryClient={queryClient}
+        storage={storage}
+        workspaces={[ACME_WORKSPACE]}
+      />
+    );
+
+    expect(latestScreenProps()?.userId).toBeUndefined();
+    expect(boundSession).toBeUndefined();
+    expect(latestScreenProps()?.account).toBeUndefined();
+    expect(latestScreenProps()?.onWorkspaceCreated?.(GLOBEX_WORKSPACE.id)).toBe(false);
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it('ignores a create that finishes for the previous seller after the session changed', async () => {

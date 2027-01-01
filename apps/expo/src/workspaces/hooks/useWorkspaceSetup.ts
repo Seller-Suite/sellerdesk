@@ -41,27 +41,27 @@ function toRefusalResult(error: CreateRefusedError): WorkspaceSetupResult {
 // onCreated receives the new workspace id once the server has acknowledged it, so the caller can select it. It is
 // called only while the seller, session and client that pressed create are still the current ones. The refusal rules
 // (one flight, same details after an unconfirmed create, online, ready) live in useCreateWorkspace.
-export function useWorkspaceSetup(userId?: string, onCreated?: (workspaceId: string) => void) {
+export function useWorkspaceSetup(
+  userId?: string,
+  onCreated?: (workspaceId: string) => boolean | void
+) {
   const sessionId = useContext(SetupSessionContext);
-  const { mutateAsync } = useCreateWorkspace(userId, sessionId);
+  const { mutateAsync } = useCreateWorkspace(userId, sessionId, onCreated);
   // Keep the form’s device default stable so a manual retry sends the same payload.
   const [timezone] = useState(getDeviceTimezone);
 
   // Creates the workspace and resolves with ok, or with the error shaped for the screen.
   const createWorkspace = useCallback(
     async (input: WorkspaceSetupInput): Promise<WorkspaceSetupResult> => {
-      let createdWorkspaceId: string;
       try {
-        const outcome = await mutateAsync({ ...input, timezone });
-        createdWorkspaceId = outcome.workspace.id;
+        await mutateAsync({ ...input, timezone });
       } catch (error) {
         if (error instanceof CreateRefusedError) return toRefusalResult(error);
         return { ok: false, error: toWorkspaceSetupError(error) };
       }
-      onCreated?.(createdWorkspaceId);
       return { ok: true };
     },
-    [mutateAsync, onCreated, timezone]
+    [mutateAsync, timezone]
   );
 
   return { createWorkspace };

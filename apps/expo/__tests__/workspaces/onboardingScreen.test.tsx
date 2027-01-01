@@ -68,7 +68,11 @@ async function renderOnboarding(fetchMock: FetchMock, onSignOut = jest.fn(async 
     <ThemeModeProvider storage={storage}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={client}>
-          <OnboardingScreen onSignOut={onSignOut} userId={USER_ID} />
+          <OnboardingScreen
+            account={{ email: 'seller@example.test' }}
+            onSignOut={onSignOut}
+            userId={USER_ID}
+          />
         </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
