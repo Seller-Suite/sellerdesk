@@ -113,3 +113,47 @@ it('rejects a retained callback from a retired review, even for the same product
   await fireEvent.press(screen.getByRole('button', { name: 'Save details' }));
   expect(base.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ name: 'B' }));
 });
+
+it('retires review on a committed non-ready phase and never revives its retained callback', async () => {
+  const view = await render(<ProductMetadataEditor {...base} />);
+  await fireEvent.changeText(screen.getByLabelText('Product name'), 'A');
+  await fireEvent.press(screen.getByRole('button', { name: 'Review changes' }));
+  const old = jest
+    .mocked(Button)
+    .mock.calls.filter(([props]) => props.label === 'Save details')
+    .at(-1)![0].onPress as () => void;
+  await view.rerender(<ProductMetadataEditor {...base} phase="refused" />);
+  await view.rerender(<ProductMetadataEditor {...base} />);
+  expect(screen.queryByRole('button', { name: 'Save details' })).toBeNull();
+  await act(() => old());
+  expect(base.onSubmit).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Review changes' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Save details' }));
+  expect(base.onSubmit).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { product: { ...product, id: actor.userId } },
+  { product: { ...product, version: product.version + 1 } },
+  { actor: { ...actor, workspaceId: product.id } },
+  { actor: { ...actor, memberId: product.id } },
+  { actor: { ...actor, userId: product.id } },
+])('permanently retires the UI and all old review callbacks across A-B-A: %p', async (change) => {
+  const view = await render(<ProductMetadataEditor {...base} />);
+  await fireEvent.changeText(screen.getByLabelText('Product name'), 'A');
+  await fireEvent.press(screen.getByRole('button', { name: 'Review changes' }));
+  const old = jest
+    .mocked(Button)
+    .mock.calls.filter(([props]) => props.label === 'Save details')
+    .at(-1)![0].onPress as () => void;
+  await view.rerender(<ProductMetadataEditor {...base} {...change} />);
+  await view.rerender(<ProductMetadataEditor {...base} />);
+  expect(
+    screen.getByText('Product editing session ended. Open fresh details to continue.')
+  ).toBeTruthy();
+  expect(screen.queryByLabelText('Product name')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save details' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
+  await act(() => old());
+  expect(base.onSubmit).not.toHaveBeenCalled();
+});

@@ -42,37 +42,45 @@ export function ProductMetadataEditor(props: ProductMetadataEditorProps) {
   const [description, setDescription] = useState(product.description ?? '');
   const [category, setCategory] = useState(product.category ?? '');
   const [review, setReview] = useState<EditProductMetadataInput | null>(null);
+  const [retiredVisit, setRetiredVisit] = useState(false);
   const latest = useRef(props);
   const generation = useRef(0);
   const activeReview = useRef<EditProductMetadataInput | null>(null);
   const renderGeneration = generation.current;
-  const initialActor = useRef(JSON.stringify(actor));
+  const scopeKey = JSON.stringify([
+    product.id,
+    product.version,
+    actor.workspaceId,
+    actor.memberId,
+    actor.userId,
+  ]);
+  const [initialScope] = useState(scopeKey);
   const dispatched = useRef(false);
-  const initialProduct = useRef({ id: product.id, version: product.version });
   const retired = useRef(false);
   const mounted = useRef(false);
   useLayoutEffect(() => {
-    if (latest.current.phase === 'ready' && props.phase !== 'ready' && activeReview.current) {
+    latest.current = props;
+  });
+  useLayoutEffect(() => {
+    if (scopeKey !== initialScope && !retired.current) {
+      retired.current = true;
+      generation.current += 1;
+      setRetiredVisit(true);
+    }
+    if ((retired.current || phase !== 'ready') && activeReview.current) {
       generation.current += 1;
       activeReview.current = null;
       setReview(null);
     }
-    latest.current = props;
-    if (
-      product.id !== initialProduct.current.id ||
-      product.version !== initialProduct.current.version ||
-      JSON.stringify(actor) !== initialActor.current
-    ) {
-      retired.current = true;
-    }
-  });
+  }, [phase, scopeKey, initialScope]);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-  const ready = phase === 'ready';
+  const scopeRetired = retiredVisit || scopeKey !== initialScope;
+  const ready = !scopeRetired && phase === 'ready';
   const parsed = editProductMetadataInputSchema.safeParse({
     expectedMemberId: actor.memberId,
     expectedUserId: actor.userId,
@@ -142,6 +150,16 @@ export function ProductMetadataEditor(props: ProductMetadataEditorProps) {
   function cancel() {
     if (mounted.current && !retired.current && latest.current.isCurrent())
       latest.current.onCancel();
+  }
+
+  if (scopeRetired) {
+    return (
+      <View className="gap-4 px-4 py-4">
+        <Text accessibilityLiveRegion="polite" className="text-foreground">
+          Product editing session ended. Open fresh details to continue.
+        </Text>
+      </View>
+    );
   }
 
   return (
