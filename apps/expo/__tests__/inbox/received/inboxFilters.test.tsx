@@ -1,3 +1,4 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import { InboxHome } from '@/inbox/inboxHome';
 import { INBOX_LIST_MAX_PAGES } from '@/inbox/filters/constants';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
@@ -17,8 +18,24 @@ let mockWorkspace: { id: string; timezone: string; permissions: string[] } | und
 let mockUserId = 'user-seller-1';
 let mockSessionId = 'session-1';
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => jest.requireMock('@repo/api-client').useApiClient(),
+});
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: true,
+    selectionProof: mockAuthority.selectionProof,
+  }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
@@ -54,7 +71,10 @@ jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockFake.client,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useNavigation: () => mockAuthority.navigation,
+}));
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
@@ -551,6 +571,7 @@ describe.each([
       item: buildConversation(50, { customer: { id: uuid(350), displayName: 'Other Tenant' } }),
     });
     mockWorkspace = { id: other, timezone: 'Asia/Kolkata', permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
     await view.rerender(<InboxHome />);
 
     expect(await screen.findByText('Other Tenant')).toBeOnTheScreen();

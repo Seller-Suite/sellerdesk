@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ShellHeader } from '@/shell/shellHeader';
 
 import { useInboxChannelRoster } from '../channelRoster';
+import { findRosterChannel } from '../channelRoster/utils';
 import {
   InboxFilterControl,
   useInboxConversationList,
@@ -22,26 +23,97 @@ import { ConversationDetail } from './conversationDetail';
 import { ConversationList } from './conversationList';
 import { inboxKeys, useInboxListVisit, useOnline, useVisitDenied } from './hooks';
 import { receivedStrings } from './strings';
-import type { InboxScope } from './types';
+import type { InboxReaderMemory, InboxScope } from './types';
 
-type ReceivedInboxProps = { scope: InboxScope };
+type ReceivedInboxProps = { scope: InboxScope; selectionMemory?: InboxReaderMemory };
 
 // The seller's inbox of received conversations: tabs, explicit search, date filter, refresh, list and thread. A search is applied
 // only by Find or Enter and travels only in a POST body. A workspace with no conversations keeps the first-time connect screen.
-export function ReceivedInbox({ scope }: ReceivedInboxProps) {
+export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
   const isWide = useIsWideLayout();
   const queryClient = useQueryClient();
   const lifecycle = useInboxRefreshCoordinator();
   const { top } = useSafeAreaInsets();
-  const [tab, setTab] = useState<InboxTab>(InboxTab.ALL);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [tab, setTab] = useState<InboxTab>(selectionMemory?.getTab() ?? InboxTab.ALL);
+  const [selection, setSelection] = useState<
+    | {
+        conversationId: string;
+        controller: AbortController;
+        generation: number;
+      }
+    | undefined
+  >(() => {
+    const conversationId = selectionMemory?.getConversationId();
+    return conversationId
+      ? { conversationId, controller: new AbortController(), generation: 0 }
+      : undefined;
+  });
+  const selectedId = selection?.conversationId;
+  const selectionRef = useRef<typeof selection>(selection);
+  const mountedSelection = useRef(false);
+  const nextSelectionGeneration = useRef(0);
+  const select = useCallback(
+    (conversationId?: string) => {
+      if (!mountedSelection.current || (scope.commandOpening && !scope.commandOpening.isCurrent()))
+        return;
+      selectionMemory?.setConversationId(conversationId);
+      selectionRef.current?.controller.abort();
+      const next = conversationId
+        ? {
+            conversationId,
+            controller: new AbortController(),
+            generation: ++nextSelectionGeneration.current,
+          }
+        : undefined;
+      selectionRef.current = next;
+      setSelection(next);
+    },
+    [selectionMemory, scope.commandOpening]
+  );
+  useLayoutEffect(() => {
+    mountedSelection.current = true;
+    // React can replay this layout effect with the same mounted state. Keep
+    // the selection's id but never reuse the retired selection/controller.
+    const retired = selectionRef.current;
+    if (retired?.controller.signal.aborted) {
+      const next = {
+        conversationId: retired.conversationId,
+        controller: new AbortController(),
+        generation: ++nextSelectionGeneration.current,
+      };
+      selectionRef.current = next;
+      setSelection(next);
+    }
+    return () => {
+      mountedSelection.current = false;
+      selectionRef.current?.controller.abort();
+    };
+  }, []);
   const [notice, setNotice] = useState<string>();
   const denied = useVisitDenied();
   const online = useOnline();
   const client = useApiClient();
-  const listVisit = useInboxListVisit();
-  const filters = useInboxFilters(listVisit);
-  const search = useInboxSearch(listVisit);
+  const listVisit = useInboxListVisit(scope.commandOpening?.signal);
+  const filters = useInboxFilters(listVisit, undefined, selectionMemory?.filters);
+  const search = useInboxSearch(listVisit, selectionMemory?.getSearch());
+  useLayoutEffect(() => {
+    if (!selectionMemory || !listVisit.isCurrent()) return;
+    selectionMemory.setTab(tab);
+    selectionMemory.setSearch({
+      draft: search.draft,
+      committed: search.committed,
+      generation: search.generation,
+      invalid: search.invalid,
+    });
+  }, [
+    selectionMemory,
+    listVisit,
+    tab,
+    search.draft,
+    search.committed,
+    search.generation,
+    search.invalid,
+  ]);
   const keyPrefix = useMemo(() => inboxKeys.conversations(scope), [scope]);
   const channelsKeyPrefix = useMemo(() => inboxKeys.channels(scope), [scope]);
   // The channel roster for the filter selector: read-only, one visit, never inferred from conversations.
@@ -49,28 +121,45 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
     client,
     workspaceId: scope.workspaceId,
     keyPrefix: channelsKeyPrefix,
+    expectedMemberId: scope.memberId,
     visit: listVisit,
     ready: online,
   });
   // The list reader is not ready while offline: it then purges its pages and reads nothing, and the first read after the
   // connection returns is a new epoch, so no page from before the outage can come back.
+  // A carried channel is not a transport authority. Re-prove it against this connection's roster.
+  const [provedChannel, setProvedChannel] = useState<string | undefined>();
+  const appliedChannel = filters.applied.channelId;
+  const settledRoster = roster.token !== undefined;
+  const currentChannel =
+    settledRoster && appliedChannel && findRosterChannel(roster.channels, appliedChannel)
+      ? appliedChannel
+      : undefined;
+  // An ordinary roster refresh within this exact visit keeps its last proven applied channel.
+  // A new visit starts with no proof and waits for its first fresh roster. A settled roster
+  // that no longer contains the applied channel immediately blocks that filtered request.
+  if (settledRoster && provedChannel !== currentChannel) setProvedChannel(currentChannel);
+  const channelReady =
+    !appliedChannel ||
+    (settledRoster ? currentChannel === appliedChannel : provedChannel === appliedChannel);
   const query = useInboxConversationList({
     client,
     workspaceId: scope.workspaceId,
     keyPrefix,
     visit: listVisit,
-    ready: online,
+    ready: online && channelReady,
     tab,
     search: search.committed,
     searchGeneration: search.generation,
     filters: filters.applied,
     generation: filters.generation,
+    expectedMemberId: scope.memberId,
   });
   // During a failure or an outage nothing cached is shown: no rows, no counts and no contacts. The outage is known the moment the
   // online state turns false, not only when a request pauses, and everything this visit cached is dropped then, so coming back
   // online means fresh reads from the server rather than a revival of what was cached before.
   const offline = !online || query.isPaused;
-  const listUnavailable = query.isError || offline;
+  const listUnavailable = query.isError || offline || !channelReady;
   const counts = listUnavailable ? undefined : query.counts;
   const items = useMemo(() => (listUnavailable ? [] : query.rows), [query.rows, listUnavailable]);
   // Re-read whenever the rows change so the relative times on the rows move forward on refresh.
@@ -105,7 +194,7 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
   function openConversation(conversationId: string) {
     if (!isReaderCurrent(renderEpoch) || !rendered.current.ids.has(conversationId)) return;
     setNotice(undefined);
-    setSelectedId(conversationId);
+    select(conversationId);
   }
 
   // A thread that no longer exists here is closed and the list is refreshed. Its own reads are collected as soon as it unmounts.
@@ -117,7 +206,8 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
         rendered.current.epoch === -1
       )
         return;
-      setSelectedId((current) => (current === conversationId ? undefined : current));
+      if (selectionRef.current?.conversationId !== conversationId) return;
+      select();
       setNotice(receivedStrings.threadGone);
       if (lifecycle) lifecycle.requestRefresh();
       else
@@ -125,7 +215,7 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
           queryKey: [...inboxKeys.scope(scope), 'conversations'],
         });
     },
-    [queryClient, scope, listVisit, lifecycle]
+    [queryClient, scope, listVisit, lifecycle, select]
   );
 
   // Going offline drops every cached read of this visit, so nothing stale can be shown or marked read once the connection returns.
@@ -166,10 +256,31 @@ export function ReceivedInbox({ scope }: ReceivedInboxProps) {
         detail={
           selectedId ? (
             <ConversationDetail
-              key={`${scope.workspaceId}:${selectedId}`}
+              key={`${scope.workspaceId}:${selectedId}:${selection?.generation}`}
               conversationId={selectedId}
-              onBack={isWide ? undefined : () => setSelectedId(undefined)}
+              isOpeningCurrent={() =>
+                mountedSelection.current &&
+                selectionRef.current === selection &&
+                selection?.controller.signal.aborted === false
+              }
+              openingSignal={selection?.controller.signal}
+              openingId={selection?.generation}
+              onBack={
+                isWide
+                  ? undefined
+                  : () => {
+                      if (
+                        selectionRef.current === selection &&
+                        !selection?.controller.signal.aborted
+                      )
+                        select();
+                    }
+              }
               onThreadGone={handleThreadGone}
+              onMarkedUnread={() => {
+                if (selectionRef.current === selection && !selection?.controller.signal.aborted)
+                  select();
+              }}
               scope={scope}
             />
           ) : (

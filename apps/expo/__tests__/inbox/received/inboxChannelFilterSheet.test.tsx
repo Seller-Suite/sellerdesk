@@ -1,3 +1,4 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import { InboxHome } from '@/inbox/inboxHome';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -29,8 +30,24 @@ const mockInputs: {
 // The channel choice handler of every render of the selector, so a radio press from an earlier render can be replayed.
 const mockChoices: { onChange: (channelId: string | undefined) => void }[] = [];
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => jest.requireMock('@repo/api-client').useApiClient(),
+});
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: true,
+    selectionProof: mockAuthority.selectionProof,
+  }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
@@ -79,7 +96,10 @@ jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockRoster.client,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useNavigation: () => mockAuthority.navigation,
+}));
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
@@ -487,3 +507,70 @@ describe.each([
     });
   }
 );
+
+it('retires the date-only offline panel on a late same-root refusal without exposing cached records', async () => {
+  seedChannels();
+  await render(<InboxHome />, { wrapper: Wrapper });
+  await screen.findByText('Chitra Nair');
+  const previousRosterReads = mockRoster.calls.length;
+  const release = mockRoster.hold();
+  await fireEvent.press(screen.getByRole('button', { name: /^Filters/ }));
+  await waitFor(() => expect(mockRoster.calls.length).toBeGreaterThan(previousRosterReads));
+
+  await act(async () => onlineManager.setOnline(false));
+  expect(await screen.findByTestId('inbox-offline')).toBeOnTheScreen();
+  expect(await screen.findByLabelText('From date (included)')).toBeOnTheScreen();
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(screen.queryByText('Chitra Nair')).toBeNull();
+  expect(screen.queryByText('Asha Boutique')).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText('From date (included)'), '2026-12-28');
+  const offlineHandlers = keptHandlers();
+  const calls = mockFake.calls.length;
+
+  mockRoster.failNext(403, 'forbidden');
+  await act(async () => release());
+  expect(await screen.findByTestId('inbox-access-changed')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('From date (included)')).toBeNull();
+  await act(async () => {
+    offlineHandlers.apply();
+    offlineHandlers.enter();
+    onlineManager.setOnline(true);
+  });
+  await settle();
+  expect(mockFake.calls).toHaveLength(calls);
+  expect(screen.getByTestId('inbox-access-changed')).toBeOnTheScreen();
+});
+
+it('never dispatches a carried channel after reconnect until a fresh roster proves it', async () => {
+  seedChannels();
+  await render(<InboxHome />, { wrapper: Wrapper });
+  await screen.findByText('Chitra Nair');
+  await openFilters();
+  await fireEvent.press(screen.getByRole('radio', { name: /Asha Insta/ }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
+  await listCalls(2);
+  await openFilters();
+  await act(async () => onlineManager.setOnline(false));
+  expect(await screen.findByTestId('inbox-offline')).toBeOnTheScreen();
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(screen.queryByText('Bela Shah')).toBeNull();
+  expect(screen.queryByText('Asha Insta')).toBeNull();
+
+  mockRoster.setRoster(WORKSPACE_A, [buildRosterChannel(100, { displayName: 'Asha Boutique' })]);
+  const release = mockRoster.hold();
+  const previousRosterReads = mockRoster.calls.length;
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(mockRoster.calls.length).toBeGreaterThan(previousRosterReads));
+  expect(mockFake.callsOf('list')).toHaveLength(2);
+  expect(screen.queryByRole('radio')).toBeNull();
+
+  await act(async () => release());
+  expect(await screen.findByText(STALE_NOTICE)).toBeOnTheScreen();
+  await settle();
+  expect(mockFake.callsOf('list')).toHaveLength(2);
+  await fireEvent.press(screen.getByRole('radio', { name: 'All channels' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Apply filters' }));
+  await listCalls(3);
+  expect(mockFake.callsOf('list')[2]?.channelId).toBeUndefined();
+  expect(await screen.findByText('Chitra Nair')).toBeOnTheScreen();
+});

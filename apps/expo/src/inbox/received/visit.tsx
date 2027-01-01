@@ -19,7 +19,14 @@ let nextVisitId = 1;
 export function createRefusalLatch(): RefusalLatch {
   const listeners = new Set<() => void>();
   let denied = false;
+  let provenMember: string | undefined;
   return {
+    bindMember(memberId) {
+      const normalized = memberId.toLowerCase();
+      if (denied || (provenMember && provenMember !== normalized)) return false;
+      provenMember = normalized;
+      return true;
+    },
     isDenied: () => denied,
     // Latches the refusal for the rest of the identity's life; it never clears, so a later success cannot reopen it.
     latchDenied() {
@@ -38,15 +45,19 @@ export function createRefusalLatch(): RefusalLatch {
 // until its owner registers it with activate(), so nothing can read or write for it before then. The refusal latch is the
 // identity's, shared by every mount of that identity, so a refusal that lands late on an older mount closes the current one,
 // while a mount of a different identity has a different latch and is never affected.
-export function createInboxVisit(latch: RefusalLatch = createRefusalLatch()): InboxVisit {
+export function createInboxVisit(
+  latch: RefusalLatch = createRefusalLatch(),
+  isAuthorityCurrent: () => boolean = () => true
+): InboxVisit {
   const listeners = new Set<() => void>();
   let active = false;
   return {
     id: nextVisitId++,
     isDenied: latch.isDenied,
     isRetired: () => !active,
-    isOpen: () => active && !latch.isDenied(),
+    isOpen: () => active && !latch.isDenied() && isAuthorityCurrent(),
     latchDenied: latch.latchDenied,
+    bindMember: latch.bindMember,
     activate() {
       if (active) return;
       active = true;
@@ -105,20 +116,20 @@ export function createIdentityRegistry() {
   };
 }
 
-// A real refusal: the session ended (401), access was withdrawn (403) or the workspace is gone for this member (404 workspace_not_found).
+// A real refusal: session/access/workspace. The authenticated transport strips a retired 404 body, so a generic 404 is
+// ambiguous and must conservatively close this identity; an explicit current thread-not-found code remains local.
 export function isRefusalError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   if (error.status === 401 || error.status === 403) return true;
-  return error.status === 404 && error.code === API_ERROR_CODES.WORKSPACE_NOT_FOUND;
+  return (
+    error.status === 404 &&
+    (error.code === API_ERROR_CODES.WORKSPACE_NOT_FOUND || error.code === 'unknown_error')
+  );
 }
 
 // A thread that does not exist in this workspace; it is scoped to that thread and never closes the whole visit.
 export function isThreadNotFoundError(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    error.status === 404 &&
-    error.code !== API_ERROR_CODES.WORKSPACE_NOT_FOUND
-  );
+  return error instanceof ApiError && error.status === 404 && !isRefusalError(error);
 }
 
 // Runs one request for a visit. A refusal from any response, even one whose query was already retired, latches the visit,
