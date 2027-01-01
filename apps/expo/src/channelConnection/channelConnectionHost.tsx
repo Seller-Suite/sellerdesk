@@ -1,5 +1,5 @@
 import { Banner, Button, Text, useScreenSize } from '@repo/ui';
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { Platform, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
@@ -11,6 +11,7 @@ import { channelConnectionStrings as strings } from './strings';
 import type { SyntheticChannelKey, SyntheticChannelRenderers } from './types';
 import { useChannelManageAuthority } from './useChannelManageAuthority';
 import { useChannelReadinessReader } from './useChannelReadinessReader';
+import { useChannelVisit } from './useChannelVisit';
 import { useRetiringSignal } from './useRetiringSignal';
 import {
   canManageChannels,
@@ -53,23 +54,9 @@ function Notice({
   );
 }
 
-/** Retains actual refusals for the exact identity that opened the request, not a successor render. */
-function useChannelAccessRefusal(identityKey: string | null) {
-  const [refusedKeys, setRefusedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const accessRefused = identityKey !== null && refusedKeys.has(identityKey);
-  const latchAccessRefusal = useCallback(() => {
-    if (identityKey !== null) {
-      setRefusedKeys((previous) =>
-        previous.has(identityKey) ? previous : new Set([...previous, identityKey])
-      );
-    }
-  }, [identityKey]);
-  return { accessRefused, latchAccessRefusal };
-}
-
 /**
  * Channel connection and read-only readiness for the selected workspace, bound to the current session, settled selection,
- * canonical member proof and browser connection. It connects nothing: connecting is shown as not available, Meta approval is
+ * canonical member proof and verified connection. It connects nothing: connecting is shown as not available, Meta approval is
  * never shown as verified, and a synthetic lifecycle appears only when the caller injects one.
  */
 export function ChannelConnectionHost({ synthetic }: ChannelConnectionHostProps) {
@@ -85,19 +72,27 @@ export function ChannelConnectionHost({ synthetic }: ChannelConnectionHostProps)
     sessionCoherent && isSelectionReady && selectedWorkspace && userId && sessionId
       ? JSON.stringify([userId, sessionId, selectedWorkspace.id, [...permissions].sort()])
       : null;
-  const { accessRefused, latchAccessRefusal } = useChannelAccessRefusal(identityKey);
+  const { accessRefused, latchAccessRefusal, visitId, isRefused } = useChannelVisit(
+    identityKey,
+    userId,
+    sessionId
+  );
   const reader = useChannelReadinessReader(latchAccessRefusal);
   const isWebPlatform = Platform.OS === 'web';
-  const { authority, error, isPending, refresh } = useChannelManageAuthority({
-    enabled: identityKey !== null && canManage && isWebPlatform && !accessRefused,
-    onAccessRefused: latchAccessRefusal,
-  });
+  const { authority, error, isPending, refresh, readConnection, nativeConnectionReady } =
+    useChannelManageAuthority({
+      enabled: identityKey !== null && canManage && !accessRefused,
+      onAccessRefused: latchAccessRefusal,
+      visitId,
+      isRefused,
+    });
   const view = resolveChannelConnectionView({
     sessionCoherent,
     selectionReady: isSelectionReady,
     hasWorkspace: Boolean(selectedWorkspace),
     canManage,
     isWebPlatform,
+    hasNativeReadConnection: nativeConnectionReady,
     accessRefused: accessRefused || isAccessRefusal(error),
     accessFailed: Boolean(error) && !isPending,
   });
@@ -147,7 +142,7 @@ export function ChannelConnectionHost({ synthetic }: ChannelConnectionHostProps)
 
   const showChannels = (view === 'ready' && capability !== null) || view === 'unsupportedPlatform';
   const syntheticScope =
-    view === 'ready' && capability && userId && scopeKey && authSignal
+    isWebPlatform && view === 'ready' && capability && userId && scopeKey && authSignal
       ? {
           workspaceId: capability.workspaceId,
           memberId: capability.memberId,
@@ -196,7 +191,12 @@ export function ChannelConnectionHost({ synthetic }: ChannelConnectionHostProps)
       </View>
       {view === 'ready' ? (
         <View className="min-h-0 flex-1" testID="channel-readiness">
-          <InboxSetupRoute memberAuthority={authority} reader={reader} />
+          <InboxSetupRoute
+            key={visitId}
+            memberAuthority={authority}
+            reader={reader}
+            readConnection={isWebPlatform ? undefined : readConnection}
+          />
         </View>
       ) : null}
     </View>

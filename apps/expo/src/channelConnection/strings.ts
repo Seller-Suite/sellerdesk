@@ -13,9 +13,9 @@ export const channelConnectionStrings = {
   accessUnconfirmedTitle: 'Could not confirm your access',
   accessUnconfirmedBody: 'Your access to channels could not be checked, so nothing is shown.',
   retry: 'Try again',
-  unsupportedPlatformTitle: 'Channel readiness is available on the web app',
+  unsupportedPlatformTitle: 'Channel readiness requires a verified connection',
   unsupportedPlatformBody:
-    'Channel readiness is currently supported on the web app. Open SellerSet on the web to check it.',
+    'This device does not have a verified connection for readiness. Check your connection and try again.',
   syntheticHeading: 'Synthetic setup (test only)',
   connectPressed: 'Channel connection',
 } as const;
