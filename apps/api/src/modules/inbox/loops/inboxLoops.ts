@@ -1,3 +1,4 @@
+import { settleStops } from '../../../shutdown';
 import type { OutboxSenderDependencies } from './outboxSender';
 
 type StopLoop = () => Promise<void>;
@@ -25,9 +26,8 @@ export function createInboxLoops({
       if (!loopsEnabled) return undefined;
       const stops = [startDrain()];
       if (senderEnabled) stops.push(startSender(senderDeps));
-      return async () => {
-        await Promise.all(stops.map((stop) => stop()));
-      };
+      let stopping: Promise<void> | undefined;
+      return () => (stopping ??= settleStops(stops));
     },
   };
 }
