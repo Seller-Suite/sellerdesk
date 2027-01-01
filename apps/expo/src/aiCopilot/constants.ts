@@ -62,3 +62,6 @@ export const AI_COPILOT_HOST_STRINGS = {
   DIALOG_TITLE: 'Assistant',
   CLOSE: 'Close assistant',
 } as const;
+
+/** This entry is staged until the actual Inbox mount and provider/session policy are reviewed. */
+export const AI_COPILOT_CONVERSATION_ENTRY_MOUNTED = false;
