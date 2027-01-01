@@ -129,17 +129,22 @@ describe('ShellSidebar', () => {
     expect(screen.getByRole('link', { name: 'Overview' })).toHaveProp('href', '/home');
     expect(screen.getByRole('link', { name: 'Unified Inbox' })).toHaveProp('href', '/inbox');
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveProp('href', '/settings');
+    expect(screen.getByRole('link', { name: 'Reports & Analytics' })).toHaveProp(
+      'href',
+      '/reports'
+    );
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/home', replace: true });
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/inbox', replace: true });
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/settings', replace: true });
+    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/reports', replace: true });
   });
 
   it('gives each planned module a button rather than a link, because it has no screen yet', async () => {
     await renderSidebar(undefined);
 
     expect(screen.getByRole('link', { name: 'Orders' })).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Reports & Analytics' })).toBeOnTheScreen();
-    expect(screen.queryByRole('link', { name: 'Reports & Analytics' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Invoices & Payments' })).toBeOnTheScreen();
+    expect(screen.queryByRole('link', { name: 'Invoices & Payments' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Orders' })).toHaveProp('href', '/orders');
     expect(screen.getByRole('link', { name: 'Products' })).toHaveProp('href', '/products');
     expect(screen.getByRole('link', { name: 'Inventory' })).toHaveProp('href', '/inventory');
@@ -148,9 +153,9 @@ describe('ShellSidebar', () => {
   it('says a planned module is coming soon when its row is pressed', async () => {
     await renderSidebar(undefined);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Reports & Analytics' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Invoices & Payments' }));
 
-    expect(await screen.findByText('Reports & Analytics is coming soon.')).toBeOnTheScreen();
+    expect(await screen.findByText('Invoices & Payments is coming soon.')).toBeOnTheScreen();
     expect(screen.getByRole('link', { name: 'Orders' })).toBeOnTheScreen();
   });
 
