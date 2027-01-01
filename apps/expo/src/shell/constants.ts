@@ -111,7 +111,8 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     label: shellStrings.navReports,
     icon: 'chartColumn',
     mobileTab: 'more',
-    isBuilt: false,
+    isBuilt: true,
+    href: '/reports',
   },
   {
     key: 'settings',

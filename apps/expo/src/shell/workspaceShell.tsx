@@ -69,6 +69,7 @@ export function WorkspaceShell() {
               <Stack.Screen name="products" options={{ title: shellStrings.navProducts }} />
               <Stack.Screen name="inventory" options={{ title: shellStrings.navInventory }} />
               <Stack.Screen name="customers" options={{ title: shellStrings.navCustomers }} />
+              <Stack.Screen name="reports" options={{ title: shellStrings.navReports }} />
               <Stack.Screen name="settings" options={{ title: shellStrings.navSettings }} />
               <Stack.Screen
                 name="account-settings"

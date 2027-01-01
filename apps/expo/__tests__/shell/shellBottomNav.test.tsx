@@ -87,6 +87,9 @@ describe('ShellBottomNav', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'More' }));
     await fireEvent.press(await screen.findByRole('menuitem', { name: 'Inventory' }));
     expect(onNavigate).toHaveBeenCalledWith('/inventory');
+    await fireEvent.press(screen.getByRole('button', { name: 'More' }));
+    await fireEvent.press(await screen.findByRole('menuitem', { name: 'Reports & Analytics' }));
+    expect(onNavigate).toHaveBeenCalledWith('/reports');
   });
 
   it('says a planned module chosen from the More menu is coming soon, and does not navigate', async () => {

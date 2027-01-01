@@ -270,6 +270,7 @@ describe('navigation model helpers', () => {
       'products',
       'inventory',
       'customers',
+      'reports',
       'settings',
     ]);
     expect(
@@ -296,6 +297,7 @@ describe('navigation model helpers', () => {
     expect(resolveActiveModuleKey(SHELL_MODULES, '/orders')).toBe('orders');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/products')).toBe('products');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/inventory')).toBe('inventory');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/reports')).toBe('reports');
   });
 
   it('keeps a module active on the screens below its route, matching whole path segments only', () => {

@@ -147,6 +147,7 @@ describe('WorkspaceShell', () => {
     expect(screen.getByText('screen:inbox')).toBeOnTheScreen();
     expect(screen.getByText('screen:orders')).toBeOnTheScreen();
     expect(screen.getByText('screen:products')).toBeOnTheScreen();
+    expect(screen.getByText('screen:reports')).toBeOnTheScreen();
     expect(screen.getByText('screen:settings')).toBeOnTheScreen();
     expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
   });
@@ -345,6 +346,7 @@ describe('WorkspaceShell', () => {
     expect(await screen.findByText('screen:orders/[orderId]')).toBeOnTheScreen();
     expect(mockScreenOptions).toHaveBeenCalledWith('orders/[orderId]', { title: 'Orders' });
     expect(mockScreenOptions).toHaveBeenCalledWith('members', { title: 'Team members' });
+    expect(mockScreenOptions).toHaveBeenCalledWith('reports', { title: 'Reports & Analytics' });
     expect(mockScreenOptions).toHaveBeenCalledWith('settings', { title: 'Settings' });
     expect(mockScreenOptions).toHaveBeenCalledWith('account-settings', {
       title: 'Account settings',
