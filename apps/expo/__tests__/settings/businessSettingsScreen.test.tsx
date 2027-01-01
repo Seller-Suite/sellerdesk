@@ -6,8 +6,11 @@ import { useEffect, useState, type PropsWithChildren } from 'react';
 
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
 
+import { installFakeBrowser } from '../utils/fakeBrowser';
+
 const mockGet = jest.fn();
 const mockUpdate = jest.fn();
+const mockCapabilities = jest.fn();
 let mockWorkspace: { id: string; permissions: string[] } | undefined;
 let mockSelectionReady = true;
 let mockUserId: string | undefined = 'test-user';
@@ -17,6 +20,7 @@ let mockSessionRefetching = false;
 let mockSessionOwnerId: string | undefined;
 let mockSessionError: unknown = null;
 const mockClient = {};
+const mockMemberId = '8dbbc3a4-939c-4043-874e-15ef064131e0';
 let mockQueryClient: QueryClient | undefined;
 
 jest.mock('@/shell/workspaceContext', () => ({
@@ -60,8 +64,12 @@ jest.mock('@repo/api-client', () => {
   return {
     ApiError,
     useApiClient: () => mockClient,
-    getBusinessSettings: (...args: unknown[]) => mockGet(...args),
+    getBusinessSettings: async (...args: unknown[]) => ({
+      settings: await mockGet(...args),
+      actorMemberId: mockMemberId,
+    }),
     updateBusinessSettings: (...args: unknown[]) => mockUpdate(...args),
+    getWorkspaceWriteCapabilities: (...args: unknown[]) => mockCapabilities(...args),
   };
 });
 
@@ -110,14 +118,39 @@ function field(label: string) {
   return screen.getByLabelText(new RegExp(`^${label}`));
 }
 
+/**
+ * Types into a field. The first edit asks for the current-member proof, so this waits for that check to finish
+ * before the test presses Save; an edit that changes nothing asks for nothing.
+ */
+async function edit(input: ReturnType<typeof field>, text: string) {
+  await fireEvent.changeText(input, text);
+  await waitFor(() =>
+    expect(screen.queryByText('Checking that you can edit these settings…')).toBeNull()
+  );
+}
+
 /** Renders the real route and waits for the form. */
 async function openForm() {
   await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
   return screen.findByLabelText(/^Business name/);
 }
 
+let browser: ReturnType<typeof installFakeBrowser>;
+const originalWindow = (globalThis as { window?: unknown }).window;
+afterEach(() => {
+  browser.restore();
+  (globalThis as { window?: unknown }).window = originalWindow;
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
+  // Editing is offered on web only: nothing here proves a device's connectivity.
+  browser = installFakeBrowser();
+  // The unsaved-changes guard listens for the browser's beforeunload event while edits are unsaved.
+  (globalThis as { window?: unknown }).window = {
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+  };
   mockSelectionReady = true;
   mockUserId = 'test-user';
   mockSessionId = 'session-1';
@@ -127,6 +160,16 @@ beforeEach(() => {
   mockSessionError = null;
   mockWorkspace = { id: 'workspace-test-1', permissions: ['workspace.settings'] };
   mockGet.mockResolvedValue(settings);
+  // The synthetic server's current-member proof for the selected workspace.
+  mockCapabilities.mockImplementation(async () => ({
+    workspaceId: mockWorkspace?.id,
+    memberId: mockMemberId,
+    currency: 'INR',
+    permissions: mockWorkspace?.permissions ?? [],
+    canCreateOrder: false,
+    canCreateProduct: false,
+    canAdjustStock: false,
+  }));
   mockUpdate.mockResolvedValue({ ...settings, name: 'Renamed', version: NEXT_VERSION });
 });
 
@@ -241,7 +284,7 @@ describe('authorization scope and retired data', () => {
     'starts a new scope and discards the old draft when the %s changes',
     async (_label, change) => {
       const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
-      await fireEvent.changeText(await screen.findByLabelText(/^Business name/), 'Old Scope Draft');
+      await edit(await screen.findByLabelText(/^Business name/), 'Old Scope Draft');
       change();
       mockGet.mockResolvedValue({ ...settings, name: 'New Scope Business' });
       await view.rerender(<BusinessSettingsRoute />);
@@ -262,7 +305,7 @@ describe('authorization scope and retired data', () => {
   it('closes the settings and keeps no draft when a save is refused', async () => {
     mockUpdate.mockRejectedValue(new ApiError(403, 'forbidden', 'No.'));
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Refused Draft');
+    await edit(field('Business name'), 'Refused Draft');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/do not have access/);
     expect(screen.queryByDisplayValue('Refused Draft')).toBeNull();
@@ -273,7 +316,7 @@ describe('authorization scope and retired data', () => {
     const late = deferred<BusinessSettings>();
     mockUpdate.mockReturnValue(late.promise);
     const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
-    await fireEvent.changeText(await screen.findByLabelText(/^Business name/), 'Late Name');
+    await edit(await screen.findByLabelText(/^Business name/), 'Late Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
 
@@ -288,7 +331,9 @@ describe('authorization scope and retired data', () => {
     expect(screen.queryByText('Business settings saved.')).toBeNull();
     expect(
       cachedSettings().every(
-        (query) => (query.state.data as BusinessSettings | undefined)?.name !== 'Late Name'
+        (query) =>
+          (query.state.data as { settings: BusinessSettings } | undefined)?.settings.name !==
+          'Late Name'
       )
     ).toBe(true);
   });
@@ -342,7 +387,9 @@ describe('authorization scope and retired data', () => {
     expect(screen.queryByDisplayValue('Retired Answer')).toBeNull();
     expect(
       cachedSettings().every(
-        (query) => (query.state.data as BusinessSettings | undefined)?.name !== 'Retired Answer'
+        (query) =>
+          (query.state.data as { settings: BusinessSettings } | undefined)?.settings.name !==
+          'Retired Answer'
       )
     ).toBe(true);
   });
@@ -350,7 +397,7 @@ describe('authorization scope and retired data', () => {
   it('ignores a retained reload answer that arrives after the scope changed', async () => {
     mockUpdate.mockRejectedValue(new ApiError(409, 'settings_version_conflict', 'Changed.'));
     const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
-    await fireEvent.changeText(await screen.findByLabelText(/^Business name/), 'Draft');
+    await edit(await screen.findByLabelText(/^Business name/), 'Draft');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('These settings changed somewhere else.');
 
@@ -373,7 +420,7 @@ describe('authorization scope and retired data', () => {
     const pending = deferred<BusinessSettings>();
     mockUpdate.mockReturnValue(pending.promise);
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Double Press');
+    await edit(field('Business name'), 'Double Press');
     const save = screen.getByRole('button', { name: 'Save changes' });
     await act(async () => {
       fireEvent.press(save);
@@ -388,7 +435,7 @@ describe('authorization scope and retired data', () => {
   it('keeps Load latest disabled while a later save is still in flight', async () => {
     mockUpdate.mockRejectedValueOnce(new ApiError(409, 'settings_version_conflict', 'Changed.'));
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Draft');
+    await edit(field('Business name'), 'Draft');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('These settings changed somewhere else.');
 
@@ -407,12 +454,14 @@ describe('authorization scope and retired data', () => {
 
   it('stores nothing from a save in the query cache', async () => {
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Renamed');
+    await edit(field('Business name'), 'Renamed');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('Business settings saved.');
     expect(
       cachedSettings().every(
-        (query) => (query.state.data as BusinessSettings | undefined)?.name !== 'Renamed'
+        (query) =>
+          (query.state.data as { settings: BusinessSettings } | undefined)?.settings.name !==
+          'Renamed'
       )
     ).toBe(true);
   });
@@ -421,12 +470,12 @@ describe('authorization scope and retired data', () => {
     const pending = deferred<BusinessSettings>();
     mockUpdate.mockReturnValue(pending.promise);
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Pending Name');
+    await edit(field('Business name'), 'Pending Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
 
     expect(field('Business name').props.editable).toBe(false);
-    await fireEvent.changeText(field('Business name'), 'Typed During Save');
+    await edit(field('Business name'), 'Typed During Save');
     expect(field('Business name').props.value).toBe('Pending Name');
     await fireEvent.press(screen.getByRole('button', { name: /Saving/ }));
     expect(mockUpdate).toHaveBeenCalledTimes(1);
@@ -470,21 +519,21 @@ describe('the form', () => {
     await openForm();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Discard changes' })).toBeDisabled();
-    await fireEvent.changeText(field('Business name'), 'Renamed');
+    await edit(field('Business name'), 'Renamed');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
-    await fireEvent.changeText(field('Business name'), 'TEST-ONLY Business ');
+    await edit(field('Business name'), 'TEST-ONLY Business ');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
   it('saves only the changed field with the loaded version, then shows the saved values', async () => {
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Renamed');
+    await edit(field('Business name'), 'Renamed');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Business settings saved.')).toBeOnTheScreen();
     expect(mockUpdate).toHaveBeenCalledTimes(1);
     expect(mockUpdate.mock.calls[0]?.slice(1)).toEqual([
       'workspace-test-1',
-      { expectedVersion: VERSION, name: 'Renamed' },
+      { expectedVersion: VERSION, expectedMemberId: mockMemberId, name: 'Renamed' },
     ]);
     await waitFor(() => expect(field('Business name').props.value).toBe('Renamed'));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
@@ -492,35 +541,40 @@ describe('the form', () => {
 
   it('uses the version it just saved for the next save', async () => {
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Renamed');
+    await edit(field('Business name'), 'Renamed');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('Business settings saved.');
-    await fireEvent.changeText(field('Timezone'), 'Asia/Dubai');
+    await edit(field('Timezone'), 'Asia/Dubai');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockUpdate.mock.calls[1]?.[2]).toEqual({
       expectedVersion: NEXT_VERSION,
+      expectedMemberId: mockMemberId,
       timezone: 'Asia/Dubai',
     });
   });
 
   it('clears an optional field by sending null', async () => {
     await openForm();
-    await fireEvent.changeText(field('Company email'), '');
+    await edit(field('Company email'), '');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
-    expect(mockUpdate.mock.calls[0]?.[2]).toEqual({ expectedVersion: VERSION, companyEmail: null });
+    expect(mockUpdate.mock.calls[0]?.[2]).toEqual({
+      expectedVersion: VERSION,
+      expectedMemberId: mockMemberId,
+      companyEmail: null,
+    });
   });
 
   it('shows inline errors for invalid input and does not call the API', async () => {
     await openForm();
-    await fireEvent.changeText(field('Company email'), 'not-an-email');
-    await fireEvent.changeText(field('Business name'), '  ');
+    await edit(field('Company email'), 'not-an-email');
+    await edit(field('Business name'), '  ');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Check the highlighted fields.')).toBeOnTheScreen();
     expect(screen.getAllByRole('alert').length).toBeGreaterThan(1);
     expect(mockUpdate).not.toHaveBeenCalled();
-    await fireEvent.changeText(field('Business name'), 'Fixed');
+    await edit(field('Business name'), 'Fixed');
     expect(screen.queryByText('Enter a business name.')).toBeNull();
   });
 
@@ -531,7 +585,7 @@ describe('the form', () => {
       })
     );
     await openForm();
-    await fireEvent.changeText(field('Company email'), 'a@b.test');
+    await edit(field('Company email'), 'a@b.test');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Server says no.')).toBeOnTheScreen();
     expect(field('Company email').props.value).toBe('a@b.test');
@@ -540,7 +594,7 @@ describe('the form', () => {
   it('shows a plain error and allows another try after a definite refusal such as 400', async () => {
     mockUpdate.mockRejectedValueOnce(new ApiError(400, 'malformed_request', 'Bad.'));
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Draft Name');
+    await edit(field('Business name'), 'Draft Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     expect(
       await screen.findByText(/Could not save\. Your changes are still here/)
@@ -557,7 +611,7 @@ describe('the form', () => {
     async (_label, makeError) => {
       mockUpdate.mockRejectedValueOnce(makeError());
       await openForm();
-      await fireEvent.changeText(field('Business name'), 'Draft Name');
+      await edit(field('Business name'), 'Draft Name');
       await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
       expect(
         await screen.findByText('We could not confirm that the save went through.')
@@ -572,7 +626,7 @@ describe('the form', () => {
   it('reconciles an unknown outcome by loading what the server holds, without a second write', async () => {
     mockUpdate.mockRejectedValueOnce(new TypeError('network'));
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await edit(field('Business name'), 'Applied Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('We could not confirm that the save went through.');
     mockGet.mockResolvedValue({ ...settings, name: 'Applied Name', version: NEXT_VERSION });
@@ -586,7 +640,7 @@ describe('the form', () => {
   it('keeps saving paused after an unknown outcome until a reload succeeds, then saves from the fresh form', async () => {
     mockUpdate.mockRejectedValueOnce(new TypeError('network'));
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await edit(field('Business name'), 'Applied Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('We could not confirm that the save went through.');
 
@@ -597,16 +651,28 @@ describe('the form', () => {
     expect(mockUpdate).toHaveBeenCalledTimes(1);
 
     mockGet.mockResolvedValue({ ...settings, name: 'Applied Name', version: NEXT_VERSION });
+    const proofReadsBeforeRetry = mockCapabilities.mock.calls.length;
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(field('Business name').props.value).toBe('Applied Name'));
-    expect(screen.queryByText('We could not confirm that the save went through.')).toBeNull();
+    // A plain read carries no fresh proof of this member, so it never lifts the pause.
+    expect(screen.getByText('We could not confirm that the save went through.')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(mockCapabilities).toHaveBeenCalledTimes(proofReadsBeforeRetry);
+
+    // Only a reload backed by a fresh proof lifts it.
+    await fireEvent.press(screen.getByRole('button', { name: 'Load latest settings' }));
+    await waitFor(() =>
+      expect(screen.queryByText('We could not confirm that the save went through.')).toBeNull()
+    );
+    expect(mockCapabilities.mock.calls.length).toBeGreaterThan(proofReadsBeforeRetry);
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
 
-    await fireEvent.changeText(field('Business name'), 'Next Name');
+    await edit(field('Business name'), 'Next Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockUpdate.mock.calls[1]?.[2]).toEqual({
       expectedVersion: NEXT_VERSION,
+      expectedMemberId: mockMemberId,
       name: 'Next Name',
     });
   });
@@ -615,7 +681,7 @@ describe('the form', () => {
     mockUpdate.mockRejectedValueOnce(new TypeError('network'));
     const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
     await screen.findByLabelText(/^Business name/);
-    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await edit(field('Business name'), 'Applied Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('We could not confirm that the save went through.');
 
@@ -629,7 +695,7 @@ describe('the form', () => {
 
     // The new form does not unlock writes: it still asks for the latest settings first.
     expect(screen.getByText('We could not confirm that the save went through.')).toBeOnTheScreen();
-    await fireEvent.changeText(field('Business name'), 'Another Name');
+    await edit(field('Business name'), 'Another Name');
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(mockUpdate).toHaveBeenCalledTimes(1);
 
@@ -638,13 +704,38 @@ describe('the form', () => {
     await waitFor(() => expect(field('Business name').props.value).toBe('Applied Name'));
     expect(screen.queryByText('We could not confirm that the save went through.')).toBeNull();
 
-    await fireEvent.changeText(field('Business name'), 'Another Name');
+    await edit(field('Business name'), 'Another Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockUpdate.mock.calls[1]?.[2]).toEqual({
       expectedVersion: NEXT_VERSION,
+      expectedMemberId: mockMemberId,
       name: 'Another Name',
     });
+  });
+
+  it('keeps an unknown outcome across an unsettled transient workspace selection', async () => {
+    mockUpdate.mockRejectedValueOnce(new TypeError('network'));
+    const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
+    await screen.findByLabelText(/^Business name/);
+    await edit(field('Business name'), 'Draft name');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
+    expect(
+      await screen.findByText('We could not confirm that the save went through.')
+    ).toBeOnTheScreen();
+    const original = mockWorkspace;
+    mockSelectionReady = false;
+    mockWorkspace = { id: 'unsettled-workspace', permissions: ['workspace.settings'] };
+    await view.rerender(<BusinessSettingsRoute />);
+    expect(screen.queryByLabelText(/^Business name/)).toBeNull();
+    mockWorkspace = original;
+    mockSelectionReady = true;
+    await view.rerender(<BusinessSettingsRoute />);
+    expect(
+      await screen.findByText('We could not confirm that the save went through.')
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('treats a save still in flight when its form is replaced as unknown, and reloads only once it has settled', async () => {
@@ -652,7 +743,7 @@ describe('the form', () => {
     mockUpdate.mockReturnValue(late.promise);
     const view = await render(<BusinessSettingsRoute />, { wrapper: Wrapper });
     await screen.findByLabelText(/^Business name/);
-    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await edit(field('Business name'), 'Applied Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
 
@@ -662,7 +753,7 @@ describe('the form', () => {
     await view.rerender(<BusinessSettingsRoute />);
     await screen.findByText('We could not confirm that the save went through.');
     expect(screen.getByRole('button', { name: 'Load latest settings' })).toBeDisabled();
-    await fireEvent.changeText(field('Business name'), 'Another Name');
+    await edit(field('Business name'), 'Another Name');
     expect(field('Business name').props.value).toBe(settings.name);
     expect(mockGet).toHaveBeenCalledTimes(2);
 
@@ -680,7 +771,7 @@ describe('the form', () => {
   it('offers the recovery button beside the alert, not inside it, so a screen reader can reach it', async () => {
     mockUpdate.mockRejectedValueOnce(new TypeError('network'));
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Applied Name');
+    await edit(field('Business name'), 'Applied Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText('We could not confirm that the save went through.');
 
@@ -698,7 +789,7 @@ describe('the form', () => {
       new ApiError(409, 'settings_version_conflict', 'Changed elsewhere.')
     );
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'My Draft');
+    await edit(field('Business name'), 'My Draft');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('These settings changed somewhere else.')).toBeOnTheScreen();
     expect(field('Business name').props.value).toBe('My Draft');
@@ -711,7 +802,7 @@ describe('the form', () => {
 
   it('asks before discarding and restores the saved values only when confirmed', async () => {
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Draft Name');
+    await edit(field('Business name'), 'Draft Name');
     await fireEvent.press(screen.getByRole('button', { name: 'Discard changes' }));
     expect(await screen.findByText('Discard your changes?')).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Keep editing' }));
@@ -725,7 +816,7 @@ describe('the form', () => {
 
   it('never sends country or currency', async () => {
     await openForm();
-    await fireEvent.changeText(field('Business name'), 'Renamed');
+    await edit(field('Business name'), 'Renamed');
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
     expect(JSON.stringify(mockUpdate.mock.calls[0]?.[2])).not.toMatch(/country|currency/);

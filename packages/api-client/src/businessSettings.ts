@@ -9,26 +9,52 @@ import type { ApiClient } from './client';
 import { toApiError } from './errors';
 
 /** Parses a settings response and refuses one that belongs to another workspace, so private data can never be cached under the wrong scope. */
-function parseSettingsFor(workspaceId: string, body: unknown): BusinessSettings {
-  const { settings } = businessSettingsResponseSchema.parse(body);
+function parseSettingsReceipt(workspaceId: string, body: unknown) {
+  const receipt = businessSettingsResponseSchema.parse(body);
+  const { settings } = receipt;
   if (settings.workspaceId.toLowerCase() !== workspaceId.toLowerCase()) {
     throw new Error('The business settings response is for a different workspace.');
   }
-  return settings;
+  return receipt;
 }
 
-/** Reads the workspace's business settings; the response is never cached and failures throw an ApiError. */
+type SettingsReceipt = { settings: BusinessSettings; actorMemberId: string };
+function requireActorReceipt(
+  receipt: ReturnType<typeof parseSettingsReceipt>,
+  expectedMemberId?: string
+): SettingsReceipt {
+  if (
+    !receipt.actorMemberId ||
+    (expectedMemberId && receipt.actorMemberId.toLowerCase() !== expectedMemberId.toLowerCase())
+  ) {
+    throw new Error('Business settings actor receipt is missing or does not match.');
+  }
+  return { settings: receipt.settings, actorMemberId: receipt.actorMemberId };
+}
+
+/** Legacy reads return settings; strict reads also require the server-attested actor. Both are no-store. */
+export function getBusinessSettings(
+  client: ApiClient,
+  workspaceId: string,
+  options: { signal?: AbortSignal; includeActor: true }
+): Promise<SettingsReceipt>;
+export function getBusinessSettings(
+  client: ApiClient,
+  workspaceId: string,
+  options?: { signal?: AbortSignal }
+): Promise<BusinessSettings>;
 export async function getBusinessSettings(
   client: ApiClient,
   workspaceId: string,
-  { signal }: { signal?: AbortSignal } = {}
-): Promise<BusinessSettings> {
+  { signal, includeActor }: { signal?: AbortSignal; includeActor?: boolean } = {}
+): Promise<BusinessSettings | SettingsReceipt> {
   const response = await client.api.workspaces[':workspaceId']['business-settings'].$get(
     { param: { workspaceId } },
     { init: { signal, cache: 'no-store' } }
   );
   if (!response.ok) throw await toApiError(response);
-  return parseSettingsFor(workspaceId, await response.json());
+  const receipt = parseSettingsReceipt(workspaceId, await response.json());
+  return includeActor ? requireActorReceipt(receipt) : receipt.settings;
 }
 
 /**
@@ -41,10 +67,14 @@ export async function updateBusinessSettings(
   input: UpdateBusinessSettingsRequest,
   { signal }: { signal?: AbortSignal } = {}
 ): Promise<BusinessSettings> {
+  const parsed = updateBusinessSettingsInputSchema.parse(input);
   const response = await client.api.workspaces[':workspaceId']['business-settings'].$patch(
-    { param: { workspaceId }, json: updateBusinessSettingsInputSchema.parse(input) },
+    { param: { workspaceId }, json: parsed },
     { init: { signal, cache: 'no-store' } }
   );
   if (!response.ok) throw await toApiError(response);
-  return parseSettingsFor(workspaceId, await response.json());
+  const receipt = parseSettingsReceipt(workspaceId, await response.json());
+  return parsed.expectedMemberId
+    ? requireActorReceipt(receipt, parsed.expectedMemberId).settings
+    : receipt.settings;
 }

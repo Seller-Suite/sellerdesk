@@ -1,8 +1,8 @@
 import { useApiClient } from '@repo/api-client';
 import { Banner, Button, Screen, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Platform, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
 import { usePrivateReadVisit, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
@@ -12,6 +12,8 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { BusinessSettingsForm } from './businessSettingsForm';
 import { BUSINESS_SETTINGS_PERMISSION, BUSINESS_SETTINGS_STRINGS as STRINGS } from './constants';
 import { useBusinessSettings, useSaveGate, type SaveGate } from './hooks';
+import { useSettingsEditAccess } from './useSettingsEditAccess';
+import { isSettingsEditSupported } from './utils';
 
 type Scope = {
   scopeKey: string;
@@ -21,6 +23,11 @@ type Scope = {
   saveGate: SaveGate;
   /** Reports whether the authenticated scope this instance was opened under is still the live, settled one. */
   isAuthorized: () => boolean;
+  /** Whether the seller has edited during this visit; it outlives the view, like the save gate, so a pause can always be reconciled with a fresh proof. */
+  isEditStarted: boolean;
+  startEditing: () => void;
+  /** Binds the visit to its initial server-attested member, even across a hidden view. */
+  bindMember: (memberId: string) => boolean;
 };
 
 /** Shown while the session, workspace selection or permissions are not settled; no private data is on screen. */
@@ -48,40 +55,70 @@ function WorkspaceBusinessSettings({
   visit,
   saveGate,
   isAuthorized,
+  isEditStarted,
+  startEditing,
+  bindMember,
 }: Scope) {
-  const { query, isActive } = useBusinessSettings(scopeKey, workspaceId, visit, isAuthorized);
+  const { query, isActive } = useBusinessSettings(
+    scopeKey,
+    workspaceId,
+    visit,
+    isAuthorized,
+    bindMember
+  );
   const [formEpoch, setFormEpoch] = useState(0);
+  const access = useSettingsEditAccess({
+    enabled: isEditStarted && !!query.data?.actorMemberId,
+    expectedMemberId: query.data?.actorMemberId,
+    visitId: scopeKey,
+    workspaceId,
+    visit,
+    isSupported: isSettingsEditSupported(Platform.OS),
+  });
 
   if (query.isPending) return <LoadingSettings />;
   if (query.isError) {
     return (
       <View className="gap-3 p-4">
         <Banner tone="error">{STRINGS.loadFailed}</Banner>
-        <Button label={STRINGS.retry} onPress={() => void refreshLatest()} variant="secondary" />
+        <Button label={STRINGS.retry} onPress={() => void retryLoad()} variant="secondary" />
       </View>
     );
   }
 
-  /**
-   * Fetches the latest settings from the server, and only when that succeeds for this same visit with
-   * no save in flight does it lift an unknown-outcome pause and restart the form from the answer.
-   */
-  async function refreshLatest() {
+  /** Fetches the settings again after a failed load; it never lifts a paused save, because it carries no fresh proof. */
+  async function retryLoad() {
     if (!isActive() || saveGate.inFlight) return;
+    await query.refetch();
+  }
+
+  /**
+   * Reloads the latest settings after a conflict or an unknown outcome. It needs fresh authorized evidence first
+   * (a new proof for this member), and only when the read then succeeds for this same visit, with that proof still
+   * current and no save in flight, does it lift the pause and restart the form from the answer.
+   */
+  async function reloadLatest(): Promise<'reloaded' | 'noProof' | 'notLoaded'> {
+    if (!isActive() || saveGate.inFlight) return 'notLoaded';
+    const proof = await access.refresh();
+    if (!proof || !isActive() || saveGate.inFlight) return 'noProof';
     const result = await query.refetch();
-    if (result.status !== 'success' || !isActive() || saveGate.inFlight) return;
+    if (result.status !== 'success' || !isActive() || saveGate.inFlight) return 'notLoaded';
+    if (!access.isCurrent(proof)) return 'noProof';
     saveGate.set({ unknown: false });
     setFormEpoch((epoch) => epoch + 1);
+    return 'reloaded';
   }
 
   return (
     <Screen contentContainerClassName="p-4 lg:p-6">
       <BusinessSettingsForm
         key={formEpoch}
+        access={access}
         isCurrent={isActive}
-        onReload={() => void refreshLatest()}
+        onEditStart={startEditing}
+        onReload={reloadLatest}
         saveGate={saveGate}
-        settings={query.data}
+        settings={query.data.settings}
         visit={visit}
         workspaceId={workspaceId}
       />
@@ -95,19 +132,34 @@ function ScopedBusinessSettings({
   workspaceId,
   isAuthorized,
   ready,
-}: Omit<Scope, 'visit' | 'saveGate'> & { ready: boolean }) {
+}: Omit<Scope, 'visit' | 'saveGate' | 'isEditStarted' | 'startEditing' | 'bindMember'> & {
+  ready: boolean;
+}) {
   const queryClient = useQueryClient();
   const visit = usePrivateReadVisit(() => {
     void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
   const saveGate = useSaveGate();
+  const member = useRef<string | null>(null);
+  const bindMember = useCallback((memberId: string) => {
+    const normalized = memberId.toLowerCase();
+    if (member.current !== null && member.current !== normalized) return false;
+    member.current = normalized;
+    return true;
+  }, []);
+  // The proof a save needs is asked for only after the first edit, and stays for this visit (even across a hidden view).
+  const [isEditStarted, setIsEditStarted] = useState(false);
+  const startEditing = useCallback(() => setIsEditStarted(true), []);
   if (!ready) return <LoadingSettings />;
   if (visit.refused) return <AccessDenied />;
   return (
     <WorkspaceBusinessSettings
+      bindMember={bindMember}
       isAuthorized={isAuthorized}
+      isEditStarted={isEditStarted}
       saveGate={saveGate}
       scopeKey={scopeKey}
+      startEditing={startEditing}
       visit={visit}
       workspaceId={workspaceId}
     />
@@ -127,43 +179,64 @@ export function BusinessSettingsScreen() {
   const revision = binding.client === client ? binding.revision : binding.revision + 1;
   if (binding.client !== client) setBinding({ client, revision });
 
-  // The session must name one coherent identity: a user, a session, and that session belonging to that user.
-  const isCoherent = Boolean(
-    data?.user.id && data.session?.id && data.session.userId === data.user.id && selectedWorkspace
-  );
+  // Preserve the visit's refusal and uncertain-write gate across a transiently hidden view.
+  // A different confirmed identity, transport, workspace or permissions retires that visit.
+  const userId = data?.user.id;
+  const sessionId = data?.session?.id;
+  const isCoherent = Boolean(userId && sessionId && data?.session?.userId === userId);
   const permissions = selectedWorkspace?.permissions ?? [];
   const hasPermission = permissions.includes(BUSINESS_SETTINGS_PERMISSION);
   const ready = !isPending && !isRefetching && !error && isSelectionReady && isCoherent;
-  const scopeKey =
-    isCoherent && selectedWorkspace
-      ? JSON.stringify([
-          data?.user.id,
-          data?.session.id,
+  const observed =
+    ready && selectedWorkspace
+      ? {
+          key: JSON.stringify([
+            userId,
+            sessionId,
+            revision,
+            selectedWorkspace.id,
+            [...permissions].sort(),
+          ]),
+          workspaceId: selectedWorkspace.id,
+          userId,
+          sessionId,
           revision,
-          selectedWorkspace.id,
-          [...permissions].sort(),
-        ])
+          hasPermission,
+        }
       : undefined;
+  const [prior, setPrior] = useState(observed);
+  if (observed && observed.key !== prior?.key) setPrior(observed);
+  const isUnsettled = Boolean(isPending || isRefetching || error || !isSelectionReady);
+  const preserveVisit = Boolean(
+    isUnsettled &&
+    prior &&
+    revision === prior.revision &&
+    (!userId || userId === prior.userId) &&
+    (!sessionId || sessionId === prior.sessionId)
+  );
+  const scope = observed ?? (preserveVisit ? prior : undefined);
+  const scopeKey = scope?.key;
+  if (!scope && prior) setPrior(undefined);
 
   // The latest settled, permitted scope, read by retained callbacks at the moment they run.
   const liveScope = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    liveScope.current = ready && hasPermission ? scopeKey : undefined;
+    liveScope.current = ready && hasPermission && observed ? scopeKey : undefined;
   });
   const isAuthorized = useMemo(
     () => () => scopeKey !== undefined && liveScope.current === scopeKey,
     [scopeKey]
   );
 
-  if (!isCoherent || !selectedWorkspace || scopeKey === undefined) return <LoadingSettings />;
-  if (!hasPermission) return ready ? <AccessDenied /> : <LoadingSettings />;
+  if (!scope || scopeKey === undefined) return <LoadingSettings />;
+  if (!scope.hasPermission) return ready && observed ? <AccessDenied /> : <LoadingSettings />;
   return (
     <ScopedBusinessSettings
       key={scopeKey}
       isAuthorized={isAuthorized}
-      ready={ready}
+      ready={ready && Boolean(observed)}
       scopeKey={scopeKey}
-      workspaceId={selectedWorkspace.id}
+      workspaceId={scope.workspaceId}
     />
   );
 }

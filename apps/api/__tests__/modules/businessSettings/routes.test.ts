@@ -114,13 +114,36 @@ describe('business settings routes: read', () => {
     const response = await app.request(PATH);
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
-    expect(await response.json()).toEqual({ settings: SETTINGS });
+    expect(await response.json()).toEqual({ settings: SETTINGS, actorMemberId: MEMBER_ID });
     expect(dependencies.readBusinessSettings).toHaveBeenCalledWith({
       workspaceId: WORKSPACE_ID,
       actorUserId: TEST_USER.id,
       actorMemberId: MEMBER_ID,
       permissions: permissionsForRole(WorkspaceRole.OWNER),
     });
+  });
+
+  it('does not release a read receipt after the original member was replaced', async () => {
+    let memberships = 0;
+    const { app } = setup(WorkspaceRole.OWNER, {
+      findMembership: async () => ({
+        memberId: ++memberships === 1 ? MEMBER_ID : OTHER_WORKSPACE_ID,
+        role: WorkspaceRole.OWNER,
+      }),
+    });
+    const response = await app.request(PATH);
+    expect(response.status).toBe(404);
+    expect(JSON.stringify(await response.json())).not.toContain('SYNTHETIC-TAX-ID');
+  });
+
+  it('does not release a read receipt after the original session ends', async () => {
+    let sessions = 0;
+    const { app } = setup(WorkspaceRole.OWNER, {
+      getSessionUser: async () => (++sessions === 1 ? TEST_USER : null),
+    });
+    const response = await app.request(PATH);
+    expect(response.status).toBe(401);
+    expect(JSON.stringify(await response.json())).not.toContain('SYNTHETIC-TAX-ID');
   });
 
   it('answers 404 when the fresh check says the caller is no longer a member', async () => {
@@ -160,6 +183,68 @@ describe('business settings routes: update', () => {
       permissions: permissionsForRole(WorkspaceRole.OWNER),
       input: { expectedVersion: VERSION, name: 'Asha Studio', taxId: null },
     });
+  });
+
+  it('narrows a write to the asserted current member without passing a client actor into the updater', async () => {
+    const { app, dependencies } = setup();
+    const response = await patch(app, {
+      expectedVersion: VERSION,
+      expectedMemberId: MEMBER_ID.toUpperCase(),
+      name: 'Asha Studio',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ actorMemberId: MEMBER_ID });
+    expect(dependencies.updateBusinessSettings).toHaveBeenCalledWith({
+      workspaceId: WORKSPACE_ID,
+      actorUserId: TEST_USER.id,
+      actorMemberId: MEMBER_ID,
+      permissions: permissionsForRole(WorkspaceRole.OWNER),
+      input: { expectedVersion: VERSION, name: 'Asha Studio' },
+    });
+  });
+
+  it('refuses a mismatching asserted membership before the transaction without exposing settings', async () => {
+    const { app, dependencies } = setup();
+    const response = await patch(app, {
+      expectedVersion: VERSION,
+      expectedMemberId: OTHER_WORKSPACE_ID,
+      name: 'Must not apply',
+    });
+    expect(response.status).toBe(404);
+    expect(dependencies.updateBusinessSettings).not.toHaveBeenCalled();
+    expect(JSON.stringify(await response.json())).not.toContain('SYNTHETIC-TAX-ID');
+  });
+
+  it('refuses an ended original session before the write transaction', async () => {
+    let sessions = 0;
+    const { app, dependencies } = setup(WorkspaceRole.OWNER, {
+      getSessionUser: async () => (++sessions === 1 ? TEST_USER : null),
+    });
+    const response = await patch(app, {
+      expectedVersion: VERSION,
+      expectedMemberId: MEMBER_ID,
+      name: 'Must not apply',
+    });
+    expect(response.status).toBe(401);
+    expect(dependencies.updateBusinessSettings).not.toHaveBeenCalled();
+  });
+
+  it('withholds a write receipt after a replacement membership even if the original transaction finished', async () => {
+    let memberships = 0;
+    const { app, dependencies } = setup(WorkspaceRole.OWNER, {
+      findMembership: async () => ({
+        memberId: ++memberships === 1 ? MEMBER_ID : OTHER_WORKSPACE_ID,
+        role: WorkspaceRole.OWNER,
+      }),
+    });
+    const response = await patch(app, {
+      expectedVersion: VERSION,
+      expectedMemberId: MEMBER_ID,
+      name: 'Original transaction',
+    });
+    expect(dependencies.updateBusinessSettings).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(404);
+    expect(JSON.stringify(await response.json())).not.toContain('SYNTHETIC-TAX-ID');
   });
 
   it('returns the unchanged settings for a no-op change', async () => {

@@ -1,4 +1,4 @@
-import type { BusinessSettings } from '@repo/contracts';
+import type { BusinessSettings, WorkspaceWriteCapabilities } from '@repo/contracts';
 
 import {
   buildSubmission,
@@ -6,10 +6,12 @@ import {
   findChangedFields,
   isAccessDenied,
   isFormDirty,
+  isSettingsEditSupported,
   isUnknownOutcome,
   isVersionConflict,
   settingsToFormValues,
   toFieldErrors,
+  toSettingsEditProof,
 } from '@/settings/utils';
 
 jest.mock('@repo/api-client', () => {
@@ -173,5 +175,43 @@ describe('failure handling', () => {
     });
     expect(isUnknownOutcome(new ApiError(422, 'validation_failed', 'x'))).toBe(false);
     expect(isUnknownOutcome(new ApiError(409, 'settings_version_conflict', 'x'))).toBe(false);
+  });
+});
+
+describe('editing proof', () => {
+  const WORKSPACE = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
+  const capability: WorkspaceWriteCapabilities = {
+    workspaceId: WORKSPACE,
+    memberId: '8dbbc3a4-939c-4043-874e-15ef064131e0',
+    currency: 'INR',
+    permissions: ['workspace.settings'],
+    canCreateOrder: false,
+    canCreateProduct: false,
+    canAdjustStock: false,
+  };
+
+  it('offers editing on web, and on a device only once its connectivity is proven', () => {
+    expect(isSettingsEditSupported('web')).toBe(true);
+    expect(isSettingsEditSupported('ios')).toBe(false);
+    expect(isSettingsEditSupported('android')).toBe(false);
+    expect(isSettingsEditSupported('ios', true)).toBe(true);
+  });
+
+  it('keeps a read only when it names this workspace and the member holds the settings permission', () => {
+    expect(toSettingsEditProof(capability, WORKSPACE)).toBe(capability);
+    expect(toSettingsEditProof(capability, WORKSPACE.toUpperCase())).toBe(capability);
+    expect(toSettingsEditProof(capability, '00000000-0000-4000-8000-000000000002')).toBeNull();
+    expect(
+      toSettingsEditProof({ ...capability, permissions: ['members.view'] }, WORKSPACE)
+    ).toBeNull();
+    expect(toSettingsEditProof(null, WORKSPACE)).toBeNull();
+    expect(toSettingsEditProof(undefined, WORKSPACE)).toBeNull();
+  });
+
+  it('never reads a write gate: a proof with every gate off still counts', () => {
+    expect(
+      capability.canCreateOrder || capability.canCreateProduct || capability.canAdjustStock
+    ).toBe(false);
+    expect(toSettingsEditProof(capability, WORKSPACE)).not.toBeNull();
   });
 });

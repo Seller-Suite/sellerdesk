@@ -1,6 +1,7 @@
 import { createApiClient, getBusinessSettings, updateBusinessSettings } from '../src';
 import { WORKSPACE_ID } from './utils/orderFixtures';
 
+const MEMBER_ID = '11111111-1111-4111-8111-111111111111';
 const VERSION = '2026-12-30T10:15:30.123Z';
 const settings = {
   workspaceId: WORKSPACE_ID,
@@ -35,6 +36,20 @@ describe('getBusinessSettings', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe(URL_PATH);
     expect(init).toMatchObject({ method: 'GET', signal, cache: 'no-store' });
+  });
+
+  it('requires the actor receipt only for strict reads without putting the member ID in a URL or header', async () => {
+    const { client, fetchMock } = setup(Response.json({ settings, actorMemberId: MEMBER_ID }));
+    await expect(
+      getBusinessSettings(client, WORKSPACE_ID, { includeActor: true })
+    ).resolves.toEqual({ settings, actorMemberId: MEMBER_ID });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(URL_PATH);
+    expect(fetchMock.mock.calls[0]?.[1]?.cache).toBe('no-store');
+    await expect(
+      getBusinessSettings(setup(Response.json({ settings })).client, WORKSPACE_ID, {
+        includeActor: true,
+      })
+    ).rejects.toThrow('actor receipt');
   });
 
   it('throws a typed ApiError for a denied caller and returns no data', async () => {
@@ -91,6 +106,23 @@ describe('updateBusinessSettings', () => {
       name: 'New',
       taxId: null,
     });
+  });
+
+  it('sends an optional member assertion in the body and accepts only the same attested response', async () => {
+    const request = { expectedVersion: VERSION, expectedMemberId: MEMBER_ID, name: 'New' };
+    const { client, fetchMock } = setup(Response.json({ settings, actorMemberId: MEMBER_ID }));
+    await expect(updateBusinessSettings(client, WORKSPACE_ID, request)).resolves.toEqual(settings);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe(URL_PATH);
+    expect(JSON.parse(String(init?.body))).toEqual(request);
+    for (const body of [
+      { settings },
+      { settings, actorMemberId: '22222222-2222-4222-8222-222222222222' },
+    ]) {
+      await expect(
+        updateBusinessSettings(setup(Response.json(body)).client, WORKSPACE_ID, request)
+      ).rejects.toThrow('actor receipt');
+    }
   });
 
   it('refuses a locked field or an empty change before any network call', async () => {
