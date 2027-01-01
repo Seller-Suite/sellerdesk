@@ -946,16 +946,33 @@ describe('private freshness', () => {
     expect(screen.queryByLabelText(CHECK_LABEL)).toBeNull();
     expect(screen.queryByLabelText('Currency: INR')).toBeNull();
     expect(screen.getAllByText(OFFLINE_NOTICE)).toHaveLength(2);
-    expect(
-      client
-        .getQueryCache()
-        .findAll({ queryKey: ['workspace-overview'] })
-        .every((query) => query.state.data === undefined)
-    ).toBe(true);
+    expect(client.getQueryCache().findAll({ queryKey: ['workspace-overview'] })).toHaveLength(0);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['inactive-query', 'overview-readiness'] });
+    });
+    expect(mockReadiness).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeOnTheScreen();
     await act(async () => onlineManager.setOnline(true));
     expect(await screen.findByLabelText('Create orders: Available')).toBeOnTheScreen();
     expect(mockCapabilities).toHaveBeenCalledTimes(2);
+    expect(mockReadiness).toHaveBeenCalledTimes(2);
+  });
+
+  it('removes private readiness scope keys during a same-session refresh and reopens with fresh proof', async () => {
+    const view = await render(<OverviewRoute />, { wrapper: Wrapper });
+    expect(await screen.findByLabelText(CHECK_LABEL)).toBeOnTheScreen();
+    expect(client.getQueryCache().findAll({ queryKey: ['workspace-overview'] })).toHaveLength(1);
+    mockRefetching = true;
+    await view.rerender(<OverviewRoute />);
+    expect(screen.queryByLabelText(CHECK_LABEL)).toBeNull();
+    expect(client.getQueryCache().findAll({ queryKey: ['workspace-overview'] })).toHaveLength(0);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['inactive-query', 'overview-readiness'] });
+    });
+    expect(mockReadiness).toHaveBeenCalledTimes(1);
+    mockRefetching = false;
+    await view.rerender(<OverviewRoute />);
+    expect(await screen.findByLabelText(CHECK_LABEL)).toBeOnTheScreen();
     expect(mockReadiness).toHaveBeenCalledTimes(2);
   });
 
