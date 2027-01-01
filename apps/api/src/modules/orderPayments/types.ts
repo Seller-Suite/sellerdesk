@@ -6,8 +6,9 @@ import type {
   RecordLedgerEntryInput,
 } from '@repo/contracts';
 
-/** What the trusted caller (the future route) passes: tenant and member come from the validated session, never a body. */
+/** Trusted route context: session user, tenant and member never come from a request body. */
 export type RecordLedgerEntryRequest = {
+  userId: string;
   workspaceId: string;
   memberId: string;
   permissions: readonly Permission[];

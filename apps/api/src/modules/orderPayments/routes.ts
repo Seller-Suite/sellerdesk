@@ -96,6 +96,7 @@ export function createOrderPaymentRoutes({
     // Tenant, actor and permissions come from the validated session; the order id is the only path input.
     const { workspaceId, memberId, permissions } = c.get('workspace');
     const result = await recordLedgerEntry({
+      userId: c.get('user').id,
       workspaceId,
       memberId,
       permissions,

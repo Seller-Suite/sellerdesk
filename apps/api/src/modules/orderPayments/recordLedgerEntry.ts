@@ -37,17 +37,18 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 /**
  * Confirms, inside the open transaction and before any order is read, that the acting member is still an
- * active member of this active workspace and that their stored role grants the permission this kind of entry
- * needs; the request's own permission snapshot can only narrow that. The member row is share-locked until the
- * transaction ends, so a concurrent removal or role change waits for this write, and a replay is held to the
- * same current authority as a new entry.
+ * active member of this active workspace, belongs to the authenticated user, and has the permission for
+ * this kind of entry in both the stored role and the request snapshot. Both workspace and member rows
+ * are share-locked until the transaction ends; revocation cannot race a write or an idempotent replay.
  */
 async function authorizeActor(
   tx: Tx,
-  workspaceId: string,
-  memberId: string,
+  request: RecordLedgerEntryRequest,
   kind: RecordLedgerEntryInput['kind']
 ): Promise<void> {
+  const { workspaceId, memberId, userId, permissions } = request;
+  const permission = LEDGER_ENTRY_PERMISSIONS[kind];
+  if (!permissions.includes(permission)) throw new LedgerRequestError('forbidden');
   const [member] = await tx
     .select({ role: workspaceMembers.role })
     .from(workspaceMembers)
@@ -56,16 +57,13 @@ async function authorizeActor(
       and(
         eq(workspaceMembers.workspaceId, workspaceId),
         eq(workspaceMembers.id, memberId),
+        eq(workspaceMembers.userId, userId),
         isNull(workspaceMembers.removedAt),
         eq(workspaces.status, WorkspaceStatus.ACTIVE)
       )
     )
-    .for('share', { of: workspaceMembers });
-  if (
-    !member ||
-    !isWorkspaceRole(member.role) ||
-    !roleHasPermission(member.role, LEDGER_ENTRY_PERMISSIONS[kind])
-  ) {
+    .for('share', { of: [workspaceMembers, workspaces] });
+  if (!member || !isWorkspaceRole(member.role) || !roleHasPermission(member.role, permission)) {
     throw new LedgerRequestError('forbidden');
   }
 }
@@ -84,7 +82,7 @@ async function loadLedger(tx: Tx, workspaceId: string, orderId: string) {
     .orderBy(asc(orderPaymentEntries.recordedAt), asc(orderPaymentEntries.id));
 }
 
-/** Records the entry inside the open transaction: key lock, current-actor check (member share lock), order lock, replay, rules, insert. */
+/** Records the entry inside the open transaction: key lock, current-actor check (member and workspace share locks), order lock, replay, rules, insert. */
 async function recordInTransaction(
   tx: Tx,
   request: RecordLedgerEntryRequest,
@@ -95,7 +93,7 @@ async function recordInTransaction(
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`${LEDGER_KEY_LOCK_PREFIX}:${workspaceId}:${idempotencyKey}`}, 0))`
   );
-  await authorizeActor(tx, workspaceId, memberId, input.kind);
+  await authorizeActor(tx, request, input.kind);
 
   // Workspace-scoped row lock: another tenant's order and a missing order are the same not-found.
   const [order] = await tx
@@ -165,8 +163,8 @@ async function recordInTransaction(
 }
 
 /**
- * Records one manual payment or refund on an order in a single transaction. Workspace and member come
- * from the trusted caller and are re-checked (active member, workspace-scoped order); the order row is
+ * Records one manual payment or refund on an order in a single transaction. Session user, workspace and
+ * member come from the trusted caller and are re-checked (active actor, workspace-scoped order); the order row is
  * locked, the pure ledger rules refuse an overpayment or a refund above the net paid, and the database
  * derives the payment status. A retried key returns the original entry; the same key with another
  * request, member or order is refused. No money moves: this only writes the seller's own record.
@@ -175,8 +173,8 @@ export async function recordLedgerEntry(
   db: Database,
   request: RecordLedgerEntryRequest
 ): Promise<RecordLedgerEntryResult> {
-  const { workspaceId, memberId, orderId, idempotencyKey } = request;
-  if (!UUID_PATTERN.test(workspaceId) || !UUID_PATTERN.test(memberId)) {
+  const { userId, workspaceId, memberId, orderId, idempotencyKey } = request;
+  if (![userId, workspaceId, memberId].every((id) => UUID_PATTERN.test(id))) {
     throw new LedgerRequestError('forbidden');
   }
   const input = parseLedgerEntryInput(request.input);
@@ -193,6 +191,7 @@ export async function recordLedgerEntry(
   }
   const normalized = {
     ...request,
+    userId: userId.toLowerCase(),
     workspaceId: workspaceId.toLowerCase(),
     memberId: memberId.toLowerCase(),
     orderId: orderId.toLowerCase(),

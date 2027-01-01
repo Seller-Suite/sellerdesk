@@ -74,6 +74,7 @@ describe('order payment and refund recording (real Postgres)', () => {
     overrides: Partial<RecordLedgerEntryRequest> = {}
   ): RecordLedgerEntryRequest {
     return {
+      userId: tenant.userId,
       workspaceId: tenant.workspaceId,
       memberId: tenant.memberId,
       permissions: ADMIN,
@@ -286,6 +287,7 @@ describe('order payment and refund recording (real Postgres)', () => {
         recordLedgerEntry(
           db,
           request(pay(1000), {
+            userId: other.userId,
             workspaceId: other.workspaceId,
             memberId: other.memberId,
             idempotencyKey: 'shared-key',
@@ -319,6 +321,7 @@ describe('order payment and refund recording (real Postgres)', () => {
       const result = await recordLedgerEntry(
         db,
         request(pay(1000), {
+          userId: other.userId,
           workspaceId: other.workspaceId,
           memberId: other.memberId,
           orderId: otherOrderId,
@@ -371,7 +374,7 @@ describe('order payment and refund recording (real Postgres)', () => {
           displayName: 'Teammate',
         })
         .returning();
-      return member!.id;
+      return { memberId: member!.id, userId: user!.id };
     }
 
     /** Asserts a refused actor left the ledger exactly as it was. */
@@ -471,7 +474,10 @@ describe('order payment and refund recording (real Postgres)', () => {
         // This tenant's member id under the other workspace.
         [{ workspaceId: other.workspaceId, orderId: foreignOrderId }, 'forbidden'],
         // A valid member of the other workspace asking for this tenant's order.
-        [{ workspaceId: other.workspaceId, memberId: other.memberId }, 'not_found'],
+        [
+          { userId: other.userId, workspaceId: other.workspaceId, memberId: other.memberId },
+          'not_found',
+        ],
       ];
       for (const [pairing, kind] of pairings) {
         const error = await rejection(recordLedgerEntry(db, request(pay(1000), pairing)));
@@ -481,22 +487,45 @@ describe('order payment and refund recording (real Postgres)', () => {
       expect((await snapshot(foreignOrderId)).entries).toHaveLength(0);
     });
 
+    it('refuses a same-workspace member belonging to another account before any write or replay', async () => {
+      const teammate = await addMember(WorkspaceRole.ADMIN);
+      const base = request(pay(1000), { idempotencyKey: 'same-actor' });
+      // A middleware mistake claiming a different account's member cannot confer its authority.
+      await expect(
+        recordLedgerEntry(db, { ...base, userId: teammate.userId })
+      ).rejects.toMatchObject({
+        kind: 'forbidden',
+      });
+      await expectEntries(0);
+      const created = await recordLedgerEntry(db, base);
+      await expect(
+        recordLedgerEntry(db, { ...base, userId: teammate.userId })
+      ).rejects.toMatchObject({
+        kind: 'forbidden',
+      });
+      await expect(recordLedgerEntry(db, { ...base, userId: 'not-a-uuid' })).rejects.toMatchObject({
+        kind: 'forbidden',
+      });
+      expect((await recordLedgerEntry(db, base)).entry.id).toBe(created.entry.id);
+      await expectEntries(1);
+    });
+
     it('records the acting member, not another one, and judges each member by their own stored role', async () => {
-      const moderatorId = await addMember(WorkspaceRole.MODERATOR);
-      const adminId = await addMember(WorkspaceRole.ADMIN);
+      const moderator = await addMember(WorkspaceRole.MODERATOR);
+      const admin = await addMember(WorkspaceRole.ADMIN);
       const paid = await recordLedgerEntry(
         db,
         request(pay(5000), {
-          memberId: moderatorId,
+          ...moderator,
           permissions: permissionsForRole(WorkspaceRole.MODERATOR),
         })
       );
-      expect(paid.entry.recordedByMemberId).toBe(moderatorId);
+      expect(paid.entry.recordedByMemberId).toBe(moderator.memberId);
       await expect(
-        recordLedgerEntry(db, request(refund(1000), { memberId: moderatorId, permissions: ADMIN }))
+        recordLedgerEntry(db, request(refund(1000), { ...moderator, permissions: ADMIN }))
       ).rejects.toMatchObject({ kind: 'forbidden' });
-      const refunded = await recordLedgerEntry(db, request(refund(1000), { memberId: adminId }));
-      expect(refunded.entry.recordedByMemberId).toBe(adminId);
+      const refunded = await recordLedgerEntry(db, request(refund(1000), admin));
+      expect(refunded.entry.recordedByMemberId).toBe(admin.memberId);
       await expectEntries(2);
     });
 
@@ -540,6 +569,29 @@ describe('order payment and refund recording (real Postgres)', () => {
         } finally {
           downgrade.release();
           await downgrade.finished.catch(() => undefined);
+        }
+        await expectEntries(1);
+      });
+
+      it('waits for an in-flight workspace deactivation and then refuses a replay', async () => {
+        const base = request(pay(1000), { idempotencyKey: 'workspace-revoked' });
+        await recordLedgerEntry(db, base);
+        const deactivation = holdTransaction(db, async (tx) => {
+          await tx
+            .update(workspaces)
+            .set({ status: WorkspaceStatus.DELETING })
+            .where(eq(workspaces.id, tenant.workspaceId));
+        });
+        try {
+          await deactivation.ready;
+          const pending = rejection(recordLedgerEntry(db, base));
+          await waitForBlockedSessions(db, 1);
+          deactivation.release();
+          await deactivation.finished;
+          expect(await pending).toMatchObject({ kind: 'forbidden' });
+        } finally {
+          deactivation.release();
+          await deactivation.finished.catch(() => undefined);
         }
         await expectEntries(1);
       });
@@ -601,6 +653,7 @@ describe('order payment and refund recording (real Postgres)', () => {
         ...first,
         workspaceId: first.workspaceId.toUpperCase(),
         memberId: first.memberId.toUpperCase(),
+        userId: first.userId.toUpperCase(),
         orderId: first.orderId.toUpperCase(),
       });
       expect(replay.replayed).toBe(true);
@@ -694,7 +747,7 @@ describe('order payment and refund recording (real Postgres)', () => {
         { input: pay(5000) },
         { input: refund(5000, { reference: 'A' }) },
         { orderId: secondOrderId },
-        { memberId: secondMember!.id },
+        { memberId: secondMember!.id, userId: colleagueUser!.id },
       ];
       for (const override of variants) {
         const error = await rejection(
