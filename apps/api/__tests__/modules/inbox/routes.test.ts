@@ -61,6 +61,43 @@ describe('Inbox HTTP validation', () => {
   });
 });
 
+describe('Inbox command actor preconditions', () => {
+  const memberId = randomUUID();
+  it.each([
+    ['/read', 'POST', { source: 'open' }],
+    ['/read', 'POST', { source: 'arrival' }],
+    ['/status', 'POST', { status: 'resolved' }],
+    ['/status', 'POST', { status: 'open' }],
+    ['/unread', 'POST', undefined],
+    ['/needs-action', 'PUT', { value: true }],
+    ['/needs-action', 'PUT', { value: false }],
+  ] as const)(
+    'refuses a rebound expected member before database work: %s %s',
+    async (path, method, body) => {
+      const fake = createFakeDatabase([]);
+      const onChange = jest.fn();
+      const router = createInboxRoutes({
+        db: fake.db,
+        outbound: { providerSends: false, sendMessage: jest.fn(), retryMessage: jest.fn() },
+        getSessionUser: async () => ({ id: sessionUserId, name: 'Test', role: 'user' }),
+        findMembership: async () => ({ memberId, role: WorkspaceRole.AGENT }),
+        onChange,
+      });
+      for (const expected of [randomUUID(), 'not-a-uuid']) {
+        const response = await router.request(thread + path, {
+          method,
+          headers: { 'content-type': 'application/json', 'X-Expected-Member-Id': expected },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        expect(response.status).toBe(404);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        expect(fake.calls).toHaveLength(0);
+        expect(onChange).not.toHaveBeenCalled();
+      }
+    }
+  );
+});
+
 describe('Inbox member routes', () => {
   const memberId = randomUUID();
   const actor = { joinedAt: new Date(0) };
@@ -270,7 +307,7 @@ describe('Inbox member routes', () => {
     'dispatches %s %j to the current member and emits %s after commit',
     async (path, body, action) => {
       const { request, onChange } = setup([
-        ...(action === 'read' || action === 'arrival' ? authorised : []),
+        ...authorised,
         [actor],
         [{ ...conversation }],
         [{ connectedAt: now }],
@@ -292,8 +329,10 @@ describe('Inbox member routes', () => {
       [actor],
       [conversation],
       [],
+      ...authorised,
       [actor],
       [],
+      ...authorised,
       [actor],
       [{ ...conversation, status: 'resolved' }],
     ]);

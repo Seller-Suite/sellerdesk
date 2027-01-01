@@ -162,4 +162,34 @@ describe('listInboxConversations', () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('names the selected member in a header and accepts a page for that member, in any letter case', async () => {
+    const { client, fetchMock } = createClient(Response.json(page));
+    await expect(
+      listInboxConversations(
+        client,
+        WORKSPACE_ID,
+        {},
+        { expectedMemberId: MEMBER_ID.toUpperCase() }
+      )
+    ).resolves.toMatchObject({ counts });
+    const init = fetchMock.mock.calls[0]![1]!;
+    expect(new Headers(init.headers).get('x-expected-member-id')).toBe(MEMBER_ID.toUpperCase());
+  });
+
+  it('sends no member header and checks no member when none is named', async () => {
+    const { client, fetchMock } = createClient(Response.json(page));
+    await listInboxConversations(client, WORKSPACE_ID, {});
+    expect(new Headers(fetchMock.mock.calls[0]![1]!.headers).has('x-expected-member-id')).toBe(
+      false
+    );
+  });
+
+  it('refuses a page that names another member as a workspace not found', async () => {
+    const other = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+    const { client } = createClient(Response.json(page));
+    await expect(
+      listInboxConversations(client, WORKSPACE_ID, {}, { expectedMemberId: other })
+    ).rejects.toMatchObject({ status: 404, code: 'workspace_not_found' });
+  });
 });

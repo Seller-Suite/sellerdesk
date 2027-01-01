@@ -17,6 +17,7 @@ import { workspaces, type Database } from '@repo/database';
 import { eq, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
@@ -34,6 +35,7 @@ import { InboxError } from './errors';
 import { decodeCursor, encodeCursor } from './cursor';
 import { createInboxChannelRosterRoutes } from './channelRoster/routes';
 import { command } from './commands';
+import { EXPECTED_MEMBER_HEADER } from './constants';
 import { countsForMember, detail, list, timeline } from './queries';
 import type { Command, Message, OutboundService, Send, SendActor } from './types';
 import { replyWindow } from './utils';
@@ -200,6 +202,18 @@ export function createInboxRoutes({
     actorUserId: c.get('user').id,
     permissions: c.get('workspace').permissions,
   });
+  // A current client names the member it selected. When it does, a read that resolved to any other member (or a malformed id) is the
+  // same not-found a non-member gets, before any data is read; a client that sends nothing keeps the existing behaviour.
+  const expectedMember = createMiddleware<WorkspaceContext>(async (c, next) => {
+    const expected = c.req.header(EXPECTED_MEMBER_HEADER);
+    if (
+      expected !== undefined &&
+      (!z.uuid().safeParse(expected).success ||
+        expected.toLowerCase() !== c.get('workspace').memberId.toLowerCase())
+    )
+      throw new Error('workspace_not_found');
+    return next();
+  });
   // Notify only after the transaction has committed.
   async function run(c: Context<WorkspaceContext>, action: Command, through?: string) {
     const { workspaceId, memberId, permissions } = c.get('workspace');
@@ -338,7 +352,7 @@ export function createInboxRoutes({
           throw new Error('not_found');
         return next();
       })
-      .get('/counts', read, async (c) => {
+      .get('/counts', read, expectedMember, async (c) => {
         const { workspaceId, memberId } = c.get('workspace');
         return c.json(
           inboxCountsSchema.parse({
@@ -347,23 +361,31 @@ export function createInboxRoutes({
           })
         );
       })
-      .get('/conversations', read, zValidator('query', filters, validate), async (c) => {
-        const { workspaceId, memberId } = c.get('workspace');
-        const query = c.req.valid('query');
-        const range = await bounds(workspaceId, db, query.from, query.to);
-        if (range.from && range.to && range.from >= range.to) throw new Error('validation_failed');
-        const result = await list(workspaceId, db, readerOf(c), { ...query, ...range });
-        return c.json({
-          items: result.items.map(summary),
-          cursor: result.cursor,
-          counts: inboxCountsSchema.parse({ ...result.counts, currentMemberId: memberId }),
-        });
-      })
+      .get(
+        '/conversations',
+        read,
+        expectedMember,
+        zValidator('query', filters, validate),
+        async (c) => {
+          const { workspaceId, memberId } = c.get('workspace');
+          const query = c.req.valid('query');
+          const range = await bounds(workspaceId, db, query.from, query.to);
+          if (range.from && range.to && range.from >= range.to)
+            throw new Error('validation_failed');
+          const result = await list(workspaceId, db, readerOf(c), { ...query, ...range });
+          return c.json({
+            items: result.items.map(summary),
+            cursor: result.cursor,
+            counts: inboxCountsSchema.parse({ ...result.counts, currentMemberId: memberId }),
+          });
+        }
+      )
       // Searches conversations with the term in a JSON body: the same tab, channel, date and cursor filters as the list, the same search
       // rules, and the same actor-bound snapshot read. The answer is the list page shape, with counts that ignore the search.
       .post(
         '/search',
         read,
+        expectedMember,
         async (c, next) => {
           if (!c.req.header('content-type')?.toLowerCase().startsWith('application/json'))
             return jsonError(
@@ -403,7 +425,7 @@ export function createInboxRoutes({
           });
         }
       )
-      .get(thread, read, async (c) => {
+      .get(thread, read, expectedMember, async (c) => {
         const { workspaceId } = c.get('workspace');
         const row = await detail(workspaceId, db, readerOf(c), c.req.param('conversationId'));
         const window = replyWindow(row.conversation.lastIncomingAt, new Date());
@@ -417,26 +439,33 @@ export function createInboxRoutes({
           })
         );
       })
-      .get(`${thread}/timeline`, read, zValidator('query', history, validate), async (c) => {
-        const { workspaceId } = c.get('workspace');
-        const { cursor, limit } = c.req.valid('query');
-        const result = await timeline(
-          workspaceId,
-          db,
-          readerOf(c),
-          c.req.param('conversationId'),
-          cursor?.s,
-          limit,
-          outbound.providerSends
-        );
-        return c.json({
-          items: result.items.map(timelineItem),
-          cursor: result.cursor ? encodeCursor({ s: result.cursor }) : null,
-        });
-      })
+      .get(
+        `${thread}/timeline`,
+        read,
+        expectedMember,
+        zValidator('query', history, validate),
+        async (c) => {
+          const { workspaceId } = c.get('workspace');
+          const { cursor, limit } = c.req.valid('query');
+          const result = await timeline(
+            workspaceId,
+            db,
+            readerOf(c),
+            c.req.param('conversationId'),
+            cursor?.s,
+            limit,
+            outbound.providerSends
+          );
+          return c.json({
+            items: result.items.map(timelineItem),
+            cursor: result.cursor ? encodeCursor({ s: result.cursor }) : null,
+          });
+        }
+      )
       .post(
         `${thread}/read`,
         reply,
+        expectedMember,
         requireJsonBody,
         zValidator(
           'json',
@@ -501,10 +530,11 @@ export function createInboxRoutes({
           return c.json(sendResult(message, false), 202);
         }
       )
-      .post(`${thread}/unread`, reply, (c) => run(c, 'unread'))
+      .post(`${thread}/unread`, reply, expectedMember, (c) => run(c, 'unread'))
       .post(
         `${thread}/status`,
         reply,
+        expectedMember,
         requireJsonBody,
         zValidator('json', z.strictObject({ status: z.enum(['open', 'resolved']) }), validate),
         (c) => run(c, c.req.valid('json').status === 'open' ? 'reopen' : 'resolve')
@@ -512,6 +542,7 @@ export function createInboxRoutes({
       .put(
         `${thread}/needs-action`,
         reply,
+        expectedMember,
         requireJsonBody,
         zValidator('json', z.strictObject({ value: z.boolean() }), validate),
         (c) => run(c, c.req.valid('json').value ? 'flag' : 'unflag')

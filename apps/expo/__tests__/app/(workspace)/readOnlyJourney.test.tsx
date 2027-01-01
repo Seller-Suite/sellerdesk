@@ -733,7 +733,9 @@ describe.each([
         workspaceId === ACME && route === `orders/${ORDER_ACME}` ? 403 : undefined;
       await render(<JourneyHost />, { wrapper: SessionWrapper });
       await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000101' }));
-      expect(await screen.findByText('You cannot view orders')).toBeOnTheScreen();
+      expect(
+        await screen.findByText('Order access changed. Reopen the workspace and try again.')
+      ).toBeOnTheScreen();
       expect(screen.queryByRole('header', { name: 'Order ORD-000101' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'View payment history' })).toBeNull();
       expect(requestsTo(ACME, `orders/${ORDER_ACME}/payment-history`)).toHaveLength(0);
@@ -747,7 +749,9 @@ describe.each([
       await render(<JourneyHost />, { wrapper: SessionWrapper });
       await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000101' }));
       await fireEvent.press(await screen.findByRole('button', { name: 'View payment history' }));
-      expect(await screen.findByText('You cannot view orders')).toBeOnTheScreen();
+      expect(
+        await screen.findByText('Order access changed. Reopen the workspace and try again.')
+      ).toBeOnTheScreen();
       expect(screen.queryByRole('header', { name: 'Order ORD-000101' })).toBeNull();
       expect(screen.queryByText(/Payment · /)).toBeNull();
       expect(screen.queryByText('TEST-ONLY Recipient')).toBeNull();

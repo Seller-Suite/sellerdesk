@@ -5,6 +5,8 @@ import {
   inboxChannelRosterQuerySchema,
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
+import { z } from 'zod';
+import { EXPECTED_MEMBER_HEADER } from '../constants';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { requireAuth } from '../../../middleware/requireAuth';
 import { requirePermission } from '../../../middleware/requirePermission';
@@ -70,6 +72,16 @@ export function createInboxChannelRosterRoutes({
       requireAuth(getSessionUser),
       requireWorkspace(findMembership),
       requirePermission('inbox.read'),
+      async (c, next) => {
+        const expected = c.req.header(EXPECTED_MEMBER_HEADER);
+        if (
+          expected !== undefined &&
+          (!z.uuid().safeParse(expected).success ||
+            expected.toLowerCase() !== c.get('workspace').memberId.toLowerCase())
+        )
+          throw new Error('workspace_not_found');
+        return next();
+      },
       zValidator('query', inboxChannelRosterQuerySchema, rejectInvalidQuery),
       async (c) => {
         const { workspaceId, memberId, permissions } = c.get('workspace');

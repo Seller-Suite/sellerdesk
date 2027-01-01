@@ -79,6 +79,7 @@ async function mount() {
     visitId: visit.id,
     timezone: 'Asia/Kolkata',
     canMarkRead: false,
+    memberId: uuid(900),
   };
   const result = await render(
     <QueryClientProvider client={queryClient}>
@@ -146,8 +147,9 @@ it('refreshes current list, counts, roster and open thread page one, preserves u
   await screen.findByText('Second row');
   await waitFor(() =>
     expect(
-      s.queryClient.getQueryData<InfiniteData<TimelinePage>>(inboxKeys.timeline(s.scope, uuid(1)))
-        ?.pages
+      s.queryClient.getQueriesData<InfiniteData<TimelinePage>>({
+        queryKey: inboxKeys.timeline(s.scope, uuid(1)),
+      })[0]?.[1]?.pages
     ).toHaveLength(2)
   );
   await act(async () => {

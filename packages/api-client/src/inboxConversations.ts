@@ -6,7 +6,10 @@ import {
 } from '@repo/contracts';
 
 import type { ApiClient } from './client';
-import { toApiError } from './errors';
+import { ApiError, toApiError } from './errors';
+
+/** Request header naming the member the client selected; the server refuses a read for any other member. */
+export const EXPECTED_MEMBER_HEADER = 'X-Expected-Member-Id';
 
 /**
  * Reads one authorized page of this workspace's conversations. The request is validated strictly before
@@ -15,12 +18,15 @@ import { toApiError } from './errors';
  *
  * Known limit: the list route is GET-only, so a search text `q` travels in the query string. Moving it to
  * a request body (as the customer directory does) needs a backend change and is a security follow-up.
+ *
+ * With `expectedMemberId` the request names the member the client selected and the answer must come back for that same member;
+ * a page for any other member is refused as a workspace not found, exactly as the server refuses it. Without it nothing changes.
  */
 export async function listInboxConversations(
   client: ApiClient,
   workspaceId: string,
   request: InboxConversationsRequest = {},
-  { signal }: { signal?: AbortSignal } = {}
+  { signal, expectedMemberId }: { signal?: AbortSignal; expectedMemberId?: string } = {}
 ): Promise<InboxConversationsPage> {
   const { limit, cursor, tab, q, channelId, from, to } =
     inboxConversationsRequestSchema.parse(request);
@@ -37,10 +43,19 @@ export async function listInboxConversations(
         ...(to ? { to } : {}),
       },
     },
-    { init: { signal, cache: 'no-store' } }
+    {
+      ...(expectedMemberId ? { headers: { [EXPECTED_MEMBER_HEADER]: expectedMemberId } } : {}),
+      init: { signal, cache: 'no-store' },
+    }
   );
   if (!response.ok) {
     throw await toApiError(response);
   }
-  return inboxConversationsPageSchema.parse(await response.json());
+  const page = inboxConversationsPageSchema.parse(await response.json());
+  if (
+    expectedMemberId &&
+    page.counts.currentMemberId.toLowerCase() !== expectedMemberId.toLowerCase()
+  )
+    throw new ApiError(404, 'workspace_not_found', 'Workspace not found.');
+  return page;
 }

@@ -1,3 +1,4 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import { InboxHome } from '@/inbox/inboxHome';
 import { getPermissionFingerprint } from '@/inbox/lifecycle/utils';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
@@ -61,6 +62,22 @@ let mockSelection = createWorkspaceSelectionProof();
 let mockFocus = createFlag(true);
 let mockVisible = createFlag(true);
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => mockFake.client,
+});
+const mockNavigation = {
+  isFocused: () => mockFocus.get(),
+  addListener: (_event: string, listener: () => void) => mockFocus.subscribe(listener),
+};
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
@@ -90,6 +107,7 @@ jest.mock('expo-router', () => {
   return {
     useRouter: () => ({ push: jest.fn() }),
     useIsFocused: () => useExternal(mockFocus.subscribe, mockFocus.get),
+    useNavigation: () => mockNavigation,
   };
 });
 jest.mock('@/inbox/lifecycle/appVisibility', () => ({
@@ -174,6 +192,7 @@ beforeEach(() => {
   setAppState('active');
   Dimensions.set({ window: WIDE, screen: WIDE });
   mockFake = fakeInbox();
+  mockFake.setCapabilityPermissions(PERMISSIONS);
   mockSelectionReady = true;
   mockUserId = 'user-seller-1';
   mockSessionId = 'session-1';
@@ -206,17 +225,21 @@ afterEach(() => {
   if (originalPlatform) Object.defineProperty(Platform, 'OS', originalPlatform);
 });
 
-describe('native stays unproven', () => {
-  it('never polls on a device and reads nothing beyond the initial mount', async () => {
+describe('native does not poll without lifecycle integration', () => {
+  it('never polls on a device, but fresh visibility recovery re-proves and reads once', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     commitSelection(WORKSPACE_A);
     await mountInbox();
     await screen.findByText('First row');
     const before = reads();
-    mockVisible.set(false);
-    mockVisible.set(true);
+    await act(async () => mockVisible.set(false));
+    await act(async () => mockVisible.set(true));
+    await screen.findByText('First row');
+    const fresh = reads();
+    expect(fresh.list).toBe(before.list + 1);
+    expect(fresh.channels).toBe(before.channels + 1);
     await advance(120_000);
-    expect(reads()).toEqual(before);
+    expect(reads()).toEqual(fresh);
   });
 });
 
@@ -301,14 +324,16 @@ describe('web active lifecycle', () => {
         pause.on();
         await jest.advanceTimersByTimeAsync(1_000);
       });
-      expect(screen.getByText('First row')).toBeOnTheScreen();
-      expect(reads()).toEqual({
-        ...paused,
-        list: paused.list + 1,
-        detail: paused.detail + 1,
-        timeline: paused.timeline + 1,
-        channels: paused.channels + 1,
-      });
+      expect(await screen.findByText('First row')).toBeOnTheScreen();
+      await waitFor(() =>
+        expect(reads()).toEqual({
+          ...paused,
+          list: paused.list + 1,
+          detail: paused.detail + 1,
+          timeline: paused.timeline + 1,
+          channels: paused.channels + 1,
+        })
+      );
       await advance(5_000);
       expect(reads().list).toBe(paused.list + 1);
     }
@@ -334,13 +359,16 @@ describe('web active lifecycle', () => {
       onlineManager.setOnline(true);
       await jest.advanceTimersByTimeAsync(1_000);
     });
-    expect(reads()).toEqual({
-      ...paused,
-      list: paused.list + 1,
-      detail: paused.detail + 1,
-      timeline: paused.timeline + 1,
-      channels: paused.channels + 1,
-    });
+    await screen.findByText('First row');
+    await waitFor(() =>
+      expect(reads()).toEqual({
+        ...paused,
+        list: paused.list + 1,
+        detail: paused.detail + 1,
+        timeline: paused.timeline + 1,
+        channels: paused.channels + 1,
+      })
+    );
   });
 
   it('retires a stale selection synchronously and follows a workspace switch under a new visit', async () => {
@@ -459,6 +487,7 @@ describe('web active lifecycle', () => {
 
   it('refreshes only page one of a longer list and keeps the loaded tail while the cursor boundary agrees', async () => {
     const paged = createFakeInbox({ pageSize: 1 });
+    paged.setCapabilityPermissions(PERMISSIONS);
     mockFake = {
       ...paged,
       ...withChannelRoster(paged, { [WORKSPACE_A]: [buildRosterChannel(100)] }),
@@ -553,6 +582,7 @@ describe('web active lifecycle', () => {
 
   it('keeps a repeated server cursor ended while only page one is polled', async () => {
     const paged = createFakeInbox({ pageSize: 1 });
+    paged.setCapabilityPermissions(PERMISSIONS);
     mockFake = {
       ...paged,
       ...withChannelRoster(paged, { [WORKSPACE_A]: [buildRosterChannel(100)] }),
@@ -587,6 +617,7 @@ describe('web active lifecycle', () => {
     const REPLY = ['inbox.read', 'inbox.reply'];
     beforeEach(() => {
       mockWorkspace = { id: WORKSPACE_A, timezone: 'Asia/Kolkata', permissions: REPLY };
+      mockFake.setCapabilityPermissions(REPLY);
       commitSelection(WORKSPACE_A, REPLY);
     });
 

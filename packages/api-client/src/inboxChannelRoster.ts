@@ -6,6 +6,7 @@ import {
 } from '@repo/contracts';
 
 import type { ApiClient } from './client';
+import { EXPECTED_MEMBER_HEADER } from './inboxConversations';
 import { toApiError } from './errors';
 
 /**
@@ -18,12 +19,15 @@ export async function listInboxChannelRoster(
   client: ApiClient,
   workspaceId: string,
   request: InboxChannelRosterRequest = {},
-  { signal }: { signal?: AbortSignal } = {}
+  { signal, expectedMemberId }: { signal?: AbortSignal; expectedMemberId?: string } = {}
 ): Promise<InboxChannelRosterPage> {
   const { limit, cursor } = inboxChannelRosterRequestSchema.parse(request);
   const response = await client.api.workspaces[':workspaceId'].inbox.channels.$get(
     { param: { workspaceId }, query: { limit: String(limit), ...(cursor ? { cursor } : {}) } },
-    { init: { signal, cache: 'no-store' } }
+    {
+      ...(expectedMemberId ? { headers: { [EXPECTED_MEMBER_HEADER]: expectedMemberId } } : {}),
+      init: { signal, cache: 'no-store' },
+    }
   );
   if (!response.ok) {
     throw await toApiError(response);

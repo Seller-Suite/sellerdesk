@@ -81,22 +81,28 @@ export function useOrderList(
 ) {
   const rootClient = useApiClient();
   const client = scoped ? scoped.client : rootClient;
+  const active =
+    enabled && client !== null && (!scoped || scoped.opening !== null) && !visit.refused;
   return useInfiniteQuery({
     // Search text stays in this in-memory, zero-GC cache; it is never part of a request URL.
-    queryKey: [
-      'orders',
-      'list',
-      workspaceId,
-      scopeKey,
-      query,
-      search,
-      ...(scoped ? [scoped.opening] : []),
-    ],
-    enabled: enabled && client !== null && (!scoped || scoped.opening !== null) && !visit.refused,
+    // A disabled observer still creates a cache entry. Do not recreate a private key
+    // (workspace, visit, filters or submitted search) while the stable visit is inactive.
+    queryKey: active
+      ? [
+          'orders',
+          'list',
+          workspaceId,
+          scopeKey,
+          query,
+          search,
+          ...(scoped ? [scoped.opening] : []),
+        ]
+      : ['inactive-query', 'directory-list'],
+    enabled: active,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       // Dispatch only for the current instance and authorization visit; a retained query sends nothing.
-      if (!client || !isLive(generation)) throw new StaleOrdersReadError();
+      if (!active || !client || !isLive(generation)) throw new StaleOrdersReadError();
       const requestClient = scoped
         ? createScopedApiClient(client, () => !signal.aborted && isLive(generation))
         : client;

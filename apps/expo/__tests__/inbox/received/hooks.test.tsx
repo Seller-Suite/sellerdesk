@@ -33,6 +33,8 @@ function buildScope(visitId: number): InboxScope {
     visitId,
     timezone: 'Asia/Kolkata',
     canMarkRead: true,
+    memberId: uuid(900),
+    commandOpening: { isCurrent: () => true, signal: new AbortController().signal },
   };
 }
 
@@ -123,7 +125,12 @@ describe('useMarkConversationRead retained callbacks', () => {
   });
 
   it('asks again at send time, not when the callback was created', async () => {
-    const isCurrent = jest.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const isCurrent = jest
+      .fn()
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true)
+      .mockReturnValue(false);
     const { result } = await setup(isCurrent);
     await act(async () => {
       await result.current.mutateAsync(request());
@@ -131,7 +138,7 @@ describe('useMarkConversationRead retained callbacks', () => {
         InboxVisitClosedError
       );
     });
-    expect(isCurrent).toHaveBeenCalledTimes(2);
+    expect(isCurrent).toHaveBeenCalledTimes(4);
     expect(isCurrent).toHaveBeenLastCalledWith(request(uuid(1002)));
     expect(mockFake.callsOf('read')).toHaveLength(1);
   });

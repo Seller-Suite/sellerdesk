@@ -2,6 +2,8 @@ import {
   getInboxConversation,
   listInboxTimeline,
   markInboxConversationRead,
+  markInboxConversationUnread,
+  setInboxConversationStatus,
   searchInboxConversations,
 } from '@/inbox/received/api';
 import { ApiError, listInboxConversations, type ApiClient } from '@repo/api-client';
@@ -184,4 +186,121 @@ describe('inbox fetchers', () => {
       searchInboxConversations(client, WORKSPACE, { q: 'asha', limit: 25 })
     ).rejects.toThrow();
   });
+});
+
+describe('inbox fetchers name the member the session selected', () => {
+  it('sends the member on the list, search, detail and timeline reads and accepts the same member back', async () => {
+    const { fake, item, client } = setup();
+    const member = fake.serverMemberId();
+    await listInboxConversations(client, WORKSPACE, { limit: 25 }, { expectedMemberId: member });
+    await searchInboxConversations(
+      client,
+      WORKSPACE,
+      { q: 'hello', limit: 25 },
+      { expectedMemberId: member }
+    );
+    await getInboxConversation(client, WORKSPACE, item.id, { expectedMemberId: member });
+    await listInboxTimeline(
+      client,
+      WORKSPACE,
+      item.id,
+      { limit: 30 },
+      { expectedMemberId: member }
+    );
+    for (const kind of ['list', 'search', 'detail', 'timeline'])
+      expect(fake.callsOf(kind).map((call) => call.expectedMemberId)).toEqual([member]);
+  });
+
+  it('sends nothing, and checks nothing, when no member is proved', async () => {
+    const { fake, item, client } = setup();
+    fake.setServerMember(uuid(901));
+    await listInboxConversations(client, WORKSPACE, { limit: 25 });
+    await searchInboxConversations(client, WORKSPACE, { q: 'hello', limit: 25 });
+    await getInboxConversation(client, WORKSPACE, item.id);
+    await listInboxTimeline(client, WORKSPACE, item.id, { limit: 30 });
+    for (const kind of ['list', 'search', 'detail', 'timeline'])
+      expect(fake.callsOf(kind)[0]?.expectedMemberId).toBeUndefined();
+  });
+
+  it('refuses every read as a workspace not found when the server resolves another member', async () => {
+    const { fake, item, client } = setup();
+    fake.setServerMember(uuid(901));
+    const member = uuid(900);
+    const refusals = [
+      listInboxConversations(client, WORKSPACE, { limit: 25 }, { expectedMemberId: member }),
+      searchInboxConversations(
+        client,
+        WORKSPACE,
+        { q: 'hello', limit: 25 },
+        { expectedMemberId: member }
+      ),
+      getInboxConversation(client, WORKSPACE, item.id, { expectedMemberId: member }),
+      listInboxTimeline(client, WORKSPACE, item.id, { limit: 30 }, { expectedMemberId: member }),
+    ];
+    for (const refusal of refusals)
+      await expect(refusal).rejects.toMatchObject({ status: 404, code: 'workspace_not_found' });
+  });
+
+  it('also refuses a list or search page that names another member when the server ignored the header', async () => {
+    const { fake } = setup();
+    fake.setServerMember(uuid(901));
+    // A server that predates the header never refuses; the page itself still names the member it resolved.
+    const ignoring = {
+      api: {
+        workspaces: {
+          ':workspaceId': {
+            inbox: {
+              search: {
+                $post: ({ param, json }: { param: never; json: never }) =>
+                  fake.client.api.workspaces[':workspaceId'].inbox.search.$post({ param, json }),
+              },
+              conversations: {
+                $get: ({ param, query }: { param: never; query: never }) =>
+                  fake.client.api.workspaces[':workspaceId'].inbox.conversations.$get({
+                    param,
+                    query,
+                  }),
+              },
+            },
+          },
+        },
+      },
+    } as unknown as ApiClient;
+    const member = uuid(900);
+    await expect(
+      listInboxConversations(ignoring, WORKSPACE, { limit: 25 }, { expectedMemberId: member })
+    ).rejects.toBeInstanceOf(ApiError);
+    await expect(
+      searchInboxConversations(
+        ignoring,
+        WORKSPACE,
+        { q: 'hello', limit: 25 },
+        { expectedMemberId: member }
+      )
+    ).rejects.toMatchObject({ status: 404, code: 'workspace_not_found' });
+  });
+});
+
+it('binds all received-Inbox commands to the previously proved member and refuses rebind', async () => {
+  const { fake, item, client } = setup();
+  const member = uuid(900);
+  const retired = uuid(901);
+  await markInboxConversationRead(
+    client,
+    WORKSPACE,
+    item.id,
+    { throughMessageId: uuid(1001) },
+    { expectedMemberId: member }
+  );
+  await setInboxConversationStatus(client, WORKSPACE, item.id, 'resolved', {
+    expectedMemberId: member,
+  });
+  await markInboxConversationUnread(client, WORKSPACE, item.id, { expectedMemberId: member });
+  for (const kind of ['read', 'status', 'unread'])
+    expect(fake.callsOf(kind)[0]).toMatchObject({ expectedMemberId: member });
+  fake.setServerMember(retired);
+  await expect(
+    setInboxConversationStatus(client, WORKSPACE, item.id, 'open', { expectedMemberId: member })
+  ).rejects.toMatchObject({ status: 404, code: 'workspace_not_found' });
+  expect(fake.workspaces.get(WORKSPACE)?.[0]?.item.status).toBe('resolved');
 });

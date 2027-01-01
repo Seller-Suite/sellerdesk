@@ -95,6 +95,7 @@ type StepOutcome = Response | Promise<Response | undefined> | undefined;
 let order: WorldOrder;
 // What the server answers a step with; undefined applies the transition and answers the real order.
 let stepOutcome: (suffix: string) => StepOutcome;
+let heldSearch: Promise<Response> | undefined;
 let calls: { method: string; path: string; body: string | undefined }[];
 let queryClient: QueryClient;
 let apiClient: ApiClient;
@@ -182,6 +183,13 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
       canCreateProduct: false,
       canAdjustStock: false,
     });
+  }
+  if (
+    method === 'POST' &&
+    url.pathname === `/api/workspaces/${WORKSPACE_A}/orders/search` &&
+    heldSearch
+  ) {
+    return heldSearch;
   }
   if (method === 'GET' && url.pathname === `/api/workspaces/${WORKSPACE_A}/orders`) {
     const { payment, ...rest } = orderBody();
@@ -320,6 +328,7 @@ beforeEach(() => {
   };
   surface = 'deepLink';
   stepOutcome = () => undefined;
+  heldSearch = undefined;
   calls = [];
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
@@ -579,8 +588,10 @@ describe.each([
 
     mockSession.isRefetching = false;
     await view.rerender(<Tree />);
-    await showFreshOrder();
-    await reopenIfLanding();
+    // Revalidation of the same stable visit can reopen the selected detail (unlike a changed actor).
+    // Its new opening must independently read the server; the retired write response cannot publish.
+    await screen.findByTestId('order-actions');
+    expect(await screen.findByLabelText('Fulfilment: Packed')).toBeOnTheScreen();
     await settle();
 
     expect(writePaths()).toEqual(['pack']);
@@ -600,4 +611,44 @@ describe.each([
     expect(orderReads()).toHaveLength(1);
     expect(cachedTextMatching(/orders/)).toEqual([]);
   });
+});
+
+it('retains no private submitted search cache metadata or late request during session revalidation', async () => {
+  surface = 'landing';
+  Dimensions.set(buildWindow(1280));
+  mockSelection.selectedWorkspace.permissions = [...WRITE_PERMISSIONS, 'inbox.read'];
+  const privateSearch = 'TEST-ONLY private customer';
+  let releaseSearch: (response: Response) => void = () => undefined;
+  heldSearch = new Promise<Response>((resolve) => {
+    releaseSearch = resolve;
+  });
+  const view = await render(<Tree />);
+  await screen.findByRole('button', { name: 'Open order ORD-000301' });
+  await fireEvent.changeText(screen.getByLabelText('Search orders'), privateSearch);
+  await fireEvent.press(screen.getByRole('button', { name: 'Find order' }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.path.endsWith('/orders/search'))).toHaveLength(1)
+  );
+  expect(cachedTextMatching(new RegExp(privateSearch))).not.toEqual([]);
+  expect(calls.find((call) => call.path.endsWith('/orders/search'))?.body).toContain(privateSearch);
+  const orderRequestsBeforeRetirement = calls.filter((call) => /\/orders(?:\/|$)/.test(call.path));
+
+  mockSession.isRefetching = true;
+  await view.rerender(<Tree />);
+  expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Search orders')).toBeNull();
+  expect(screen.queryByText('ORD-000301')).toBeNull();
+  const retiredResponse = Response.json({ items: [], nextCursor: null });
+  const decode = jest.spyOn(retiredResponse, 'json');
+  await act(async () => {
+    releaseSearch(retiredResponse);
+  });
+  await settle();
+
+  expect(decode).not.toHaveBeenCalled();
+  expect(cachedTextMatching(/orders/)).toEqual([]);
+  expect(cachedTextMatching(new RegExp(privateSearch))).toEqual([]);
+  expect(calls.filter((call) => /\/orders(?:\/|$)/.test(call.path))).toEqual(
+    orderRequestsBeforeRetirement
+  );
 });
