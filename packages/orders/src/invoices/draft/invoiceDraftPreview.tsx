@@ -48,6 +48,9 @@ export function InvoiceDraftPreviewPanel({
           Invoice draft preview
         </Text>
         <Text variant="body">Not issued. For internal review only; this is not a tax invoice.</Text>
+        <Text testID="invoice-draft-not-sent" variant="body">
+          Not sent. Nothing from this preview has been shared with the customer.
+        </Text>
         <KeyValueRow label="Order number" value={preview.orderNumber} />
         <KeyValueRow label="Order version" value={String(preview.orderVersion)} />
         <KeyValueRow label="Currency" value={currency} />
