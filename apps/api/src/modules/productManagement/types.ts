@@ -7,7 +7,7 @@ import type {
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
 
-import type { LegacyOperationKeyMode } from '../operationRecovery/admission';
+import type { LegacyOperationKeyMode } from '../operationRecovery/types';
 
 /** One open database transaction, as a service receives it inside `db.transaction`. */
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
