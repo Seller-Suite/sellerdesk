@@ -1,6 +1,14 @@
 import { READINESS_CHECK_KEYS } from '@repo/contracts';
 
-import { ApiError, createApiClient, getReceiptHealth } from '../src';
+import {
+  ApiError,
+  createApiClient,
+  getReceiptHealth,
+  createActorBoundReceiptHealthClient,
+  readActorBoundReceiptHealth,
+  ReceiptHealthAttemptRetiredError,
+  type ReceiptHealthReadAttempt,
+} from '../src';
 
 const WORKSPACE_ID = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
 const NOW = '2026-12-30T10:00:00.000Z';
@@ -88,5 +96,179 @@ describe('getReceiptHealth', () => {
     ).rejects.toBeInstanceOf(ApiError);
     const leaky = createClient(Response.json({ ...health, providerEventRef: 'wamid.canary' }));
     await expect(getReceiptHealth(leaky.client, { workspaceId: WORKSPACE_ID })).rejects.toThrow();
+  });
+});
+
+// The separate client is staged and never used by the existing GET or a real host.
+
+const MEMBER_ID = '11111111-1111-4111-8111-111111111111';
+function actorFixture(
+  fetchMock: typeof fetch,
+  auth?: Parameters<typeof createActorBoundReceiptHealthClient>[1]
+) {
+  const client = createActorBoundReceiptHealthClient('http://api.test', {
+    ...auth,
+    fetch: fetchMock,
+  });
+  const attempt: ReceiptHealthReadAttempt = Object.freeze({
+    client,
+    workspaceId: WORKSPACE_ID,
+    memberId: MEMBER_ID,
+    userId: 'user-local',
+    sessionId: 'session-local',
+  });
+  let current: typeof attempt | null = attempt;
+  return {
+    client,
+    attempt,
+    retire: () => {
+      current = null;
+    },
+    isCurrent: (candidate: typeof attempt) => candidate === current,
+  };
+}
+
+describe('actor-bound receipt health staged client', () => {
+  it('sends only expected member in the private no-store POST, and accepts actual member/workspace attestation', async () => {
+    const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () =>
+      Response.json({ memberId: MEMBER_ID, health })
+    );
+    const { client, attempt, isCurrent } = actorFixture(fetchMock);
+    const controller = new AbortController();
+    await expect(
+      readActorBoundReceiptHealth(client, attempt, isCurrent, { signal: controller.signal })
+    ).resolves.toEqual({ memberId: MEMBER_ID, health });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(new URL(String(url)).pathname).toBe(
+      `/api/workspaces/${WORKSPACE_ID}/inbox/setup/actor-bound`
+    );
+    expect(new URL(String(url)).search).toBe('');
+    expect(init).toMatchObject({ method: 'POST', cache: 'no-store' });
+    expect(init?.signal).toBeDefined();
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedMemberId: MEMBER_ID });
+  });
+  it('refuses malformed or mismatched actual attestation and never fabricates local session identity', async () => {
+    for (const body of [
+      { memberId: MEMBER_ID, health, sessionId: 'session-local' },
+      { memberId: '22222222-2222-4222-8222-222222222222', health },
+      {
+        memberId: MEMBER_ID,
+        health: { ...health, workspaceId: '22222222-2222-4222-8222-222222222222' },
+      },
+    ]) {
+      const { client, attempt, isCurrent } = actorFixture(async () => Response.json(body));
+      await expect(readActorBoundReceiptHealth(client, attempt, isCurrent)).rejects.toThrow();
+    }
+  });
+  it('dispatches nothing for retired, aborted or wrong-client attempt', async () => {
+    const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () =>
+      Response.json({ memberId: MEMBER_ID, health })
+    );
+    const { client, attempt, retire, isCurrent } = actorFixture(fetchMock);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      readActorBoundReceiptHealth(client, attempt, isCurrent, { signal: controller.signal })
+    ).rejects.toBeInstanceOf(ReceiptHealthAttemptRetiredError);
+    const other = actorFixture(fetchMock);
+    await expect(
+      readActorBoundReceiptHealth(other.client, attempt, isCurrent)
+    ).rejects.toBeInstanceOf(ReceiptHealthAttemptRetiredError);
+    retire();
+    await expect(readActorBoundReceiptHealth(client, attempt, isCurrent)).rejects.toBeInstanceOf(
+      ReceiptHealthAttemptRetiredError
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('refuses an old attempt retired while native cookie acquisition waits, before actual fetch', async () => {
+    let resolveCookie!: (value: string) => void;
+    const cookie = new Promise<string>((resolve) => {
+      resolveCookie = resolve;
+    });
+    const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(async () =>
+      Response.json({ memberId: MEMBER_ID, health })
+    );
+    const { client, attempt, retire, isCurrent } = actorFixture(fetchMock, {
+      auth: { usesBrowserCookies: false, getCookie: () => cookie },
+    });
+    const pending = readActorBoundReceiptHealth(client, attempt, isCurrent);
+    retire();
+    resolveCookie('test=synthetic');
+    await expect(pending).rejects.toBeInstanceOf(ReceiptHealthAttemptRetiredError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('never decodes a retired body without abort and preserves only concrete refusal status', async () => {
+    for (const status of [200, 400, 401, 403, 404, 500]) {
+      const response = Response.json(
+        {
+          error: { code: 'canary_code', message: 'private-canary', fields: { private: 'canary' } },
+          memberId: MEMBER_ID,
+          health,
+        },
+        { status }
+      );
+      const decode = jest.spyOn(response, 'json');
+      let resolve!: (value: Response) => void;
+      const pendingResponse = new Promise<Response>((done) => {
+        resolve = done;
+      });
+      const { client, attempt, retire, isCurrent } = actorFixture(() => pendingResponse);
+      const pending = readActorBoundReceiptHealth(client, attempt, isCurrent);
+      retire();
+      resolve(response);
+      if ([401, 403, 404].includes(status)) {
+        await expect(pending).rejects.toMatchObject({
+          status,
+          code: 'unknown_error',
+          message: 'Request failed',
+          fields: undefined,
+        });
+      } else {
+        await expect(pending).rejects.toBeInstanceOf(ReceiptHealthAttemptRetiredError);
+      }
+      expect(decode).not.toHaveBeenCalled();
+    }
+  });
+  it('checks active success status before decoding and rejects any other success', async () => {
+    const response = Response.json({ memberId: MEMBER_ID, health }, { status: 201 });
+    const decode = jest.spyOn(response, 'json');
+    const { client, attempt, isCurrent } = actorFixture(async () => response);
+    await expect(readActorBoundReceiptHealth(client, attempt, isCurrent)).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(decode).not.toHaveBeenCalled();
+  });
+  it('suppresses a body or error decoded while live if the proof retires before it resolves', async () => {
+    for (const status of [200, 403]) {
+      const response = Response.json({}, { status });
+      let resolve!: (value: unknown) => void;
+      let notifyRead!: () => void;
+      const reading = new Promise<void>((done) => {
+        notifyRead = done;
+      });
+      const body = new Promise<unknown>((done) => {
+        resolve = done;
+      });
+      jest.spyOn(response, 'json').mockImplementation(() => {
+        notifyRead();
+        return body;
+      });
+      const { client, attempt, retire, isCurrent } = actorFixture(async () => response);
+      const pending = readActorBoundReceiptHealth(client, attempt, isCurrent);
+      await reading;
+      retire();
+      resolve({
+        error: { code: 'canary', message: 'private-canary' },
+        memberId: MEMBER_ID,
+        health,
+      });
+      if (status === 403)
+        await expect(pending).rejects.toMatchObject({
+          status,
+          code: 'unknown_error',
+          message: 'Request failed',
+        });
+      else await expect(pending).rejects.toBeInstanceOf(ReceiptHealthAttemptRetiredError);
+    }
   });
 });
