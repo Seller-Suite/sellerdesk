@@ -1,6 +1,14 @@
 import { getCustomerErasureImpact, type ApiClient, type ApiError } from '@repo/api-client';
 import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   erasureImpactQueryKey,
@@ -20,6 +28,45 @@ export class RetiredVisitError extends Error {
     super('This private read belongs to a retired visit.');
     this.name = 'RetiredVisitError';
   }
+}
+
+/** One stable, monotonic connection snapshot per mounted review, observing even batched ABA events. */
+function createErasureConnectionStore() {
+  let snapshot = { online: onlineManager.isOnline(), epoch: 0 };
+  const serverSnapshot = { online: false, epoch: 0 };
+  const listeners = new Set<() => void>();
+  const retirements = new Set<() => void>();
+  let stop: (() => void) | undefined;
+
+  const update = () => {
+    const online = onlineManager.isOnline();
+    if (snapshot.online === online) return;
+    snapshot = { online, epoch: snapshot.epoch + 1 };
+    // Retire the old query before React observes the new snapshot.
+    for (const retire of [...retirements]) retire();
+    for (const notify of [...listeners]) notify();
+  };
+
+  /** Shares one manager subscription across cache retirement and React consumers. */
+  const subscribeTo = (subscribers: Set<() => void>, notify: () => void) => {
+    subscribers.add(notify);
+    if (!stop) stop = onlineManager.subscribe(update);
+    update();
+    return () => {
+      subscribers.delete(notify);
+      if (listeners.size === 0 && retirements.size === 0) {
+        stop?.();
+        stop = undefined;
+      }
+    };
+  };
+
+  return {
+    getSnapshot: () => snapshot,
+    getServerSnapshot: () => serverSnapshot,
+    subscribe: (notify: () => void) => subscribeTo(listeners, notify),
+    subscribeRetirement: (notify: () => void) => subscribeTo(retirements, notify),
+  };
 }
 
 type Params = {
@@ -64,11 +111,13 @@ export function useCustomerErasureImpact({
     listener.current = onAccessLost;
   }, [onAccessLost]);
   const mount = useId();
-  const [connection, setConnection] = useState(() => ({
-    online: onlineManager.isOnline(),
-    epoch: 0,
-  }));
-  const gate = useRef({ mounted: false, ready, generation: 0, connection });
+  const [connectionStore] = useState(createErasureConnectionStore);
+  const connection = useSyncExternalStore(
+    connectionStore.subscribe,
+    connectionStore.getSnapshot,
+    connectionStore.getServerSnapshot
+  );
+  const gate = useRef({ mounted: false, ready, generation: 0 });
   const queryKey = useMemo(
     () => erasureImpactQueryKey(workspaceId, JSON.stringify([scopeKey, mount, connection.epoch])),
     [workspaceId, scopeKey, mount, connection.epoch]
@@ -82,7 +131,7 @@ export function useCustomerErasureImpact({
     isCurrent() &&
     connection.online &&
     onlineManager.isOnline() &&
-    gate.current.connection === connection &&
+    connectionStore.getSnapshot() === connection &&
     (!actorProof || actorProof.isCurrent()) &&
     (generation === undefined || gate.current.generation === generation);
 
@@ -132,24 +181,17 @@ export function useCustomerErasureImpact({
     void removeErasureImpactOutsideVisit(queryClient, queryKey);
     // Observe every real online-manager transition, including offline/online in the same tick.
     // An old handler is retired synchronously, before React commits its replacement.
-    const observeConnection = () => {
-      const online = onlineManager.isOnline();
-      if (state.connection.online === online) return;
+    const unsubscribe = connectionStore.subscribeRetirement(() => {
       state.generation += 1;
-      const next = { online, epoch: state.connection.epoch + 1 };
-      state.connection = next;
       void removeErasureImpactVisit(queryClient, queryKey);
-      setConnection(next);
-    };
-    const unsubscribe = onlineManager.subscribe(observeConnection);
-    observeConnection();
+    });
     return () => {
       unsubscribe();
       state.mounted = false;
       state.generation += 1;
       void removeErasureImpactVisit(queryClient, queryKey);
     };
-  }, [queryClient, queryKey]);
+  }, [connectionStore, queryClient, queryKey]);
 
   useLayoutEffect(() => {
     gate.current.ready = ready;
@@ -197,7 +239,6 @@ export function useCustomerErasureImpact({
     !refused &&
     connection.online &&
     onlineManager.isOnline() &&
-    gate.current.connection === connection &&
     (!actorProof || actorProof.isCurrent());
   return {
     // A refresh is a new private check, not permission to display earlier counts during its answer.

@@ -2,6 +2,7 @@ import { ApiClientProvider } from '@repo/api-client';
 import { permissionsForRole, WorkspaceRole } from '@repo/contracts';
 import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { startTransition } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import { ERASURE_IMPACT_STRINGS } from '../../src/customerPrivacy/constants';
@@ -19,11 +20,20 @@ import { SECOND_USER_ID, USER_ID, WORKSPACE_ID } from '../utils/orderFixtures';
 
 // Records every Refresh handler the review renders, so a test can press an old one after the visit moved on.
 const mockRefreshHandlers: (() => void)[] = [];
+const mockCommittedOrderCounts: string[] = [];
 jest.mock('@repo/ui', () => {
   const actual = jest.requireActual('@repo/ui');
   const React = jest.requireActual('react');
   return {
     ...actual,
+    Text: (props: { testID?: string; children?: unknown }) => {
+      React.useLayoutEffect(() => {
+        if (props.testID === 'erasure-impact-count-orders') {
+          mockCommittedOrderCounts.push(String(props.children));
+        }
+      });
+      return React.createElement(actual.Text, props);
+    },
     Button: (props: { label: string; onPress?: () => void }) => {
       if (props.label === 'Refresh' && props.onPress) mockRefreshHandlers.push(props.onPress);
       return React.createElement(actual.Button, props);
@@ -744,6 +754,42 @@ describe('known connection retirement', () => {
     await waitFor(() => expect(ordersCount()).toHaveTextContent('4'));
     await act(async () => retained());
     expect(api.requests).toHaveLength(2);
+  });
+
+  it('never commits the old exact-actor count during a transition-batched online ABA', async () => {
+    const fresh = deferred<Response>();
+    let reads = 0;
+    const actorProof = {
+      memberId: '11111111-1111-4111-8111-111111111111',
+      epoch: 1,
+      isCurrent: () => true,
+      subscribe: () => () => undefined,
+    };
+    const api = createFakeApi(() => (++reads === 1 ? jsonResponse(withOrders(2)) : fresh.promise));
+    const view = await mount({ api, current: target({ actorProof }) });
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
+    const retained = mockRefreshHandlers.at(-1)!;
+    mockCommittedOrderCounts.length = 0;
+    await act(async () => {
+      startTransition(() => {
+        onlineManager.setOnline(false);
+        retained();
+        onlineManager.setOnline(true);
+        retained();
+      });
+    });
+    await waitFor(() => expect(api.requests).toHaveLength(2));
+    expect(ordersCount()).toBeNull();
+    expect(cachedReviews(view.queryClient)).toBe(0);
+    expect(mockCommittedOrderCounts).not.toContain('2');
+    expect(api.requests).toEqual([
+      expect.objectContaining({ method: 'POST', path: `${PATH}/actor-bound` }),
+      expect.objectContaining({ method: 'POST', path: `${PATH}/actor-bound` }),
+    ]);
+    await act(async () => fresh.resolve(jsonResponse(withOrders(4))));
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('4'));
+    expect(mockCommittedOrderCounts).toContain('4');
+    expect(mockCommittedOrderCounts).not.toContain('2');
   });
 
   it('hides earlier counts during a refresh, and a late success from before reconnect cannot reappear', async () => {
