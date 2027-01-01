@@ -155,6 +155,8 @@ jest.mock('@/lib/authClient', () => ({
 jest.mock('expo-router', () => ({
   router: { canGoBack: () => false, back: jest.fn(), replace: jest.fn() },
   useLocalSearchParams: () => ({ orderId: '00000000-0000-4000-8000-0000000000a1' }),
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual<typeof import('react')>('react').useEffect(effect, [effect]),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
 }));
 // Shell navigation itself is represented by the test host, not a second mock of the workspace selection/auth logic.

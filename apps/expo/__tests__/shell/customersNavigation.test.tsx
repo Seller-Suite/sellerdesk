@@ -48,6 +48,8 @@ jest.mock('expo-router', () => {
   return {
     Stack,
     usePathname: () => mockPathname,
+    useFocusEffect: (effect: () => void | (() => void)) =>
+      jest.requireActual<typeof import('react')>('react').useEffect(effect, [effect]),
     useRouter: () => ({ navigate: mockNavigate, push: jest.fn(), replace: mockReplace }),
     Link: ({
       href,

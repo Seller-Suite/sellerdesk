@@ -1,6 +1,6 @@
 import { Button, Text } from '@repo/ui';
-import { useEffect, useRef } from 'react';
-import { View } from 'react-native';
+import { useCallback, useEffect, useRef } from 'react';
+import { Pressable, View } from 'react-native';
 
 import { CUSTOMER_MESSAGES, NOT_PROVIDED } from './constants';
 import { CustomerFailureNotice } from './customerNotice';
@@ -34,6 +34,12 @@ type Props = {
   focusOnOpen: boolean;
   onRetry: () => void;
   onBack: () => void;
+  /** Opens one of this profile's recent orders; absent when the order route cannot be opened from here. */
+  onOpenOrder?: (orderId: string) => void;
+  /** The order whose detail was just closed; the panel focuses its row once, then reports it through the callback. */
+  returnFocusOrderId?: string | null;
+  onOrderFocusReturned?: () => void;
+  canReturnOrderFocus?: () => boolean;
 };
 
 /** Read-only customer profile with loading, failure and refusal states and a clear way back to the list. */
@@ -44,13 +50,34 @@ export function CustomerDetailPanel({
   focusOnOpen,
   onRetry,
   onBack,
+  onOpenOrder,
+  returnFocusOrderId = null,
+  onOrderFocusReturned,
+  canReturnOrderFocus,
 }: Props) {
   const backRef = useRef<View>(null);
+  const orderRowRefs = useRef(new Map<string, unknown>());
+
+  /** Remembers the mounted row for an order (or forgets it on unmount) so focus can return to it. */
+  const registerOrderRow = useCallback((orderId: string, node: unknown) => {
+    if (node) orderRowRefs.current.set(orderId, node);
+    else orderRowRefs.current.delete(orderId);
+  }, []);
 
   // Moves focus to the first control of the profile when it replaces the list, which unmounts the focused row.
   useEffect(() => {
     if (focusOnOpen) focusCustomerTarget(backRef.current, CUSTOMER_MESSAGES.profileOpened);
   }, [focusOnOpen]);
+
+  // Returns focus to the order row that opened the order detail, or to the first profile control when it is gone.
+  useEffect(() => {
+    if (returnFocusOrderId === null || !(canReturnOrderFocus?.() ?? true)) return;
+    focusCustomerTarget(
+      orderRowRefs.current.get(returnFocusOrderId) ?? backRef.current,
+      CUSTOMER_MESSAGES.profileOpened
+    );
+    onOrderFocusReturned?.();
+  }, [returnFocusOrderId, onOrderFocusReturned, canReturnOrderFocus]);
 
   return (
     <View className="gap-3">
@@ -82,7 +109,11 @@ export function CustomerDetailPanel({
           {customer.orders === null ? (
             <Text className="text-muted-foreground">{CUSTOMER_MESSAGES.ordersHidden}</Text>
           ) : (
-            <CustomerOrderSummary orders={customer.orders} />
+            <CustomerOrderSummary
+              orders={customer.orders}
+              registerRow={registerOrderRow}
+              onOpenOrder={onOpenOrder}
+            />
           )}
         </View>
       )}
@@ -91,7 +122,15 @@ export function CustomerDetailPanel({
 }
 
 /** Order totals and the latest orders; shown only when the server included order data. */
-function CustomerOrderSummary({ orders }: { orders: NonNullable<CustomerDetail['orders']> }) {
+function CustomerOrderSummary({
+  orders,
+  registerRow,
+  onOpenOrder,
+}: {
+  orders: NonNullable<CustomerDetail['orders']>;
+  registerRow: (orderId: string, node: unknown) => void;
+  onOpenOrder?: (orderId: string) => void;
+}) {
   return (
     <>
       <Field label="Total orders" value={String(orders.totalOrders)} />
@@ -105,20 +144,39 @@ function CustomerOrderSummary({ orders }: { orders: NonNullable<CustomerDetail['
       {orders.recent.length === 0 ? (
         <Text className="text-muted-foreground">No orders yet.</Text>
       ) : (
-        orders.recent.map((order) => (
-          <View
-            key={order.orderId}
-            accessible
-            accessibilityLabel={`Order ${order.orderNumber}, ${formatCustomerLabel(order.status)}, ${formatCustomerDate(order.placedAt)}, ${formatCustomerMoney(order.currency, order.totalMinor)}`}
-            className="flex-row flex-wrap justify-between gap-2"
-          >
-            <Text>{order.orderNumber}</Text>
-            <Text className="text-muted-foreground">
-              {formatCustomerLabel(order.status)} · {formatCustomerDate(order.placedAt)} ·{' '}
-              {formatCustomerMoney(order.currency, order.totalMinor)}
-            </Text>
-          </View>
-        ))
+        orders.recent.map((order) => {
+          const summary = `${order.orderNumber}, ${formatCustomerLabel(order.status)}, ${formatCustomerDate(order.placedAt)}, ${formatCustomerMoney(order.currency, order.totalMinor)}`;
+          const details = (
+            <>
+              <Text>{order.orderNumber}</Text>
+              <Text className="text-muted-foreground">
+                {formatCustomerLabel(order.status)} · {formatCustomerDate(order.placedAt)} ·{' '}
+                {formatCustomerMoney(order.currency, order.totalMinor)}
+              </Text>
+            </>
+          );
+          return onOpenOrder ? (
+            <Pressable
+              key={order.orderId}
+              ref={(node) => registerRow(order.orderId, node)}
+              accessibilityRole="link"
+              accessibilityLabel={`Open order ${summary}`}
+              className="min-h-12 flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
+              onPress={() => onOpenOrder(order.orderId)}
+            >
+              {details}
+            </Pressable>
+          ) : (
+            <View
+              key={order.orderId}
+              accessible
+              accessibilityLabel={`Order ${summary}`}
+              className="flex-row flex-wrap justify-between gap-2"
+            >
+              {details}
+            </View>
+          );
+        })
       )}
     </>
   );

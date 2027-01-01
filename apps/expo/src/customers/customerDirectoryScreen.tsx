@@ -17,7 +17,12 @@ import { CustomerInfoNotice } from './customerNotice';
 import { CustomerResults } from './customerResults';
 import { CustomerSearchForm } from './customerSearchForm';
 import { useCurrentRenderCheck, useCustomerDetail, useCustomerList } from './hooks';
-import type { CustomerDirectoryReader, CustomerDirectoryScope } from './types';
+import { canOpenRecentOrders, resolveRecentOrderHref } from './recentOrderOpen';
+import type {
+  CustomerDirectoryReader,
+  CustomerDirectoryScope,
+  CustomerOrderNavigator,
+} from './types';
 import {
   canReadCustomerDirectory,
   classifyCustomerFailure,
@@ -34,6 +39,14 @@ type Props = {
   reader: CustomerDirectoryReader;
   /** Called once per visit when the server refuses a read, so the caller can refresh the current authorization. */
   onAccessLost?: () => void;
+  /** Opens the existing order detail route for a recent order; absent means recent orders stay read-only text. */
+  navigateToOrder?: CustomerOrderNavigator;
+  /** False while another screen is on top of this one (an opened order); it becomes true again on return. */
+  screenFocused?: boolean;
+  /** Native route supplies its committed focus transition generation. */
+  screenFocusGeneration?: number;
+  /** Answers at dispatch whether the captured focus generation is still live. */
+  isScreenFocused?: (generation: number | undefined) => boolean;
 };
 
 /** The loading card shown while the session or the workspace selection cannot yet be trusted. */
@@ -86,11 +99,19 @@ function CustomerDirectoryReads({
   ready,
   reader,
   visit,
+  navigateToOrder,
+  screenFocused,
+  screenFocusGeneration,
+  isScreenFocused,
 }: {
   scope: CustomerDirectoryScope;
   ready: boolean;
   reader: CustomerDirectoryReader;
   visit: PrivateReadVisit;
+  navigateToOrder?: CustomerOrderNavigator;
+  screenFocused: boolean;
+  screenFocusGeneration?: number;
+  isScreenFocused?: (generation: number | undefined) => boolean;
 }) {
   const [search, setSearch] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState('');
@@ -98,6 +119,18 @@ function CustomerDirectoryReads({
   // Counts each time a profile is opened, so every opening gets its own erasure impact review and reads.
   const [opening, setOpening] = useState(0);
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null);
+  const [returnOrder, setReturnOrder] = useState<{
+    orderId: string;
+    generation: number | undefined;
+  } | null>(null);
+  // The order opened from this profile, latched synchronously so a second press cannot stack another detail screen.
+  const openedOrder = useRef<{
+    orderId: string;
+    customerId: string;
+    opening: number;
+    generation: number | undefined;
+  } | null>(null);
+  const wasFocused = useRef(screenFocused);
   const headingRef = useRef<View>(null);
   const [visitKey] = useState(() => customerScopeKey(scope));
   const queryClient = useQueryClient();
@@ -108,6 +141,24 @@ function CustomerDirectoryReads({
   const accessLost =
     visit.refused || isPrivateReadRefusal(list.error) || isPrivateReadRefusal(detail.error);
   const isCurrent = useCurrentRenderCheck(visit, accessLost);
+
+  // The route's epoch records even a batched blur/refocus that never commits an unfocused render.
+  // Standalone callers without a navigator epoch retain their committed boolean transition behavior.
+  useEffect(() => {
+    const opened = openedOrder.current;
+    const returned =
+      screenFocused &&
+      (screenFocusGeneration === undefined
+        ? !wasFocused.current
+        : opened !== null &&
+          opened.generation !== undefined &&
+          screenFocusGeneration > opened.generation);
+    wasFocused.current = screenFocused;
+    if (!returned || opened === null || !(isScreenFocused?.(screenFocusGeneration) ?? true)) return;
+    openedOrder.current = null;
+    if (isCurrent() && opened.customerId === selectedId && opened.opening === opening)
+      setReturnOrder({ orderId: opened.orderId, generation: screenFocusGeneration });
+  }, [screenFocused, screenFocusGeneration, isScreenFocused, isCurrent, selectedId, opening]);
 
   // Nothing read for this visit outlives it, even when a retired query settles after the view is gone.
   useLayoutEffect(
@@ -121,6 +172,8 @@ function CustomerDirectoryReads({
   /** Applies a new search (or null for the full list) and drops any selection from the previous results. */
   const applySearch = (nextSearch: string | null) => {
     if (!isCurrent()) return;
+    openedOrder.current = null;
+    setReturnOrder(null);
     setSelectedId(null);
     setReturnFocusId(null);
     setSearch(nextSearch);
@@ -131,6 +184,37 @@ function CustomerDirectoryReads({
     focusCustomerTarget(row ?? headingRef.current, CUSTOMER_MESSAGES.listShown);
     setReturnFocusId(null);
   }, []);
+
+  /** Clears the order focus request once the profile has taken it. */
+  const finishOrderFocusReturn = useCallback(() => {
+    setReturnOrder((current) => (current === returnOrder ? null : current));
+  }, [returnOrder]);
+
+  /** Opens one of the selected profile's recent orders on the existing order route, after every current-visit check. */
+  const openRecentOrder = (orderId: string) => {
+    if (!navigateToOrder || openedOrder.current !== null || selectedId === null) return;
+    const href = resolveRecentOrderHref({
+      orderId,
+      scope,
+      selectedId,
+      detail,
+      isCurrent,
+      screenFocused: screenFocused && (isScreenFocused?.(screenFocusGeneration) ?? true),
+    });
+    if (!href) return;
+    openedOrder.current = {
+      orderId,
+      customerId: selectedId,
+      opening,
+      generation: screenFocusGeneration,
+    };
+    try {
+      navigateToOrder(href);
+    } catch (error) {
+      openedOrder.current = null;
+      throw error;
+    }
+  };
 
   // Any server refusal, even a late one on a later page, a retired search or a profile, replaces everything loaded.
   if (accessLost) return <CustomerRefusalNotice />;
@@ -174,6 +258,8 @@ function CustomerDirectoryReads({
               onSelect={(customerId) => {
                 if (!isCurrent()) return;
                 setOpening((current) => current + 1);
+                openedOrder.current = null;
+                setReturnOrder(null);
                 setReturnFocusId(null);
                 setSelectedId(customerId);
               }}
@@ -192,9 +278,25 @@ function CustomerDirectoryReads({
               }}
               onBack={() => {
                 if (!isCurrent()) return;
+                openedOrder.current = null;
+                setReturnOrder(null);
                 setReturnFocusId(selectedId);
                 setSelectedId(null);
               }}
+              onOpenOrder={
+                navigateToOrder && canOpenRecentOrders(scope.permissions)
+                  ? openRecentOrder
+                  : undefined
+              }
+              returnFocusOrderId={
+                screenFocused && returnOrder?.generation === screenFocusGeneration
+                  ? returnOrder?.orderId
+                  : null
+              }
+              canReturnOrderFocus={() =>
+                isCurrent() && screenFocused && (isScreenFocused?.(screenFocusGeneration) ?? true)
+              }
+              onOrderFocusReturned={finishOrderFocusReturn}
             />
             {/* Counts belong only to a profile that loaded for the selected customer and is not being re-read. */}
             {selectedId !== null &&
@@ -226,15 +328,39 @@ function ScopedCustomerDirectory({
   ready,
   reader,
   onAccessLost,
-}: Props & { scope: CustomerDirectoryScope }) {
+  navigateToOrder,
+  screenFocused,
+  screenFocusGeneration,
+  isScreenFocused,
+}: Props & { scope: CustomerDirectoryScope; screenFocused: boolean }) {
   const visit = usePrivateReadVisit(onAccessLost);
   if (!ready) return <CustomerLoading />;
   if (visit.refused) return <CustomerAccessRefused />;
-  return <CustomerDirectoryReads scope={scope} ready={ready} reader={reader} visit={visit} />;
+  return (
+    <CustomerDirectoryReads
+      scope={scope}
+      ready={ready}
+      reader={reader}
+      visit={visit}
+      navigateToOrder={navigateToOrder}
+      screenFocused={screenFocused}
+      screenFocusGeneration={screenFocusGeneration}
+      isScreenFocused={isScreenFocused}
+    />
+  );
 }
 
 /** Fails closed: not ready, no session or workspace, or no permission renders a notice and reads nothing. */
-export function CustomerDirectoryScreen({ scope, ready, reader, onAccessLost }: Props) {
+export function CustomerDirectoryScreen({
+  scope,
+  ready,
+  reader,
+  onAccessLost,
+  navigateToOrder,
+  screenFocused = true,
+  screenFocusGeneration,
+  isScreenFocused,
+}: Props) {
   if (!scope) return ready ? <CustomerSignedOut /> : <CustomerLoading />;
   if (!canReadCustomerDirectory(scope.permissions))
     return ready ? <CustomerAccessRefused /> : <CustomerLoading />;
@@ -245,6 +371,10 @@ export function CustomerDirectoryScreen({ scope, ready, reader, onAccessLost }: 
       ready={ready}
       reader={reader}
       onAccessLost={onAccessLost}
+      navigateToOrder={navigateToOrder}
+      screenFocused={screenFocused}
+      screenFocusGeneration={screenFocusGeneration}
+      isScreenFocused={isScreenFocused}
     />
   );
 }

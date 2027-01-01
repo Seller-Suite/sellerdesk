@@ -12,6 +12,10 @@ import { TEST_DETAIL, TEST_LIST_PAGE, TEST_SCOPE } from '../utils/customerFixtur
 // Deliver query notifications synchronously so no timer-driven update lands between tests outside act.
 notifyManager.setScheduler((callback) => callback());
 
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+
+// One stable client, as the real hook returns; a fresh object per render would retire the visit on every re-render.
+const mockApiClient = { synthetic: 1 };
 const mockList = jest.fn();
 const mockDetail = jest.fn();
 jest.mock('@/shell/workspaceContext', () => ({
@@ -32,7 +36,7 @@ jest.mock('@/lib/authClient', () => ({
 }));
 jest.mock('@repo/api-client', () => ({
   ApiError: jest.requireActual('@repo/api-client').ApiError,
-  useApiClient: () => ({ synthetic: 1 }),
+  useApiClient: () => mockApiClient,
   listCustomerDirectory: (...args: unknown[]) => mockList(...args),
   getCustomerDirectoryDetail: (...args: unknown[]) => mockDetail(...args),
 }));
