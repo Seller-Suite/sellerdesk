@@ -1,7 +1,7 @@
 import { orderCurrencySchema } from '@repo/contracts';
 import { Button, Text } from '@repo/ui';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform, View } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
@@ -15,7 +15,8 @@ import {
   CREATE_ORDER_PERMISSIONS,
   MANUAL_ORDER_CREATE_MOUNT_ENABLED,
 } from './constants';
-import type { CreateOrderOwner } from './types';
+import { createOrderConnectionProof } from './connection';
+import type { CreateOrderConnectionProof, CreateOrderOwner } from './types';
 import { getCreateOrderOwner, nextCreateOrderOpenId } from './utils';
 
 type OpenVisit = { scope: string; openId: string };
@@ -28,8 +29,10 @@ type OpenVisit = { scope: string; openId: string };
  */
 export function OrdersWithCreateOrder({
   owner = getCreateOrderOwner(),
+  connection = createOrderConnectionProof,
 }: {
   owner?: CreateOrderOwner;
+  connection?: CreateOrderConnectionProof;
 }) {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
   const session = authClient.useSession();
@@ -53,6 +56,11 @@ export function OrdersWithCreateOrder({
     live.current = { scope, openId };
   });
   const ready = isSelectionReady && !session.isPending && !session.isRefetching && !session.error;
+  const connected = useSyncExternalStore(
+    connection.subscribe,
+    () => connection.getSnapshot() !== null,
+    () => false
+  );
 
   // Close only the opening the pressed control belongs to, then make the next landing and capability read fresh.
   const closeOpening = useCallback((forOpenId: string) => {
@@ -80,6 +88,7 @@ export function OrdersWithCreateOrder({
         owner={owner}
         openId={openId}
         ready={ready}
+        connection={connection}
         onClose={() => closeOpening(openId)}
       />
     );
@@ -90,14 +99,21 @@ export function OrdersWithCreateOrder({
     session.data?.session?.userId === session.data?.user?.id &&
     Boolean(session.data?.session?.id) &&
     CREATE_ORDER_PERMISSIONS.every((permission) => permissions.includes(permission));
+  // Native has no verified physical connection signal yet, so it never reads capability or opens an editor.
+  const createNotice = canTryCreate && !connected ? connectionNotice() : null;
   return (
     <OrdersScreen
       headerAction={
-        canTryCreate && selectedWorkspace ? (
+        createNotice ? (
+          <Text variant="body" className="mb-3 text-muted-foreground" testID="create-order-notice">
+            {createNotice}
+          </Text>
+        ) : canTryCreate && connected && selectedWorkspace ? (
           <CreateOrderEntry
             key={`create-order-entry-${epoch}`}
             workspaceId={selectedWorkspace.id}
             epoch={epoch}
+            connection={connection}
             onOpen={() => openOpening(scope)}
           />
         ) : null
@@ -106,32 +122,54 @@ export function OrdersWithCreateOrder({
   );
 }
 
-/** One opening: back control, the actual host, and a terminal notice once its access is lost. */
+// Say why the entry is absent for a member who otherwise holds every permission.
+function connectionNotice(): string {
+  return Platform.OS === 'web' ? CREATE_ORDER_LABELS.offline : CREATE_ORDER_LABELS.webOnly;
+}
+
+/**
+ * One opening: back control, the actual host, and a terminal notice once its access is lost. Full screen on
+ * a narrow window; from the large breakpoint a centred, bounded panel so a wide web window stays readable.
+ */
 function CreateOrderOpening({
   owner,
   openId,
   ready,
+  connection,
   onClose,
 }: {
   owner: CreateOrderOwner;
   openId: string;
   ready: boolean;
+  connection: CreateOrderConnectionProof;
   onClose: () => void;
 }) {
   const [lost, setLost] = useState(false);
   // Retire this opening's editor for good once its access is refused; the notice stays until Back.
   const handleAccessLost = useCallback(() => setLost(true), []);
   return (
-    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
-      <Button label={CREATE_ORDER_LABELS.back} variant="secondary" onPress={onClose} />
-      <View className="min-h-0 flex-1">
-        {lost ? (
-          <Text accessibilityRole="alert">{CREATE_ORDER_LABELS.unavailable}</Text>
-        ) : !ready ? (
-          <Text accessibilityLiveRegion="polite">{CREATE_ORDER_LABELS.checking}</Text>
-        ) : (
-          <CreateOrderHost coordinator={owner} openId={openId} onAccessLost={handleAccessLost} />
-        )}
+    <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6 lg:pb-6">
+      <View className="min-h-0 w-full max-w-5xl flex-1 gap-3 self-center">
+        <View className="flex-row items-center justify-between gap-3">
+          <Text accessibilityRole="header" variant="title">
+            {CREATE_ORDER_LABELS.title}
+          </Text>
+          <Button label={CREATE_ORDER_LABELS.back} variant="secondary" onPress={onClose} />
+        </View>
+        <View className="min-h-0 flex-1">
+          {lost ? (
+            <Text accessibilityRole="alert">{CREATE_ORDER_LABELS.unavailable}</Text>
+          ) : !ready ? (
+            <Text accessibilityLiveRegion="polite">{CREATE_ORDER_LABELS.checking}</Text>
+          ) : (
+            <CreateOrderHost
+              coordinator={owner}
+              openId={openId}
+              connection={connection}
+              onAccessLost={handleAccessLost}
+            />
+          )}
+        </View>
       </View>
     </View>
   );
@@ -141,13 +179,15 @@ function CreateOrderOpening({
 function CreateOrderEntry({
   workspaceId,
   epoch,
+  connection,
   onOpen,
 }: {
   workspaceId: string;
   epoch: number;
+  connection: CreateOrderConnectionProof;
   onOpen: () => void;
 }) {
-  const read = useWorkspaceWriteCapabilities({ enabled: true, visitId: epoch });
+  const read = useWorkspaceWriteCapabilities({ enabled: true, visitId: epoch, connection });
   const capability = read.capability;
   const canCreate = Boolean(
     capability?.canCreateOrder &&

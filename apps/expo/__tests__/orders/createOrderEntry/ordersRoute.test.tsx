@@ -2,7 +2,7 @@ import { createApiClient } from '@repo/api-client';
 import { IDEMPOTENCY_KEY_PATTERN } from '@repo/contracts';
 import { createOrderSubmission } from '@repo/orders';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 
 import OrdersRoute from '@/app/(workspace)/orders';
 import { OrdersWithCreateOrder } from '@/orders/createOrderEntry/createOrderEntry';
@@ -19,10 +19,13 @@ import {
   createTransport,
   createWrapper,
   createdOrderBody,
+  getActiveClient,
   listedOrder,
   reviewDraft,
   type RouteState,
 } from '../../utils/ordersRouteHarness';
+import { routeConnection } from '../../utils/connectionFixture';
+import { createMirroredSelection, createMirroredSessionAtom } from '../../utils/selectionAuthority';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
 type MockSession = {
@@ -36,19 +39,44 @@ let mockSession: MockSession;
 let mockSelectionReady = true;
 // The latest press handler the app handed to each button, so a test can call one after its owner retires it.
 const mockPresses = new Map<string, () => void>();
+// Synthetic provider selection proof and session atom that mirror the mocks, as the canonical hook requires.
+const mockSelection = createMirroredSelection(() => ({
+  workspaceId: mockWorkspace.id,
+  permissions: mockWorkspace.permissions,
+  userId: mockSession.data?.user.id,
+  sessionId: mockSession.data?.session.id,
+  client: getActiveClient(),
+}));
+const mockSessionAtom = createMirroredSessionAtom(() => mockSession);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockSelection.proof,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession },
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockSessionAtom.atom;
+        },
+      },
+    },
+  },
 }));
 // The shipped mount is hard-false (proved in ordersRouteHardOff); this suite turns it on to exercise the guarded flow.
 jest.mock('@/orders/createOrderEntry/constants', () => ({
   ...jest.requireActual('@/orders/createOrderEntry/constants'),
   MANUAL_ORDER_CREATE_MOUNT_ENABLED: true,
+}));
+// The browser proof is exercised in connection.test; the mounted route reads a controllable synthetic one.
+jest.mock('@/orders/createOrderEntry/connection', () => ({
+  ...jest.requireActual('@/orders/createOrderEntry/connection'),
+  createOrderConnectionProof: jest.requireActual('../../utils/connectionFixture').routeConnection
+    .proof,
 }));
 jest.mock('@repo/ui', () => {
   const actual = jest.requireActual('@repo/ui');
@@ -108,6 +136,7 @@ async function openEditor() {
 }
 
 beforeEach(() => {
+  routeConnection.setLive(true);
   userCounter += 1;
   mockUserId = `route-user-${userCounter}`;
   mockWorkspace = { id: WORKSPACE_ID, permissions: [...PERMISSIONS] };
@@ -525,5 +554,144 @@ describe('retained callbacks', () => {
     await act(async () => retiredBack?.());
     expect(screen.getByTestId('manual-order-draft')).toBeOnTheScreen();
     expect(screen.getByRole('button', BACK)).toBeOnTheScreen();
+  });
+});
+
+describe('physical connection gate', () => {
+  let platform: { restore: () => void } | undefined;
+  /** Present the runtime as a browser or a native app; the connection itself is the synthetic fixture. */
+  function runAs(os: 'web' | 'ios') {
+    platform?.restore();
+    platform = jest.replaceProperty(Platform, 'OS', os);
+  }
+  afterEach(() => {
+    platform?.restore();
+    platform = undefined;
+  });
+
+  it.each([
+    ['desktop', 1280],
+    ['narrow', 390],
+  ])('titles the opening and keeps Back reachable on %s', async (_label, width) => {
+    await setup(width);
+    await openEditor();
+    expect(screen.getByRole('header', { name: 'Create order' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', BACK)).toBeOnTheScreen();
+    expect(screen.getByTestId('manual-order-draft')).toBeOnTheScreen();
+  });
+
+  it('says creation is web-only on native and reads no capability or write', async () => {
+    runAs('ios');
+    routeConnection.setLive(false);
+    const { count } = await setup();
+    await screen.findByRole('button', LIST_ROW);
+    expect(await screen.findByTestId('create-order-notice')).toHaveTextContent(
+      /available on the web app/
+    );
+    expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
+    expect(count('GET', '/write-capabilities')).toBe(0);
+    expect(count('POST', '/orders')).toBe(0);
+  });
+
+  it('shows an offline notice on web and offers the entry again once connected', async () => {
+    runAs('web');
+    routeConnection.setLive(false);
+    const { count } = await setup();
+    await screen.findByRole('button', LIST_ROW);
+    expect(await screen.findByTestId('create-order-notice')).toHaveTextContent(/offline/);
+    expect(count('GET', '/write-capabilities')).toBe(0);
+    await act(async () => routeConnection.setLive(true));
+    expect(await screen.findByRole('button', CREATE_ENTRY)).toBeOnTheScreen();
+    expect(screen.queryByTestId('create-order-notice')).toBeNull();
+  });
+
+  it('keeps the draft and sends nothing while offline, then verifies afresh before the one write', async () => {
+    const { count, orderPosts } = await setup();
+    await openEditor();
+    await reviewDraft();
+    const reads = count('GET', '/write-capabilities');
+    await act(async () => routeConnection.setLive(false));
+    expect(await screen.findByTestId('draft-offline')).toBeOnTheScreen();
+    expect(screen.getByTestId('manual-order-draft')).toBeOnTheScreen();
+    expect(screen.getByTestId('draft-create')).toBeDisabled();
+    await act(async () => mockPresses.get('Create order at current prices')?.());
+    expect(orderPosts()).toHaveLength(0);
+    expect(count('GET', '/write-capabilities')).toBe(reads);
+    await act(async () => routeConnection.setLive(true));
+    await waitFor(() => expect(screen.queryByTestId('draft-offline')).toBeNull());
+    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(reads + 1));
+    await fireEvent.press(screen.getByTestId('draft-create'));
+    expect(await screen.findByTestId('draft-receipt')).toBeOnTheScreen();
+    expect(orderPosts()).toHaveLength(1);
+    expect(count('GET', '/write-capabilities')).toBe(reads + 2);
+  });
+
+  it('never posts when the connection flaps (offline then online) during the pre-dispatch read', async () => {
+    let reads = 0;
+    let finish: (response: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const transport = createTransport({
+      capability: () => (++reads > 2 ? pending : capability),
+      list: () => listed,
+      create: () => create(),
+    });
+    const harness = createWrapper(transport.fetchMock);
+    await render(<OrdersRoute />, { wrapper: harness.Wrapper });
+    await openEditor();
+    await reviewDraft();
+    await fireEvent.press(screen.getByTestId('draft-create'));
+    await waitFor(() => expect(transport.count('GET', '/write-capabilities')).toBe(3));
+    await act(async () => routeConnection.flap());
+    await act(async () => finish(Response.json(capability)));
+    await waitFor(() => expect(screen.queryByTestId('draft-create')).toBeNull());
+    expect(transport.count('POST', '/orders')).toBe(0);
+  });
+
+  it('retains an unknown outcome instead of exposing a receipt after a dispatched write loses connection proof', async () => {
+    let finish: (response: Response) => void = () => undefined;
+    create = () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    const { orderPosts } = await setup();
+    await openEditor();
+    await reviewDraft();
+    await fireEvent.press(screen.getByTestId('draft-create'));
+    await waitFor(() => expect(orderPosts()).toHaveLength(1));
+    await act(async () => routeConnection.setLive(false));
+    await act(async () => finish(Response.json(createdOrderBody(), { status: 201 })));
+    expect(await screen.findByTestId('draft-retry')).toBeDisabled();
+    expect(screen.queryByTestId('draft-receipt')).toBeNull();
+    expect(orderPosts()).toHaveLength(1);
+  });
+
+  it('blocks the same-request retry while offline and replays the same key once reconnected', async () => {
+    let calls = 0;
+    create = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('TEST-ONLY lost response');
+      return Response.json(createdOrderBody(), { status: 201 });
+    };
+    const { count, orderPosts } = await setup();
+    await openEditor();
+    await reviewDraft();
+    await fireEvent.press(screen.getByTestId('draft-create'));
+    await screen.findByTestId('draft-retry');
+    const reads = count('GET', '/write-capabilities');
+    await act(async () => routeConnection.setLive(false));
+    expect(await screen.findByTestId('draft-offline')).toBeOnTheScreen();
+    expect(screen.getByTestId('draft-retry')).toBeDisabled();
+    await act(async () => mockPresses.get('Retry same request')?.());
+    expect(orderPosts()).toHaveLength(1);
+    await act(async () => routeConnection.setLive(true));
+    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(reads + 1));
+    await fireEvent.press(screen.getByTestId('draft-retry'));
+    expect(await screen.findByTestId('draft-receipt')).toBeOnTheScreen();
+    const [first, second] = orderPosts();
+    expect(orderPosts()).toHaveLength(2);
+    expect(second?.key).toBe(first?.key);
+    expect(second?.body).toBe(first?.body);
   });
 });

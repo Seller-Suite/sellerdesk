@@ -2,7 +2,7 @@ import { createIdempotencyKey, useApiClient } from '@repo/api-client';
 import { orderCurrencySchema, type CreateManualOrderInput } from '@repo/contracts';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import type { SubmissionState } from '../createOrderSubmission/types';
+import type { DispatchGuard, SubmissionState } from '../createOrderSubmission/types';
 import { buildPermissionsKey } from '../utils';
 import type { OrderWriteCapability, ScreenScope, VerifyOrderWrite } from './types';
 
@@ -23,7 +23,8 @@ export function useSubmission(
   scope: ScreenScope,
   capability: OrderWriteCapability | undefined,
   deny: () => void,
-  verifyWrite: VerifyOrderWrite | undefined
+  verifyWrite: VerifyOrderWrite | undefined,
+  online = true
 ) {
   const client = useApiClient();
   const coordinator =
@@ -33,6 +34,11 @@ export function useSubmission(
       ? capability.coordinator
       : undefined;
   type Visit = ReturnType<OrderWriteCapability['coordinator']['open']>;
+  // The live connection flag, so a press handler retained from an earlier render sees a later drop.
+  const connected = useRef(online);
+  useLayoutEffect(() => {
+    connected.current = online;
+  });
   const [state, setState] = useState<SubmissionState | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
   const active = useRef<Visit | null>(null);
@@ -80,6 +86,8 @@ export function useSubmission(
 
   // Only a direct user action dispatches. Retry accepts no replacement draft.
   async function run(input?: CreateManualOrderInput) {
+    // While offline nothing is verified or sent, and the private draft stays where it is.
+    if (!connected.current) return;
     if (!visit || visit !== active.current || verification.current || !verifyWrite || !capability)
       return;
     const before = visit.getState().status;
@@ -93,6 +101,7 @@ export function useSubmission(
     const memberId = capability.memberId;
     const signal = attempt.signal;
     let allowed = false;
+    let guard: DispatchGuard | undefined;
     try {
       const read = await verifyWrite({
         action: input ? 'submit' : 'retry',
@@ -123,7 +132,17 @@ export function useSubmission(
         visitKey(capability.scope) === identity &&
         visitKey(scope) === identity &&
         read.isCurrent(proof) === true;
-      if (allowed && proof) usedProofs.add(proof);
+      if (allowed && proof) {
+        usedProofs.add(proof);
+        // Re-proved synchronously by the coordinator immediately before the request leaves.
+        guard = {
+          signal,
+          isCurrent: () =>
+            active.current === visit &&
+            visitKey(scope) === identity &&
+            read.isCurrent(proof) === true,
+        };
+      }
     } catch {
       allowed = false;
     }
@@ -137,7 +156,7 @@ export function useSubmission(
       deny();
       return;
     }
-    const request = input ? visit.submit(input) : visit.retry();
+    const request = input ? visit.submit(input, guard) : visit.retry(guard);
     setState(visit.getState());
     await request;
     if (active.current !== visit) return;

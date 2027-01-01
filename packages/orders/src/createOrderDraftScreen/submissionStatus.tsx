@@ -1,9 +1,18 @@
 import { Box, Button, Text } from '@repo/ui';
 import type { SubmissionState } from '../createOrderSubmission/types';
 import { formatMinorAmount } from '../utils';
+import { OFFLINE_RETRY_NOTICE } from './constants';
 
 // Replace the editor during a request so the displayed actions cannot alter a pending order.
-export function SubmissionStatus({ state, retry }: { state: SubmissionState; retry: () => void }) {
+export function SubmissionStatus({
+  state,
+  retry,
+  online = true,
+}: {
+  state: SubmissionState;
+  retry: () => void;
+  online?: boolean;
+}) {
   if (state.status === 'created') {
     const { order, replayed } = state.outcome;
     return (
@@ -25,7 +34,17 @@ export function SubmissionStatus({ state, retry }: { state: SubmissionState; ret
           The order may already exist. Retry only this same request or verify the order
           independently.
         </Text>
-        <Button label="Retry same request" onPress={retry} testID="draft-retry" />
+        {!online ? (
+          <Text variant="body" accessibilityLiveRegion="polite" testID="draft-offline">
+            {OFFLINE_RETRY_NOTICE}
+          </Text>
+        ) : null}
+        <Button
+          label="Retry same request"
+          onPress={retry}
+          disabled={!online}
+          testID="draft-retry"
+        />
       </Box>
     );
   return (

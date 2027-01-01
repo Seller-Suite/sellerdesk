@@ -19,6 +19,19 @@ import {
 import { createFakeApi, type FakeRequest } from '../utils/fakeApi';
 import { buildPublicOrder } from '../utils/orderFixtures';
 
+// The latest press handler the screen gave each button, so a test can call one after its render is replaced.
+const mockPresses = new Map<string, () => void>();
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual('@repo/ui');
+  return {
+    ...actual,
+    Button: (props: { testID?: string; onPress?: () => void }) => {
+      if (props.testID && props.onPress) mockPresses.set(props.testID, props.onPress);
+      return <actual.Button {...props} />;
+    },
+  };
+});
+
 const ORDER = buildPublicOrder();
 const SCOPE: CreateOrderDraftScreenProps['scope'] = {
   ...buildPickerScope(),
@@ -73,7 +86,8 @@ async function setup(
   write?: () => Promise<Response>,
   grantScope = scope,
   verify: VerifyOrderWrite | null = async (request) => proof(request),
-  catalog?: (request: FakeRequest) => Response | Promise<Response> | undefined
+  catalog?: (request: FakeRequest) => Response | Promise<Response> | undefined,
+  online?: boolean
 ) {
   const onAccessLost = jest.fn();
   let refused = false;
@@ -98,6 +112,7 @@ async function setup(
         client: api.client,
       }
     : undefined;
+  let connected = online;
   // Keep the same provider while changing the visit.
   function view(current: typeof SCOPE, open = true, granted = capability) {
     return (
@@ -108,6 +123,7 @@ async function setup(
           scope={current}
           open={open}
           onAccessLost={onAccessLost}
+          online={connected}
         />
       </ApiClientProvider>
     );
@@ -115,6 +131,11 @@ async function setup(
   const rendered = await render(view(scope));
   return {
     api,
+    // Change the host connection state while keeping the same visit mounted.
+    setOnline: (next: boolean) => {
+      connected = next;
+      return rendered.rerender(view(scope));
+    },
     capability,
     onAccessLost,
     refuse: () => {
@@ -533,6 +554,62 @@ it.each([
   await waitFor(() => expect(onAccessLost).toHaveBeenCalledTimes(1));
   expect(write).not.toHaveBeenCalled();
   expect(screen.queryByTestId('draft-receipt')).toBeNull();
+});
+
+it('does not post when the proof goes stale after verification, immediately before dispatch', async () => {
+  const write = jest.fn(async () => receipt());
+  let checks = 0;
+  const { onAccessLost } = await setup(SCOPE, write, SCOPE, async (request) => ({
+    ...proof(request),
+    // Current for the screen's own check; stale by the time the coordinator re-proves it.
+    isCurrent: () => ++checks <= 1,
+  }));
+  await prepare();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  await waitFor(() => expect(onAccessLost).toHaveBeenCalledTimes(1));
+  expect(checks).toBe(2);
+  expect(write).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('draft-receipt')).toBeNull();
+});
+
+it('keeps the entries but disables and ignores sending while the host has no live connection', async () => {
+  const write = jest.fn(async () => receipt());
+  const verify = jest.fn(async (request: Check) => proof(request));
+  const { onAccessLost } = await setup(SCOPE, write, SCOPE, verify, undefined, false);
+  await prepare();
+  expect(screen.getByTestId('draft-offline')).toBeOnTheScreen();
+  expect(screen.getByTestId('draft-create')).toBeDisabled();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  expect(verify).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(onAccessLost).not.toHaveBeenCalled();
+  expect(screen.getByTestId('draft-summary')).toBeOnTheScreen();
+});
+
+it('ignores a retry handler retained from before the connection dropped, then retries the same request', async () => {
+  const write = jest
+    .fn<Promise<Response>, []>()
+    .mockRejectedValueOnce(new Error('TEST-ONLY lost response'))
+    .mockResolvedValue(receipt());
+  const verify = jest.fn(async (request: Check) => proof(request));
+  const { onAccessLost, setOnline, api } = await setup(SCOPE, write, SCOPE, verify);
+  await prepare();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  await screen.findByTestId('draft-retry');
+  const retained = mockPresses.get('draft-retry');
+  expect(retained).toBeDefined();
+  await setOnline(false);
+  const verifications = verify.mock.calls.length;
+  await act(async () => retained?.());
+  expect(verify).toHaveBeenCalledTimes(verifications);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(onAccessLost).not.toHaveBeenCalled();
+  expect(screen.getByTestId('draft-offline')).toBeOnTheScreen();
+  await setOnline(true);
+  await fireEvent.press(screen.getByTestId('draft-retry'));
+  expect(await screen.findByTestId('draft-receipt')).toBeOnTheScreen();
+  const posts = api.requests.filter((request) => request.path.endsWith('/orders'));
+  expect(posts).toHaveLength(2);
 });
 
 it('aborts a pending read on scope loss and ignores a late positive answer', async () => {
