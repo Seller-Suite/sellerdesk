@@ -1,6 +1,6 @@
 import { getCustomerErasureImpact, type ApiClient, type ApiError } from '@repo/api-client';
 import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   erasureImpactQueryKey,
@@ -63,10 +63,15 @@ export function useCustomerErasureImpact({
   useLayoutEffect(() => {
     listener.current = onAccessLost;
   }, [onAccessLost]);
-  const gate = useRef({ mounted: false, ready, generation: 0 });
+  const mount = useId();
+  const [connection, setConnection] = useState(() => ({
+    online: onlineManager.isOnline(),
+    epoch: 0,
+  }));
+  const gate = useRef({ mounted: false, ready, generation: 0, connection });
   const queryKey = useMemo(
-    () => erasureImpactQueryKey(workspaceId, scopeKey),
-    [workspaceId, scopeKey]
+    () => erasureImpactQueryKey(workspaceId, JSON.stringify([scopeKey, mount, connection.epoch])),
+    [workspaceId, scopeKey, mount, connection.epoch]
   );
   const { isCurrent, refused } = visit;
 
@@ -75,13 +80,17 @@ export function useCustomerErasureImpact({
     gate.current.mounted &&
     gate.current.ready &&
     isCurrent() &&
-    (!actorProof || (actorProof.isCurrent() && onlineManager.isOnline())) &&
+    connection.online &&
+    onlineManager.isOnline() &&
+    gate.current.connection === connection &&
+    (!actorProof || actorProof.isCurrent()) &&
     (generation === undefined || gate.current.generation === generation);
 
   const query = useQuery({
     queryKey,
-    enabled: ready && !refused && (!actorProof || actorProof.isCurrent()),
-    ...(actorProof ? { networkMode: 'always' as const } : {}),
+    enabled: ready && connection.online && !refused && (!actorProof || actorProof.isCurrent()),
+    // Never pause and replay a previously requested private read on reconnect.
+    networkMode: 'always',
     queryFn: async ({ signal }) => {
       if (!isLive()) throw new RetiredVisitError();
       const { generation } = gate.current;
@@ -112,6 +121,7 @@ export function useCustomerErasureImpact({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    structuralSharing: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -120,7 +130,21 @@ export function useCustomerErasureImpact({
     const state = gate.current;
     state.mounted = true;
     void removeErasureImpactOutsideVisit(queryClient, queryKey);
+    // Observe every real online-manager transition, including offline/online in the same tick.
+    // An old handler is retired synchronously, before React commits its replacement.
+    const observeConnection = () => {
+      const online = onlineManager.isOnline();
+      if (state.connection.online === online) return;
+      state.generation += 1;
+      const next = { online, epoch: state.connection.epoch + 1 };
+      state.connection = next;
+      void removeErasureImpactVisit(queryClient, queryKey);
+      setConnection(next);
+    };
+    const unsubscribe = onlineManager.subscribe(observeConnection);
+    observeConnection();
     return () => {
+      unsubscribe();
       state.mounted = false;
       state.generation += 1;
       void removeErasureImpactVisit(queryClient, queryKey);
@@ -140,9 +164,13 @@ export function useCustomerErasureImpact({
     }
   }, [refused, refusal, ready, queryClient, queryKey]);
 
-  // A handler belongs to one readiness and refusal state of this visit; any change retires it.
+  // A handler belongs to one settled answer or error of this visit; any change retires it.
   const registration = useRef<object | undefined>(undefined);
-  const token = useMemo(() => ({}), [ready, refused]); // eslint-disable-line react-hooks/exhaustive-deps
+  const token = useMemo(
+    () => ({}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ready, refused, connection, query.data, query.error, query.fetchStatus]
+  );
   useLayoutEffect(() => {
     registration.current = token;
     return () => {
@@ -153,16 +181,30 @@ export function useCustomerErasureImpact({
   /** Reads again, only from a handler of the current state of a live visit; a stale handler does nothing. */
   const refresh = useCallback(() => {
     if (registration.current !== token || !isLive()) return;
+    const state = queryClient.getQueryState(queryKey);
+    if (
+      state?.fetchStatus !== 'idle' ||
+      (state.status !== 'success' && state.status !== 'error') ||
+      state.data !== query.data ||
+      state.error !== query.error
+    )
+      return;
     void query.refetch();
   }, [token, query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usable =
-    ready && !refused && (!actorProof || (actorProof.isCurrent() && onlineManager.isOnline()));
+    ready &&
+    !refused &&
+    connection.online &&
+    onlineManager.isOnline() &&
+    gate.current.connection === connection &&
+    (!actorProof || actorProof.isCurrent());
   return {
-    data: usable ? query.data : undefined,
+    // A refresh is a new private check, not permission to display earlier counts during its answer.
+    data: usable && query.fetchStatus === 'idle' ? query.data : undefined,
+    online: connection.online && onlineManager.isOnline(),
     error: usable && !(query.error instanceof RetiredVisitError) ? query.error : null,
-    isPending: query.isPending || query.error instanceof RetiredVisitError,
-    isFetching: query.isFetching,
+    isPending: query.isPending || query.isFetching || query.error instanceof RetiredVisitError,
     refused,
     refusal,
     refresh,

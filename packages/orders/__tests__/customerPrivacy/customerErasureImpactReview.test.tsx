@@ -1,6 +1,6 @@
 import { ApiClientProvider } from '@repo/api-client';
 import { permissionsForRole, WorkspaceRole } from '@repo/contracts';
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Pressable, Text } from 'react-native';
 
@@ -702,5 +702,102 @@ describe('staged exact erasure reader proof', () => {
     expect(screen.queryByTestId('erasure-impact-review')).toBeNull();
     await waitFor(() => expect(cachedReviews(view.queryClient)).toBe(0));
     expect(api.requests).toHaveLength(1);
+  });
+});
+
+describe('known connection retirement', () => {
+  const wasOnline = onlineManager.isOnline();
+  beforeEach(() => onlineManager.setOnline(true));
+  afterEach(() => onlineManager.setOnline(wasOnline));
+
+  it('does not read while known offline and starts one fresh check after reconnecting', async () => {
+    onlineManager.setOnline(false);
+    const api = createFakeApi(() => jsonResponse(withOrders(2)));
+    const view = await mount({ api });
+    expect(screen.getByTestId('erasure-impact-offline')).toBeOnTheScreen();
+    expect(api.requests).toHaveLength(0);
+    expect(cachedReviews(view.queryClient)).toBe(0);
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it('hides counts and retires a retained refresh even when offline and online occur in one act', async () => {
+    const fresh = deferred<Response>();
+    let reads = 0;
+    const api = createFakeApi(() =>
+      ++reads === 1 ? jsonResponse(withOrders(2)) : fresh.promise
+    );
+    const view = await mount({ api });
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
+    const retained = mockRefreshHandlers.at(-1)!;
+    await act(async () => {
+      onlineManager.setOnline(false);
+      retained();
+      onlineManager.setOnline(true);
+      retained();
+    });
+    await waitFor(() => expect(api.requests).toHaveLength(2));
+    expect(ordersCount()).toBeNull();
+    expect(cachedReviews(view.queryClient)).toBe(0);
+    await act(async () => retained());
+    expect(api.requests).toHaveLength(2);
+    fresh.resolve(jsonResponse(withOrders(4)));
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('4'));
+    await act(async () => retained());
+    expect(api.requests).toHaveLength(2);
+  });
+
+  it('hides earlier counts during a refresh, and a late success from before reconnect cannot reappear', async () => {
+    const late = deferred<Response>();
+    const fresh = deferred<Response>();
+    let reads = 0;
+    const api = createFakeApi(() => {
+      reads += 1;
+      if (reads === 1) return jsonResponse(withOrders(2));
+      return reads === 2 ? late.promise : fresh.promise;
+    });
+    const view = await mount({ api });
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
+    const retained = mockRefreshHandlers.at(-1)!;
+    await act(async () => {
+      retained();
+      retained();
+    });
+    await waitFor(() => expect(api.requests).toHaveLength(2));
+    expect(ordersCount()).toBeNull();
+    expect(screen.getByTestId('erasure-impact-loading')).toBeOnTheScreen();
+    await act(async () => onlineManager.setOnline(false));
+    expect(screen.getByTestId('erasure-impact-offline')).toBeOnTheScreen();
+    expect(cachedReviews(view.queryClient)).toBe(0);
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(api.requests).toHaveLength(3));
+    await act(async () => fresh.resolve(jsonResponse(withOrders(4))));
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('4'));
+    await act(async () => late.resolve(jsonResponse(withOrders(99))));
+    expect(ordersCount()).toHaveTextContent('4');
+    expect(api.requests).toHaveLength(3);
+  });
+
+  it('latches a genuine late refusal from before reconnect instead of exposing fresh counts', async () => {
+    const late = deferred<Response>();
+    let reads = 0;
+    const api = createFakeApi(() =>
+      ++reads === 1 ? late.promise : jsonResponse(withOrders(4))
+    );
+    const onAccessLost = jest.fn();
+    const view = await mount({ api, onAccessLost });
+    await waitFor(() => expect(api.requests).toHaveLength(1));
+    await act(async () => onlineManager.setOnline(false));
+    expect(screen.getByTestId('erasure-impact-offline')).toBeOnTheScreen();
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(ordersCount()).toHaveTextContent('4'));
+    await act(async () => late.resolve(errorResponse(403, 'forbidden')));
+    await waitFor(() => expect(screen.getByTestId('erasure-impact-error')).toBeOnTheScreen());
+    expect(ordersCount()).toBeNull();
+    expect(onAccessLost).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(ERASURE_IMPACT_STRINGS.retry)).toBeNull();
+    await waitFor(() => expect(cachedReviews(view.queryClient)).toBe(0));
+    expect(api.requests).toHaveLength(2);
   });
 });

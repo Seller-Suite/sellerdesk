@@ -63,7 +63,7 @@ function ScopedReview({
     actorProof?.isCurrent ?? availableByDefault,
     actorProof ? noServerProof : availableByDefault
   );
-  const { data, error, isPending, isFetching, refused, refusal, refresh } =
+  const { data, error, isPending, refused, refusal, refresh, online } =
     useCustomerErasureImpact({
       client,
       workspaceId: target.workspaceId,
@@ -87,6 +87,14 @@ function ScopedReview({
       : { kind: 'forbidden' as const, message: ERASURE_IMPACT_STRINGS.forbidden, fields: {} };
     return <OrderNotice error={view} testID="erasure-impact-error" />;
   }
+  if (!online) {
+    return <ReviewPlaceholder testID="erasure-impact-offline" text={ERASURE_IMPACT_STRINGS.offline} />;
+  }
+  if (isPending) {
+    return (
+      <ReviewPlaceholder testID="erasure-impact-loading" text={ERASURE_IMPACT_STRINGS.loading} />
+    );
+  }
   if (error) {
     return (
       <OrderNotice
@@ -96,7 +104,7 @@ function ScopedReview({
       />
     );
   }
-  if (isPending || !data) {
+  if (!data) {
     return (
       <ReviewPlaceholder testID="erasure-impact-loading" text={ERASURE_IMPACT_STRINGS.loading} />
     );
@@ -134,7 +142,6 @@ function ScopedReview({
         {ERASURE_IMPACT_STRINGS.countsOnly}
       </Text>
       <Button
-        disabled={isFetching}
         label={ERASURE_IMPACT_STRINGS.refresh}
         onPress={refresh}
         size="sm"
