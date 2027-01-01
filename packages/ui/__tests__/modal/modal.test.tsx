@@ -1,11 +1,16 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
 import { type ReactNode, useLayoutEffect } from 'react';
-import { AccessibilityInfo, Dimensions, Platform, Text } from 'react-native';
+import { AccessibilityInfo, Dimensions, Modal as NativeModal, Platform, Text } from 'react-native';
 
 import { BottomSheet } from '../../src/bottomSheet';
 import { Modal, ModalBody, ModalFooter } from '../../src/modal';
 import { installFakeDocument, removeFakeDocument, type FakeDocument } from '../utils/fakeDocument';
 import { nativeModalPropsAround } from '../utils/nativeModal';
+
+// RN exposes Modal through a lazy getter. Load the real host (including its ScrollView,
+// AppContainer and VirtualizedLists dependencies) during suite module evaluation, before
+// Jest starts timing any behavioral assertion. Keep the real native host and all test deadlines.
+void NativeModal;
 
 // Sets the window width that useIsWideLayout reads through useWindowDimensions.
 function setWindowWidth(width: number) {
@@ -75,7 +80,6 @@ describe('Modal', () => {
     return installFakeDocument();
   }
 
-  // This first render lazily loads/transforms native Modal dependencies on a cold Jest worker.
   it('renders the content and a titled header only while open', async () => {
     const { rerender } = await renderModal(false);
 
