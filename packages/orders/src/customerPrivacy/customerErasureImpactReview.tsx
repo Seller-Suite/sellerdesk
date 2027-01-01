@@ -63,17 +63,16 @@ function ScopedReview({
     actorProof?.isCurrent ?? availableByDefault,
     actorProof ? noServerProof : availableByDefault
   );
-  const { data, error, isPending, refused, refusal, refresh, online } =
-    useCustomerErasureImpact({
-      client,
-      workspaceId: target.workspaceId,
-      customerId: target.customerId,
-      scopeKey,
-      ready: target.ready && proofCurrent,
-      onAccessLost,
-      authorizationVisit,
-      actorProof,
-    });
+  const { data, error, isPending, refused, refusal, refresh, online } = useCustomerErasureImpact({
+    client,
+    workspaceId: target.workspaceId,
+    customerId: target.customerId,
+    scopeKey,
+    ready: target.ready && proofCurrent,
+    onAccessLost,
+    authorizationVisit,
+    actorProof,
+  });
 
   if (!target.ready || !proofCurrent) {
     return (
@@ -88,7 +87,9 @@ function ScopedReview({
     return <OrderNotice error={view} testID="erasure-impact-error" />;
   }
   if (!online) {
-    return <ReviewPlaceholder testID="erasure-impact-offline" text={ERASURE_IMPACT_STRINGS.offline} />;
+    return (
+      <ReviewPlaceholder testID="erasure-impact-offline" text={ERASURE_IMPACT_STRINGS.offline} />
+    );
   }
   if (isPending) {
     return (

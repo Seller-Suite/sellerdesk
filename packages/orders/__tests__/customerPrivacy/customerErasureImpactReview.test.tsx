@@ -725,9 +725,7 @@ describe('known connection retirement', () => {
   it('hides counts and retires a retained refresh even when offline and online occur in one act', async () => {
     const fresh = deferred<Response>();
     let reads = 0;
-    const api = createFakeApi(() =>
-      ++reads === 1 ? jsonResponse(withOrders(2)) : fresh.promise
-    );
+    const api = createFakeApi(() => (++reads === 1 ? jsonResponse(withOrders(2)) : fresh.promise));
     const view = await mount({ api });
     await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
     const retained = mockRefreshHandlers.at(-1)!;
@@ -782,9 +780,7 @@ describe('known connection retirement', () => {
   it('latches a genuine late refusal from before reconnect instead of exposing fresh counts', async () => {
     const late = deferred<Response>();
     let reads = 0;
-    const api = createFakeApi(() =>
-      ++reads === 1 ? late.promise : jsonResponse(withOrders(4))
-    );
+    const api = createFakeApi(() => (++reads === 1 ? late.promise : jsonResponse(withOrders(4))));
     const onAccessLost = jest.fn();
     const view = await mount({ api, onAccessLost });
     await waitFor(() => expect(api.requests).toHaveLength(1));
