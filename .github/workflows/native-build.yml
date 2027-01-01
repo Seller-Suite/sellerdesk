@@ -27,6 +27,16 @@ jobs:
     name: Android debug build
     runs-on: ubuntu-latest
     steps:
+      - name: Reclaim unused hosted-runner toolchain space
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          # These preinstalled language SDKs are unused by the Android build.
+          # Keep the Android SDK/NDK, Java, C/C++, Node and security tooling intact.
+          sudo rm -rf -- /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h "$GITHUB_WORKSPACE"
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -50,9 +60,18 @@ jobs:
           # v6 caching has separate proprietary terms; template consumers opt in deliberately.
           cache-disabled: true
 
+      - name: Report space before Android compilation
+        shell: bash
+        run: df -h "$GITHUB_WORKSPACE"
+
       - name: Compile Android debug app
         working-directory: apps/expo/android
         run: ./gradlew assembleDebug --no-daemon
+
+      - name: Report final Android runner space
+        if: always()
+        shell: bash
+        run: df -h "$GITHUB_WORKSPACE"
 
   ios:
     name: iOS simulator build
