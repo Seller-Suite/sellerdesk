@@ -12,6 +12,7 @@ const STATUS = {
   payloadRedacted: { type: 'message_status', status: 'read' },
   status: 'processing',
   attempts: 1,
+  receivedAt: new Date(Date.now() - 1234),
 };
 
 // Model the two claim queries before each processing transaction.
@@ -126,8 +127,49 @@ it('warns only for a successful terminal transition and never includes payload d
         { status: 'dead', lastErrorCode: attempts === 6 ? 'invalid_receipt' : 'lease_expired' },
       ]);
     }
-    expect(warn.mock.calls).toEqual([['inbox.webhook.dead']]);
+    expect(warn.mock.calls).toEqual([['inbox.webhook.dead', { errorCode: 'invalid_receipt' }]]);
   } finally {
+    warn.mockRestore();
+  }
+});
+
+it('counts committed processing, including duplicate projection, but not retired/held/failed claims', async () => {
+  const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const canary = 'canary+receipt@example.test/token/123456789';
+    const row = { ...STATUS, providerEventRef: canary, receivedAt: new Date(Date.now() + 10000) };
+    const stale = claimed(row, [CHANNEL], []);
+    await drainOne(stale.db);
+    const held = claimed(row, [CHANNEL], [row], [], [], [{ id: 'event' }]);
+    await drainOne(held.db);
+    const malformed = claimed({ ...row, attempts: 1, payloadRedacted: { secret: canary } }, [
+      { id: 'event' },
+    ]);
+    await drainOne(malformed.db);
+    expect(info).not.toHaveBeenCalled();
+
+    const replay = claimed(
+      row,
+      [CHANNEL],
+      [row],
+      [{ id: 'm' }],
+      [{ channelId: 'c' }],
+      [CHANNEL],
+      [{ deliveryStatus: 'read' }],
+      [],
+      [],
+      [],
+      []
+    );
+    await drainOne(replay.db);
+    expect(info.mock.calls).toEqual([
+      ['inbox.drain.processed'],
+      ['inbox.webhook.lag_ms', { value: 0 }],
+    ]);
+    expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toContain(canary);
+  } finally {
+    info.mockRestore();
     warn.mockRestore();
   }
 });

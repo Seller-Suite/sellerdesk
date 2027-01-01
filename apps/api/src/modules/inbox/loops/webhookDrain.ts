@@ -89,7 +89,7 @@ async function apply(db: Database, row: Claim) {
       })),
       row.attempts
     );
-    return results.some((item) => item.status === 'held') ? 'identity_held' : undefined;
+    return results.some((item) => item.status === 'held') ? 'identity_held' : 'processed';
   }
   return db.transaction(async (tx) => {
     const channel = await lockChannel(workspaceId, tx, channelId);
@@ -99,7 +99,7 @@ async function apply(db: Database, row: Claim) {
       .from(receipts)
       .where(owns(row))
       .for('update');
-    if (!current) return;
+    if (!current) return 'retired' as const;
     // A retry clears the message's provider id, so an older attempt's receipt resolves through
     // the recorded attempt instead.
     const [holder] = await tx
@@ -127,7 +127,7 @@ async function apply(db: Database, row: Claim) {
             )
           );
     const target = holder ?? earlier;
-    if (!target) return 'status_held';
+    if (!target) return 'status_held' as const;
     await delivery(workspaceId, tx, target.id, payload.status, providerMessageId, payload.error);
     await tx
       .update(receipts)
@@ -139,7 +139,7 @@ async function apply(db: Database, row: Claim) {
         payloadRedacted: null,
       })
       .where(eq(receipts.id, row.id));
-    return undefined;
+    return 'processed' as const;
   });
 }
 
@@ -147,23 +147,28 @@ async function apply(db: Database, row: Claim) {
 export async function drainOne(db: Database, only?: ClaimScope) {
   const row = await claim(db, only);
   if (!row) return false;
-  const error =
+  const outcome =
     row.attempts > BACKOFF.length + 1
       ? 'lease_expired'
       : await apply(db, row).catch(() => 'invalid_receipt');
-  if (error) {
+  if (outcome === 'processed') {
+    // Both apply paths return success only after the fenced receipt transaction commits.
+    console.info('inbox.drain.processed');
+    const lag = Date.now() - (row.receivedAt instanceof Date ? row.receivedAt.getTime() : NaN);
+    if (Number.isFinite(lag)) console.info('inbox.webhook.lag_ms', { value: Math.max(0, lag) });
+  } else if (outcome !== 'retired') {
     const delay = BACKOFF[row.attempts - 1];
     const changed = await db
       .update(receipts)
       .set({
         status: delay ? 'failed' : 'dead',
         lockedUntil: null,
-        lastErrorCode: error,
+        lastErrorCode: outcome,
         nextAttemptAt: sql`now()+${delay ?? 0} * interval '1 second'`,
       })
       .where(owns(row))
       .returning({ id: receipts.id });
-    if (!delay && changed.length) console.warn('inbox.webhook.dead');
+    if (!delay && changed.length) console.warn('inbox.webhook.dead', { errorCode: outcome });
   }
   return true;
 }

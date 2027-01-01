@@ -48,8 +48,8 @@ function rejected(
 
 // Resolve tenant keys exclusively from the channel registry and commit the whole POST together.
 async function persist(db: Database, events: ProviderEvent[]) {
-  if (!events.length) return;
-  await db.transaction(async (tx) => {
+  if (!events.length) return 0;
+  return db.transaction(async (tx) => {
     const routes = await tx
       .select({
         id: channels.id,
@@ -91,11 +91,16 @@ async function persist(db: Database, events: ProviderEvent[]) {
         idempotencyKey: createHash('sha256').update(JSON.stringify(key)).digest('hex'),
       });
     }
-    for (let i = 0; i < rows.length; i += 500)
-      await tx
+    let committed = 0;
+    for (let i = 0; i < rows.length; i += 500) {
+      const inserted = await tx
         .insert(receipts)
         .values(rows.slice(i, i + 500))
-        .onConflictDoNothing({ target: [receipts.workspaceId, receipts.idempotencyKey] });
+        .onConflictDoNothing({ target: [receipts.workspaceId, receipts.idempotencyKey] })
+        .returning({ id: receipts.id });
+      committed += inserted.length;
+    }
+    return committed;
   });
 }
 
@@ -138,7 +143,9 @@ export function metaWebhook(receiver?: Receiver) {
           );
         }
         if (source === 'instagram') return c.body(null, 503);
-        await persist(receiver.db, result);
+        // Only committed new receipts count; retries and duplicate deliveries do not.
+        const committed = await persist(receiver.db, result);
+        if (committed) console.info('inbox.webhook.received', { count: committed });
         return c.body(null, 200);
       } catch {
         rejected('persist_failed');
