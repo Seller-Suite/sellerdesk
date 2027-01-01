@@ -3,10 +3,22 @@ import type { Permission, StockHistoryItem, StockHistoryResponse } from '@repo/c
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
-import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { useEffect, useLayoutEffect, useState, type PropsWithChildren } from 'react';
+import { AppState, Dimensions } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
+import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
+import { resetRouterMock } from '../../utils/customerRouterMock';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
+jest.mock(
+  'expo-router',
+  () => jest.requireActual('../../utils/customerRouterMock').expoRouterModule
+);
+const mockNativeReadProof = { getSnapshot: () => 1, subscribe: () => () => undefined };
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeReadProof,
+}));
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const OTHER_WORKSPACE = '22222222-2222-4222-8222-222222222222';
@@ -34,22 +46,30 @@ jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
+let mockSelection = createWorkspaceSelectionProof();
+function mockSessionSnapshot() {
+  return {
+    isPending: mockPending,
+    isRefetching: false,
+    error: mockSessionError,
+    data: mockUser
+      ? {
+          user: { id: mockUser },
+          session: mockSession ? { id: mockSession, userId: mockUser } : undefined,
+        }
+      : undefined,
+  };
+}
+let root = createRootSessionProofFixture(mockSessionSnapshot);
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: mockReady }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: mockReady,
+    selectionProof: mockSelection.proof,
+  }),
 }));
 jest.mock('@/lib/authClient', () => ({
-  authClient: {
-    useSession: () => ({
-      isPending: mockPending,
-      error: mockSessionError,
-      data: mockUser
-        ? {
-            user: { id: mockUser },
-            session: mockSession ? { id: mockSession, userId: mockUser } : undefined,
-          }
-        : undefined,
-    }),
-  },
+  authClient: { useSession: () => mockSessionSnapshot() },
 }));
 
 const variant = {
@@ -128,19 +148,61 @@ function Wrapper({ children }: PropsWithChildren) {
     () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   );
   useEffect(() => () => queryClient.clear(), [queryClient]);
+  // These legacy screen tests now mount a real canonical synthetic root and selection receipt.
+  // Do not infer proof from the rendered workspace or weaken the production admission.
+  useLayoutEffect(() => {
+    const prior = mockSelection.proof.getSnapshot();
+    if (
+      mockPending ||
+      mockSessionError ||
+      !mockReady ||
+      !mockUser ||
+      !mockSession ||
+      !mockWorkspace
+    ) {
+      if (prior) mockSelection.retire();
+    } else {
+      const fingerprint = [...mockWorkspace.permissions].sort().join(',');
+      if (
+        prior?.workspaceId !== mockWorkspace.id ||
+        prior.permissionFingerprint !== fingerprint ||
+        prior.authority?.userId !== mockUser ||
+        prior.authority.sessionId !== mockSession ||
+        prior.authority.client !== transport
+      )
+        mockSelection.commit(mockWorkspace.id, fingerprint, {
+          userId: mockUser,
+          sessionId: mockSession,
+          client: transport,
+        });
+    }
+    root.notify();
+  });
+  const Root = root.Wrapper;
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
       <QueryClientProvider client={queryClient}>
-        <ApiClientProvider client={transport}>{children}</ApiClientProvider>
+        <ApiClientProvider client={transport}>
+          <Root>{children}</Root>
+        </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
   );
 }
 
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 beforeEach(() => {
   jest.clearAllMocks();
+  resetRouterMock();
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
+  mockSelection = createWorkspaceSelectionProof();
+  root = createRootSessionProofFixture(mockSessionSnapshot);
   const wide = { width: 1280, height: 900, scale: 1, fontScale: 1 };
   Dimensions.set({ window: wide, screen: wide });
   mockWorkspace = { id: WORKSPACE, permissions: ALL_PERMISSIONS };
@@ -159,7 +221,10 @@ beforeEach(() => {
   });
   transport = createApiClient('http://api.test', { fetch: fetchMock });
 });
-afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
+afterAll(() => {
+  Dimensions.set({ window: windowBefore, screen: screenBefore });
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+});
 
 async function openVariantHistory() {
   await fireEvent.press(await screen.findByRole('button', { name: /TEST-ONLY Blue\. On hand/ }));

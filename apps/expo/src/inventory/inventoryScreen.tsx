@@ -1,15 +1,14 @@
-import { useApiClient, type ApiClient } from '@repo/api-client';
+import { createScopedApiClient, type ApiClient } from '@repo/api-client';
 import type { Permission } from '@repo/contracts';
 import { Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 
 import { usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
-import { authClient } from '@/lib/authClient';
-import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
+import { useInventoryReadAdmission } from './readAdmission';
 import { createStockAdjustmentSubmission } from './stockAdjustmentSubmission/stockAdjustmentSubmission';
 import { StockHistory } from './stockHistory';
 import { StockWorkspace, type StockVariant } from './stockWorkspace';
@@ -17,9 +16,29 @@ import {
   createStockAdjustmentConnectionProof,
   isStockAdjustmentHostAvailable,
 } from './stockAdjustmentMount/utils';
-import { isInventorySessionCoherent } from './utils';
 
 type HistorySelection = { variantId?: string };
+
+/** Private view ownership is published only by the commit and retired synchronously by navigation. */
+function createViewGate() {
+  let current: object | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish(next: object | null) {
+      if (next === current) return;
+      current = next;
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
+const unavailable = () => null;
 
 function AccessDenied() {
   return (
@@ -35,18 +54,26 @@ function ScopedInventory({
   workspaceId,
   scopeKey,
   permissions,
-  ready,
+  opening,
+  admissionCurrent,
 }: {
   client: ApiClient;
   workspaceId: string;
   scopeKey: string;
   permissions: readonly Permission[];
-  ready: boolean;
+  opening: string | null;
+  admissionCurrent: () => boolean;
 }) {
   const [history, setHistory] = useState<HistorySelection>();
+  const [previousOpening, setPreviousOpening] = useState(opening);
+  // A new exact opening forgets private view selection, even if React batched an outage.
+  if (previousOpening !== opening) {
+    setPreviousOpening(opening);
+    if (history) setHistory(undefined);
+  }
   // One coordinator per authenticated scope; it outlives each dialog so an unresolved attempt keeps blocking writes.
   const [adjustmentOwner] = useState(createStockAdjustmentSubmission);
-  // One connection proof per scope, so the capability reader's attempt identity is stable across renders.
+  // The staged write connection remains independent and hard-off as before.
   const [adjustmentConnection] = useState(createStockAdjustmentConnectionProof);
   const queryClient = useQueryClient();
   const visit = usePrivateReadVisit(() => {
@@ -54,38 +81,63 @@ function ScopedInventory({
     void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
   const { refused, isCurrent } = visit;
-  const currentView = useRef<'stock' | 'history' | 'denied' | undefined>(undefined);
-  useLayoutEffect(() => {
-    currentView.current = !ready ? undefined : refused ? 'denied' : history ? 'history' : 'stock';
-    return () => {
-      currentView.current = undefined;
-    };
-  }, [refused, history, ready]);
-  const openHistory = useCallback(
-    (variant?: StockVariant) => {
-      if (!isCurrent() || currentView.current !== 'stock') return;
-      setHistory({ variantId: variant?.id });
-    },
-    [isCurrent]
+  const view = useMemo(
+    () => ({ kind: history ? 'history' : 'stock', opening }),
+    [history, opening]
   );
-  // Keep the denial latch for the retained authorization identity, but no history selection or
-  // query view survives a temporary readiness outage.
-  if (!ready) {
-    if (history) setHistory(undefined);
-    return <LoadingInventory />;
+  const [viewGate] = useState(createViewGate);
+  const committedView = useSyncExternalStore(viewGate.subscribe, viewGate.getSnapshot, unavailable);
+  const ready = opening !== null && admissionCurrent();
+  useLayoutEffect(() => {
+    if (!ready || refused) return;
+    // The child must not mount a private query observer before its exact view registration commits.
+    viewGate.publish(view);
+    return () => {
+      if (viewGate.getSnapshot() === view) viewGate.publish(null);
+    };
+  }, [ready, refused, view, viewGate]);
+  const readCurrent = useCallback(
+    () =>
+      ready &&
+      admissionCurrent() &&
+      isCurrent() &&
+      viewGate.getSnapshot() === view &&
+      committedView === view,
+    [ready, admissionCurrent, isCurrent, view, committedView, viewGate]
+  );
+  const readClient = useMemo(
+    () => createScopedApiClient(client, readCurrent),
+    [client, readCurrent]
+  );
+  const readAuthority = useMemo(
+    () => (readClient ? { client: readClient, isCurrent: readCurrent, scopeKey } : null),
+    [readClient, readCurrent, scopeKey]
+  );
+  function openHistory(variant?: StockVariant) {
+    if (!readCurrent() || view.kind !== 'stock') return;
+    // Retire every retained stock callback and in-flight read before React commits history.
+    viewGate.publish(null);
+    setHistory({ variantId: variant?.id });
   }
+  if (!ready) return <LoadingInventory />;
   if (refused) return <AccessDenied />;
+  if (!readCurrent() || !readClient || !readAuthority) return <LoadingInventory />;
   if (history) {
     return (
       <StockHistory
-        client={client}
+        key={opening}
+        client={readClient}
         workspaceId={workspaceId}
         scopeKey={scopeKey}
         permissions={permissions}
         variantId={history.variantId}
         authorizationVisit={visit}
+        isReadCurrent={readCurrent}
         onBack={() => {
-          if (isCurrent() && currentView.current === 'history') setHistory(undefined);
+          if (readCurrent() && view.kind === 'history') {
+            viewGate.publish(null);
+            setHistory(undefined);
+          }
         }}
       />
     );
@@ -96,6 +148,8 @@ function ScopedInventory({
         <Button label="View all stock history" variant="secondary" onPress={() => openHistory()} />
       </View>
       <StockWorkspace
+        key={opening}
+        readAuthority={readAuthority}
         actions={{ onViewHistory: openHistory }}
         adjustment={
           isStockAdjustmentHostAvailable()
@@ -110,24 +164,23 @@ function ScopedInventory({
 
 /** The route owns a session-, client-, workspace- and permission-bound instance. No selection goes in a URL. */
 export function InventoryScreen() {
-  const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const session = authClient.useSession();
+  const admission = useInventoryReadAdmission();
+  const { client, selectedWorkspace, session } = admission;
   const { data } = session;
-  const client = useApiClient();
   const [binding, setBinding] = useState({ client, revision: 0 });
   const revision = binding.client === client ? binding.revision : binding.revision + 1;
   if (binding.client !== client) setBinding({ client, revision });
-  const ready = isInventorySessionCoherent(session) && isSelectionReady;
   if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingInventory />;
   const { id: workspaceId, permissions } = selectedWorkspace;
   if (!permissions.includes('products.read'))
-    return ready ? <AccessDenied /> : <LoadingInventory />;
+    return admission.isCurrent() ? <AccessDenied /> : <LoadingInventory />;
   const scopeKey = JSON.stringify([
     data.user.id,
     data.session.id,
     revision,
     workspaceId,
     [...permissions].sort(),
+    admission.selectionVisit,
   ]);
   return (
     <ScopedInventory
@@ -136,7 +189,8 @@ export function InventoryScreen() {
       workspaceId={workspaceId}
       scopeKey={scopeKey}
       permissions={permissions}
-      ready={ready}
+      opening={admission.opening}
+      admissionCurrent={admission.isCurrent}
     />
   );
 }
