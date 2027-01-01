@@ -19,6 +19,7 @@ export const ADMIN_SCOPE: ReadinessScope = {
   sessionId: 'session-1',
   clientRevision: 0,
   workspaceId: WORKSPACE_ID,
+  memberId: '11111111-1111-4111-8111-111111111111',
   role: 'admin',
   permissions: ['channels.manage', 'inbox.read'] satisfies Permission[],
 };

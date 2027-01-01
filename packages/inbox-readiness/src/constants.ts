@@ -25,10 +25,17 @@ export const READINESS_STRINGS = {
   forbiddenBody: 'Only workspace owners and admins can see this.',
   notFoundBody: 'This workspace could not be found.',
   mismatchBody: 'The response did not belong to this workspace, so it was not shown.',
+  actorMismatchBody:
+    'The response could not be verified for your current account, so it was not shown.',
+  unavailableTitle: 'Setup readiness unavailable',
+  unavailableBody: 'A verified account-bound readiness reader is not available right now.',
   unauthorizedBody: 'Sign in again to continue.',
   networkBody: 'The connection failed. Check your network and try again.',
   unknownBody: 'Something went wrong while checking setup.',
   loadErrorTitle: 'Could not check setup',
+  offlineTitle: 'You are offline',
+  offlineBody:
+    'Setup readiness is hidden while offline so an old result cannot look current. It is checked again when you are back online.',
 } as const;
 
 /** The verdict, written so that passing local checks is never read as Meta being ready. */

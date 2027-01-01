@@ -10,8 +10,13 @@ export function canReadReadiness(permissions: readonly Permission[]): boolean {
 }
 
 /** Whether the scope names a user, a session and a workspace; an incomplete scope never reads. */
-export function isReadinessScopeComplete({ userId, sessionId, workspaceId }: ReadinessScope) {
-  return userId.length > 0 && sessionId.length > 0 && workspaceId.length > 0;
+export function isReadinessScopeComplete({
+  userId,
+  sessionId,
+  workspaceId,
+  memberId,
+}: ReadinessScope) {
+  return userId.length > 0 && sessionId.length > 0 && workspaceId.length > 0 && memberId.length > 0;
 }
 
 /**
@@ -24,6 +29,7 @@ export function buildReadinessScopeKey(scope: ReadinessScope): string {
     scope.sessionId,
     scope.clientRevision,
     scope.workspaceId,
+    scope.memberId,
     scope.role,
     [...scope.permissions].sort(),
   ]);
@@ -39,6 +45,14 @@ export class ReadinessBindingError extends Error {
   constructor() {
     super('readiness_workspace_mismatch');
     this.name = 'ReadinessBindingError';
+  }
+}
+
+/** The staged reader did not attest the exact account and membership of this visit. */
+export class ReadinessActorBindingError extends Error {
+  constructor() {
+    super('readiness_actor_mismatch');
+    this.name = 'ReadinessActorBindingError';
   }
 }
 
@@ -60,6 +74,9 @@ export class ReadinessRetiredError extends Error {
 
 /** Describes a failed read in plain words, and says whether the access itself was refused. */
 export function toReadinessErrorView(error: unknown): ReadinessErrorView {
+  if (error instanceof ReadinessActorBindingError) {
+    return { kind: 'mismatch', message: READINESS_STRINGS.actorMismatchBody, isAccessLost: false };
+  }
   if (error instanceof ReadinessBindingError || isMismatch(error)) {
     return { kind: 'mismatch', message: READINESS_STRINGS.mismatchBody, isAccessLost: false };
   }

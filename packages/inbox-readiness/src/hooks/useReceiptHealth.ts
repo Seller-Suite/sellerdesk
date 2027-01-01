@@ -20,8 +20,9 @@ type Options = {
    */
   load: ReceiptHealthLoader;
   visit: ReadinessVisit;
-  /** Whether a read may start: permitted, scope complete and the app's session and workspace are ready. */
+  /** Whether a read may start: permitted, scope complete, the app's session and workspace settled and the device online. */
   enabled: boolean;
+  connectionEpoch?: number;
 };
 
 /** How many times one read may start over because the host replaced its loader while it was running. */
@@ -38,10 +39,20 @@ type AttemptGate = { live: boolean; generation: number };
  * attempt is retired and cancelled and the cache is purged, so a late result can never show on recovery.
  * Retry and refresh go through `dispatch`, which does nothing for a retired render or a closed visit.
  */
-export function useReceiptHealth({ scope, scopeKey, load, visit, enabled }: Options) {
+export function useReceiptHealth({
+  scope,
+  scopeKey,
+  load,
+  visit,
+  enabled,
+  connectionEpoch = 0,
+}: Options) {
   const queryClient = useQueryClient();
   const instance = useId();
-  const queryKey = useMemo(() => ['inbox', 'setup', scopeKey, instance], [scopeKey, instance]);
+  const queryKey = useMemo(
+    () => ['inbox', 'setup', scopeKey, instance, connectionEpoch],
+    [scopeKey, instance, connectionEpoch]
+  );
   const live = enabled && !visit.refused;
   const gate = useRef<AttemptGate>({ live: false, generation: 0 });
   const loader = useRef(load);
@@ -75,13 +86,14 @@ export function useReceiptHealth({ scope, scopeKey, load, visit, enabled }: Opti
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    networkMode: 'always',
     queryFn: async ({ signal }) => {
       const started = gate.current.generation;
       // True only while reads are allowed, this attempt was not retired and the visit is current.
       const isLive = () =>
         gate.current.live && gate.current.generation === started && visit.isCurrent();
       // Nothing is requested for an attempt that is not live.
-      if (!isLive()) throw new ReadinessRetiredError();
+      if (signal.aborted || !isLive()) throw new ReadinessRetiredError();
       try {
         // A result is accepted only from the loader that is still the host's current one. When the host
         // replaced it mid-read, the old result is discarded and the read is made again with the new loader.

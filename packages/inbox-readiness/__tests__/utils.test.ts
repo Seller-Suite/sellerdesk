@@ -20,6 +20,7 @@ describe('access helpers', () => {
     expect(isReadinessScopeComplete(ADMIN_SCOPE)).toBe(true);
     expect(isReadinessScopeComplete({ ...ADMIN_SCOPE, userId: '' })).toBe(false);
     expect(isReadinessScopeComplete({ ...ADMIN_SCOPE, workspaceId: '' })).toBe(false);
+    expect(isReadinessScopeComplete({ ...ADMIN_SCOPE, memberId: '' })).toBe(false);
     expect(isReadinessScopeComplete({ ...ADMIN_SCOPE, sessionId: '' })).toBe(false);
   });
 

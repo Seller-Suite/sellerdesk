@@ -11,6 +11,7 @@ export type ReadinessScope = {
   /** Bumped by the app whenever its API client is replaced; a new client is a new identity. */
   clientRevision: number;
   workspaceId: string;
+  memberId: string;
   role: string;
   permissions: readonly Permission[];
 };
