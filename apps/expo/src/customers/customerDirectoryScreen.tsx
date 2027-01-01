@@ -241,7 +241,28 @@ function CustomerDirectoryReads({
 
   /** Opens one of the selected profile's recent orders on the existing order route, after every current-visit check. */
   const openRecentOrder = (orderId: string) => {
-    if (!navigateToOrder || openedOrder.current !== null || selectedId === null) return;
+    if (
+      !navigateToOrder ||
+      openedOrder.current !== null ||
+      selectedId === null ||
+      profileSerial.current !== opening ||
+      !isCurrent()
+    )
+      return;
+    // Selection and cache retirement can occur before the next React commit. Do not rely
+    // on the previously rendered observer's success or selected customer alone.
+    const currentDetail = queryClient.getQueryState<CustomerDetail>([
+      ...visitKey,
+      'detail',
+      selectedId,
+    ]);
+    if (
+      currentDetail?.status !== 'success' ||
+      currentDetail.fetchStatus !== 'idle' ||
+      currentDetail.isInvalidated ||
+      currentDetail.data !== detail.data
+    )
+      return;
     const href = resolveRecentOrderHref({
       orderId,
       scope,
