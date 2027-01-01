@@ -6,13 +6,13 @@ Baseline: main `d5704fe921fef6689298e01b7f5c47c7c73d4bcd`. This is a delivery pl
 
 All workers use an isolated worktree on verified main. The customer feature workers own new feature-specific source/test files, with private additive exports only during local validation; the integration owner will serialize actual package exports and route mounting after review.
 
-| Lane | Ownership | Acceptance / limits |
-|---|---|---|
-| P0-18 customer tags | dedicated customerTags API/service, contract, SDK, responsive controlled editor and tests | exact workspace/current actor, documented NFKC lowercase name key, transactional assignment/CAS and refusal; no global tag delete or live write gate |
-| P0-18 existing customer profile metadata | dedicated customerProfileEdit API/contract/SDK/UI/tests | versioned display name and location only; update linked conversation search text as documented; no contact identity/new/guest/erasure changes |
-| P0-18 internal customer notes read | dedicated customerNotes read API/contract/SDK/controlled panel/tests | bounded keyset list, actor/customer proof, no-store, stale/refusal/error and responsive states; mutation flow held for author/replay/version/deletion policy |
-| P0-20/21 settings landing | settingsLanding feature, existing settings route, dedicated mounted tests | current root/workspace/member proof and actual supported navigation; no new billing, unsupported team mutation, native connectivity or write activation |
-| P1-02 conversation assignment | existing inboxAssignment API/contract/SDK/assignment UI and tests | documented role + revision/CAS, root-bound actor/workspace and permission proof, offline/refusal and stale behavior, staged default-off; no shared inbox mount/provider send |
+| Lane                                     | Ownership                                                                                 | Acceptance / limits                                                                                                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0-18 customer tags                      | dedicated customerTags API/service, contract, SDK, responsive controlled editor and tests | exact workspace/current actor, documented NFKC lowercase name key, transactional assignment/CAS and refusal; no global tag delete or live write gate                         |
+| P0-18 existing customer profile metadata | dedicated customerProfileEdit API/contract/SDK/UI/tests                                   | versioned display name and location only; update linked conversation search text as documented; no contact identity/new/guest/erasure changes                                |
+| P0-18 internal customer notes read       | dedicated customerNotes read API/contract/SDK/controlled panel/tests                      | bounded keyset list, actor/customer proof, no-store, stale/refusal/error and responsive states; mutation flow held for author/replay/version/deletion policy                 |
+| P0-20/21 settings landing                | settingsLanding feature, existing settings route, dedicated mounted tests                 | current root/workspace/member proof and actual supported navigation; no new billing, unsupported team mutation, native connectivity or write activation                      |
+| P1-02 conversation assignment            | existing inboxAssignment API/contract/SDK/assignment UI and tests                         | documented role + revision/CAS, root-bound actor/workspace and permission proof, offline/refusal and stale behavior, staged default-off; no shared inbox mount/provider send |
 
 Local tests must execute the actual entry point. Independent reviewer reads exact changed source and checks meaningful happy/error/tenant/actor/stale cases. No source overlap or shared index collision. If admission fails, hold publication until it recovers.
 
@@ -33,7 +33,7 @@ GitHub Actions runner admission must recover first. Retry only failed jobs from 
 - P0-21 team/invite: membership authority and real integration first, then approved invite lifetime/limits/delivery/retention.
 - P0-22/23/24 AI copilot, opt-in reply, customer-confirmed order: draft-only remains default; model provider, opt-in, retention, confirmation and review policy required before anything automatic.
 - P0-25/26 integrated acceptance: exact main real DB, web and native, mobile accessibility, release rollback/readiness. No launch claim until actually verified. Full merged-main local suite previously interrupted by cloud reset; do not claim it passed.
-- Eligible P1 follow after stable P0 and policy: collaboration filters/quick replies/templates/media, segmentation, basic automations, low-stock thresholds, confirmed dashboard metrics, UPI link semantics, notifications/business hours, Messenger and billing. No invented metrics, entitlement values, thresholds or policy. 
+- Eligible P1 follow after stable P0 and policy: collaboration filters/quick replies/templates/media, segmentation, basic automations, low-stock thresholds, confirmed dashboard metrics, UPI link semantics, notifications/business hours, Messenger and billing. No invented metrics, entitlement values, thresholds or policy.
 
 ## Execution cadence
 
@@ -43,16 +43,16 @@ Review actual worker status, ownership, dependency availability, test outcomes a
 
 Hosted CI admission recovered. Fifteen PRs merged normally after independent review and all six checks: #179, #181, #187, #185, #186, #188, #165, #189, #192, #193, #197, #196, #194, #195, #191. Current baseline `c0592c598a839a1868f11fbf4d6fc53bcb6021b2`.
 
-| Next parallel wave | Owner / dependency | Verified state |
-|---|---|---|
-| Conversation assignment #198 | existing isolated author, exact coverage correction | 39 new tests; 86 assignment tests pass locally, fresh hosted CI required before customer shared-index composition |
-| Integrated order journey #199 | test-only isolated suite | 23/23 local dedicated cases; synthetic route acceptance, not real device/server |
-| Staged AI connection proof #200 | separate AI feature files | exact independent source review, nine correction regressions, default-off/unmounted; hosted CI required |
-| Customer profile + tags + notes | single serialized integration owner | 53 exact reviewed source postimages; local combined 105 tests, wait for #198 shared SDK exports; no customer note mutation or identity change |
-| Team + settings landing | separate feature ownership; serialized settings fixture/shell integration | #191 actual merged, reconcile latest proofs; independent combined review and fresh CI |
-| Instagram setup | existing dedicated Wibey worktree | no real provider; retained callback fix in progress |
-| Operational release readiness | existing dedicated Wibey worktree | fail-closed schema parsing correction; no secrets/activation |
-| Real-store/native acceptance | independent evidence lanes | hosted PostgreSQL runs pass for landed PRs; full local merged regression interrupted, physical native/device and NetInfo unproven |
-| Manual order/create product recovery | preserved independent candidates | waiting for approved encrypted pending receipt policy; no duplicate workers or guessed retention |
+| Next parallel wave                   | Owner / dependency                                                        | Verified state                                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conversation assignment #198         | existing isolated author, exact coverage correction                       | 39 new tests; 86 assignment tests pass locally, fresh hosted CI required before customer shared-index composition                             |
+| Integrated order journey #199        | test-only isolated suite                                                  | 23/23 local dedicated cases; synthetic route acceptance, not real device/server                                                               |
+| Staged AI connection proof #200      | separate AI feature files                                                 | exact independent source review, nine correction regressions, default-off/unmounted; hosted CI required                                       |
+| Customer profile + tags + notes      | single serialized integration owner                                       | 53 exact reviewed source postimages; local combined 105 tests, wait for #198 shared SDK exports; no customer note mutation or identity change |
+| Team + settings landing              | separate feature ownership; serialized settings fixture/shell integration | #191 actual merged, reconcile latest proofs; independent combined review and fresh CI                                                         |
+| Instagram setup                      | existing dedicated Wibey worktree                                         | no real provider; retained callback fix in progress                                                                                           |
+| Operational release readiness        | existing dedicated Wibey worktree                                         | fail-closed schema parsing correction; no secrets/activation                                                                                  |
+| Real-store/native acceptance         | independent evidence lanes                                                | hosted PostgreSQL runs pass for landed PRs; full local merged regression interrupted, physical native/device and NetInfo unproven             |
+| Manual order/create product recovery | preserved independent candidates                                          | waiting for approved encrypted pending receipt policy; no duplicate workers or guessed retention                                              |
 
-Keep P0 highest priority. Continue major-module planning and run independent ready lanes while reviewing and merging. No fabricated parallelism: some flows are dependent on product policy and must stay staged. Full module means supported UI + contract/API + authorization + tests, not a claim of production readiness. 
+Keep P0 highest priority. Continue major-module planning and run independent ready lanes while reviewing and merging. No fabricated parallelism: some flows are dependent on product policy and must stay staged. Full module means supported UI + contract/API + authorization + tests, not a claim of production readiness.
