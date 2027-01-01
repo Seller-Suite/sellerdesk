@@ -1,4 +1,4 @@
-import { getStockHistory, type ApiClient } from '@repo/api-client';
+import { createScopedApiClient, getStockHistory, type ApiClient } from '@repo/api-client';
 import type { Permission, StockHistoryAccess, StockHistoryItem } from '@repo/contracts';
 import { Button, Text } from '@repo/ui';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -115,7 +115,7 @@ export function StockHistory({
   scopeKey: string;
   permissions: readonly Permission[];
   authorizationVisit: PrivateReadVisit;
-  /** Optional imperative proof for a staged caller; the existing inventory host supplies none. */
+  /** Exact read opening supplied by the actual Inventory host or a guarded linked caller. */
   isReadCurrent?: () => boolean;
   onBack: () => void;
 }) {
@@ -129,6 +129,8 @@ export function StockHistory({
   );
   // The applied window belongs to this view only; changing it starts a new query with no cursor.
   const [dateWindow, setDateWindow] = useState<StockHistoryWindow>({});
+  const latestDate = useRef(0);
+  const [dateGeneration, setDateGeneration] = useState(0);
   const { from, to } = dateWindow;
   const queryKey = useMemo(
     () => [
@@ -138,8 +140,9 @@ export function StockHistory({
       variantId ?? null,
       from ?? null,
       to ?? null,
+      ...(isReadCurrent ? [dateGeneration] : []),
     ],
-    [scopeKey, instance, variantId, from, to]
+    [scopeKey, instance, variantId, from, to, isReadCurrent, dateGeneration]
   );
   const query = useInfiniteQuery({
     queryKey,
@@ -148,16 +151,20 @@ export function StockHistory({
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       try {
-        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
-          throw new Error('Stock history read retired.');
+        const live = () =>
+          !signal.aborted &&
+          authorizationVisit.isCurrent() &&
+          (!isReadCurrent || (isReadCurrent() && latestDate.current === dateGeneration));
+        if (isReadCurrent && !live()) throw new Error('Stock history read retired.');
+        const transport = isReadCurrent ? createScopedApiClient(client, live) : client;
+        if (!transport) throw new Error('Stock history read unavailable.');
         const page = await getStockHistory(
-          client,
+          transport,
           workspaceId,
           { limit: HISTORY_PAGE_SIZE, variantId, from, to, cursor: pageParam },
           { signal }
         );
-        if (isReadCurrent && (signal.aborted || !isReadCurrent()))
-          throw new Error('Stock history read retired.');
+        if (isReadCurrent && !live()) throw new Error('Stock history read retired.');
         // The returned rows must belong to the chosen variant as well as the server-verified workspace.
         if (
           variantId &&
@@ -207,7 +214,7 @@ export function StockHistory({
     authorizationVisit.isCurrent() &&
     !accessLost &&
     registration.current === renderToken &&
-    (isReadCurrent?.() ?? true);
+    (!isReadCurrent || (isReadCurrent() && latestDate.current === dateGeneration));
   const pages = query.data?.pages ?? [];
   // A newly redacted page must also redact previously loaded pages. The current route permission
   // set may narrow, never widen, the permissions reported by every returned page.
@@ -274,7 +281,13 @@ export function StockHistory({
             </Text>
             <StockHistoryDateFilter
               onApply={(nextWindow) => {
-                if (isCurrent()) setDateWindow(nextWindow);
+                if (!isCurrent()) return;
+                if (isReadCurrent) {
+                  if (nextWindow.from === from && nextWindow.to === to) return;
+                  // Retire prior date-bound callbacks and a held credential before the new window commits.
+                  setDateGeneration(++latestDate.current);
+                }
+                setDateWindow(nextWindow);
               }}
             />
             <Text className="text-muted-foreground">
