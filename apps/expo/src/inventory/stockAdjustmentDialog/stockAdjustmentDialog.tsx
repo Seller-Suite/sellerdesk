@@ -39,6 +39,8 @@ export type StockAdjustmentDialogProps = {
   /** The host must still hold that proof as current, synchronously, at the moment of the write. */
   isCapabilityCurrent: (capability: StockAdjustmentCapability) => boolean;
   onClose: () => void;
+  /** Leaves the dialog for the read-only movement ledger; offered only while an earlier attempt blocks a new adjustment. */
+  onViewHistory?: () => void;
   onConfirmed: (
     outcome: Extract<StockAdjustmentSubmissionResult, { status: 'confirmed' }>['outcome']
   ) => void;
@@ -58,6 +60,21 @@ function hasScopedInput(context: StockAdjustmentSubmissionContext) {
   );
 }
 
+type StockAdjustmentReceipt = Extract<
+  StockAdjustmentSubmissionResult,
+  { status: 'confirmed' }
+>['outcome'];
+
+/** Plain-language receipt from the server's own answer: the recorded movement and current stock, and whether this was a replay. */
+function describeStockAdjustmentReceipt({ adjustment, variant, replayed }: StockAdjustmentReceipt) {
+  const signed = adjustment.quantity > 0 ? `+${adjustment.quantity}` : String(adjustment.quantity);
+  const { onHand, available } = variant.stock;
+  const replay = replayed
+    ? ' The server returned the movement it had already recorded for this adjustment; nothing was applied twice.'
+    : '';
+  return `Recorded movement ${signed}. Current stock: ${onHand} on hand, ${available} available.${replay}`;
+}
+
 const messages: Partial<Record<Status, string>> = {
   denied: 'Stock adjustment is unavailable for this session. Reopen after access is verified.',
   stockConflict:
@@ -66,7 +83,7 @@ const messages: Partial<Record<Status, string>> = {
   ambiguous:
     'We could not confirm whether the adjustment saved. Retry this same adjustment only; do not create another.',
   reconcile:
-    'An earlier adjustment may have saved. Verify the movement before starting another adjustment.',
+    'An earlier adjustment of this variant may have saved. New adjustments stay blocked until that outcome is confirmed; check the movement history.',
   confirmed: 'Stock adjustment confirmed.',
   completed: 'This adjustment is already complete.',
   inactive: 'This adjustment is no longer available.',
@@ -79,6 +96,7 @@ function DialogBody({
   owner,
   context,
   onClose,
+  onViewHistory,
   onConfirmed,
   isCapabilityCurrent,
   refreshCapability,
@@ -88,6 +106,7 @@ function DialogBody({
     owner.needsReconciliation(context.scope) ? 'reconcile' : 'ready'
   );
   const [proofFailed, setProofFailed] = useState(false);
+  const [receipt, setReceipt] = useState<StockAdjustmentReceipt>();
   const registration = useRef<{ token: object; actions?: Actions } | null>(null);
   const pending = useRef(false);
   const mounted = useRef(false);
@@ -164,15 +183,38 @@ function DialogBody({
           return;
         }
       }
+      // Key generation is synchronous but may retire the visit; verify again at the dispatch boundary.
+      try {
+        allowed = Boolean(proven && isCapabilityCurrent(proven));
+      } catch {
+        allowed = false;
+      }
+      if (!mounted.current || !registration.current) return;
+      if (!allowed) {
+        setProofFailed(true);
+        setStatus(previous);
+        return;
+      }
       const result = retry
         ? await current.actions.retry()
         : await current.actions.submit(draft!, key!);
       if (!mounted.current || !registration.current) return;
       setStatus(result.status);
-      if (result.status === 'confirmed') onConfirmed(result.outcome);
+      if (result.status === 'confirmed') {
+        setReceipt(result.outcome);
+        onConfirmed(result.outcome);
+      }
     } finally {
       pending.current = false;
     }
+  }
+
+  /** Leaves for the ledger without sending anything; the coordinator keeps blocking this variant. */
+  function viewHistory() {
+    if (registration.current?.token !== token || !onViewHistory) return;
+    owner.sync(null);
+    registration.current = null;
+    onViewHistory();
   }
 
   const visibleStatus =
@@ -205,6 +247,11 @@ function DialogBody({
               {messages[visibleStatus]}
             </Banner>
           ) : null}
+          {visibleStatus === 'confirmed' && receipt ? (
+            <Text accessibilityLiveRegion="polite" variant="bodyCompact">
+              {describeStockAdjustmentReceipt(receipt)}
+            </Text>
+          ) : null}
           {proofFailed ? (
             <Banner tone="info">
               Could not verify your current access and stock, so nothing was sent. Try again.
@@ -223,6 +270,9 @@ function DialogBody({
           variant="secondary"
           onPress={close}
         />
+        {visibleStatus === 'reconcile' && onViewHistory ? (
+          <Button label="View movement history" onPress={viewHistory} />
+        ) : null}
         {status === 'ambiguous' && eligible ? (
           <Button label="Retry same adjustment" onPress={() => void submit(true)} />
         ) : null}

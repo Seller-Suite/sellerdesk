@@ -352,6 +352,18 @@ function ScopedStockWorkspace({
       {adjustment && opening ? (
         <StockAdjustmentMount
           owner={adjustment.owner}
+          connection={adjustment.connection}
+          isHostCurrent={isCurrent}
+          onViewHistory={
+            actions?.onViewHistory
+              ? (variantId) => {
+                  const variant = loaded.find((candidate) => candidate.id === variantId);
+                  if (!isCurrent() || !variant) return;
+                  setOpening(undefined);
+                  actions.onViewHistory?.(variant);
+                }
+              : undefined
+          }
           openId={opening.openId}
           variantId={opening.variantId}
           variant={loaded.find((candidate) => candidate.id === opening.variantId)}
@@ -452,6 +464,7 @@ export function StockWorkspace({
       adjustment={
         adjustment && {
           owner: adjustment.owner,
+          connection: adjustment.connection,
           userId: data.user.id,
           sessionId: data.session.id,
           permissions: selectedWorkspace.permissions,
