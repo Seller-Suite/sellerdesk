@@ -3,8 +3,9 @@ import {
   API_ERROR_CODES,
   CUSTOMER_DIRECTORY_ROUTE,
   customerDirectoryListBodySchema,
+  roleHasPermission,
 } from '@repo/contracts';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 
@@ -23,6 +24,7 @@ import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
 import {
   CUSTOMER_DIRECTORY_MAX_BODY_BYTES,
   CUSTOMER_DIRECTORY_MESSAGE,
+  CUSTOMER_DIRECTORY_ORDERS_PERMISSION,
   CUSTOMER_DIRECTORY_READ_PERMISSION,
 } from './constants';
 import { CustomerDirectoryError } from './errors';
@@ -44,6 +46,40 @@ export function createCustomerDirectoryRoutes({
   listCustomers,
   readCustomer,
 }: Dependencies) {
+  /** A repeatable-read snapshot may outlive the actor. Recheck the original header-bound user and
+   * active member before releasing private rows, including any order data the snapshot contains. */
+  async function authorizeResponse(c: Context<WorkspaceContext>, includesOrders = false) {
+    const userId = c.get('user').id;
+    const { workspaceId, memberId, role, permissions } = c.get('workspace');
+    const current = await getSessionUser(c.req.raw.headers);
+    if (current?.id !== userId) {
+      return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+    }
+    const membership = await findMembership(workspaceId, userId);
+    // A sign-out or account change can happen while the final membership lookup waits.
+    if ((await getSessionUser(c.req.raw.headers))?.id !== userId) {
+      return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+    }
+    if (membership?.memberId !== memberId) {
+      return jsonError(
+        c,
+        404,
+        API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+        AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+      );
+    }
+    if (
+      membership.role !== role ||
+      !roleHasPermission(membership.role, CUSTOMER_DIRECTORY_READ_PERMISSION) ||
+      (includesOrders &&
+        (!permissions.includes(CUSTOMER_DIRECTORY_ORDERS_PERMISSION) ||
+          !roleHasPermission(membership.role, CUSTOMER_DIRECTORY_ORDERS_PERMISSION)))
+    ) {
+      return jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, CUSTOMER_DIRECTORY_MESSAGE.forbidden);
+    }
+    return null;
+  }
+
   return new Hono<WorkspaceContext>()
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/${CUSTOMER_DIRECTORY_ROUTE}`)
     .onError((error, c) => {
@@ -111,15 +147,15 @@ export function createCustomerDirectoryRoutes({
       }),
       async (c) => {
         const { workspaceId, memberId, permissions } = c.get('workspace');
-        return c.json(
-          await listCustomers({
-            workspaceId,
-            memberId,
-            userId: c.get('user').id,
-            permissions,
-            body: c.req.valid('json'),
-          })
-        );
+        const page = await listCustomers({
+          workspaceId,
+          memberId,
+          userId: c.get('user').id,
+          permissions,
+          body: c.req.valid('json'),
+        });
+        const refusal = await authorizeResponse(c);
+        return refusal ?? c.json(page);
       }
     )
     .get('/:customerId', async (c) => {
@@ -128,14 +164,14 @@ export function createCustomerDirectoryRoutes({
         return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, CUSTOMER_DIRECTORY_MESSAGE.notFound);
       }
       const { workspaceId, memberId, permissions } = c.get('workspace');
-      return c.json(
-        await readCustomer({
-          workspaceId,
-          memberId,
-          userId: c.get('user').id,
-          permissions,
-          customerId: customerId.data,
-        })
-      );
+      const detail = await readCustomer({
+        workspaceId,
+        memberId,
+        userId: c.get('user').id,
+        permissions,
+        customerId: customerId.data,
+      });
+      const refusal = await authorizeResponse(c, detail.orders !== null);
+      return refusal ?? c.json(detail);
     });
 }
