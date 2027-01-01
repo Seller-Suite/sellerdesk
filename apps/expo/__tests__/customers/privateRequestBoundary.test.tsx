@@ -12,6 +12,7 @@ const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const USER = 'TEST-ONLY-user';
 const mockWorkspace = { id: WORKSPACE, permissions: ['inbox.read'] };
 
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
 }));

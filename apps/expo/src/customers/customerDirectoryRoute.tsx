@@ -1,6 +1,7 @@
 import { useApiClient } from '@repo/api-client';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
@@ -8,7 +9,7 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { CustomerDirectoryScreen } from './customerDirectoryScreen';
 import { createCustomerDirectoryReader } from './reader';
-import type { CustomerDirectoryScope } from './types';
+import type { CustomerDirectoryScope, CustomerOrderNavigator } from './types';
 
 /** Counts a client change as a new revision, so a swapped API client retires the whole visit. */
 function useClientRevision<Client>(client: Client): number {
@@ -19,12 +20,50 @@ function useClientRevision<Client>(client: Client): number {
 }
 
 /**
+ * A focus transition synchronously retires the previous generation, even if React batches the
+ * blur and refocus into one focused render. A press must belong to the latest committed generation.
+ */
+function useRouteFocus() {
+  const live = useRef({ focused: false, generation: 0 });
+  const [committed, setCommitted] = useState({ focused: false, generation: 0 });
+  useFocusEffect(
+    useCallback(() => {
+      const transition = (focused: boolean) => {
+        if (live.current.focused === focused) return;
+        const next = { focused, generation: live.current.generation + 1 };
+        live.current = next;
+        setCommitted(next);
+      };
+      transition(true);
+      return () => transition(false);
+    }, [])
+  );
+  const isFocused = useCallback(
+    (generation: number | undefined) =>
+      live.current.focused && live.current.generation === generation,
+    []
+  );
+  return { ...committed, isFocused };
+}
+
+/**
  * Mounts the customer directory for one coherent session, client, workspace and permission set. Nothing may be read
  * while the session is pending, refetching or errored, or the workspace selection is pending, or when the session's user and id disagree or
  * are absent; a missing session is never claimed as signed out here.
  */
 export function CustomerDirectoryRoute() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const {
+    focused: screenFocused,
+    generation: screenFocusGeneration,
+    isFocused: isScreenFocused,
+  } = useRouteFocus();
+  // Opens the existing order detail route, which checks the session, workspace and order permission itself.
+  const navigateToOrder = useCallback<CustomerOrderNavigator>(
+    (href) => router.push(href),
+    [router]
+  );
   const client = useApiClient();
   const clientRevision = useClientRevision(client);
   const reader = useMemo(() => createCustomerDirectoryReader(client), [client]);
@@ -56,6 +95,10 @@ export function CustomerDirectoryRoute() {
       ready={ready}
       reader={reader}
       onAccessLost={refreshAuthorization}
+      navigateToOrder={navigateToOrder}
+      screenFocused={screenFocused}
+      screenFocusGeneration={screenFocusGeneration}
+      isScreenFocused={isScreenFocused}
     />
   );
 }

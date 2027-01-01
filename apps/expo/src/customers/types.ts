@@ -7,6 +7,8 @@ import type {
   Permission,
 } from '@repo/contracts';
 
+import type { CUSTOMER_RECENT_ORDER_ROUTE } from './constants';
+
 export type CustomerListItem = CustomerDirectoryItem;
 
 /** One page of customers; `nextCursor` is null on the last page. */
@@ -52,3 +54,25 @@ export type CustomerDirectoryScope = {
 
 /** A refusal (401, 403 or 404) closes the directory; anything else is a transient, retryable failure. */
 export type CustomerFailureKind = 'forbidden' | 'failed';
+
+/** The existing order detail route with the order id as its only parameter; nothing else may travel in the URL. */
+export type CustomerRecentOrderHref = {
+  pathname: typeof CUSTOMER_RECENT_ORDER_ROUTE;
+  params: { orderId: string };
+};
+
+/** Opens the existing order detail route; the directory calls it only after every current-visit check passed. */
+export type CustomerOrderNavigator = (href: CustomerRecentOrderHref) => void;
+
+export type RecentOrderOpenRequest = {
+  orderId: string;
+  scope: CustomerDirectoryScope;
+  /** The customer whose profile is selected now. */
+  selectedId: string | null;
+  /** The profile read for the selected customer. */
+  detail: { isSuccess: boolean; isFetching: boolean; data: CustomerDetail | undefined };
+  /** False for a retired, refused or superseded render, so a retained callback does nothing. */
+  isCurrent: () => boolean;
+  /** False while another screen (such as an order already opened from here) is on top. */
+  screenFocused: boolean;
+};

@@ -11,6 +11,8 @@ import { TEST_CUSTOMER_ID, TEST_DETAIL, TEST_LIST_PAGE } from '../utils/customer
 // Deliver query notifications synchronously so no timer-driven update lands between tests outside act.
 notifyManager.setScheduler((callback) => callback());
 
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+
 let mockWorkspace: { id: string; permissions: string[] } | undefined;
 let mockSelectionReady: boolean;
 let mockUserId: string | undefined;

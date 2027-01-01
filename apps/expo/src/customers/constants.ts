@@ -10,6 +10,12 @@ export const CUSTOMER_DIRECTORY_PERMISSIONS = ['inbox.read'] as const;
 /** The one permission that shows the erasure impact review on a profile; the server decides again on every read. */
 export const CUSTOMER_ERASURE_REVIEW_PERMISSION = 'customers.erase' satisfies Permission;
 
+/** The existing permission the order detail route requires; the directory opens an order only when the workspace grants it. */
+export const CUSTOMER_RECENT_ORDER_PERMISSION = 'orders.read' satisfies Permission;
+
+/** The existing Expo Router order detail route (`src/app/(workspace)/orders/[orderId].tsx`); it re-authorizes on its own. */
+export const CUSTOMER_RECENT_ORDER_ROUTE = '/orders/[orderId]' as const;
+
 export const CUSTOMER_SEARCH_MIN = CUSTOMER_DIRECTORY_SEARCH_MIN;
 export const CUSTOMER_SEARCH_MAX = CUSTOMER_DIRECTORY_SEARCH_MAX;
 /** The field limit counts UTF-16 units (an emoji is two); the real limit is CUSTOMER_SEARCH_MAX code points, checked on submit. */
