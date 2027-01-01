@@ -188,7 +188,12 @@ function createServer() {
     const method = init?.method ?? 'GET';
     if (api === 'api' && workspaces === 'workspaces' && method === 'GET') {
       if (workspaceId === ACME && route === 'business-settings') {
-        return Response.json(businessSettingsResponseSchema.parse({ settings: { ...settings } }));
+        return Response.json(
+          businessSettingsResponseSchema.parse({
+            settings: { ...settings },
+            actorMemberId: uuid(41),
+          })
+        );
       }
       if (route === 'members/management') return roster(workspaceId);
     }

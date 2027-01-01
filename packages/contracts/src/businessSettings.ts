@@ -74,6 +74,8 @@ function clearableField<Schema extends z.ZodType>(schema: Schema) {
 export const updateBusinessSettingsInputSchema = z
   .strictObject({
     expectedVersion: businessSettingsVersionSchema,
+    /** Optional narrowing assertion for clients that hold a current actor receipt; never grants permission. */
+    expectedMemberId: z.uuid().optional(),
     name: z
       .string(BUSINESS_NAME_MESSAGE)
       .trim()
@@ -156,7 +158,11 @@ export const businessSettingsSchema = z.object({
 export type BusinessSettings = z.infer<typeof businessSettingsSchema>;
 
 /** The body of GET and of a successful PATCH on the business settings route. */
-export const businessSettingsResponseSchema = z.object({ settings: businessSettingsSchema });
+export const businessSettingsResponseSchema = z.object({
+  settings: businessSettingsSchema,
+  /** Server-attested authorized member. Optional for older clients/servers; strict consumers require it. */
+  actorMemberId: z.uuid().optional(),
+});
 export type BusinessSettingsResponse = z.infer<typeof businessSettingsResponseSchema>;
 
 /**

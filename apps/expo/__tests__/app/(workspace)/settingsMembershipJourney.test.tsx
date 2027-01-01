@@ -11,6 +11,7 @@ import {
   businessSettingsResponseSchema,
   memberManagementResponseSchema,
   updateBusinessSettingsInputSchema,
+  workspaceWriteCapabilitiesSchema,
   WorkspaceRole,
   type Permission,
   type WorkspaceListItem,
@@ -29,7 +30,7 @@ import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext
 import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
-import { modalPropsAround } from '../../utils/fakeBrowser';
+import { installFakeBrowser } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
 
@@ -146,11 +147,18 @@ function createServer() {
     Response.json({ error: { code, message: 'TEST-ONLY refusal' } }, { status });
   /** The current synthetic settings row as the contract-validated response body. */
   const settingsResponse = () =>
-    Response.json(businessSettingsResponseSchema.parse({ settings: { ...state.settings } }));
+    Response.json(
+      businessSettingsResponseSchema.parse({
+        settings: { ...state.settings },
+        actorMemberId: uuid(41),
+      })
+    );
 
   /** Applies a validated change to the synthetic row, or answers the stale-version refusal. */
   function applyPatch(body: unknown): Response {
-    const { expectedVersion, ...changes } = updateBusinessSettingsInputSchema.parse(body);
+    const { expectedVersion, expectedMemberId, ...changes } =
+      updateBusinessSettingsInputSchema.parse(body);
+    if (expectedMemberId !== uuid(41)) return refusal(404, 'workspace_not_found');
     if (expectedVersion !== state.settings.version) {
       return refusal(409, 'settings_version_conflict');
     }
@@ -209,6 +217,20 @@ function createServer() {
         }
       }
       if (route === 'members/management' && method === 'GET') return roster(workspaceId);
+      // The current-member proof a save asks for; it names this member and the permissions they hold now.
+      if (workspaceId === ACME && route === 'write-capabilities' && method === 'GET') {
+        return Response.json(
+          workspaceWriteCapabilitiesSchema.parse({
+            workspaceId: ACME,
+            memberId: uuid(41),
+            currency: 'INR',
+            permissions: OWNER_PERMISSIONS,
+            canCreateOrder: false,
+            canCreateProduct: false,
+            canAdjustStock: false,
+          })
+        );
+      }
     }
     state.unexpected.push(`${method} ${url.pathname}`);
     return refusal(404, 'not_found');
@@ -331,16 +353,33 @@ const cachedPrivateKeys = () =>
     .map((query) => String(query.queryKey[0]))
     .filter((root) => root === 'business-settings' || root === 'workspace-member-management');
 
+/** Waits for the current-member check a first edit starts, so Save is offered. */
+const waitForProof = () =>
+  waitFor(() => expect(screen.queryByText(SETTINGS_COPY.accessChecking)).toBeNull());
+
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
+const originalWindow = (globalThis as { window?: unknown }).window;
+let browser: ReturnType<typeof installFakeBrowser> | undefined;
+/** Runs the rest of a test as a browser: editing is offered on web only, since nothing proves a device's connection. */
+function goWeb() {
+  browser = installFakeBrowser();
+  (globalThis as { window?: unknown }).window = {
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+  };
+}
 beforeEach(() => {
   jest.clearAllMocks();
+  browser = undefined;
   server = createServer();
   queryClient = createTestQueryClient();
   mockSession = buildSession();
   setWorkspaces = () => undefined;
 });
 afterEach(() => {
+  browser?.restore();
+  (globalThis as { window?: unknown }).window = originalWindow;
   // Nothing outside the synthetic server was reached, no member or account write was sent, and no email was requested.
   expect(server.state.unexpected).toEqual([]);
   expect(
@@ -370,6 +409,7 @@ describe.each([
   beforeEach(() => Dimensions.set(buildWindow(width)));
 
   it('walks Business settings → Team → Account on the real provider and client, leaving no private data behind', async () => {
+    goWeb();
     await openJourney('business-settings');
 
     // Business settings: one authorised, uncached read of the selected workspace.
@@ -379,6 +419,7 @@ describe.each([
 
     // An invalid draft is announced, sends nothing, and is not carried to the next screen.
     await fireEvent.changeText(field('Business name'), '');
+    await waitForProof();
     await fireEvent.press(screen.getByRole('button', { name: SETTINGS_COPY.save }));
     expect(await screen.findByText(SETTINGS_COPY.checkFields)).toBeOnTheScreen();
     const message = String(field('Business name').props.accessibilityHint).replace(
@@ -434,15 +475,17 @@ describe.each([
     expect(screen.getByRole('button', { name: SETTINGS_COPY.discard })).toBeDisabled();
   });
 
-  it('closes the discard confirmation on the native back request and keeps the draft', async () => {
+  it("closes the discard confirmation on the dialog's escape request and keeps the draft", async () => {
+    goWeb();
     await openJourney('business-settings');
     await screen.findByDisplayValue('TEST-ONLY Business');
     await fireEvent.changeText(field('Business name'), 'Draft name');
+    await waitForProof();
     await fireEvent.press(screen.getByRole('button', { name: SETTINGS_COPY.discard }));
 
     const dialog = await screen.findByLabelText(SETTINGS_COPY.discardTitle);
     expect(dialog).toHaveProp('accessibilityViewIsModal', true);
-    await act(async () => (modalPropsAround(dialog).onRequestClose as () => void)());
+    await fireEvent(dialog, 'accessibilityEscape');
     expect(screen.queryByLabelText(SETTINGS_COPY.discardTitle)).toBeNull();
     expect(screen.getByDisplayValue('Draft name')).toBeOnTheScreen();
 
@@ -484,9 +527,11 @@ describe.each([
 
   describe('when authorisation is withdrawn under an open screen', () => {
     it('drops an unsaved settings draft on a revoked permission, and a restored one starts from the server, not the draft', async () => {
+      goWeb();
       await openJourney('business-settings');
       await screen.findByDisplayValue('TEST-ONLY Business');
       await fireEvent.changeText(field('Business name'), 'Unsaved draft');
+      await waitForProof();
 
       await act(async () => setWorkspaces(buildWorkspaces(TEAM_ONLY_PERMISSIONS)));
       expect(await screen.findByText(SETTINGS_COPY.denied)).toBeOnTheScreen();
@@ -577,11 +622,14 @@ describe.each([
   });
 
   describe('saving', () => {
+    beforeEach(goWeb);
+
     it('keeps saving paused after a lost answer, sends the change once, and shows what the server holds only after a reload', async () => {
       server.state.patchMode = 'lost';
       await openJourney('business-settings');
       await screen.findByDisplayValue('TEST-ONLY Business');
       await fireEvent.changeText(field('Business name'), 'TEST-ONLY Renamed');
+      await waitForProof();
       await fireEvent.press(screen.getByRole('button', { name: SETTINGS_COPY.save }));
 
       expect(await screen.findByText(SETTINGS_COPY.unknownTitle)).toBeOnTheScreen();
@@ -605,6 +653,7 @@ describe.each([
       await openJourney('business-settings');
       await screen.findByDisplayValue('TEST-ONLY Business');
       await fireEvent.changeText(field('Business name'), 'TEST-ONLY Renamed');
+      await waitForProof();
       await fireEvent.press(screen.getByRole('button', { name: SETTINGS_COPY.save }));
 
       await waitFor(() =>
@@ -635,6 +684,7 @@ describe.each([
       server.state.settings.name = 'TEST-ONLY Changed elsewhere';
       server.state.settings.version = versionAfter(50);
       await fireEvent.changeText(field('Business name'), 'TEST-ONLY My edit');
+      await waitForProof();
       await fireEvent.press(screen.getByRole('button', { name: SETTINGS_COPY.save }));
 
       expect(await screen.findByText(SETTINGS_COPY.conflictTitle)).toBeOnTheScreen();

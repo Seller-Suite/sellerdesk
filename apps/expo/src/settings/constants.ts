@@ -6,6 +6,14 @@ export const BUSINESS_SETTINGS_QUERY_KEY = 'business-settings';
 /** Permission the settings need; the same one the API enforces. */
 export const BUSINESS_SETTINGS_PERMISSION = 'workspace.settings';
 
+/**
+ * Whether editing is proven on a device. Nothing in this app feeds a real connectivity signal on iOS or Android yet,
+ * and the query client's default online state is not proof, so the profile stays read-only there. Keep this false
+ * until the native connectivity provider is active and its device behaviour and owner approval are recorded; the
+ * browser's own events make web provable.
+ */
+export const BUSINESS_SETTINGS_NATIVE_EDIT_PROVEN = false;
+
 /** How the seller's text inputs are set up, in display order. Required fields cannot be cleared. */
 export const BUSINESS_SETTINGS_FIELDS: readonly {
   name: BusinessSettingsEditableField;
@@ -100,4 +108,14 @@ export const BUSINESS_SETTINGS_STRINGS = {
   taxIdSaved: 'A tax ID is saved. SellerDesk does not check it or apply GST rules.',
   emailMissing: 'No company email is saved.',
   emailSaved: 'A company email is saved.',
+  editUnavailableDevice:
+    'Editing the business profile is not available on this device yet. You can review the saved settings here.',
+  accessChecking: 'Checking that you can edit these settings…',
+  accessUnconfirmed:
+    'We could not confirm that you can edit these settings right now. Your changes are still here, and nothing was sent.',
+  accessRecheck: 'Check again',
+  notSentAccess:
+    'Nothing was sent because your access to these settings could not be confirmed. Your changes are still here, so you can try again.',
+  reloadNotConfirmed:
+    'The latest settings were not loaded because your access could not be confirmed. Try again in a moment.',
 } as const;

@@ -1,7 +1,12 @@
 import { zValidator } from '@hono/zod-validator';
-import { API_ERROR_CODES, updateBusinessSettingsInputSchema } from '@repo/contracts';
+import {
+  API_ERROR_CODES,
+  permissionsForRole,
+  updateBusinessSettingsInputSchema,
+} from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 
+import { AUTH_MESSAGES } from '../../middleware/constants';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
 import { requirePermission } from '../../middleware/requirePermission';
@@ -41,13 +46,31 @@ export function createBusinessSettingsRoutes({
   updateBusinessSettings,
 }: BusinessSettingsDependencies) {
   const path = `${WORKSPACES_BASE_PATH}/:workspaceId/${BUSINESS_SETTINGS_ROUTE_SEGMENT}`;
+  /** After the locked operation, revalidate the original actor before releasing its private response. */
+  async function responseRefusal(c: Context<WorkspaceContext>, actor: SettingsActor) {
+    const membership = await findMembership(actor.workspaceId, actor.actorUserId);
+    const freshUser = await getSessionUser(c.req.raw.headers);
+    if (freshUser?.id !== actor.actorUserId) {
+      return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+    }
+    if (membership?.memberId !== actor.actorMemberId) return refuse(c, 'not_found');
+    if (
+      membership.role !== c.get('workspace').role ||
+      !permissionsForRole(membership.role).includes(BUSINESS_SETTINGS_PERMISSION)
+    )
+      return refuse(c, 'forbidden');
+    return undefined;
+  }
   return new Hono<WorkspaceContext>()
     .use(path, requireAuth(getSessionUser), requireWorkspace(findMembership))
     .use(path, requirePermission(BUSINESS_SETTINGS_PERMISSION))
     .get(path, async (c) => {
-      const result = await readBusinessSettings(toActor(c));
+      const actor = toActor(c);
+      const result = await readBusinessSettings(actor);
       if (result.status !== 'ok') return refuse(c, result.status);
-      return c.json({ settings: result.settings }, 200);
+      const retired = await responseRefusal(c, actor);
+      if (retired) return retired;
+      return c.json({ settings: result.settings, actorMemberId: actor.actorMemberId }, 200);
     })
     .patch(
       path,
@@ -65,10 +88,22 @@ export function createBusinessSettingsRoutes({
         return undefined;
       }),
       async (c) => {
-        const result = await updateBusinessSettings({
-          ...toActor(c),
-          input: c.req.valid('json'),
-        });
+        const actor = toActor(c);
+        const { expectedMemberId, ...input } = c.req.valid('json');
+        // Compare against the middleware-resolved actor; the transaction then re-checks and
+        // locks this exact member and user, not a subsequently recreated membership.
+        if (
+          expectedMemberId &&
+          expectedMemberId.toLowerCase() !== actor.actorMemberId.toLowerCase()
+        ) {
+          return refuse(c, 'not_found');
+        }
+        // Recheck the original user with this request's headers immediately before the transaction.
+        const freshUser = await getSessionUser(c.req.raw.headers);
+        if (freshUser?.id !== actor.actorUserId) {
+          return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+        }
+        const result = await updateBusinessSettings({ ...actor, input });
 
         if (result.status === 'conflict') {
           return jsonError(
@@ -81,7 +116,9 @@ export function createBusinessSettingsRoutes({
         if (result.status === 'forbidden' || result.status === 'not_found') {
           return refuse(c, result.status);
         }
-        return c.json({ settings: result.settings }, 200);
+        const retired = await responseRefusal(c, actor);
+        if (retired) return retired;
+        return c.json({ settings: result.settings, actorMemberId: actor.actorMemberId }, 200);
       }
     );
 }

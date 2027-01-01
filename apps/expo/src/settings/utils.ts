@@ -5,9 +5,14 @@ import {
   updateBusinessSettingsInputSchema,
   type BusinessSettings,
   type BusinessSettingsEditableField,
+  type WorkspaceWriteCapabilities,
 } from '@repo/contracts';
 
-import { BUSINESS_SETTINGS_STRINGS as STRINGS } from './constants';
+import {
+  BUSINESS_SETTINGS_NATIVE_EDIT_PROVEN,
+  BUSINESS_SETTINGS_PERMISSION,
+  BUSINESS_SETTINGS_STRINGS as STRINGS,
+} from './constants';
 import type {
   BusinessSettingsFieldErrors,
   BusinessSettingsFormValues,
@@ -114,4 +119,24 @@ export function describeSaveFailure(error: unknown): BusinessSettingsSaveFailure
     };
   }
   return { kind: 'unknown' };
+}
+
+/** Reports whether editing may be offered on this platform: always on web, and on a device only once its connectivity is proven. */
+export function isSettingsEditSupported(
+  platform: string,
+  nativeProven: boolean = BUSINESS_SETTINGS_NATIVE_EDIT_PROVEN
+): boolean {
+  return platform === 'web' || nativeProven;
+}
+
+/** Keeps a capability read only when it names this workspace and the member holds the settings permission; anything else is no proof. */
+export function toSettingsEditProof(
+  capability: WorkspaceWriteCapabilities | null | undefined,
+  workspaceId: string
+): WorkspaceWriteCapabilities | null {
+  if (!capability) return null;
+  const sameWorkspace = capability.workspaceId.toLowerCase() === workspaceId.toLowerCase();
+  return sameWorkspace && capability.permissions.includes(BUSINESS_SETTINGS_PERMISSION)
+    ? capability
+    : null;
 }

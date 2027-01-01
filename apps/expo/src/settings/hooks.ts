@@ -25,7 +25,8 @@ export function useBusinessSettings(
   scope: string,
   workspaceId: string,
   visit: PrivateReadVisit,
-  isAuthorized: () => boolean
+  isAuthorized: () => boolean,
+  bindMember: (memberId: string) => boolean
 ) {
   const client = useApiClient();
   const cache = useQueryClient();
@@ -54,9 +55,18 @@ export function useBusinessSettings(
       // The view, the visit and the authenticated scope must all still be live before the request leaves and before its answer is kept.
       if (!isLive()) throw new RetiredViewError();
       try {
-        const settings = await getBusinessSettings(client, workspaceId, { signal });
+        const receipt = await getBusinessSettings(client, workspaceId, {
+          signal,
+          includeActor: true,
+        });
         if (!isLive()) throw new RetiredViewError();
-        return settings;
+        // A same-user membership replacement cannot inherit a former member's private view or unknown write.
+        if (!bindMember(receipt.actorMemberId)) {
+          active.current = false;
+          visit.refuse();
+          throw new RetiredViewError();
+        }
+        return receipt;
       } catch (error) {
         // A refusal retires this visit even if the view that asked has already been replaced.
         if (isPrivateReadRefusal(error)) {

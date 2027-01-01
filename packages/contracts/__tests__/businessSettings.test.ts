@@ -106,6 +106,28 @@ describe('updateBusinessSettingsInputSchema', () => {
     }
   });
 
+  it('accepts an optional valid member assertion but requires a real editable change', () => {
+    const expectedMemberId = '11111111-1111-4111-8111-111111111111';
+    expect(
+      updateBusinessSettingsInputSchema.parse({
+        expectedVersion: VERSION,
+        expectedMemberId,
+        name: 'Asha',
+      })
+    ).toMatchObject({ expectedMemberId });
+    expect(
+      updateBusinessSettingsInputSchema.safeParse({ expectedVersion: VERSION, expectedMemberId })
+        .success
+    ).toBe(false);
+    expect(
+      updateBusinessSettingsInputSchema.safeParse({
+        expectedVersion: VERSION,
+        expectedMemberId: 'invalid',
+        name: 'Asha',
+      }).success
+    ).toBe(false);
+  });
+
   it('rejects a request that changes nothing', () => {
     const result = updateBusinessSettingsInputSchema.safeParse({ expectedVersion: VERSION });
     expect(result.success).toBe(false);

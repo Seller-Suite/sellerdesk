@@ -25,7 +25,11 @@ import {
   useUpdateBusinessSettings,
   type SaveGate,
 } from './hooks';
-import type { BusinessSettingsFieldErrors, BusinessSettingsFormValues } from './types';
+import type {
+  BusinessSettingsFieldErrors,
+  BusinessSettingsFormValues,
+  SettingsEditAccess,
+} from './types';
 import { buildSubmission, describeSaveFailure, isFormDirty, settingsToFormValues } from './utils';
 
 type Notice = { tone: 'error' | 'info' | 'success'; message: string };
@@ -39,8 +43,12 @@ type BusinessSettingsFormProps = {
   saveGate: SaveGate;
   /** Reports whether this mounted view and its visit are still current, so a late callback does nothing. */
   isCurrent: () => boolean;
-  /** Reloads the latest settings from the server and restarts the form from them. */
-  onReload: () => void;
+  /** The proof a save needs; a save is offered and sent only while it is current. */
+  access: SettingsEditAccess;
+  /** Tells the screen the seller has edited something, so it asks for the proof. */
+  onEditStart: () => void;
+  /** Reloads the latest settings, with fresh proof, and restarts the form from them. 'noProof' means the access could not be confirmed. */
+  onReload: () => Promise<'reloaded' | 'noProof' | 'notLoaded'>;
 };
 
 /** Names a country or currency code for the read-only fields; an unknown code is shown as it is. */
@@ -70,6 +78,8 @@ export function BusinessSettingsForm({
   visit,
   saveGate,
   isCurrent,
+  access,
+  onEditStart,
   onReload,
 }: BusinessSettingsFormProps) {
   // The settings this draft is based on. A background refresh must not move them, or a stale draft would pass the version check.
@@ -82,12 +92,14 @@ export function BusinessSettingsForm({
   const [hasConflict, setHasConflict] = useState(false);
   // This form instance's identity: false once it is replaced or closed, so its retained callbacks do nothing.
   const live = useRef(false);
+  // True only between the moment a save's request may leave and the moment its outcome is handled.
+  const isDispatching = useRef(false);
   useLayoutEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
-      // Closed while a save is in flight: its answer will never reach a form, so the outcome is unknown until the settings are reloaded.
-      if (saveGate.inFlight) saveGate.set({ unknown: true });
+      // Closed after a request may have left: its answer will never reach a form, so the outcome is unknown until the settings are reloaded.
+      if (saveGate.inFlight && isDispatching.current) saveGate.set({ unknown: true });
     };
   }, [saveGate]);
   // The gate is the synchronous one-flight lock and the unknown-outcome pause; rendered pending state lags a press, so it cannot stop a second dispatch. It is shared by every form of this visit.
@@ -113,17 +125,22 @@ export function BusinessSettingsForm({
 
   const isDirty = isFormDirty(settings, values);
   useUnsavedChangesGuard(isDirty);
+  // The first edit asks the screen for the proof; viewing alone never does.
+  useLayoutEffect(() => {
+    if (isDirty) onEditStart();
+  }, [isDirty, onEditStart]);
+  const isEditUnsupported = access.state === 'unsupported';
 
   /** Updates one field's text and clears its message, so an error does not outlive the edit that fixes it. */
   function changeField(field: keyof BusinessSettingsFormValues, text: string) {
-    if (saveGate.inFlight) return;
+    if (saveGate.inFlight || isEditUnsupported || !isLive()) return;
     advanceGeneration();
     setValues((current) => ({ ...current, [field]: text }));
     setErrors((current) => ({ ...current, [field]: undefined }));
     setNotice(undefined);
   }
 
-  /** Validates the draft with the shared contract, then saves it once; a failure leaves the draft untouched. */
+  /** Validates the draft with the shared contract, then saves it once against a fresh proof; a failure leaves the draft untouched. */
   function save() {
     // A save is dispatched only by the latest render's callback (current draft and base version), for the identity and visit this form was opened under, once at a time, and never after an unknown outcome.
     const isLatestRender =
@@ -139,53 +156,101 @@ export function BusinessSettingsForm({
       setNotice({ tone: 'error', message: STRINGS.checkFields });
       return;
     }
+    // Without a current proof nothing is sent; the draft stays as it is.
+    if (access.state !== 'ready') {
+      if (!isEditUnsupported) setNotice({ tone: 'error', message: STRINGS.notSentAccess });
+      return;
+    }
     setNotice(undefined);
     saveGate.set({ inFlight: true });
     const { generation, version } = latest.current;
-    mutation
-      .save({
-        request: submission.request,
-        // Checked again inside the mutation, right before the request leaves: the same form, draft generation, base version and live scope.
+    void dispatchSave(submission.request, generation, version);
+  }
+
+  /**
+   * Gets a fresh proof for this member, then sends the reviewed draft once, with the version it was loaded at. Right
+   * before the request leaves, the form, draft generation, base version, live scope and that exact proof must all
+   * still be current; when the answer arrives the proof must still be current too, or nothing of the answer is shown
+   * and saving stays paused until a fresh read.
+   */
+  async function dispatchSave(
+    request: Parameters<typeof mutation.save>[0]['request'],
+    generation: number,
+    version: string
+  ) {
+    let proof: Awaited<ReturnType<typeof access.refresh>> = null;
+    try {
+      proof = await access.refresh().catch(() => null);
+      // Nothing has been sent yet, so neither of these is a failure to show or an unknown outcome.
+      if (!isLive()) return;
+      if (!proof) {
+        setNotice({ tone: 'error', message: STRINGS.notSentAccess });
+        return;
+      }
+      if (
+        saveGate.unknown ||
+        latest.current.generation !== generation ||
+        latest.current.version !== version
+      ) {
+        return;
+      }
+      isDispatching.current = true;
+      const dispatchProof = proof;
+      const saved = await mutation.save({
+        request: { ...request, expectedMemberId: dispatchProof.memberId },
+        // Checked again inside the mutation, right before the request leaves: the same form, draft generation, base version, live scope and proof.
         canDispatch: () =>
           isLive() &&
           !saveGate.unknown &&
           latest.current.generation === generation &&
-          latest.current.version === version,
-      })
-      .then((saved) => {
-        if (!isLive()) return;
-        advanceGeneration(saved.version);
-        setSettings(saved);
-        setValues(settingsToFormValues(saved));
-        setNotice({ tone: 'success', message: STRINGS.saved });
-      })
-      .catch((error: unknown) => {
-        // Nothing was sent, so this is neither a failure to show nor an unknown outcome.
-        if (error instanceof StaleSaveError) return;
-        const failure = describeSaveFailure(error);
-        // Closed first, whether or not this form is still shown, and before the lock below opens.
-        if (failure.kind === 'unknown') saveGate.set({ unknown: true });
-        if (!isLive()) return;
-        if (failure.kind === 'conflict') {
-          setHasConflict(true);
-        } else if (failure.kind !== 'unknown') {
-          setErrors(failure.fieldErrors);
-          setNotice({ tone: 'error', message: failure.message });
-        }
-      })
-      .finally(() => {
-        saveGate.set({ inFlight: false });
+          latest.current.version === version &&
+          access.isCurrent(dispatchProof),
       });
+      if (!isLive()) return;
+      if (!access.isCurrent(proof)) {
+        // The write was answered but its authorization is no longer current: show nothing from the answer and pause until the latest is read with a fresh proof.
+        saveGate.set({ unknown: true });
+        return;
+      }
+      advanceGeneration(saved.version);
+      setSettings(saved);
+      setValues(settingsToFormValues(saved));
+      setNotice({ tone: 'success', message: STRINGS.saved });
+    } catch (error: unknown) {
+      // Nothing was sent, so this is neither a failure to show nor an unknown outcome.
+      if (error instanceof StaleSaveError) return;
+      if (isDispatching.current && !access.isCurrent(proof)) {
+        saveGate.set({ unknown: true });
+        return;
+      }
+      const failure = describeSaveFailure(error);
+      // Closed first, whether or not this form is still shown, and before the lock below opens.
+      if (failure.kind === 'unknown') saveGate.set({ unknown: true });
+      if (!isLive()) return;
+      if (failure.kind === 'conflict') {
+        setHasConflict(true);
+      } else if (failure.kind !== 'unknown') {
+        setErrors(failure.fieldErrors);
+        setNotice({ tone: 'error', message: failure.message });
+      }
+    } finally {
+      isDispatching.current = false;
+      saveGate.set({ inFlight: false });
+    }
   }
 
-  /** Reloads only when no save is in flight, so a reload can never overlap a write it might not show. */
-  function reload() {
+  /** Reloads only when no save is in flight, so a reload can never overlap a write it might not show; says so when access could not be confirmed. */
+  async function reload() {
     if (saveGate.inFlight || !isLive()) return;
-    onReload();
+    const outcome = await onReload();
+    if (outcome === 'noProof' && isLive()) {
+      setNotice({ tone: 'error', message: STRINGS.reloadNotConfirmed });
+    }
   }
 
   /** Puts the saved values back and clears every message. */
   function discard() {
+    if (saveGate.inFlight || !isLive() || latest.current.generation !== draftGeneration) return;
     advanceGeneration();
     setValues(settingsToFormValues(settings));
     setErrors({});
@@ -211,7 +276,22 @@ export function BusinessSettingsForm({
           <Button
             disabled={isSaving}
             label={STRINGS.conflictAction}
-            onPress={reload}
+            onPress={() => void reload()}
+            variant="secondary"
+          />
+        </View>
+      ) : null}
+      {isEditUnsupported ? <Banner tone="info">{STRINGS.editUnavailableDevice}</Banner> : null}
+      {isDirty && access.state === 'checking' ? (
+        <Banner tone="info">{STRINGS.accessChecking}</Banner>
+      ) : null}
+      {isDirty && !isOutcomeUnknown && access.state === 'unconfirmed' ? (
+        <View className="gap-3">
+          <Banner tone="error">{STRINGS.accessUnconfirmed}</Banner>
+          <Button
+            disabled={isSaving}
+            label={STRINGS.accessRecheck}
+            onPress={() => void access.refresh().catch(() => null)}
             variant="secondary"
           />
         </View>
@@ -232,7 +312,7 @@ export function BusinessSettingsForm({
               autoCapitalize={field.autoCapitalize}
               autoComplete={field.autoComplete}
               className={field.multiline ? 'h-28' : undefined}
-              editable={!isSaving}
+              editable={!isSaving && !isEditUnsupported}
               invalid={Boolean(errors[field.name])}
               keyboardType={field.keyboardType}
               multiline={field.multiline}
@@ -279,15 +359,15 @@ export function BusinessSettingsForm({
 
       <View className="flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <Button
-          disabled={!isDirty || mutation.isPending}
+          disabled={!isDirty || isSaving}
           label={STRINGS.discard}
           onPress={() => setIsConfirmingDiscard(true)}
           variant="secondary"
         />
         <Button
-          disabled={!isDirty || isOutcomeUnknown}
-          label={mutation.isPending ? STRINGS.saving : STRINGS.save}
-          loading={mutation.isPending}
+          disabled={!isDirty || isOutcomeUnknown || access.state !== 'ready'}
+          label={isSaving ? STRINGS.saving : STRINGS.save}
+          loading={isSaving}
           onPress={save}
         />
       </View>
