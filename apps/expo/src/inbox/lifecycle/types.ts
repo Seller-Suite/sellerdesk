@@ -12,3 +12,13 @@ export type InboxRefreshTarget = {
   refresh: (requestedAt: number | null) => Promise<unknown>;
   cancel: () => void;
 };
+
+/** The exact actor, workspace and permission set the mounted Inbox visit belongs to, compared with the selection proof. */
+export type InboxSelectionExpectation = {
+  userId: string;
+  sessionId: string;
+  client: object;
+  workspaceId: string;
+  permissionFingerprint: string;
+  generation: number;
+};
