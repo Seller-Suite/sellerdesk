@@ -52,6 +52,7 @@ export function useInboxFilters(
   return {
     applied: state.applied,
     generation: state.generation,
+    isGenerationCurrent: () => memory.getSnapshot().generation === state.generation,
     sheetSession: refused ? null : state.sheetSession,
     activeCount: countActiveInboxFilters(state.applied),
     editor: memory.getEditor(state.sheetSession),

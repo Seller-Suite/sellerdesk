@@ -26,7 +26,11 @@ export async function listInboxConversations(
   client: ApiClient,
   workspaceId: string,
   request: InboxConversationsRequest = {},
-  { signal, expectedMemberId }: { signal?: AbortSignal; expectedMemberId?: string } = {}
+  {
+    signal,
+    expectedMemberId,
+    isCurrent,
+  }: { signal?: AbortSignal; expectedMemberId?: string; isCurrent?: () => boolean } = {}
 ): Promise<InboxConversationsPage> {
   const { limit, cursor, tab, q, channelId, from, to } =
     inboxConversationsRequestSchema.parse(request);
@@ -48,10 +52,29 @@ export async function listInboxConversations(
       init: { signal, cache: 'no-store' },
     }
   );
+  // Preserve the existing failure envelope classification. The authenticated
+  // transport already strips retired refusal bodies; only successful bodies need
+  // this extra input-generation/decode guard.
   if (!response.ok) {
     throw await toApiError(response);
   }
-  const page = inboxConversationsPageSchema.parse(await response.json());
+  const assertCurrent = () => {
+    if (signal?.aborted || isCurrent?.() === false) {
+      const error = new Error('Inbox read retired.');
+      error.name = 'AbortError';
+      throw error;
+    }
+  };
+  assertCurrent();
+  let page: InboxConversationsPage;
+  try {
+    const raw: unknown = await response.json();
+    assertCurrent();
+    page = inboxConversationsPageSchema.parse(raw);
+  } catch (error) {
+    assertCurrent();
+    throw error;
+  }
   if (
     expectedMemberId &&
     page.counts.currentMemberId.toLowerCase() !== expectedMemberId.toLowerCase()
