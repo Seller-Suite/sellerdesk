@@ -14,6 +14,7 @@ jest.mock('@repo/api-client', () => ({
 }));
 
 const WORKSPACE_ID = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
+const MEMBER_ID = 'e1111111-1111-4111-8111-111111111111';
 const CONVERSATION_ID = '5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 
 let queryClient: QueryClient;
@@ -29,6 +30,7 @@ async function renderProposalHook(state: { live: boolean; currentAttempt: number
     () =>
       useAiProposal({
         workspaceId: WORKSPACE_ID,
+        memberId: MEMBER_ID,
         conversationId: CONVERSATION_ID,
         scopeKey: 'scope',
         isLive: () => state.live,
@@ -109,6 +111,10 @@ describe('useAiProposal attempt guard', () => {
       await expect(result.current.mutateAsync(1)).resolves.toEqual({
         proposal: 'TEST-ONLY answer',
       });
+    });
+    expect(mockRequest.mock.calls[0]?.[2]).toEqual({
+      signal: expect.any(AbortSignal),
+      expectedMemberId: MEMBER_ID,
     });
   });
 });

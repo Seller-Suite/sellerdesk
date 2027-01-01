@@ -72,6 +72,7 @@ export function useAiCopilotIdentity(
     ready,
     authorized,
     workspaceId: selectedWorkspace?.id,
+    memberId: matchingProof ? validatedProof.data.memberId : undefined,
     permissions,
     isProofCurrent: () => ready && readProof(),
   };

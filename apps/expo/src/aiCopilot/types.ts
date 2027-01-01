@@ -12,6 +12,7 @@ export type AiCopilotActorProof = Pick<
 export type AiCopilotVisitScope = {
   scopeKey: string;
   workspaceId: string;
+  memberId: string;
   conversationId: string;
   permissions: readonly Permission[];
 };
@@ -41,5 +42,6 @@ export type AiCopilotIdentity = {
   /** Rechecks the original canonical proof against its live controller immediately before acting. */
   isProofCurrent: () => boolean;
   workspaceId: string | undefined;
+  memberId: string | undefined;
   permissions: readonly Permission[];
 };

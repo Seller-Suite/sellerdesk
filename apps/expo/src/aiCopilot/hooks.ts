@@ -10,6 +10,7 @@ let nextProposalVisitId = 0;
 
 type UseAiProposalOptions = {
   workspaceId: string;
+  memberId: string;
   conversationId: string;
   /** Identifies the authenticated scope for late refusal reporting; never stored in the opaque mutation key. */
   scopeKey: string;
@@ -32,6 +33,7 @@ type UseAiProposalOptions = {
  */
 export function useAiProposal({
   workspaceId,
+  memberId,
   conversationId,
   scopeKey,
   isLive,
@@ -84,7 +86,7 @@ export function useAiProposal({
         response = await requestAiProposal(
           client,
           { workspaceId, conversationId },
-          { signal: controller.signal }
+          { signal: controller.signal, expectedMemberId: memberId }
         );
       } catch (error) {
         // Reported from here, not from the observer, so a refusal that arrives after the panel is gone still counts.

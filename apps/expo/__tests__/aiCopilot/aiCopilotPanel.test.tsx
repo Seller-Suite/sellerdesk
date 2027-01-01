@@ -234,7 +234,10 @@ describe('AiCopilotPanel', () => {
     expect(await screen.findByLabelText(REPLY_LABEL)).toBeOnTheScreen();
     expect(mockRequest).toHaveBeenCalledTimes(1);
     expect(mockRequest.mock.calls[0]?.[1]).toEqual(scopeIds);
-    expect(mockRequest.mock.calls[0]?.[2]).toEqual({ signal: expect.any(AbortSignal) });
+    expect(mockRequest.mock.calls[0]?.[2]).toEqual({
+      signal: expect.any(AbortSignal),
+      expectedMemberId: MEMBER_A,
+    });
   });
 
   it('drops the old draft and callbacks on a same-session membership rebind', async () => {

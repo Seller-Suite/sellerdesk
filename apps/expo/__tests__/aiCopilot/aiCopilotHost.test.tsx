@@ -69,7 +69,8 @@ const OLD_TEXT = 'TEST-ONLY: private draft from the first opening';
 const NEW_TEXT = 'TEST-ONLY: draft from the second opening';
 
 /** Synthetic, deterministic proposals only; no model is ever called. */
-const replyBody = (text: string) => ({
+const replyBody = (text: string, memberId = mockMemberId) => ({
+  memberId,
   proposal: { kind: 'suggest_reply', scope, text },
   draftOnly: true,
   generatedAt,
@@ -84,6 +85,7 @@ const line = {
   availableQuantity: 4,
 };
 const draftOrderBody = (executable: boolean) => ({
+  memberId: mockMemberId,
   proposal: { kind: 'draft_order', scope, executable, lines: [line] },
   draftOnly: true,
   generatedAt,
@@ -251,7 +253,7 @@ describe('AiCopilotHost', () => {
     expect(mockSetString).not.toHaveBeenCalled();
   });
 
-  it('asks only for this conversation of this workspace, as one POST without a body', async () => {
+  it('asks only for this conversation of this workspace, as one POST bound to the active member', async () => {
     await render(host(), { wrapper: Wrapper });
     await openAssistant();
     await askForDraft();
@@ -259,10 +261,21 @@ describe('AiCopilotHost', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, init] = mockFetch.mock.calls[0]!;
     expect(new URL(String(url)).pathname).toBe(
-      `/api/workspaces/${WORKSPACE_ID}/ai-copilot/conversations/${CONVERSATION_ID}/proposals`
+      `/api/workspaces/${WORKSPACE_ID}/ai-copilot/conversations/${CONVERSATION_ID}/proposals/actor-bound`
     );
     expect(init).toMatchObject({ method: 'POST' });
-    expect(init?.body).toBeUndefined();
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedMemberId: MEMBER_A });
+    expect(mockSetString).not.toHaveBeenCalled();
+  });
+
+  it('never displays a proposal attested to a different member', async () => {
+    mockFetch.mockResolvedValue(Response.json(replyBody(OLD_TEXT, MEMBER_B)));
+    await render(host(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeOnTheScreen();
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy reply' })).toBeNull();
     expect(mockSetString).not.toHaveBeenCalled();
   });
 

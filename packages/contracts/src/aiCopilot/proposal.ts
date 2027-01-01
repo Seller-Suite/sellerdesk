@@ -61,6 +61,16 @@ export const aiCopilotProposalResponseSchema = z.strictObject({
   generatedAt: z.iso.datetime(),
 });
 
+/** A stale canonical visit may only narrow server authority, never supply it. */
+export const aiCopilotActorRequestSchema = z.strictObject({
+  expectedMemberId: z.uuid(),
+});
+
+/** The member is attested from server authority and must match the requesting canonical visit. */
+export const aiCopilotActorResponseSchema = aiCopilotProposalResponseSchema.extend({
+  memberId: z.uuid(),
+});
+
 export type AiCopilotScope = z.infer<typeof aiCopilotScopeSchema>;
 export type AiCopilotDraftLine = z.infer<typeof aiCopilotDraftLineSchema>;
 export type AiCopilotProposal = z.infer<typeof aiCopilotProposalSchema>;

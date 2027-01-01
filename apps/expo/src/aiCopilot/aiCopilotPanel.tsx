@@ -73,6 +73,7 @@ type ScopedPanelProps = AiCopilotVisitScope & {
 function ScopedAiCopilotPanel({
   scopeKey,
   workspaceId,
+  memberId,
   conversationId,
   ready,
   liveScope,
@@ -108,6 +109,7 @@ function ScopedAiCopilotPanel({
   const isAttemptCurrent = useCallback((attempt: number) => liveGeneration.current === attempt, []);
   const proposal = useAiProposal({
     workspaceId,
+    memberId,
     conversationId,
     scopeKey,
     isLive,
@@ -298,7 +300,7 @@ export function AiCopilotPanel({
   onAccessDenied,
   isHostCurrent,
 }: AiCopilotPanelProps) {
-  const { scopeKey, ready, authorized, workspaceId, permissions, isProofCurrent } =
+  const { scopeKey, ready, authorized, workspaceId, memberId, permissions, isProofCurrent } =
     useAiCopilotIdentity(conversationId, actorProof);
   const liveScope = useRef<string | null>(null);
 
@@ -310,7 +312,7 @@ export function AiCopilotPanel({
     };
   });
 
-  if (!scopeKey || !workspaceId) {
+  if (!scopeKey || !workspaceId || !memberId) {
     return <PanelMessage>{AI_COPILOT_STRINGS.LOADING_SCOPE}</PanelMessage>;
   }
   if (!authorized) {
@@ -325,6 +327,7 @@ export function AiCopilotPanel({
       key={scopeKey}
       scopeKey={scopeKey}
       workspaceId={workspaceId}
+      memberId={memberId}
       conversationId={conversationId}
       permissions={permissions}
       ready={ready}

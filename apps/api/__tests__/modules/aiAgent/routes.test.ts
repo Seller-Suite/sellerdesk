@@ -483,3 +483,78 @@ describe('POST .../ai-copilot/conversations/:conversationId/proposals', () => {
     expect(propose).not.toHaveBeenCalled();
   });
 });
+
+describe('POST .../proposals/actor-bound', () => {
+  const OTHER_MEMBER = '99999999-1111-4111-8111-111111111111';
+  function postBound(app: ReturnType<typeof setup>['app'], body: unknown) {
+    return app.request(PATH + '/actor-bound', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+  beforeEach(() => {
+    mockRolePermissions = null;
+  });
+
+  it('attests to the same current member and returns only a draft', async () => {
+    const { app, order } = setup();
+    const response = await postBound(app, { expectedMemberId: MEMBER_ID });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toMatchObject({
+      memberId: MEMBER_ID,
+      draftOnly: true,
+      proposal: {
+        kind: 'suggest_reply',
+        scope: { workspaceId: WORKSPACE_ID, conversationId: CONVERSATION_ID },
+      },
+    });
+    expect(order).toEqual(['history', 'provider']);
+  });
+
+  it('refuses a retired member proof before reading the conversation or invoking any port', async () => {
+    const { app, conversationAccess, order } = setup();
+    const response = await postBound(app, { expectedMemberId: OTHER_MEMBER });
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(conversationAccess).not.toHaveBeenCalled();
+    expect(order).toEqual([]);
+  });
+
+  it.each([
+    {},
+    { expectedMemberId: 'invalid' },
+    { expectedMemberId: MEMBER_ID, workspaceId: OTHER_WORKSPACE_ID },
+  ])('rejects malformed actor requests without invoking any port: %j', async (body) => {
+    const { app, order } = setup();
+    expect((await postBound(app, body)).status).toBe(422);
+    expect(order).toEqual([]);
+  });
+
+  it('rechecks the member immediately before history reads', async () => {
+    const { app, order, live, conversationAccess } = setup();
+    conversationAccess.mockImplementationOnce(async () => {
+      live.memberId = OTHER_MEMBER;
+      return true;
+    });
+    expect((await postBound(app, { expectedMemberId: MEMBER_ID })).status).toBe(404);
+    expect(order).toEqual([]);
+  });
+
+  it('cannot return a response after a membership replacement inside the provider', async () => {
+    const { app, order } = setup({
+      duringProvider: (live) => {
+        live.memberId = OTHER_MEMBER;
+      },
+    });
+    expect((await postBound(app, { expectedMemberId: MEMBER_ID })).status).toBe(404);
+    expect(order).toEqual(['history', 'provider']);
+  });
+
+  it('remains disabled when no provider has been configured', async () => {
+    const { app, order } = setup({ configured: false });
+    expect((await postBound(app, { expectedMemberId: MEMBER_ID })).status).toBe(503);
+    expect(order).toEqual([]);
+  });
+});
