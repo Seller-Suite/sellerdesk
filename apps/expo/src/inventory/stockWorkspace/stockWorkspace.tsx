@@ -1,5 +1,10 @@
 import { BottomSheet, Button, Segmented, Text, useScreenSize } from '@repo/ui';
-import { listCatalogVariants, useApiClient, type ApiClient } from '@repo/api-client';
+import {
+  createScopedApiClient,
+  listCatalogVariants,
+  useApiClient,
+  type ApiClient,
+} from '@repo/api-client';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -27,7 +32,14 @@ import { StockVariantList } from './stockVariantList';
 import type { StockFilter, StockVariant, StockWorkspaceActions } from './types';
 import { filterStockVariants, resolveSelectedVariant, summarizeLoadedStock } from './utils';
 
-type Scope = { scopeKey: string; workspaceId: string; canAdjust: boolean; client: ApiClient };
+type ReadAuthority = { client: ApiClient; isCurrent: () => boolean; scopeKey: string };
+type Scope = {
+  scopeKey: string;
+  workspaceId: string;
+  canAdjust: boolean;
+  client: ApiClient;
+  readAuthority?: ReadAuthority;
+};
 type Adjustment = StockAdjustmentHost & {
   userId: string;
   sessionId: string;
@@ -88,6 +100,7 @@ function ScopedStockWorkspace({
   client,
   actions,
   adjustment,
+  readAuthority,
   authorizationVisit: visit,
 }: Scope & {
   actions?: StockWorkspaceActions;
@@ -95,6 +108,8 @@ function ScopedStockWorkspace({
   authorizationVisit: PrivateReadVisit;
 }) {
   const [search, setSearch] = useState('');
+  const latestSearch = useRef(0);
+  const [searchGeneration, setSearchGeneration] = useState(0);
   const [searchDraft, setSearchDraft] = useState('');
   const [filter, setFilter] = useState<StockFilter>('all');
   const [selectedId, setSelectedId] = useState<string>();
@@ -104,21 +119,40 @@ function ScopedStockWorkspace({
   const queryClient = useQueryClient();
   const instance = useId();
   const queryKey = useMemo(
-    () => [STOCK_WORKSPACE_QUERY_ROOT, scopeKey, instance, search],
-    [scopeKey, instance, search]
+    () => [
+      STOCK_WORKSPACE_QUERY_ROOT,
+      scopeKey,
+      instance,
+      search,
+      ...(readAuthority ? [searchGeneration] : []),
+    ],
+    [scopeKey, instance, search, readAuthority, searchGeneration]
   );
   const query = useInfiniteQuery({
     queryKey,
     enabled: !visit.refused,
+    ...(readAuthority ? { networkMode: 'always' as const } : {}),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       try {
-        return await listCatalogVariants(
-          client,
+        const live = () =>
+          !signal.aborted &&
+          visit.isCurrent() &&
+          (!readAuthority ||
+            (readAuthority.isCurrent() && latestSearch.current === searchGeneration));
+        if (readAuthority && !live()) throw new Error('Stock read retired.');
+        const transport = readAuthority
+          ? createScopedApiClient(readAuthority.client, live)
+          : client;
+        if (!transport) throw new Error('Stock read unavailable.');
+        const page = await listCatalogVariants(
+          transport,
           workspaceId,
           { limit: 25, q: search || undefined, cursor: pageParam },
           { signal }
         );
+        if (readAuthority && !live()) throw new Error('Stock read retired.');
+        return page;
       } catch (error) {
         if (isPrivateReadRefusal(error)) visit.refuse();
         throw error;
@@ -150,11 +184,15 @@ function ScopedStockWorkspace({
     [queryClient, queryKey]
   );
   /** A retained native callback must belong to the latest mounted and authorized render. */
-  const isCurrent = () => visit.isCurrent() && !accessLost && registration.current === renderToken;
+  const isCurrent = () =>
+    visit.isCurrent() &&
+    !accessLost &&
+    (readAuthority?.isCurrent() ?? true) &&
+    registration.current === renderToken;
   const latestRefresh = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
     latestRefresh.current = () => {
-      if (!visit.isCurrent() || accessLost) return;
+      if (!visit.isCurrent() || accessLost || !(readAuthority?.isCurrent() ?? true)) return;
       void queryClient.invalidateQueries({ queryKey: [STOCK_WORKSPACE_QUERY_ROOT, scopeKey] });
       void queryClient.invalidateQueries({ queryKey: [INVENTORY_HISTORY_QUERY_ROOT, scopeKey] });
     };
@@ -164,9 +202,16 @@ function ScopedStockWorkspace({
   );
   useLayoutEffect(() => {
     latestRead.current = async (variantId) => {
-      if (!visit.isCurrent() || accessLost) return undefined;
+      if (!visit.isCurrent() || accessLost || !(readAuthority?.isCurrent() ?? true))
+        return undefined;
       const result = await query.refetch();
-      if (!visit.isCurrent() || result.isError || !result.data) return undefined;
+      if (
+        !visit.isCurrent() ||
+        !(readAuthority?.isCurrent() ?? true) ||
+        result.isError ||
+        !result.data
+      )
+        return undefined;
       return result.data.pages.flatMap((page) => page.items).find(({ id }) => id === variantId);
     };
   });
@@ -207,18 +252,36 @@ function ScopedStockWorkspace({
   /** A new search is a new result set: the old selection must not survive it. */
   const applySearch = (value: string) => {
     if (!isCurrent()) return;
+    if (readAuthority && value !== search) {
+      // Retire the previous request before the applied search commits, including a held cookie.
+      registration.current = undefined;
+      setSearchGeneration(++latestSearch.current);
+    } else if (readAuthority && selectedId) registration.current = undefined;
     setSelectedId(undefined);
     setSearch(value);
   };
   /** A new filter changes which rows are visible, so selection is reset with it. */
   const applyFilter = (value: StockFilter) => {
     if (!isCurrent()) return;
+    if (readAuthority && (value !== filter || selectedId)) registration.current = undefined;
     setSelectedId(undefined);
     setFilter(value);
   };
 
   const empty = describeEmptyList(search, filter, hasMore, Boolean(limitReached));
   const canUseActions = !query.isError && !query.isFetching;
+  function canOpenHistory() {
+    if (!isCurrent()) return false;
+    if (!readAuthority) return true;
+    const cached = queryClient.getQueryState(queryKey);
+    return (
+      cached?.status === 'success' &&
+      cached.fetchStatus === 'idle' &&
+      !cached.isInvalidated &&
+      cached.data === query.data &&
+      latestSearch.current === searchGeneration
+    );
+  }
   /** Opens one guarded adjustment attempt for the selected variant; the openId is never reused. */
   const openAdjustment = () => {
     if (selected && isCurrent())
@@ -239,13 +302,14 @@ function ScopedStockWorkspace({
         onViewHistory:
           canUseActions && actions?.onViewHistory
             ? () => {
-                if (isCurrent()) actions.onViewHistory?.(selected);
+                if (canOpenHistory()) actions.onViewHistory?.(selected);
               }
             : undefined,
       }}
     />
   ) : null;
 
+  if (readAuthority && !readAuthority.isCurrent()) return null;
   if (accessLost) return <StockAccessDenied />;
 
   const controls = (
@@ -308,7 +372,9 @@ function ScopedStockWorkspace({
       emptyTitle={empty.title}
       emptyMessage={empty.message}
       onSelect={(variant) => {
-        if (isCurrent() && visible.includes(variant)) setSelectedId(variant.id);
+        if (!isCurrent() || !visible.includes(variant)) return;
+        if (readAuthority && selectedId !== variant.id) registration.current = undefined;
+        setSelectedId(variant.id);
       }}
       onRefresh={refresh}
       onLoadMore={() => {
@@ -342,7 +408,10 @@ function ScopedStockWorkspace({
           bottomInset={bottomInset}
           isOpen={Boolean(selected) && !opening}
           onClose={() => {
-            if (isCurrent()) setSelectedId(undefined);
+            if (isCurrent()) {
+              if (readAuthority && selectedId) registration.current = undefined;
+              setSelectedId(undefined);
+            }
           }}
           title="Variant stock details"
         >
@@ -416,7 +485,8 @@ function StockVisitWorkspace({
 }) {
   const localVisit = usePrivateReadVisit(onAccessLost);
   const visit = authorizationVisit ?? localVisit;
-  if (!ready) return <LoadingInventory />;
+  if (!ready || (scope.readAuthority && !scope.readAuthority.isCurrent()))
+    return <LoadingInventory />;
   if (visit.refused) return <StockAccessDenied />;
   return <ScopedStockWorkspace {...scope} authorizationVisit={visit} />;
 }
@@ -427,8 +497,11 @@ export function StockWorkspace({
   adjustment,
   onAccessLost,
   authorizationVisit,
+  readAuthority,
 }: {
   actions?: StockWorkspaceActions;
+  /** The actual Inventory route supplies a scoped read client and exact view proof. */
+  readAuthority?: ReadAuthority;
   /** Enables the guarded Adjust stock flow; the screen owns the coordinator for this authenticated scope. */
   adjustment?: StockAdjustmentHost;
   onAccessLost?: () => void;
@@ -445,19 +518,22 @@ export function StockWorkspace({
   if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingInventory />;
   if (!selectedWorkspace.permissions.includes('products.read'))
     return ready ? <StockAccessDenied /> : <LoadingInventory />;
-  const scopeKey = JSON.stringify([
-    data.user.id,
-    data.session.id,
-    revision,
-    selectedWorkspace.id,
-    [...selectedWorkspace.permissions].sort(),
-  ]);
+  const scopeKey =
+    readAuthority?.scopeKey ??
+    JSON.stringify([
+      data.user.id,
+      data.session.id,
+      revision,
+      selectedWorkspace.id,
+      [...selectedWorkspace.permissions].sort(),
+    ]);
   return (
     <StockVisitWorkspace
       key={scopeKey}
       ready={ready}
       scopeKey={scopeKey}
       client={client}
+      readAuthority={readAuthority}
       workspaceId={selectedWorkspace.id}
       canAdjust={selectedWorkspace.permissions.includes('products.write')}
       actions={actions}

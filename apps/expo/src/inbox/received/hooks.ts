@@ -144,6 +144,7 @@ export function useInboxConversation(scope: InboxScope, conversationId: string |
             getInboxConversation(client, scope.workspaceId, conversationId ?? '', {
               signal: requestSignal,
               expectedMemberId: scope.memberId,
+              isCurrent,
             })
         );
         if (!isCurrent() || signal.aborted) throw new InboxVisitClosedError();
@@ -198,7 +199,7 @@ export function useInboxTimeline(scope: InboxScope, conversationId: string | und
             scope.workspaceId,
             conversationId ?? '',
             { cursor: pageParam, limit: TIMELINE_PAGE_SIZE },
-            { signal: requestSignal, expectedMemberId: scope.memberId }
+            { signal: requestSignal, expectedMemberId: scope.memberId, isCurrent }
           )
       );
       if (!isCurrent() || signal.aborted) throw new InboxVisitClosedError();

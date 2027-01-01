@@ -8,10 +8,11 @@ import { stockHistoryResponseSchema, workspaceWriteCapabilitiesSchema } from '@r
 import type { Permission } from '@repo/contracts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import type { PropsWithChildren, ReactElement } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { AppState, Dimensions, Platform } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import ProductsRoute from '@/app/(workspace)/products';
+import type { NativeConnectionProof } from '@/providers/types';
 import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 
@@ -19,6 +20,7 @@ import {
   ACME,
   READ_ONLY_PERMISSIONS,
   uuid,
+  createAccessibilityNativeConnection,
   createSessionHarness,
   createSyntheticApi,
   failure,
@@ -51,6 +53,13 @@ jest.mock('@/lib/authClient', () => ({
     useSession: () => mockSession,
     $store: { atoms: { session: { get: () => mockSession, listen: () => () => undefined } } },
   },
+}));
+
+// Native Inventory gets an explicit physical proof from the real connectivity monitor.
+let mockNativeConnection: NativeConnectionProof | null = null;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeConnection,
 }));
 
 jest.mock('expo-router', () => ({
@@ -86,6 +95,7 @@ const WIDTHS = [
 let api: SyntheticApi;
 let SessionWrapper: ReturnType<typeof createSessionHarness>['SessionWrapper'];
 let queryClient: ReturnType<typeof createSessionHarness>['queryClient'];
+let nativeConnection: ReturnType<typeof createAccessibilityNativeConnection> | undefined;
 
 /** Builds a contract-valid synthetic write-capability answer for the member, with any field overridden. */
 function buildCapability(overrides: Record<string, unknown> = {}) {
@@ -115,7 +125,15 @@ async function settleCapabilityRead() {
 
 /** Mounts a route for a member holding the given permissions and waits for its first synthetic read. */
 async function renderRoute(route: ReactElement, permissions: Permission[], waitForName: string) {
-  ({ SessionWrapper, queryClient } = createSessionHarness(api, permissions));
+  if (route.type === InventoryRoute) {
+    nativeConnection = createAccessibilityNativeConnection();
+    mockNativeConnection = nativeConnection.proof;
+    nativeConnection.start('active');
+    ({ SessionWrapper, queryClient } = createSessionHarness(api, permissions, {
+      read: () => mockSession,
+      sessionId: () => mockSession.data.session.id,
+    }));
+  } else ({ SessionWrapper, queryClient } = createSessionHarness(api, permissions));
   if (route.type === ProductsRoute) {
     const Root = createRootSessionProofFixture(() => mockSession).Wrapper;
     const Wrapper = ({ children }: PropsWithChildren) => (
@@ -133,18 +151,24 @@ async function renderRoute(route: ReactElement, permissions: Permission[], waitF
   return screen.findByRole('button', { name: waitForName });
 }
 
+const appStateBefore = AppState.currentState;
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 beforeEach(() => {
+  AppState.currentState = 'active';
   jest.clearAllMocks();
   mockSession = buildCoherentSession();
   api = createSyntheticApi();
 });
 afterEach(() => {
+  AppState.currentState = appStateBefore;
   // Every journey is read-only and every request was one a typed fixture serves.
   expect(api.requests().filter(({ method }) => method !== 'GET')).toEqual([]);
   expect(api.state.unexpected).toEqual([]);
   queryClient.clear();
+  nativeConnection?.stop();
+  nativeConnection = undefined;
+  mockNativeConnection = null;
 });
 afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 

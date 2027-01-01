@@ -418,11 +418,18 @@ describe('staged authoritative operation recovery on disposable Postgres', () =>
   it('staged routes default-off, reject wrong member, and keep known/unknown token response private', async () => {
     const getSessionUser = async () => ({ id: actor.userId, name: 'TEST-ONLY', role: 'user' });
     const findMembership = async () => ({ memberId: actor.memberId, role: WorkspaceRole.ADMIN });
-    const gated = createOperationRecoveryRoutes({ db, getSessionUser, findMembership });
+    const services = { prepareOperation, readOperationStatus, fenceOperation };
+    const gated = createOperationRecoveryRoutes({
+      db,
+      getSessionUser,
+      findMembership,
+      ...services,
+    });
     const app = createOperationRecoveryRoutes({
       db,
       getSessionUser,
       findMembership,
+      ...services,
       enabled: true,
     });
     const path = `/api/workspaces/${actor.workspaceId}/operation-recovery`;

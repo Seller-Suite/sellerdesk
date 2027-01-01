@@ -90,7 +90,11 @@ export { adjustStock, type AdjustStockOptions, type AdjustStockOutcome } from '.
 export {
   changeWorkspaceMemberRole,
   getMemberManagement,
+  getActorBoundMemberManagement,
+  MemberManagementReadRetired,
+  MemberManagementScopeMismatch,
   removeWorkspaceMember,
+  type MemberManagementReadAttempt,
   type MemberChangeOptions,
   type WorkspaceMemberScope,
 } from './workspaceMembers';
@@ -151,3 +155,5 @@ export * from './customerNotes';
 export * from './inboxOutbound';
 
 export * from './quickReplies';
+
+export * from './operationRecovery';

@@ -12,6 +12,7 @@ import {
 
 import { EXPECTED_MEMBER_HEADER } from './constants';
 import type { MarkReadInput, RequestOptions, TimelinePage } from './types';
+import { InboxVisitClosedError } from './visit';
 
 const NO_STORE: RequestInit = { cache: 'no-store' };
 
@@ -27,6 +28,29 @@ function readOptions({ signal, expectedMemberId }: RequestOptions) {
 function parseCursor(body: unknown) {
   const cursor = body && typeof body === 'object' && 'cursor' in body ? body.cursor : undefined;
   return cursorSchema.nullable().parse(cursor ?? null);
+}
+
+/** Guards successful private read bodies. Failure handling stays exactly as before: the
+ * authenticated transport already strips retired refusal bodies, while an intact
+ * error envelope can distinguish a missing conversation from a missing workspace. */
+async function readCurrentBody(
+  response: { ok: boolean; status: number; json(): Promise<unknown> },
+  options: RequestOptions
+): Promise<unknown> {
+  if (!response.ok) throw await toApiError(response);
+  const assert = () => {
+    if (options.signal?.aborted || options.isCurrent?.() === false)
+      throw new InboxVisitClosedError();
+  };
+  assert();
+  try {
+    const body = await response.json();
+    assert();
+    return body;
+  } catch (error) {
+    assert();
+    throw error;
+  }
 }
 
 /**
@@ -45,8 +69,7 @@ export async function searchInboxConversations(
     { param: { workspaceId }, json },
     readOptions(options)
   );
-  if (!response.ok) throw await toApiError(response);
-  const page = inboxConversationsPageSchema.parse(await response.json());
+  const page = inboxConversationsPageSchema.parse(await readCurrentBody(response, options));
   // A page that names another member than the one selected is refused like the server's own not-found.
   if (
     options.expectedMemberId &&
@@ -66,8 +89,10 @@ export async function getInboxConversation(
   const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
     ':conversationId'
   ].$get({ param: { workspaceId, conversationId } }, readOptions(options));
-  if (!response.ok) throw await toApiError(response);
-  return inboxConversationDetailSchema.parse(await response.json());
+  const detail = inboxConversationDetailSchema.parse(await readCurrentBody(response, options));
+  if (detail.id.toLowerCase() !== conversationId.toLowerCase())
+    throw new Error('Unexpected conversation detail.');
+  return detail;
 }
 
 /** Reads one newest-first page of a conversation's timeline using the server's opaque cursor. */
@@ -84,13 +109,19 @@ export async function listInboxTimeline(
     { param: { workspaceId, conversationId }, query: { limit: String(limit), cursor } },
     readOptions(options)
   );
-  if (!response.ok) throw await toApiError(response);
-  const body: unknown = await response.json();
-  const items = body && typeof body === 'object' && 'items' in body ? body.items : undefined;
-  return {
-    items: timelineItemSchema.array().parse(items),
-    cursor: parseCursor(body),
-  };
+  const body = await readCurrentBody(response, options);
+  const raw = body && typeof body === 'object' && 'items' in body ? body.items : undefined;
+  const items = timelineItemSchema.array().parse(raw);
+  // Events have no wire conversation id; only a message may assert a foreign thread.
+  if (
+    items.some(
+      (entry) =>
+        entry.kind === 'message' &&
+        entry.message.conversationId.toLowerCase() !== conversationId.toLowerCase()
+    )
+  )
+    throw new Error('Unexpected conversation timeline.');
+  return { items, cursor: parseCursor(body) };
 }
 
 /** Records that the seller opened the conversation through a message; the server keeps the mark monotonic. */

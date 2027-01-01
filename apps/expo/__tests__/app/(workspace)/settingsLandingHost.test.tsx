@@ -16,7 +16,7 @@ import {
   useSyncExternalStore,
   type PropsWithChildren,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import SettingsRoute from '@/app/(workspace)/settings';
 import {
@@ -246,7 +246,26 @@ async function expectMembership(value = mockWorkspace) {
 }
 const originalPlatform = Object.getOwnPropertyDescriptor(Platform, 'OS');
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+const originalAppState = AppState.currentState;
+const browserEvents = new Map<string, Set<() => void>>();
+let browserVisible = true;
 let browserOnline = true;
+const browserTarget = {
+  addEventListener(type: string, listener: () => void) {
+    const listeners = browserEvents.get(type) ?? new Set();
+    browserEvents.set(type, listeners);
+    listeners.add(listener);
+  },
+  removeEventListener(type: string, listener: () => void) {
+    browserEvents.get(type)?.delete(listener);
+  },
+};
+function setBrowserVisible(visible: boolean) {
+  browserVisible = visible;
+  for (const listener of browserEvents.get('visibilitychange') ?? []) listener();
+}
 beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(console, 'error');
@@ -259,6 +278,22 @@ beforeEach(() => {
       },
     },
   });
+  // Positive route visibility is part of the real Settings/Team reader authority.
+  // A synthetic online navigator alone is deliberately insufficient.
+  browserVisible = true;
+  browserEvents.clear();
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      ...browserTarget,
+      get visibilityState() {
+        return browserVisible ? 'visible' : 'hidden';
+      },
+      hasFocus: () => browserVisible,
+    },
+  });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: browserTarget });
+  AppState.currentState = 'active';
   browserOnline = true;
   onlineManager.setOnline(true);
   mockSession = session();
@@ -290,6 +325,12 @@ afterEach(() => {
   if (originalPlatform) Object.defineProperty(Platform, 'OS', originalPlatform);
   if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
   else Reflect.deleteProperty(globalThis, 'navigator');
+  if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+  else Reflect.deleteProperty(globalThis, 'document');
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+  else Reflect.deleteProperty(globalThis, 'window');
+  AppState.currentState = originalAppState;
+  browserEvents.clear();
 });
 
 describe('actual Settings route canonical membership integration', () => {
@@ -373,6 +414,10 @@ describe('actual Settings route canonical membership integration', () => {
       () => {
         focus(false);
         focus(true);
+      },
+      () => {
+        setBrowserVisible(false);
+        setBrowserVisible(true);
       },
       () => {
         mockSelection.retire();

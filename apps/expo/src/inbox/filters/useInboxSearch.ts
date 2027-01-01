@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useReducer, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { INITIAL_INBOX_SEARCH_STATE } from './constants';
 import type { InboxReadVisit, InboxSearchState } from './types';
@@ -12,7 +12,14 @@ export function useInboxSearch(
   visit: Pick<InboxReadVisit, 'isCurrent'>,
   previous?: InboxSearchState
 ) {
-  const [state, dispatch] = useReducer(reduceInboxSearch, previous ?? INITIAL_INBOX_SEARCH_STATE);
+  const [state, setState] = useState(previous ?? INITIAL_INBOX_SEARCH_STATE);
+  // An accepted submit updates the authoritative generation before React renders its replacement.
+  const liveState = useRef(state);
+  const dispatch = useCallback((action: Parameters<typeof reduceInboxSearch>[1]) => {
+    const next = reduceInboxSearch(liveState.current, action);
+    liveState.current = next;
+    setState(next);
+  }, []);
   const { isCurrent: isVisitCurrent } = visit;
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -27,18 +34,19 @@ export function useInboxSearch(
     (text: string) => {
       if (isCurrent()) dispatch({ type: 'edit', text });
     },
-    [isCurrent]
+    [isCurrent, dispatch]
   );
   const submit = useCallback(() => {
     if (isCurrent()) dispatch({ type: 'submit' });
-  }, [isCurrent]);
+  }, [isCurrent, dispatch]);
   const clear = useCallback(() => {
     if (isCurrent()) dispatch({ type: 'clear' });
-  }, [isCurrent]);
+  }, [isCurrent, dispatch]);
   return {
     draft: state.draft,
     committed: state.committed,
     generation: state.generation,
+    isGenerationCurrent: () => liveState.current.generation === state.generation,
     invalid: state.invalid,
     edit,
     submit,

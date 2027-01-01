@@ -3,8 +3,8 @@ import type { Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { useEffect, useLayoutEffect, useState, type PropsWithChildren } from 'react';
+import { AppState, Dimensions, Platform } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
@@ -12,12 +12,35 @@ import {
   createStockAdjustmentMarkerKey,
   stockAdjustmentUncertainty,
 } from '@/inventory/stockAdjustmentSubmission/uncertainty';
+import { resetRouterMock } from '../../utils/customerRouterMock';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { resetUncertaintyDouble } from '../../utils/stockAdjustmentUncertaintyDouble';
 
 jest.mock('@/inventory/stockAdjustmentSubmission/uncertainty', () =>
   jest.requireActual('../../utils/stockAdjustmentUncertaintyDouble').uncertaintyModuleDouble()
 );
 
+jest.mock(
+  'expo-router',
+  () => jest.requireActual('../../utils/customerRouterMock').expoRouterModule
+);
+const mockNativeReadProof = { getSnapshot: () => 1, subscribe: () => () => undefined };
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeReadProof,
+}));
+const mockButtons: Record<string, (() => unknown)[]> = {};
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual('@repo/ui');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    Button: (props: { label: string; onPress: () => unknown }) => {
+      (mockButtons[props.label] ??= []).push(props.onPress);
+      return createElement(actual.Button, props);
+    },
+  };
+});
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '99999999-9999-4999-8999-999999999999';
 const PRODUCT = '33333333-3333-4333-8333-333333333333';
@@ -63,6 +86,7 @@ function mockSessionSnapshot() {
     data: { user: { id: mockUser }, session: { id: mockSession, userId: mockSessionUserId } },
   };
 }
+let root = createRootSessionProofFixture(mockSessionSnapshot);
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSessionSnapshot(),
@@ -186,19 +210,32 @@ function Wrapper({ children }: PropsWithChildren) {
     return queryClient;
   });
   useEffect(() => () => client.clear(), [client]);
+  useLayoutEffect(() => root.notify());
+  const Root = root.Wrapper;
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
       <QueryClientProvider client={client}>
-        <ApiClientProvider client={transport}>{children}</ApiClientProvider>
+        <ApiClientProvider client={transport}>
+          <Root>{children}</Root>
+        </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
   );
 }
 
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 beforeEach(() => {
   jest.clearAllMocks();
+  resetRouterMock();
+  for (const key of Object.keys(mockButtons)) delete mockButtons[key];
+  root = createRootSessionProofFixture(mockSessionSnapshot);
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
   resetUncertaintyDouble(stockAdjustmentUncertainty);
   extraVariants = [];
   const wide = { width: 1280, height: 900, scale: 1, fontScale: 1 };
@@ -238,7 +275,10 @@ afterEach(() => {
   onlineManager.setOnline(true);
   Reflect.deleteProperty(globalThis.navigator, 'onLine');
 });
-afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
+afterAll(() => {
+  Dimensions.set({ window: windowBefore, screen: screenBefore });
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+});
 
 const detailAdjustButton = () => screen.getByRole('button', { name: 'Adjust stock' });
 /** The modal has a header close control and a footer Close action; the footer one renders last. */
@@ -290,6 +330,7 @@ describe('Inventory route adjust stock', () => {
 
   it('does not offer the action without products.write and never reads capabilities', async () => {
     mockWorkspace = { id: WORKSPACE, permissions: ['products.read'] };
+    commitSelection();
     await render(<InventoryRoute />, { wrapper: Wrapper });
     await selectVariant();
     expect(screen.queryByRole('button', { name: 'Adjust stock' })).toBeNull();
@@ -725,10 +766,9 @@ describe('Inventory route staged host and immediate pre-dispatch proof', () => {
   it('offers a form only after a known browser connection and the canonical selection receipt exist', async () => {
     setBrowserOnline(false);
     await render(<InventoryRoute />, { wrapper: Wrapper });
-    await openAdjustment();
-    expect(
-      await screen.findByText(/Checking whether stock adjustment is available/)
-    ).toBeOnTheScreen();
+    expect(await screen.findByText('Loading inventory…')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Adjust stock' })).toBeNull();
+    expect(stockCalls()).toHaveLength(0);
     expect(screen.queryByTestId('stockAdjustmentQuantityInput')).toBeNull();
     expect(capabilityCalls()).toHaveLength(0);
     expect(adjustCalls()).toHaveLength(0);
@@ -754,16 +794,19 @@ describe('Inventory route staged host and immediate pre-dispatch proof', () => {
       },
     ],
   ])('sends nothing when %s after the seller reviewed the draft', async (_name, change) => {
-    await render(<InventoryRoute />, { wrapper: Wrapper });
+    const view = await render(<InventoryRoute />, { wrapper: Wrapper });
     await openAdjustment();
     await typeDraft();
+    const retainedSubmit = mockButtons['Adjust stock']?.at(-1);
+    expect(retainedSubmit).toBeDefined();
     await change();
     await act(async () => {
-      await fireEvent.press(dialogSubmit());
+      retainedSubmit!();
     });
-    expect(
-      await screen.findByText(/nothing was sent|permission to adjust is unavailable/)
-    ).toBeOnTheScreen();
+    await view.rerender(<InventoryRoute />);
+    expect(await screen.findByText('Loading inventory…')).toBeOnTheScreen();
+    expect(screen.queryByTestId('stockAdjustmentQuantityInput')).toBeNull();
+    expect(screen.queryByText('TEST-ONLY shirt')).toBeNull();
     expect(adjustCalls()).toHaveLength(0);
     expect(
       stockAdjustmentUncertainty.has(
@@ -783,7 +826,7 @@ describe('Inventory route staged host and immediate pre-dispatch proof', () => {
   ])(
     'sends nothing when %s during the final stock re-read, after the fresh capability was proven',
     async (_name, change) => {
-      await render(<InventoryRoute />, { wrapper: Wrapper });
+      const view = await render(<InventoryRoute />, { wrapper: Wrapper });
       await openAdjustment();
       await typeDraft();
       const served = fetchMock.getMockImplementation()!;
@@ -796,9 +839,10 @@ describe('Inventory route staged host and immediate pre-dispatch proof', () => {
       await act(async () => {
         await fireEvent.press(dialogSubmit());
       });
-      expect(
-        await screen.findByText(/nothing was sent|permission to adjust is unavailable/)
-      ).toBeOnTheScreen();
+      await view.rerender(<InventoryRoute />);
+      expect(await screen.findByText('Loading inventory…')).toBeOnTheScreen();
+      expect(screen.queryByTestId('stockAdjustmentQuantityInput')).toBeNull();
+      expect(screen.queryByText('TEST-ONLY shirt')).toBeNull();
       expect(capabilityCalls().length).toBeGreaterThan(reads);
       expect(adjustCalls()).toHaveLength(0);
     }

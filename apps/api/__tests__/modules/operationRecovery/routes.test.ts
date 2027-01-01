@@ -52,7 +52,15 @@ function setup(enabled?: boolean) {
   const findMembership = jest
     .fn<ReturnType<WorkspaceMembershipFinder>, Parameters<WorkspaceMembershipFinder>>()
     .mockResolvedValue(member);
-  const app = createOperationRecoveryRoutes({ db, getSessionUser, findMembership, enabled });
+  const app = createOperationRecoveryRoutes({
+    db,
+    getSessionUser,
+    findMembership,
+    prepareOperation,
+    readOperationStatus,
+    fenceOperation,
+    enabled,
+  });
   return { app, getSessionUser, findMembership };
 }
 function send(app: ReturnType<typeof setup>['app'], route: string, body: unknown) {

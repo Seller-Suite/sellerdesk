@@ -162,6 +162,75 @@ describe.each([320, 390, 1280])('mounted Customers route at %i wide', (width) =>
 });
 
 describe('mounted Customers route focus at dispatch', () => {
+  it('rejects the retained recent-order press in the same batch as leaving its profile', async () => {
+    await openProfile();
+    const panel = mockPanelRender.mock.calls.at(-1)![0] as {
+      onBack: () => void;
+      onOpenOrder: (orderId: string) => void;
+    };
+    await act(async () => {
+      panel.onBack();
+      panel.onOpenOrder(TEST_ORDER_ID);
+    });
+    expect(routerPush).not.toHaveBeenCalled();
+    await fireEvent.press(await screen.findByRole('button', FIRST_ROW));
+    await fireEvent.press(await screen.findByRole('link', FIRST_ORDER_LINK));
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith(orderHref(TEST_ORDER_ID));
+  });
+
+  it('rejects a retained order press after its exact detail cache is invalidated before commit', async () => {
+    await openProfile();
+    const retained = mockPanelRender.mock.calls.at(-1)![0].onOpenOrder as (orderId: string) => void;
+    const detail = client
+      .getQueryCache()
+      .findAll()
+      .find(({ queryKey }) => queryKey.at(-2) === 'detail' && queryKey.at(-1) === TEST_CUSTOMER_ID);
+    expect(detail).toBeDefined();
+    await act(async () => {
+      void client.invalidateQueries({
+        queryKey: detail!.queryKey,
+        exact: true,
+        refetchType: 'none',
+      });
+      retained(TEST_ORDER_ID);
+    });
+    expect(routerPush).not.toHaveBeenCalled();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: detail!.queryKey, exact: true });
+    });
+    await fireEvent.press(await screen.findByRole('link', FIRST_ORDER_LINK));
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith(orderHref(TEST_ORDER_ID));
+  });
+
+  it('rejects a retained order press after a new settled cache removes that order before commit', async () => {
+    await openProfile();
+    const retained = mockPanelRender.mock.calls.at(-1)![0].onOpenOrder as (orderId: string) => void;
+    const detail = client
+      .getQueryCache()
+      .findAll()
+      .find(({ queryKey }) => queryKey.at(-2) === 'detail' && queryKey.at(-1) === TEST_CUSTOMER_ID);
+    expect(detail).toBeDefined();
+    await act(async () => {
+      client.setQueryData(detail!.queryKey, {
+        ...TEST_DETAIL_TWO_ORDERS,
+        orders: {
+          ...TEST_DETAIL_TWO_ORDERS.orders!,
+          recent: TEST_DETAIL_TWO_ORDERS.orders!.recent.filter(
+            ({ orderId }) => orderId !== TEST_ORDER_ID
+          ),
+        },
+      });
+      retained(TEST_ORDER_ID);
+    });
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', FIRST_ORDER_LINK)).toBeNull();
+    await fireEvent.press(screen.getByRole('link', SECOND_ORDER_LINK));
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith(orderHref(TEST_SECOND_ORDER_ID));
+  });
+
   it('refuses a retained press dispatched right after a blur, before the blur has re-rendered', async () => {
     await openProfile();
     const retained = mockPanelRender.mock.calls.at(-1)![0].onOpenOrder as (orderId: string) => void;

@@ -35,6 +35,7 @@ export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
   const lifecycle = useInboxRefreshCoordinator();
   const { top } = useSafeAreaInsets();
   const [tab, setTab] = useState<InboxTab>(selectionMemory?.getTab() ?? InboxTab.ALL);
+  const currentTab = useRef(tab);
   const [selection, setSelection] = useState<
     | {
         conversationId: string;
@@ -96,6 +97,13 @@ export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
   const listVisit = useInboxListVisit(scope.commandOpening?.signal);
   const filters = useInboxFilters(listVisit, undefined, selectionMemory?.filters);
   const search = useInboxSearch(listVisit, selectionMemory?.getSearch());
+  const isListInputCurrent = () =>
+    currentTab.current === tab && filters.isGenerationCurrent() && search.isGenerationCurrent();
+  function changeTab(next: InboxTab) {
+    if (!listVisit.isCurrent() || !isListInputCurrent() || next === tab) return;
+    currentTab.current = next;
+    setTab(next);
+  }
   useLayoutEffect(() => {
     if (!selectionMemory || !listVisit.isCurrent()) return;
     selectionMemory.setTab(tab);
@@ -154,6 +162,7 @@ export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
     filters: filters.applied,
     generation: filters.generation,
     expectedMemberId: scope.memberId,
+    isInputCurrent: isListInputCurrent,
   });
   // During a failure or an outage nothing cached is shown: no rows, no counts and no contacts. The outage is known the moment the
   // online state turns false, not only when a request pauses, and everything this visit cached is dropped then, so coming back
@@ -179,6 +188,7 @@ export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
   // True only while this exact reader epoch is the registered one and the visit is open and not refused.
   const isReaderCurrent = (epoch: number) =>
     listVisit.isCurrent() &&
+    isListInputCurrent() &&
     (!lifecycle || lifecycle.isActive()) &&
     rendered.current.epoch === epoch;
 
@@ -312,7 +322,7 @@ export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
             onLoadMore={query.loadMore}
             onOpen={openConversation}
             onRefresh={refreshInbox}
-            onTabChange={setTab}
+            onTabChange={changeTab}
             pending={query.isPending}
             refreshing={query.isRefetching && !query.isFetchingNextPage}
             selectedId={selectedId}

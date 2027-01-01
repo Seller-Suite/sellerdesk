@@ -11,7 +11,6 @@ import {
   type OperationRecoveryKind,
   type OperationRecoveryResponse,
   type OperationRecoveryToken,
-  type Permission,
 } from '@repo/contracts';
 import {
   operationRecoveryReceipts,
@@ -28,35 +27,13 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { lockOperationKey } from './admission';
+import { OperationRecoveryError, requiredRecoveryPermission, type RecoveryActor } from './boundary';
+
+export { OperationRecoveryError, requiredRecoveryPermission, type RecoveryActor } from './boundary';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Receipt = typeof operationRecoveryReceipts.$inferSelect;
-export type RecoveryActor = {
-  workspaceId: string;
-  memberId: string;
-  userId: string;
-  permissions: readonly Permission[];
-};
 const uuid = z.uuid();
-const operationPermission: Readonly<Record<OperationRecoveryKind, Permission>> = {
-  manual_order_create: 'orders.create',
-  product_create: 'products.write',
-  stock_adjustment: 'products.write',
-  payment_record: 'orders.recordPayment',
-  refund_record: 'orders.recordRefund',
-};
-
-/** Canonical permission required to inspect or resolve a receipt for this operation. */
-export function requiredRecoveryPermission(kind: OperationRecoveryKind): Permission {
-  return operationPermission[kind];
-}
-
-export class OperationRecoveryError extends Error {
-  constructor(readonly kind: 'forbidden' | 'unavailable' | 'invalid') {
-    super(kind);
-    this.name = 'OperationRecoveryError';
-  }
-}
 
 function assertActorIdentifiers(actor: RecoveryActor) {
   if (![actor.workspaceId, actor.memberId, actor.userId].every((id) => uuid.safeParse(id).success))

@@ -11,7 +11,8 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions } from 'react-native';
+import type { NativeConnectionProof } from '@/providers/types';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import ProductsRoute from '@/app/(workspace)/products';
@@ -19,6 +20,7 @@ import ProductsRoute from '@/app/(workspace)/products';
 import {
   READ_ONLY_PERMISSIONS,
   buildWorkspaces,
+  createAccessibilityNativeConnection,
   createSessionHarness,
   createSyntheticApi,
   failure,
@@ -34,18 +36,32 @@ jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
+// These accessibility journeys explicitly supply the same positive native source and focus
+// that the app's route receives. The actual admission and selection controllers remain mounted.
+let mockNativeConnection: NativeConnectionProof | null;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeConnection,
+}));
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual('react').useLayoutEffect(effect, [effect]),
+}));
+
+const mockSession = () => ({
+  isPending: false,
+  isRefetching: false,
+  error: undefined,
+  data: {
+    user: { id: 'TEST-ONLY user', emailVerified: true },
+    session: { id: 'TEST-ONLY session', userId: 'TEST-ONLY user' },
+  },
+});
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: false,
-      isRefetching: false,
-      error: undefined,
-      // A coherent session: the session names the same user, as the Inventory and Products guards require.
-      data: {
-        user: { id: 'TEST-ONLY user' },
-        session: { id: 'TEST-ONLY session', userId: 'TEST-ONLY user' },
-      },
-    }),
+    useSession: () => mockSession(),
+    $store: { atoms: { session: { get: () => mockSession(), listen: () => () => undefined } } },
   },
 }));
 
@@ -61,19 +77,31 @@ let api: SyntheticApi;
 let controls: SessionControls;
 let SessionWrapper: ReturnType<typeof createSessionHarness>['SessionWrapper'];
 let queryClient: ReturnType<typeof createSessionHarness>['queryClient'];
+let nativeConnection: ReturnType<typeof createAccessibilityNativeConnection>;
 
+const appStateBefore = AppState.currentState;
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 beforeEach(() => {
+  AppState.currentState = 'active';
   jest.clearAllMocks();
   api = createSyntheticApi();
-  ({ SessionWrapper, queryClient, controls } = createSessionHarness(api, READ_ONLY_PERMISSIONS));
+  nativeConnection = createAccessibilityNativeConnection();
+  mockNativeConnection = nativeConnection.proof;
+  nativeConnection.start('active');
+  ({ SessionWrapper, queryClient, controls } = createSessionHarness(api, READ_ONLY_PERMISSIONS, {
+    read: mockSession,
+    sessionId: () => mockSession().data.session.id,
+  }));
 });
 afterEach(() => {
+  AppState.currentState = appStateBefore;
   // Every journey is read-only and every request was one a typed fixture serves.
   expect(api.requests().filter(({ method }) => method !== 'GET')).toEqual([]);
   expect(api.state.unexpected).toEqual([]);
   queryClient.clear();
+  nativeConnection.stop();
+  mockNativeConnection = null;
 });
 afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 
@@ -455,13 +483,18 @@ describe('Inventory route stale access removal', () => {
 
 describe('Inventory route keyboard on web', () => {
   let browser: ReturnType<typeof installFakeBrowser>;
+  let originalOnline: PropertyDescriptor | undefined;
   beforeEach(() => {
     browser = installFakeBrowser();
+    originalOnline = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
   });
   afterEach(async () => {
     // Unmount while the fake document still exists, so effect cleanups can release their locks and listeners.
     await act(async () => cleanup());
     browser.restore();
+    if (originalOnline) Object.defineProperty(globalThis.navigator, 'onLine', originalOnline);
+    else Reflect.deleteProperty(globalThis.navigator, 'onLine');
   });
 
   it('moves between filter tabs with the arrow, Home and End keys, rolling the tab stop along with the selection', async () => {

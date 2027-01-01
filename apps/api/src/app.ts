@@ -71,3 +71,5 @@ export type { ActorBoundInvoiceDraftAppType } from './modules/orders/invoiceDraf
 export type { CustomerTagsAppType } from './modules/customerTags/routes';
 
 export type { QuickReplyReadAppType } from './modules/quickReplies/routes';
+
+export type { OperationRecoveryAppType } from './modules/operationRecovery/routes';
