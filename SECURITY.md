@@ -63,12 +63,13 @@ available or the package leaves `pnpm-lock.yaml`.
 
 ## License review exceptions
 
-Dependency review denies GPL and AGPL licenses on pull requests. One package is exempted:
+GPL and AGPL licenses remain disallowed. The automated GitHub dependency-review license check is
+currently unavailable for this private repository and has been removed. CI does not currently
+enforce this license policy automatically. The blocking `pnpm audit:dependencies` and secret scan
+remain in CI. One documented exception remains:
 
 - `node-forge` declares `(BSD-3-Clause OR GPL-2.0)`. A dual license lets the user choose, and this
-  starter uses it under BSD-3-Clause. The review action rejects any expression that mentions a
-  denied license, so `node-forge` is listed in `allow-dependencies-licenses` in
-  `.github/workflows/ci.yml`. It arrives through the Expo CLI as development tooling and is not
-  bundled into applications.
+  starter uses it under BSD-3-Clause. It arrives through the Expo CLI as development tooling and is
+  not bundled into applications.
 
 Recheck this entry when `node-forge` changes its license expression or leaves the dependency graph.
