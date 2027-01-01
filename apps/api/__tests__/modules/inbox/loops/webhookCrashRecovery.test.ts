@@ -71,7 +71,7 @@ describe('webhook crash recovery boundaries (recorded-query fake)', () => {
       expect(terminal.sql).toContain('clock_timestamp()');
       expect(argsOf(calls, 'insert')).toHaveLength(0);
       expect(argsOf(calls, 'for')).toHaveLength(1);
-      expect(warn.mock.calls).toEqual([['inbox.webhook.dead']]);
+      expect(warn.mock.calls).toEqual([['inbox.webhook.dead', { errorCode: 'lease_expired' }]]);
     } finally {
       warn.mockRestore();
     }

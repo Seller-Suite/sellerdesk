@@ -311,7 +311,7 @@ describe('receipt recovery acceptance on disposable Postgres', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       expect(await drainOne(db, scope)).toBe(true);
-      expect(warn.mock.calls).toEqual([['inbox.webhook.dead']]);
+      expect(warn.mock.calls).toEqual([['inbox.webhook.dead', { errorCode: 'lease_expired' }]]);
     } finally {
       warn.mockRestore();
     }
