@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   CUSTOMER_DIRECTORY_NAME_MAX,
   CUSTOMER_DIRECTORY_TAG_MAX,
@@ -5,6 +7,28 @@ import {
 } from '@repo/contracts';
 
 const UUID_BYTES = 16;
+const CURSOR_VERSION = 2;
+const CONTEXT_BYTES = 32;
+const POSITION_OFFSET = 1 + CONTEXT_BYTES;
+type CursorActor = { workspaceId: string; memberId: string; userId: string };
+type SegmentCursorScope = CursorActor & { tagId: string; search?: string };
+
+/** A filter fingerprint, not a signature or authorization token. Search text is not serialized in the cursor. */
+function contextDigest(kind: 'tags' | 'search', scope: CursorActor, filter?: SegmentCursorScope) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        kind,
+        scope.workspaceId.toLowerCase(),
+        scope.memberId.toLowerCase(),
+        scope.userId.toLowerCase(),
+        filter?.tagId.toLowerCase() ?? null,
+        filter?.search ?? null,
+      ])
+    )
+    .digest();
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Turns a canonical lower-case UUID into its 16 bytes. */
@@ -38,49 +62,68 @@ function decodeCanonical(cursor: string, minBytes: number): Buffer | null {
   return bytes.length > minBytes && bytes.toString('base64url') === cursor ? bytes : null;
 }
 
-/**
- * Encodes a member position as base64url of the 16 tag-id bytes, the 16 customer-id bytes and the name's UTF-8
- * bytes. It binds the position to the selected tag, so a cursor cannot be replayed against another tag. It is
- * only a position, not authorization: the query that uses it is still workspace- and permission-scoped.
- */
+/** A v2 position binds to the exact actor, workspace, tag and normalized search for which it was issued. */
 export function encodeSegmentCursor(
-  tagId: string,
+  scope: SegmentCursorScope,
   displayName: string,
   customerId: string
 ): string {
   return Buffer.concat([
-    uuidToBytes(tagId),
+    Buffer.from([CURSOR_VERSION]),
+    contextDigest('search', scope, scope),
     uuidToBytes(customerId),
     Buffer.from(displayName, 'utf8'),
   ]).toString('base64url');
 }
 
-/** Decodes a member cursor for exactly the expected tag, or null when this service could not have issued it. */
+/** Rejects stale filter/actor/workspace positions before the query; the cursor is never authorization. */
 export function decodeSegmentCursor(
   cursor: string,
-  expectedTagId: string
+  scope: SegmentCursorScope
 ): { displayName: string; id: string } | null {
-  const bytes = decodeCanonical(cursor, UUID_BYTES * 2);
-  if (!bytes) return null;
-  const tagId = bytesToUuid(bytes.subarray(0, UUID_BYTES));
-  const id = bytesToUuid(bytes.subarray(UUID_BYTES, UUID_BYTES * 2));
+  const bytes = decodeCanonical(cursor, POSITION_OFFSET + UUID_BYTES);
+  if (
+    !bytes ||
+    bytes[0] !== CURSOR_VERSION ||
+    !bytes.subarray(1, POSITION_OFFSET).equals(contextDigest('search', scope, scope))
+  ) {
+    return null;
+  }
+  const id = bytesToUuid(bytes.subarray(POSITION_OFFSET, POSITION_OFFSET + UUID_BYTES));
   const displayName = decodeBoundedName(
-    bytes.subarray(UUID_BYTES * 2),
+    bytes.subarray(POSITION_OFFSET + UUID_BYTES),
     CUSTOMER_DIRECTORY_NAME_MAX
   );
-  return tagId === expectedTagId.toLowerCase() && id && displayName ? { displayName, id } : null;
+  return id && displayName ? { displayName, id } : null;
 }
 
-/** Encodes a tag position as base64url of the 16 tag-id bytes then the tag name's UTF-8 bytes. */
-export function encodeTagCursor(name: string, tagId: string): string {
-  return Buffer.concat([uuidToBytes(tagId), Buffer.from(name, 'utf8')]).toString('base64url');
+/** Tag positions use a separate v2 scope and remain bound to the actor's workspace. */
+export function encodeTagCursor(scope: CursorActor, name: string, tagId: string): string {
+  return Buffer.concat([
+    Buffer.from([CURSOR_VERSION]),
+    contextDigest('tags', scope),
+    uuidToBytes(tagId),
+    Buffer.from(name, 'utf8'),
+  ]).toString('base64url');
 }
 
-/** Decodes a tag cursor, or null when this service could not have issued it. */
-export function decodeTagCursor(cursor: string): { name: string; id: string } | null {
-  const bytes = decodeCanonical(cursor, UUID_BYTES);
-  if (!bytes) return null;
-  const id = bytesToUuid(bytes.subarray(0, UUID_BYTES));
-  const name = decodeBoundedName(bytes.subarray(UUID_BYTES), CUSTOMER_DIRECTORY_TAG_MAX);
+/** Refuses a cursor from a different workspace, member, user or endpoint. */
+export function decodeTagCursor(
+  cursor: string,
+  scope: CursorActor
+): { name: string; id: string } | null {
+  const bytes = decodeCanonical(cursor, POSITION_OFFSET + UUID_BYTES);
+  if (
+    !bytes ||
+    bytes[0] !== CURSOR_VERSION ||
+    !bytes.subarray(1, POSITION_OFFSET).equals(contextDigest('tags', scope))
+  ) {
+    return null;
+  }
+  const id = bytesToUuid(bytes.subarray(POSITION_OFFSET, POSITION_OFFSET + UUID_BYTES));
+  const name = decodeBoundedName(
+    bytes.subarray(POSITION_OFFSET + UUID_BYTES),
+    CUSTOMER_DIRECTORY_TAG_MAX
+  );
   return id && name ? { name, id } : null;
 }

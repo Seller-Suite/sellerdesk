@@ -83,6 +83,98 @@ describe('customer segmentation routes', () => {
     });
   });
 
+  it.each(['tags', 'search'] as const)(
+    'does not return a private %s page after the session or membership changes',
+    async (path) => {
+      const body = path === 'tags' ? {} : { tagId: TAG_ID };
+      for (const changed of ['session', 'actor', 'membership', 'replacement'] as const) {
+        let returned = false;
+        const getSessionUser = jest.fn(async () => {
+          if (!returned) return user;
+          if (changed === 'session') return null;
+          if (changed === 'actor') return { ...user, id: TAG_ID };
+          return user;
+        });
+        const findMembership = jest.fn(async () => {
+          if (returned && changed === 'membership') return null;
+          return {
+            memberId: returned && changed === 'replacement' ? TAG_ID : MEMBER_ID,
+            role: WorkspaceRole.AGENT,
+          };
+        });
+        const routes = createCustomerSegmentRoutes({
+          getSessionUser,
+          findMembership,
+          listTags: async () => {
+            returned = true;
+            return {
+              items: [{ tagId: TAG_ID, name: 'SECRET-ONLY TAG', customerCount: 5 }],
+              nextCursor: null,
+            };
+          },
+          searchSegment: async () => {
+            returned = true;
+            return { ...searchResult, tag: { ...searchResult.tag, name: 'SECRET-ONLY TAG' } };
+          },
+        });
+        const response = await send(routes, path, body);
+        expect(response.status).toBe(403);
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(JSON.stringify(await response.json())).not.toContain('SECRET-ONLY TAG');
+        expect(getSessionUser).toHaveBeenCalledTimes(2);
+      }
+    }
+  );
+
+  it.each(['tags', 'search'] as const)(
+    'refuses the %s page when session changes while the final membership lookup is held',
+    async (path) => {
+      for (const finalUser of [null, { ...user, id: TAG_ID }]) {
+        let session: typeof user | null = user;
+        let lookupCount = 0;
+        let started!: () => void;
+        let release!: () => void;
+        const lookupStarted = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        const pending = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const getSessionUser = jest.fn(async () => session);
+        const findMembership = jest.fn(async () => {
+          lookupCount += 1;
+          if (lookupCount === 2) {
+            started();
+            await pending;
+          }
+          return { memberId: MEMBER_ID, role: WorkspaceRole.AGENT };
+        });
+        const routes = createCustomerSegmentRoutes({
+          getSessionUser,
+          findMembership,
+          listTags: async () => ({
+            items: [{ tagId: TAG_ID, name: 'SECRET-ONLY TAG', customerCount: 5 }],
+            nextCursor: null,
+          }),
+          searchSegment: async () => ({
+            ...searchResult,
+            tag: { ...searchResult.tag, name: 'SECRET-ONLY TAG' },
+          }),
+        });
+        const responsePromise = send(routes, path, path === 'tags' ? {} : { tagId: TAG_ID });
+        await lookupStarted;
+        session = finalUser;
+        release();
+        const response = await responsePromise;
+        expect(response.status).toBe(403);
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(JSON.stringify(await response.json())).not.toContain('SECRET-ONLY TAG');
+        expect(getSessionUser).toHaveBeenCalledTimes(3);
+        expect(findMembership).toHaveBeenCalledTimes(2);
+      }
+    }
+  );
+
   it('requires an exact previously proved member and refuses a mismatched current actor before either service', async () => {
     const { routes, listTags, searchSegment } = setup();
     for (const path of ['tags', 'search'] as const) {
