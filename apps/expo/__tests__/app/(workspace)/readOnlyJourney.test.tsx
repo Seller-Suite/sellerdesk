@@ -553,8 +553,9 @@ describe.each([
     await fireEvent.press(
       await screen.findByRole('button', { name: 'View variants for TEST-ONLY Linen shirt' })
     );
-    expect(await screen.findByText('SKU: LIN-BLU-M')).toBeOnTheScreen();
-    expect(screen.getByText('Blue / M')).toBeOnTheScreen();
+    expect(await screen.findByText('Blue / M')).toBeOnTheScreen();
+    if (isWide) expect(screen.getByText('SKU: LIN-BLU-M')).toBeOnTheScreen();
+    else expect(screen.queryByText(/SKU: /)).toBeNull();
     expect(
       Object.fromEntries(requestsTo(ACME, 'products/variants')[0]!.url.searchParams)
     ).toMatchObject({

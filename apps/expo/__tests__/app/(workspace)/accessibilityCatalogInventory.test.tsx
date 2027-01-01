@@ -171,7 +171,10 @@ describe.each([
     expect(await screen.findByRole('header', { name: 'TEST-ONLY Linen shirt' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Back to products' })).toBeOnTheScreen();
     expect(screen.getByLabelText('Search variants or SKU')).toBeOnTheScreen();
-    expect(await screen.findByText('SKU: LIN-BLU-M')).toBeOnTheScreen();
+    // The SKU belongs to the desktop row only; narrow layouts keep the compact row without it.
+    expect(await screen.findByText('Blue / M')).toBeOnTheScreen();
+    if (width >= 1024) expect(screen.getByText('SKU: LIN-BLU-M')).toBeOnTheScreen();
+    else expect(screen.queryByText(/SKU: /)).toBeNull();
     for (const label of ['Available', 'On hand', 'Reserved']) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
@@ -201,14 +204,14 @@ describe('Products route stale access removal', () => {
 
   it('removes the catalog and an opened product the moment the products permission is revoked', async () => {
     await fireEvent.press(await renderProducts());
-    expect(await screen.findByText('SKU: LIN-BLU-M')).toBeOnTheScreen();
+    expect(await screen.findByText('Blue / M')).toBeOnTheScreen();
     const requestsBefore = api.requests().length;
 
     await act(async () => controls.setWorkspaces(buildWorkspaces(['orders.read'])));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(PRODUCTS_DENIED);
     expect(screen.queryByText(/TEST-ONLY Linen shirt/)).toBeNull();
-    expect(screen.queryByText('SKU: LIN-BLU-M')).toBeNull();
+    expect(screen.queryByText('Blue / M')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
     expect(api.requests()).toHaveLength(requestsBefore);
   });
