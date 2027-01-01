@@ -82,7 +82,11 @@ export function createAiAgentRoutes({
   agent,
   now = () => new Date(),
 }: Dependencies) {
-  async function generate(c: Context<WorkspaceContext>, expectedMemberId?: string) {
+  async function generate(
+    c: Context<WorkspaceContext>,
+    expectedMemberId?: string,
+    expectedUserId?: string
+  ) {
     c.header('Cache-Control', 'private, no-store');
     const parsedConversationId = conversationIdSchema.safeParse(c.req.param('conversationId'));
     const { workspaceId } = c.get('workspace');
@@ -92,6 +96,12 @@ export function createAiAgentRoutes({
     if (
       expectedMemberId !== undefined &&
       c.get('workspace').memberId.toLowerCase() !== expectedMemberId.toLowerCase()
+    ) {
+      return respondAccessLost(c, 'workspace');
+    }
+    if (
+      expectedUserId !== undefined &&
+      c.get('user').id.toLowerCase() !== expectedUserId.toLowerCase()
     ) {
       return respondAccessLost(c, 'workspace');
     }
@@ -173,6 +183,7 @@ export function createAiAgentRoutes({
         aiCopilotActorResponseSchema.parse({
           ...response,
           memberId: original.memberId,
+          ...(expectedUserId !== undefined ? { userId: original.userId } : {}),
         }),
         200
       );
@@ -209,6 +220,9 @@ export function createAiAgentRoutes({
         }
         return undefined;
       }),
-      (c) => generate(c, c.req.valid('json').expectedMemberId)
+      (c) => {
+        const body = c.req.valid('json');
+        return generate(c, body.expectedMemberId, body.expectedUserId);
+      }
     );
 }
