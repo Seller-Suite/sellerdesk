@@ -1,6 +1,6 @@
-import { useApiClient } from '@repo/api-client';
-import { Text } from '@repo/ui';
-import { useEffect, useId } from 'react';
+import { ApiError, useApiClient } from '@repo/api-client';
+import { Button, Text } from '@repo/ui';
+import { useId, useLayoutEffect, useRef } from 'react';
 
 import { authClient } from '@/lib/authClient';
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
@@ -10,7 +10,11 @@ import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWr
 import type { Product } from '../catalogRows';
 import { useCatalogClientId } from '../hooks';
 import { useVariantStockConnection } from './connection';
-import { VARIANT_STOCK_LINK_ENABLED, VARIANT_STOCK_LINK_PERMISSION } from './constants';
+import {
+  VARIANT_STOCK_LINK_CAPABILITY_LABELS,
+  VARIANT_STOCK_LINK_ENABLED,
+  VARIANT_STOCK_LINK_PERMISSION,
+} from './constants';
 import { LinkedProductVariants } from './linkedProductVariants';
 import type { CatalogConnectionProof } from './types';
 import { catalogReadScope, isCatalogReadSettled } from './utils';
@@ -22,6 +26,8 @@ type Props = {
   visit: PrivateReadVisit;
   /** Must be supplied by the canonical W20/W30 host, not inferred from the selected workspace row. */
   selectionCurrent: () => boolean;
+  /** Unique root and selection proof opening, retained only for this read stretch. */
+  opening: string;
   enabled?: boolean;
   /** Test or future platform-proof seam. The default intentionally refuses unknown native connectivity. */
   connectionOverride?: CatalogConnectionProof;
@@ -36,9 +42,30 @@ function LoadingLinkedCatalog() {
   );
 }
 
+/** Only explicitly transient failures may be retried: 5xx, timeout (408), rate limit (429) or a fetch TypeError. Validation (400/422) and refusals are final. */
+function isRetryableCapabilityError(error: unknown) {
+  if (error instanceof ApiError)
+    return error.status === 408 || error.status === 429 || error.status >= 500;
+  return error instanceof TypeError;
+}
+
+/** Honest settled-failure state for the capability read, with an in-place retry only when a retry can help. */
+function CapabilityUnavailable({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <>
+      <Text accessibilityRole="alert" className="mb-2 text-destructive">
+        {VARIANT_STOCK_LINK_CAPABILITY_LABELS.error}
+      </Text>
+      {onRetry ? (
+        <Button label={VARIANT_STOCK_LINK_CAPABILITY_LABELS.retry} onPress={onRetry} />
+      ) : null}
+    </>
+  );
+}
+
 /**
- * Staged composition of the current capability reader and variant/ledger view. No route imports it today.
- * The gate remains off; the central host must supply workspace-list ownership and verified connectivity
+ * Staged composition of the current capability reader and variant/ledger view, guarded by the actual route.
+ * The gate remains off; the canonical host supplies exact workspace selection and verified connectivity
  * before this reads even the capability. The server's GET remains the authorization boundary.
  */
 export function StagedVariantStockEntry({
@@ -47,13 +74,14 @@ export function StagedVariantStockEntry({
   product,
   visit,
   selectionCurrent,
+  opening,
   enabled = VARIANT_STOCK_LINK_ENABLED,
   connectionOverride,
 }: Props) {
   const clientId = useCatalogClientId();
   const session = authClient.useSession();
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const browserConnection = useVariantStockConnection();
+  const browserConnection = useVariantStockConnection(enabled && connectionOverride === undefined);
   const connection = connectionOverride ?? browserConnection;
   const userId = session.data?.user?.id;
   const sessionId = session.data?.session?.id;
@@ -72,6 +100,9 @@ export function StagedVariantStockEntry({
   const ready = Boolean(
     isCatalogReadSettled(session, isSelectionReady) &&
     selectionCurrent() &&
+    connection.source !== undefined &&
+    connection.generation !== null &&
+    connection.generation !== undefined &&
     connection.ready &&
     connection.isCurrent() &&
     selectedWorkspace.id === workspaceId &&
@@ -80,8 +111,8 @@ export function StagedVariantStockEntry({
   );
   return (
     <CapabilityLinkedEntry
-      key={currentScope}
-      {...{ scope, workspaceId, product, visit, selectionCurrent }}
+      key={JSON.stringify([currentScope, opening, connection.generation])}
+      {...{ scope, workspaceId, product, visit, selectionCurrent, opening }}
       userId={userId}
       sessionId={sessionId}
       ready={ready}
@@ -97,6 +128,7 @@ function CapabilityLinkedEntry({
   product,
   visit,
   selectionCurrent,
+  opening,
   userId,
   sessionId,
   ready,
@@ -109,13 +141,12 @@ function CapabilityLinkedEntry({
 }) {
   const client = useApiClient();
   const instance = useId();
-  const { capability, isCurrent, error } = useWorkspaceWriteCapabilities({
+  const { capability, isCurrent, error, isPending, refresh } = useWorkspaceWriteCapabilities({
     enabled: ready && !visit.refused,
     visitId: instance,
+    connection: connection.source,
+    onAccessRefused: visit.refuse,
   });
-  useEffect(() => {
-    if (isPrivateReadRefusal(error)) visit.refuse();
-  }, [error, visit]);
   // The read hook comes from the same authenticated session and client, and validates the server's
   // persisted permissions and member. It is not a write gate for this read-only feature.
   const authorization =
@@ -127,9 +158,46 @@ function CapabilityLinkedEntry({
           workspaceId: capability.workspaceId,
           memberId: capability.memberId,
           permissions: capability.permissions,
+          opening,
           isCurrent: () => selectionCurrent() && connection.isCurrent() && isCurrent(capability),
         }
       : null;
+  // Only the latest committed render may retry, so a handler retained from an earlier proof does nothing.
+  const generation = {};
+  const committed = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    committed.current = generation;
+    return () => {
+      committed.current = null;
+    };
+  });
+  /** Re-reads the capability in place, but never after the outer visit has latched a refusal, even before a render shows it. */
+  function retryCapability() {
+    if (
+      committed.current !== generation ||
+      !ready ||
+      visit.refused ||
+      !visit.isCurrent() ||
+      !selectionCurrent() ||
+      !connection.isCurrent()
+    )
+      return;
+    void refresh();
+  }
+  // A pending read keeps the loading state; a refusal is latched by the visit and never reaches here.
+  if (
+    ready &&
+    !visit.refused &&
+    !isPending &&
+    !authorization &&
+    error &&
+    !isPrivateReadRefusal(error)
+  )
+    return (
+      <CapabilityUnavailable
+        onRetry={isRetryableCapabilityError(error) ? retryCapability : undefined}
+      />
+    );
   return (
     <LinkedProductVariants
       scope={scope}

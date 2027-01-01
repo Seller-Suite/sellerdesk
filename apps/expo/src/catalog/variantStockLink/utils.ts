@@ -95,6 +95,8 @@ export function resolveVariantStockGate({
       workspaceId,
       authorization.memberId,
       permissions,
+      authorization.opening ?? null,
+      connection.generation ?? null,
     ]),
     workspaceId,
     permissions: selectedWorkspace.permissions,

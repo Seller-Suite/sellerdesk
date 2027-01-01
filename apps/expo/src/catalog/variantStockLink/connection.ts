@@ -1,37 +1,28 @@
-import { onlineManager } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { useState, useSyncExternalStore } from 'react';
+
+import { createStockAdjustmentConnectionProof } from '@/inventory/stockAdjustmentMount/utils';
 
 import type { CatalogConnectionProof } from './types';
 
-/** Native connectivity is not a verified signal yet; do not infer it from TanStack's default. */
-export function isVariantStockConnectionCurrent(): boolean {
-  return (
-    Platform.OS === 'web' &&
-    typeof navigator !== 'undefined' &&
-    navigator.onLine === true &&
-    onlineManager.isOnline()
+const noSubscribe = () => () => undefined;
+const unavailable = () => null;
+
+/**
+ * Reuse the browser-only monotonic connection generation already used by guarded inventory.
+ * Every render owns its exact generation, so even offline→online in one tick retires it.
+ * Never infer native connectivity or subscribe on the ordinary gate-off catalog path.
+ */
+export function useVariantStockConnection(enabled = true): CatalogConnectionProof {
+  const [source] = useState(createStockAdjustmentConnectionProof);
+  const generation = useSyncExternalStore(
+    enabled ? source.subscribe : noSubscribe,
+    enabled ? source.getSnapshot : unavailable,
+    unavailable
   );
-}
-
-/** Subscribe to browser connectivity; no native provider or root connectivity configuration is changed. */
-function subscribe(listener: () => void) {
-  const unsubscribe = onlineManager.subscribe(listener);
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('online', listener);
-    window.addEventListener('offline', listener);
-  }
-  return () => {
-    unsubscribe();
-    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('online', listener);
-      window.removeEventListener('offline', listener);
-    }
+  return {
+    ready: generation !== null,
+    source,
+    generation,
+    isCurrent: () => enabled && generation !== null && source.getSnapshot() === generation,
   };
-}
-
-/** Returns both the subscribed snapshot and a synchronous browser-only proof for actual dispatch. */
-export function useVariantStockConnection(): CatalogConnectionProof {
-  const ready = useSyncExternalStore(subscribe, isVariantStockConnectionCurrent, () => false);
-  return { ready, isCurrent: isVariantStockConnectionCurrent };
 }

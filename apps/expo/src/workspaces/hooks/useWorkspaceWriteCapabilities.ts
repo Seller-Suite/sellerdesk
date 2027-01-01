@@ -174,10 +174,13 @@ export function useWorkspaceWriteCapabilities({
   enabled,
   visitId,
   connection,
+  onAccessRefused,
 }: {
   enabled: boolean;
   visitId: string | number;
   connection?: CapabilityConnectionProof;
+  /** Captured by the admitted read; a real refusal can reach its enclosing visit even after this reader unmounts. */
+  onAccessRefused?: (error: ApiError) => void;
 }) {
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -417,8 +420,13 @@ export function useWorkspaceWriteCapabilities({
         } catch (error) {
           // The transport may finish a 401 only after a session refresh. Retain the refusal in this
           // visit even if that refresh canceled its query. A replaced visit has a different latch.
-          if (error instanceof ApiError && [401, 403, 404].includes(error.status))
+          if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
             visit.refuse(error);
+            // The enclosing visit may outlive this per-attempt capability reader. Relay only
+            // the real HTTP refusal from this admitted request to its captured visit sink,
+            // even after retirement; the sink itself owns its mount and scope lifetime.
+            onAccessRefused?.(error);
+          }
           throw error;
         } finally {
           combined.dispose();
