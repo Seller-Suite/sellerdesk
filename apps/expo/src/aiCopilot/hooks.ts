@@ -1,9 +1,10 @@
-import { requestAiProposal, useApiClient } from '@repo/api-client';
+import { ApiError, requestAiProposal, useApiClient } from '@repo/api-client';
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
 
+import type { AiCopilotThreadAuthority } from './types';
 import { AiCopilotOfflineError, AiCopilotRetiredError } from './utils';
 
 let nextProposalVisitId = 0;
@@ -21,7 +22,8 @@ type UseAiProposalOptions = {
   /** Called when the server refuses the request; the visit latches the refusal. */
   onRefusal: () => void;
   /** Told with the scope key the request ran under, even after the panel is gone, when the server refuses it. */
-  onDenied?: (scopeKey: string) => void;
+  onDenied?: (scopeKey: string, error: ApiError) => void;
+  authority?: AiCopilotThreadAuthority;
 };
 
 /**
@@ -40,6 +42,7 @@ export function useAiProposal({
   isAttemptCurrent,
   onRefusal,
   onDenied,
+  authority,
 }: UseAiProposalOptions) {
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -77,26 +80,44 @@ export function useAiProposal({
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
+      const abort = () => controller.abort();
+      authority?.signal.addEventListener('abort', abort, { once: true });
+      if (authority?.signal.aborted) abort();
+      const current = () =>
+        !controller.signal.aborted &&
+        isLive() &&
+        isAttemptCurrent(attempt) &&
+        onlineManager.isOnline() &&
+        (!authority || authority.isCurrent());
       let response;
       try {
-        if (!isLive() || !isAttemptCurrent(attempt) || controller.signal.aborted) {
+        if (!current()) {
           throw new AiCopilotRetiredError();
         }
         if (!onlineManager.isOnline()) throw new AiCopilotOfflineError();
         response = await requestAiProposal(
           client,
           { workspaceId, conversationId },
-          { signal: controller.signal, expectedMemberId: memberId }
+          authority
+            ? {
+                signal: controller.signal,
+                expectedMemberId: memberId,
+                expectedUserId: authority.userId,
+                isCurrent: current,
+              }
+            : { signal: controller.signal, expectedMemberId: memberId }
         );
       } catch (error) {
         // Reported from here, not from the observer, so a refusal that arrives after the panel is gone still counts.
-        if (isPrivateReadRefusal(error)) {
-          onDenied?.(scopeKey);
+        if (error instanceof ApiError && isPrivateReadRefusal(error)) {
+          onDenied?.(scopeKey, error);
         }
         throw error;
+      } finally {
+        authority?.signal.removeEventListener('abort', abort);
       }
       // Accept the answer only for the same live visit, the newest attempt, and one nobody aborted.
-      if (!isLive() || !isAttemptCurrent(attempt) || controller.signal.aborted) {
+      if (!current()) {
         throw new AiCopilotRetiredError();
       }
       return response;
@@ -118,6 +139,14 @@ export function useAiProposal({
     controllerRef.current?.abort();
     reset();
   }, [reset]);
+
+  // A root/child authority loss retires the request and its exact mutation cache synchronously.
+  useLayoutEffect(() => {
+    if (!authority) return;
+    authority.signal.addEventListener('abort', cancel, { once: true });
+    if (authority.signal.aborted) cancel();
+    return () => authority.signal.removeEventListener('abort', cancel);
+  }, [authority, cancel]);
 
   return { ...mutation, reset, cancel };
 }
