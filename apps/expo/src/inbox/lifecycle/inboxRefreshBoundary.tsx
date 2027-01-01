@@ -17,7 +17,7 @@ const RefreshContext = createContext<ReturnType<typeof createInboxRefreshCoordin
 const alwaysActive = () => true;
 const noSubscription = () => () => undefined;
 
-/** Staged opt-in boundary: the actual route must not mount it until the host can supply current authoritative proofs. */
+/** Opt-in boundary: only the web Inbox route mounts it (through InboxLifecycleHost); native stays unmounted until its proofs are proven. */
 export function InboxRefreshBoundary({
   port,
   visit,

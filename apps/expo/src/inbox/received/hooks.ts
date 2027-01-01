@@ -231,9 +231,11 @@ export function useOnline(): boolean {
   return managedOnline && queryOnline;
 }
 
-// Tells whether the app is in the foreground; reading a thread in the background must not mark it read.
+// Tells whether the app is in the foreground and, when the live lifecycle is mounted, active (visible, focused and online);
+// reading a thread in the background must not mark it read, and the answer changing is what retries a refused mark.
 export function useAppActive(): boolean {
-  return useSyncExternalStore(
+  const lifecycleActive = useInboxRefreshActive();
+  const foreground = useSyncExternalStore(
     (onChange) => {
       const subscription = AppState.addEventListener('change', onChange);
       return () => subscription.remove();
@@ -241,6 +243,7 @@ export function useAppActive(): boolean {
     () => AppState.currentState === 'active',
     () => true
   );
+  return foreground && lifecycleActive;
 }
 
 // True only when the cache holds a settled, successful read of both the detail and the messages for this thread, the detail
