@@ -48,7 +48,10 @@ Native, Jest, TypeScript, and native modules should move as a tested compatibili
 
 CI runs weekly and can be dispatched manually to catch new advisories and SDK patch requirements
 even when no source files have changed. Keep its quality, shared-package tests, app tests,
-generated-template canary, dependency review, and secret scan checks required on the default branch.
+generated-template canary, API real-Postgres tests, and secret scan checks required on the default
+branch. The quality job retains the blocking dependency vulnerability audit. The automated GitHub
+dependency-review license check is currently unavailable for this private repository and is not a
+required CI job.
 Dependency and native configuration changes must also pass both native compile jobs before merging.
 
 Dependabot groups Expo-compatible patch proposals, including the React Native development packages
