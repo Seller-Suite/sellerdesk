@@ -3,7 +3,7 @@ import type { Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import type { PropsWithChildren } from 'react';
+import { StrictMode, useLayoutEffect, type ComponentProps, type PropsWithChildren } from 'react';
 import { Dimensions, Platform } from 'react-native';
 
 import CustomersRoute from '@/app/(workspace)/customers';
@@ -21,6 +21,23 @@ import { buildWindow } from '../utils/quickEditFixtures';
 import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
 import { createMirroredSessionAtom } from '../utils/selectionAuthority';
 
+let mockRetainedMore: (() => void) | undefined;
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual<typeof import('@repo/ui')>('@repo/ui');
+  return {
+    ...actual,
+    Button: (props: ComponentProps<typeof actual.Button>) => {
+      if (props.label === 'More assigned tags') {
+        mockRetainedMore = () => {
+          props.onPress?.({} as Parameters<NonNullable<typeof props.onPress>>[0]);
+        };
+      }
+      return jest
+        .requireActual<typeof import('react')>('react')
+        .createElement(actual.Button, props);
+    },
+  };
+});
 jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
 jest.mock('@/lib/apiUrl', () => ({ resolveApiUrl: () => 'https://example.invalid' }));
 jest.mock('@/shell/workspaceContext', () => ({
@@ -74,6 +91,8 @@ let root: ReturnType<typeof createRootSessionProofFixture>;
 let noteAnswer: (customerId: string) => Promise<Response>;
 let platformReplacement: jest.ReplaceProperty<typeof Platform.OS>;
 let capabilityMember: string;
+let assignedCursor: string | null;
+let profileAnswer: ((customerId: string) => Promise<Response>) | null;
 
 /** Exercises the real application's browser connection proof, not a feature prop override. */
 function setBrowserOnline(online: boolean) {
@@ -148,6 +167,7 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   if (!match) throw new Error('Unexpected test request');
   const [, customerId, action] = match;
   const actor = { workspaceId: WORKSPACE, memberId: MEMBER, userId: USER };
+  if (action === 'profile/actor-bound' && profileAnswer) return profileAnswer(customerId!);
   if (action === 'profile/actor-bound')
     return Response.json(
       {
@@ -167,8 +187,10 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
         actor,
         customerId,
         customerVersion: 4,
-        items: [{ id: TAG, name: 'TEST-ONLY assigned tag' }],
-        nextCursor: null,
+        items: url.searchParams.has('cursor')
+          ? [{ id: NOTE, name: 'TEST-ONLY next assigned tag' }]
+          : [{ id: TAG, name: 'TEST-ONLY assigned tag' }],
+        nextCursor: url.searchParams.has('cursor') ? null : assignedCursor,
       },
       { headers: PRIVATE }
     );
@@ -212,6 +234,9 @@ beforeEach(() => {
   platformReplacement = jest.replaceProperty(Platform, 'OS', 'web');
   setBrowserOnline(true);
   capabilityMember = MEMBER;
+  assignedCursor = null;
+  profileAnswer = null;
+  mockRetainedMore = undefined;
   noteAnswer = async (customerId) => notes(customerId, 'TEST-ONLY note');
   jest.spyOn(globalThis, 'fetch').mockImplementation(serve);
 });
@@ -393,4 +418,95 @@ it('does not start feature transport with a root proof from a different authenti
   expect(await screen.findByLabelText('Total orders: 2')).toBeOnTheScreen();
   expect(featureCalls()).toHaveLength(0);
   expect(calls.some((call) => call.path.endsWith('/write-capabilities'))).toBe(false);
+});
+
+it('renders the actual default read-only route through verified StrictMode effect replay', async () => {
+  Dimensions.set(buildWindow(390));
+  const setup = jest.fn();
+  const cleanup = jest.fn();
+  function ReplayProbe() {
+    useLayoutEffect(() => {
+      setup();
+      return () => {
+        cleanup();
+      };
+    }, []);
+    return null;
+  }
+  await render(
+    <StrictMode>
+      <Providers>
+        <ReplayProbe />
+        <CustomersRoute />
+      </Providers>
+    </StrictMode>
+  );
+  expect(setup).toHaveBeenCalledTimes(2);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  await fireEvent.press(await screen.findByRole('button', FIRST));
+  expect(await screen.findByLabelText('Location: TEST-ONLY Asha location')).toBeOnTheScreen();
+  expect(screen.getByText('TEST-ONLY assigned tag')).toBeOnTheScreen();
+  expect(await screen.findByText('TEST-ONLY note')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Display name')).toBeNull();
+  expect(calls.some((call) => call.path.endsWith('/customer-tags'))).toBe(false);
+  for (const call of featureCalls()) {
+    expect(call.cache).toBe('no-store');
+    expect(call.method === 'GET' || call.path.endsWith('/actor-bound')).toBe(true);
+  }
+  // The actual default route must not activate any customer write, even through effect replay.
+  expect(
+    calls.every(
+      (call) =>
+        call.method === 'GET' ||
+        (call.method === 'POST' &&
+          (call.path.endsWith('/customers/search') || call.path.endsWith('/actor-bound')))
+    )
+  ).toBe(true);
+});
+
+it('retires held private profile response and a retained assigned-tag callback before a fresh opening', async () => {
+  assignedCursor = 'next';
+  await open(1280);
+  await screen.findByRole('button', { name: 'More assigned tags' });
+  const initialCallback = mockRetainedMore;
+  expect(initialCallback).toBeDefined();
+  const held = deferred();
+  let profileReads = 0;
+  const snap = (customerId: string, locationLabel: string) =>
+    Response.json(
+      {
+        workspaceId: WORKSPACE,
+        memberId: MEMBER,
+        userId: USER,
+        customerId,
+        version: 4,
+        displayName: TEST_DETAIL.displayName,
+        locationLabel,
+      },
+      { headers: PRIVATE }
+    );
+  profileAnswer = async (customerId) =>
+    ++profileReads === 1 ? held.promise : snap(customerId, 'TEST-ONLY fresh location');
+  await act(async () => {
+    blurRoute();
+    focusRoute();
+  });
+  await waitFor(() => expect(profileReads).toBe(1));
+  await act(async () => {
+    blurRoute();
+    focusRoute();
+  });
+  expect(await screen.findByLabelText('Location: TEST-ONLY fresh location')).toBeOnTheScreen();
+  await screen.findByText('TEST-ONLY note');
+  const before = featureCalls().length;
+  await act(async () => initialCallback?.());
+  expect(featureCalls()).toHaveLength(before);
+  const retiredResponse = snap(TEST_CUSTOMER_ID, 'TEST-ONLY retired location');
+  const decode = jest.spyOn(retiredResponse, 'json');
+  await act(async () => held.resolve(retiredResponse));
+  expect(decode).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Location: TEST-ONLY retired location')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'More assigned tags' }));
+  expect(await screen.findByText('TEST-ONLY next assigned tag')).toBeOnTheScreen();
+  expect(featureCalls()).toHaveLength(before + 1);
 });
