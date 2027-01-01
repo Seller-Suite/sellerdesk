@@ -18,6 +18,7 @@ const row = {
   inboxMessageId: 'm',
   kind: 'text',
   attempts: 1,
+  createdAt: now,
   requestPayload: { content: 'Hi' },
 };
 const templateRow = {
@@ -40,7 +41,7 @@ const channelLock = [[{ channelId: 'c' }], [channel], [{ id: 'm' }]];
 const live = [{ id: 'o' }];
 
 // Queue the reads of a prepare transaction that passes every gate.
-const prepared = (...overrides: unknown[][]) => [
+const prepareReads = (...overrides: unknown[][]) => [
   ...channelLock,
   live,
   [],
@@ -48,6 +49,8 @@ const prepared = (...overrides: unknown[][]) => [
   ...overrides,
   [credential],
 ];
+const dispatchReads = [...channelLock, live, [], [context], live];
+const prepared = (...overrides: unknown[][]) => [...prepareReads(...overrides), ...dispatchReads];
 const secrets = { decrypt: jest.fn(() => 'SYNTHETIC_token') };
 const provider = jest.fn();
 beforeEach(() => {
@@ -116,6 +119,118 @@ describe('sendOne', () => {
     expect(await sendOne({ db, secrets, provider })).toBe(false);
     expect(provider).not.toHaveBeenCalled();
   });
+
+  it('refuses a hold set after preparation and logs only committed closed failure', async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const { db } = createFakeDatabase([
+        ...claim,
+        ...prepareReads(),
+        ...channelLock,
+        live,
+        [],
+        [{ ...context, hold: true }],
+        [{ id: 'o' }],
+        [],
+        [],
+      ]);
+      expect(await sendOne({ db, secrets, provider })).toBe(true);
+      expect(provider).not.toHaveBeenCalled();
+      expect(info.mock.calls).toEqual([['inbox.send.failed', { code: 'validation_failed' }]]);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('refuses a retired claim after preparation without telemetry', async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const { db } = createFakeDatabase([...claim, ...prepareReads(), ...channelLock, []]);
+      await sendOne({ db, secrets, provider });
+      expect(provider).not.toHaveBeenCalled();
+      expect(info).not.toHaveBeenCalled();
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('refuses a claim that expires during the final identity check without telemetry', async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const { db } = createFakeDatabase([
+        ...claim,
+        ...prepareReads(),
+        ...channelLock,
+        live,
+        [],
+        [context],
+        [],
+      ]);
+      expect(await sendOne({ db, secrets, provider })).toBe(true);
+      expect(provider).not.toHaveBeenCalled();
+      expect(info).not.toHaveBeenCalled();
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('emits only request-free attempt, age and committed failure metrics', async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      provider.mockRejectedValue({
+        type: 'graph',
+        safeMessage: 'provider_rejected',
+        private: 'secret',
+      });
+      const { db } = createFakeDatabase([
+        ...claim,
+        ...prepared(),
+        ...channelLock,
+        live,
+        [{ id: 'o' }],
+        [],
+        [],
+      ]);
+      await sendOne({ db, secrets, provider });
+      expect(info.mock.calls).toEqual([
+        ['inbox.outbox.pending_age_s', { value: expect.any(Number) }],
+        ['inbox.send.attempted'],
+        ['inbox.send.failed', { code: 'provider_rejected' }],
+      ]);
+      expect(info.mock.calls[0]?.[1].value).toBeGreaterThanOrEqual(0);
+      expect(info.mock.invocationCallOrder[1]).toBeLessThan(provider.mock.invocationCallOrder[0]!);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it.each([
+    [{ type: 'budget', safeMessage: 'rate_limited' }, [...channelLock, live, [{ id: 'o' }], []]],
+    [{ type: 'graph', safeMessage: 'provider_rejected' }, [...channelLock, []]],
+    [{ type: 'graph', safeMessage: 'unknown_outcome' }, []],
+  ])(
+    'does not count a deferred, retired or ambiguous attempt as a failure',
+    async (error, settleReads) => {
+      const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+      try {
+        provider.mockRejectedValue(error);
+        const futureRow = { ...row, createdAt: new Date(Date.now() + 60_000) };
+        const { db } = createFakeDatabase([
+          [{ id: 'o' }],
+          [futureRow],
+          ...prepared(),
+          ...settleReads,
+        ]);
+        await sendOne({ db, secrets, provider });
+        expect(info.mock.calls).toEqual([
+          ['inbox.outbox.pending_age_s', { value: 0 }],
+          ['inbox.send.attempted'],
+        ]);
+      } finally {
+        info.mockRestore();
+      }
+    }
+  );
 
   it('sends text and records the provider id through the shared delivery rules', async () => {
     provider.mockResolvedValue({ providerMessageId: 'wamid.1' });
@@ -296,7 +411,7 @@ describe('sendOne', () => {
     secrets.decrypt.mockImplementation(() => {
       throw new Error('decrypt_failed');
     });
-    const { db, calls } = createFakeDatabase([...claim, ...prepared(), [{ id: 'o' }], [], []]);
+    const { db, calls } = createFakeDatabase([...claim, ...prepareReads(), [{ id: 'o' }], [], []]);
     await sendOne({ db, secrets, provider });
     expect(argsOf(calls, 'set')[2]?.[0]).toMatchObject({
       providerErrorCode: 'channel_disconnected',

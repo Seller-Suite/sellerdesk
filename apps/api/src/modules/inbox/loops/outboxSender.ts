@@ -133,9 +133,9 @@ async function failLocally(tx: Transaction, row: Row, code: SendFailureCode) {
     .set({ status: 'failed', lastErrorCode: code, lockedUntil: null, updatedAt: new Date() })
     .where(owns(row))
     .returning({ id: outbox.id });
-  if (!owned.length) return;
+  if (!owned.length) return false;
   // An earlier attempt the provider accepted beats a failure of this one; nothing is resent.
-  if (await adoptAccepted(tx, row)) return;
+  if (await adoptAccepted(tx, row)) return false;
   await tx
     .update(messages)
     .set({
@@ -152,24 +152,119 @@ async function failLocally(tx: Transaction, row: Row, code: SendFailureCode) {
         eq(messages.deliveryStatus, 'pending')
       )
     );
+  return true;
 }
 
 // Recheck every gate under the channel lock and resolve the token; no network call happens here.
 async function prepare(deps: OutboxSenderDependencies, row: Row) {
-  return deps.db.transaction(async (tx): Promise<WhatsappSendInput | undefined> => {
-    const { workspaceId, inboxMessageId } = row;
+  return deps.db.transaction(
+    async (tx): Promise<{ request?: WhatsappSendInput; failure?: SendFailureCode } | undefined> => {
+      const { workspaceId, inboxMessageId } = row;
+      const channel = await channelOf(tx, row);
+      const [live] = await tx.select({ id: outbox.id }).from(outbox).where(owns(row)).for('update');
+      if (!live) return;
+      const fail = async (code: SendFailureCode) => {
+        return (await failLocally(tx, row, code)) ? { failure: code } : undefined;
+      };
+      // An earlier attempt the provider already accepted means this send must not go out again.
+      if (await acceptedAttempt(workspaceId, tx, inboxMessageId)) return fail('unknown_outcome');
+      const [context] = await tx
+        .select({
+          lastIncomingAt: threads.lastIncomingAt,
+          identityRef: contacts.identityRef,
+          phone: contacts.phoneE164,
+          hold: contacts.identityReviewPending,
+        })
+        .from(messages)
+        .innerJoin(
+          threads,
+          and(
+            eq(threads.workspaceId, messages.workspaceId),
+            eq(threads.id, messages.conversationId)
+          )
+        )
+        .innerJoin(
+          contacts,
+          and(eq(contacts.workspaceId, threads.workspaceId), eq(contacts.id, threads.contactId))
+        )
+        .where(and(eq(messages.workspaceId, workspaceId), eq(messages.id, inboxMessageId)));
+      if (channel.status !== 'connected') return fail('channel_disconnected');
+      if (channel.type !== 'whatsapp') return fail('validation_failed');
+      const stored = row.requestPayload as StoredPayload | null;
+      if (!context?.phone || context.phone !== '+' + context.identityRef || context.hold || !stored)
+        return fail('validation_failed');
+      let payload: WhatsappSendInput['payload'];
+      if (row.kind === 'template') {
+        if (stored.name !== row.templateName || stored.language !== row.templateLanguage)
+          return fail('validation_failed');
+        const [approved] = await tx
+          .select({ components: templates.components })
+          .from(templates)
+          .where(
+            and(
+              eq(templates.workspaceId, workspaceId),
+              eq(templates.channelId, channel.id),
+              eq(templates.name, stored.name ?? ''),
+              eq(templates.language, stored.language ?? ''),
+              eq(templates.status, 'APPROVED')
+            )
+          );
+        if (!approved) return fail('template_not_approved');
+        if (!validTemplateParams(approved.components, stored.params ?? []))
+          return fail('validation_failed');
+        payload = {
+          kind: 'template',
+          name: stored.name!,
+          language: stored.language!,
+          components: templateComponents(approved.components, stored.params ?? []),
+        };
+      } else {
+        if (replyWindow(context.lastIncomingAt, new Date()).status === 'expired')
+          return fail('window_expired');
+        payload = { kind: 'text', content: stored.content ?? '' };
+      }
+      const [credential] = await tx
+        .select({ id: credentials.id, token: credentials.accessTokenEnc })
+        .from(credentials)
+        .where(
+          and(eq(credentials.workspaceId, workspaceId), eq(credentials.channelId, channel.id))
+        );
+      if (!credential) return fail('channel_disconnected');
+      let token: string;
+      try {
+        token = deps.secrets.decrypt(
+          credential.token,
+          credentialContext(workspaceId, credential.id)
+        );
+      } catch {
+        return fail('channel_disconnected');
+      }
+      return {
+        request: {
+          workspaceId,
+          channelId: channel.id,
+          phoneNumberId: channel.providerIdentityRef,
+          token,
+          to: context.identityRef,
+          payload,
+        },
+      };
+    }
+  );
+}
+
+// Revalidate the current recipient and live claim after preparation, immediately before dispatch.
+async function revalidateDispatch(db: Database, row: Row, request: WhatsappSendInput) {
+  return db.transaction(async (tx) => {
     const channel = await channelOf(tx, row);
     const [live] = await tx.select({ id: outbox.id }).from(outbox).where(owns(row)).for('update');
-    if (!live) return;
-    const fail = async (code: SendFailureCode) => {
-      await failLocally(tx, row, code);
-      return undefined;
-    };
-    // An earlier attempt the provider already accepted means this send must not go out again.
-    if (await acceptedAttempt(workspaceId, tx, inboxMessageId)) return fail('unknown_outcome');
-    const [context] = await tx
+    if (!live) return { allowed: false, failure: undefined } as const;
+    if (await acceptedAttempt(row.workspaceId, tx, row.inboxMessageId)) {
+      await failLocally(tx, row, 'unknown_outcome');
+      return { allowed: false, failure: undefined } as const;
+    }
+    const [identity] = await tx
       .select({
-        lastIncomingAt: threads.lastIncomingAt,
         identityRef: contacts.identityRef,
         phone: contacts.phoneE164,
         hold: contacts.identityReviewPending,
@@ -183,62 +278,38 @@ async function prepare(deps: OutboxSenderDependencies, row: Row) {
         contacts,
         and(eq(contacts.workspaceId, threads.workspaceId), eq(contacts.id, threads.contactId))
       )
-      .where(and(eq(messages.workspaceId, workspaceId), eq(messages.id, inboxMessageId)));
-    if (channel.status !== 'connected') return fail('channel_disconnected');
-    if (channel.type !== 'whatsapp') return fail('validation_failed');
-    const stored = row.requestPayload as StoredPayload | null;
-    if (!context?.phone || context.phone !== '+' + context.identityRef || context.hold || !stored)
-      return fail('validation_failed');
-    let payload: WhatsappSendInput['payload'];
-    if (row.kind === 'template') {
-      if (stored.name !== row.templateName || stored.language !== row.templateLanguage)
-        return fail('validation_failed');
-      const [approved] = await tx
-        .select({ components: templates.components })
-        .from(templates)
-        .where(
-          and(
-            eq(templates.workspaceId, workspaceId),
-            eq(templates.channelId, channel.id),
-            eq(templates.name, stored.name ?? ''),
-            eq(templates.language, stored.language ?? ''),
-            eq(templates.status, 'APPROVED')
-          )
-        );
-      if (!approved) return fail('template_not_approved');
-      if (!validTemplateParams(approved.components, stored.params ?? []))
-        return fail('validation_failed');
-      payload = {
-        kind: 'template',
-        name: stored.name!,
-        language: stored.language!,
-        components: templateComponents(approved.components, stored.params ?? []),
-      };
-    } else {
-      if (replyWindow(context.lastIncomingAt, new Date()).status === 'expired')
-        return fail('window_expired');
-      payload = { kind: 'text', content: stored.content ?? '' };
-    }
-    const [credential] = await tx
-      .select({ id: credentials.id, token: credentials.accessTokenEnc })
-      .from(credentials)
-      .where(and(eq(credentials.workspaceId, workspaceId), eq(credentials.channelId, channel.id)));
-    if (!credential) return fail('channel_disconnected');
-    let token: string;
-    try {
-      token = deps.secrets.decrypt(credential.token, credentialContext(workspaceId, credential.id));
-    } catch {
-      return fail('channel_disconnected');
-    }
-    return {
-      workspaceId,
-      channelId: channel.id,
-      phoneNumberId: channel.providerIdentityRef,
-      token,
-      to: context.identityRef,
-      payload,
-    };
+      .where(and(eq(messages.workspaceId, row.workspaceId), eq(messages.id, row.inboxMessageId)));
+    const code: SendFailureCode | undefined =
+      channel.status !== 'connected' ||
+      channel.id !== request.channelId ||
+      channel.providerIdentityRef !== request.phoneNumberId
+        ? 'channel_disconnected'
+        : channel.type !== 'whatsapp' ||
+            !identity ||
+            identity.hold ||
+            identity.identityRef !== request.to ||
+            identity.phone !== '+' + request.to
+          ? 'validation_failed'
+          : undefined;
+    if (code)
+      return {
+        allowed: false,
+        failure: (await failLocally(tx, row, code)) ? code : undefined,
+      } as const;
+    // The lease can expire while reading identity or earlier acceptance despite the row lock.
+    const [stillLive] = await tx
+      .select({ id: outbox.id })
+      .from(outbox)
+      .where(owns(row))
+      .for('update');
+    if (!stillLive) return { allowed: false, failure: undefined } as const;
+    return { allowed: true } as const;
   });
+}
+
+// Emit fixed metric names and closed failure codes only; never log a request or provider exception.
+function logFailure(code: SendFailureCode | undefined) {
+  if (code) console.info('inbox.send.failed', { code });
 }
 
 // Split local budget deferral from provider refusals; anything unclassified is ambiguous.
@@ -266,7 +337,7 @@ async function settle(
   row: Row,
   outcome: Extract<Outcome, { kind: 'sent' | 'failed' | 'deferred' }>
 ) {
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await channelOf(tx, row);
     if (outcome.kind === 'sent') {
       // A call that completed is always recorded, even if the sweep abandoned this attempt or a
@@ -284,7 +355,8 @@ async function settle(
     }
     const [live] = await tx.select({ id: outbox.id }).from(outbox).where(owns(row)).for('update');
     if (!live) return;
-    if (outcome.kind === 'failed') return failLocally(tx, row, outcome.code);
+    if (outcome.kind === 'failed')
+      return (await failLocally(tx, row, outcome.code)) ? outcome.code : undefined;
     const delay = BUDGET_BACKOFF_SECONDS[Math.min(row.attempts, BUDGET_BACKOFF_SECONDS.length) - 1];
     const deferred = await tx
       .update(outbox)
@@ -298,6 +370,7 @@ async function settle(
     // A budget refusal sent nothing, but an earlier attempt may already have been accepted; settle
     // on it now so the next tick cannot send a duplicate. Otherwise the normal backoff stands.
     if (deferred.length) await adoptAccepted(tx, row);
+    return undefined;
   });
 }
 
@@ -305,8 +378,19 @@ async function settle(
 export async function sendOne(deps: OutboxSenderDependencies) {
   const row = await claimOutbox(deps.db, deps.leaseSeconds);
   if (!row) return false;
-  const request = await prepare(deps, row);
-  if (!request) return true;
+  const prepared = await prepare(deps, row);
+  logFailure(prepared?.failure);
+  if (!prepared?.request) return true;
+  const request = prepared.request;
+  const dispatch = await revalidateDispatch(deps.db, row, request);
+  if (!dispatch.allowed) {
+    logFailure(dispatch.failure);
+    return true;
+  }
+  // No database lock is held across the external call. A change after this recheck can still race.
+  const age = (Date.now() - row.createdAt.getTime()) / 1000;
+  if (Number.isFinite(age)) console.info('inbox.outbox.pending_age_s', { value: Math.max(0, age) });
+  console.info('inbox.send.attempted');
   let outcome: Outcome;
   try {
     outcome = {
@@ -318,7 +402,7 @@ export async function sendOne(deps: OutboxSenderDependencies) {
   }
   if (outcome.kind === 'ambiguous') return true;
   try {
-    await settle(deps.db, row, outcome);
+    logFailure(await settle(deps.db, row, outcome));
   } catch (error) {
     // Recording a completed send gets one more try; otherwise the lease expiry abandons it.
     if (outcome.kind !== 'sent') throw error;
