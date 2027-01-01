@@ -390,6 +390,8 @@ describe('seller return journey on the real order detail', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('order-return')).toBeOnTheScreen());
+    // The position has its own asynchronous read; check the actual disabled controls once it settles.
+    await screen.findByTestId('restock-submit');
     expect(screen.getByTestId('order-action-closeReturn')).toBeDisabled();
     expect(screen.getByTestId('restock-submit')).toBeDisabled();
     await fireEvent.press(screen.getByTestId('order-action-closeReturn'));
