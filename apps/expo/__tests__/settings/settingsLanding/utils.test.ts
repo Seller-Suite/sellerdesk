@@ -7,6 +7,7 @@ import {
   permissionsForRole,
 } from '@repo/contracts';
 
+import { CHANNEL_CONNECTION_PATH, CHANNELS_MANAGE_PERMISSION } from '@/channelConnection/constants';
 import { BUSINESS_SETTINGS_PERMISSION } from '@/settings/constants';
 import {
   PLAN_VIEW_PERMISSION,
@@ -47,6 +48,7 @@ describe('SETTINGS_LANDING_ENTRIES', () => {
     ).toEqual([
       ['business', '/business-settings', BUSINESS_SETTINGS_PERMISSION],
       ['team', '/members', MEMBERS_VIEW_PERMISSION],
+      ['channels', CHANNEL_CONNECTION_PATH, CHANNELS_MANAGE_PERMISSION],
       ['account', '/account-settings', undefined],
     ]);
   });
@@ -102,10 +104,10 @@ describe('resolveSettingsLandingState', () => {
 
 describe('listVisibleSettingsEntries', () => {
   it.each([
-    [WorkspaceRole.OWNER, ['business', 'team', 'account'], 0],
-    [WorkspaceRole.ADMIN, ['business', 'team', 'account'], 0],
-    [WorkspaceRole.MODERATOR, ['team', 'account'], 1],
-    [WorkspaceRole.AGENT, ['team', 'account'], 1],
+    [WorkspaceRole.OWNER, ['business', 'team', 'channels', 'account'], 0],
+    [WorkspaceRole.ADMIN, ['business', 'team', 'channels', 'account'], 0],
+    [WorkspaceRole.MODERATOR, ['team', 'account'], 2],
+    [WorkspaceRole.AGENT, ['team', 'account'], 2],
   ])('offers %s the entries its permissions allow', (role, keys, hiddenCount) => {
     const result = listVisibleSettingsEntries(permissionsForRole(role));
     expect(result.visible.map((entry) => entry.key)).toEqual(keys);
@@ -115,7 +117,7 @@ describe('listVisibleSettingsEntries', () => {
   it('offers only the personal account with no permissions at all', () => {
     const result = listVisibleSettingsEntries([]);
     expect(result.visible.map((entry) => entry.key)).toEqual(['account']);
-    expect(result.hiddenCount).toBe(2);
+    expect(result.hiddenCount).toBe(3);
   });
 
   it('does not treat the owner flag or a similar permission as settings access', () => {

@@ -3,6 +3,8 @@ import {
   approvedTemplateSchema,
   templateChooserQuerySchema,
   templateChooserResponseSchema,
+  templatePreviewRequestSchema,
+  templatePreviewResponseSchema,
   templateSelectionSchema,
 } from '../../src';
 
@@ -111,5 +113,98 @@ describe('response and selection schemas', () => {
     expect(templateSelectionSchema.parse(selection)).toEqual(selection);
     expect(templateSelectionSchema.safeParse({ ...selection, params: ['a'] }).success).toBe(false);
     expect(templateSelectionSchema.safeParse({ ...selection, channelId: 'x' }).success).toBe(false);
+  });
+});
+
+describe('actor-bound template preview schemas', () => {
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const sessionId = '22222222-2222-4222-8222-222222222223';
+  const memberId = '33333333-3333-4333-8333-333333333333';
+  const conversationId = '55555555-5555-4555-8555-555555555555';
+  const workspaceId = '66666666-6666-4666-8666-666666666666';
+  const request = {
+    expectedUserId: userId,
+    expectedSessionId: sessionId,
+    expectedMemberId: memberId,
+    expectedConversationId: conversationId,
+    expectedPermissions: ['inbox.read'],
+    q: ' greeting ',
+    limit: '25',
+  };
+  const response = {
+    channel: { id: CHANNEL_ID, type: 'whatsapp', status: 'connected' },
+    items: [template],
+    cursor: null,
+    languages: ['en'],
+    lastSyncedAt: null,
+    workspaceId,
+    userId,
+    sessionId,
+    memberId,
+    conversationId,
+    permissions: ['inbox.read'],
+  };
+
+  it('accepts current unique read permissions and preserves the original query normalization', () => {
+    expect(templatePreviewRequestSchema.parse(request)).toEqual({
+      ...request,
+      q: 'greeting',
+      limit: 25,
+    });
+    expect(templatePreviewResponseSchema.parse(response)).toEqual(response);
+    expect(
+      templatePreviewRequestSchema.safeParse({
+        ...request,
+        expectedPermissions: ['inbox.read', 'inbox.reply'],
+      }).success
+    ).toBe(true);
+    expect(
+      templatePreviewResponseSchema.safeParse({
+        ...response,
+        permissions: ['inbox.read', 'inbox.reply'],
+      }).success
+    ).toBe(true);
+  });
+
+  it.each([
+    { permissions: ['inbox.reply'] },
+    { permissions: ['inbox.read', 'inbox.read'] },
+    { permissions: [] },
+    { permissions: ['unknown.permission'] },
+  ])('rejects missing, duplicate or invalid permission claims: %j', ({ permissions }) => {
+    expect(
+      templatePreviewRequestSchema.safeParse({ ...request, expectedPermissions: permissions })
+        .success
+    ).toBe(false);
+    expect(templatePreviewResponseSchema.safeParse({ ...response, permissions }).success).toBe(
+      false
+    );
+  });
+
+  it('rejects extra credential or provider data at every strict preview boundary', () => {
+    expect(
+      templatePreviewRequestSchema.safeParse({ ...request, credential: 'TEST-ONLY' }).success
+    ).toBe(false);
+    expect(
+      templatePreviewResponseSchema.safeParse({ ...response, credential: 'TEST-ONLY' }).success
+    ).toBe(false);
+    expect(
+      templatePreviewResponseSchema.safeParse({
+        ...response,
+        channel: { ...response.channel, providerId: 'TEST-ONLY' },
+      }).success
+    ).toBe(false);
+    expect(
+      templatePreviewResponseSchema.safeParse({
+        ...response,
+        items: [{ ...template, providerId: 'TEST-ONLY' }],
+      }).success
+    ).toBe(false);
+    expect(
+      templatePreviewResponseSchema.safeParse({
+        ...response,
+        items: [{ ...template, buttons: [{ type: 'URL', text: 'Open', target: 'TEST-ONLY' }] }],
+      }).success
+    ).toBe(false);
   });
 });

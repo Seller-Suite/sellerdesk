@@ -16,7 +16,7 @@ export type SettingsMembershipNotice =
 
 /** One link on the settings landing: where it goes and the permission the destination needs (none for the personal account). */
 export type SettingsLandingEntry = {
-  key: 'business' | 'team' | 'account';
+  key: 'business' | 'team' | 'channels' | 'account';
   title: string;
   description: string;
   href: Href;
