@@ -78,3 +78,39 @@ describe('requestAiProposal', () => {
     await expect(requestAiProposal(client, scope)).rejects.toThrow();
   });
 });
+
+describe('requestAiProposal with current member proof', () => {
+  const memberId = 'e1111111-1111-4111-8111-111111111111';
+  it('sends a strict expected member and strips the validated attestation for consumers', async () => {
+    const { client, fetchMock } = createClient(Response.json({ ...body, memberId }));
+    await expect(requestAiProposal(client, scope, { expectedMemberId: memberId })).resolves.toEqual(
+      body
+    );
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(new URL(String(url)).pathname).toBe(
+      `/api/workspaces/${WORKSPACE_ID}/ai-copilot/conversations/${CONVERSATION_ID}/proposals/actor-bound`
+    );
+    expect(init).toMatchObject({ method: 'POST', cache: 'no-store' });
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedMemberId: memberId });
+  });
+
+  it.each([
+    body,
+    { ...body, memberId: 'invalid' },
+    { ...body, memberId: 'e2222222-2222-4222-8222-222222222222' },
+    { ...body, memberId, extra: true },
+  ])('rejects missing, malformed, mismatched, or excessive attestation', async (responseBody) => {
+    const { client } = createClient(Response.json(responseBody));
+    await expect(
+      requestAiProposal(client, scope, { expectedMemberId: memberId })
+    ).rejects.toThrow();
+  });
+
+  it('does not dispatch an invalid member proof', async () => {
+    const { client, fetchMock } = createClient(Response.json(body));
+    await expect(
+      requestAiProposal(client, scope, { expectedMemberId: 'invalid' })
+    ).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

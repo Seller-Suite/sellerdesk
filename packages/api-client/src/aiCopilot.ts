@@ -1,5 +1,7 @@
 import {
   aiCopilotProposalResponseSchema,
+  aiCopilotActorRequestSchema,
+  aiCopilotActorResponseSchema,
   type AiCopilotProposalResponse,
   type AiCopilotScope,
 } from '@repo/contracts';
@@ -24,15 +26,31 @@ export class AiProposalScopeError extends Error {
 export async function requestAiProposal(
   client: ApiClient,
   scope: AiCopilotScope,
-  { signal }: { signal?: AbortSignal } = {}
+  { signal, expectedMemberId }: { signal?: AbortSignal; expectedMemberId?: string } = {}
 ): Promise<AiCopilotProposalResponse> {
-  const response = await client.api.workspaces[':workspaceId']['ai-copilot'].conversations[
-    ':conversationId'
-  ].proposals.$post({ param: scope }, { init: { signal, cache: 'no-store' } });
+  const proposals =
+    client.api.workspaces[':workspaceId']['ai-copilot'].conversations[':conversationId'].proposals;
+  const response =
+    expectedMemberId === undefined
+      ? await proposals.$post({ param: scope }, { init: { signal, cache: 'no-store' } })
+      : await proposals['actor-bound'].$post(
+          { param: scope, json: aiCopilotActorRequestSchema.parse({ expectedMemberId }) },
+          { init: { signal, cache: 'no-store' } }
+        );
   if (!response.ok) {
     throw await toApiError(response);
   }
-  const parsed = aiCopilotProposalResponseSchema.parse(await response.json());
+  const raw: unknown = await response.json();
+  let parsed: AiCopilotProposalResponse;
+  if (expectedMemberId === undefined) {
+    parsed = aiCopilotProposalResponseSchema.parse(raw);
+  } else {
+    const { memberId, ...proposal } = aiCopilotActorResponseSchema.parse(raw);
+    if (memberId.toLowerCase() !== expectedMemberId.toLowerCase()) {
+      throw new AiProposalScopeError();
+    }
+    parsed = proposal;
+  }
   if (
     parsed.proposal.scope.workspaceId.toLowerCase() !== scope.workspaceId.toLowerCase() ||
     parsed.proposal.scope.conversationId.toLowerCase() !== scope.conversationId.toLowerCase()
