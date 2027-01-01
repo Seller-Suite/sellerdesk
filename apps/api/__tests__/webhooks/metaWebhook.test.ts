@@ -205,3 +205,61 @@ it('routes only active registry entries and distinguishes status transitions in 
   for (const row of rows) expect(row).toMatchObject({ channelId: 'c', workspaceId: 'w' });
   expect(JSON.stringify(rows)).not.toMatch(/untrusted|canary/);
 });
+
+it('counts only newly committed receipts, never duplicates or a failed batch', async () => {
+  const route = 'canary-channel';
+  const channel = {
+    id: 'canary-channel-id',
+    workspaceId: 'canary-workspace',
+    route,
+    status: 'connected',
+  };
+  const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const { db, calls } = createFakeDatabase([
+      [channel],
+      [{ id: 'canary-inserted' }],
+      [channel],
+      [],
+      [channel],
+      new Error('canary-exception'),
+    ]);
+    const router = metaWebhook({ provider: PROVIDER, db });
+    const post = signed(envelope(route, { messages: [MESSAGE, MESSAGE] }));
+    expect((await router.request('/whatsapp', post)).status).toBe(200);
+    expect((await router.request('/whatsapp', post)).status).toBe(200);
+    expect((await router.request('/whatsapp', post)).status).toBe(503);
+    expect(info.mock.calls).toEqual([['inbox.webhook.received', { count: 1 }]]);
+    expect(argsOf(calls, 'returning')).toHaveLength(3);
+    expect(warn.mock.calls).toEqual([['inbox.webhook.rejected', { reason: 'persist_failed' }]]);
+    expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toMatch(/canary|fixture|sha256/);
+  } finally {
+    info.mockRestore();
+    warn.mockRestore();
+  }
+});
+
+it('emits no received count if a later insert batch rolls back the POST', async () => {
+  const route = 'synthetic-batch-route';
+  const { db, calls } = createFakeDatabase([
+    [{ id: 'c', workspaceId: 'w', route, status: 'connected' }],
+    Array.from({ length: 500 }, () => ({ id: 'synthetic' })),
+    new Error('sensitive-canary'),
+  ]);
+  const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const messages = Array.from({ length: 501 }, (_, index) => ({ ...MESSAGE, id: String(index) }));
+    const app = metaWebhook({ db, provider: PROVIDER });
+    expect((await app.request('/whatsapp', signed(envelope(route, { messages })))).status).toBe(
+      503
+    );
+    expect(argsOf(calls, 'returning')).toHaveLength(2);
+    expect(info).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([['inbox.webhook.rejected', { reason: 'persist_failed' }]]);
+  } finally {
+    info.mockRestore();
+    warn.mockRestore();
+  }
+});
