@@ -1,12 +1,13 @@
 import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import type { Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
+import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 import {
   createStockAdjustmentMarkerKey,
   stockAdjustmentUncertainty,
@@ -27,6 +28,10 @@ let mockWorkspace: { id: string; permissions: Permission[] } | undefined;
 let mockUser: string;
 let mockSession: string;
 let mockRefetching: boolean;
+let platformReplacement: {
+  replaceValue: (value: typeof Platform.OS) => unknown;
+  restore: () => void;
+};
 let mockSessionUserId: string | undefined;
 
 // The route test bypasses the Expo navigator and its safe-area provider.
@@ -39,17 +44,39 @@ jest.mock('@/inventory/constants', () => ({
   ...jest.requireActual('@/inventory/constants'),
   STOCK_ADJUSTMENT_MOUNT_ENABLED: true,
 }));
+// The canonical selection proof the capability reader requires; the test commits it for the actor and client in use.
+let mockSelection: ReturnType<typeof createWorkspaceSelectionProof>;
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: true,
+    selectionProof: mockSelection.proof,
+  }),
 }));
+const mockSessionListeners = new Set<() => void>();
+/** The live session as the auth client reports it, for both the hook snapshot and the imperative session atom. */
+function mockSessionSnapshot() {
+  return {
+    isPending: false,
+    isRefetching: mockRefetching,
+    error: undefined,
+    data: { user: { id: mockUser }, session: { id: mockSession, userId: mockSessionUserId } },
+  };
+}
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: false,
-      isRefetching: mockRefetching,
-      error: undefined,
-      data: { user: { id: mockUser }, session: { id: mockSession, userId: mockSessionUserId } },
-    }),
+    useSession: () => mockSessionSnapshot(),
+    $store: {
+      atoms: {
+        session: {
+          get: () => mockSessionSnapshot(),
+          listen: (listener: () => void) => {
+            mockSessionListeners.add(listener);
+            return () => mockSessionListeners.delete(listener);
+          },
+        },
+      },
+    },
   },
 }));
 
@@ -94,6 +121,7 @@ const callsTo = (suffix: string) =>
 const stockCalls = () => callsTo('/products/variants');
 const adjustCalls = () => callsTo('/stock-adjustments');
 const capabilityCalls = () => callsTo('/write-capabilities');
+const historyCalls = () => callsTo('/inventory/stock-movements');
 
 function capabilities(canAdjustStock: boolean, overrides: Record<string, unknown> = {}) {
   return Response.json({
@@ -106,6 +134,19 @@ function capabilities(canAdjustStock: boolean, overrides: Record<string, unknown
     canAdjustStock,
     ...overrides,
   });
+}
+
+/** Commits the selection receipt for the current actor, client and workspace, as the provider does on every sign-in change. */
+function commitSelection() {
+  mockSelection.commit(WORKSPACE, [...(mockWorkspace?.permissions ?? [])].sort().join(','), {
+    userId: mockUser,
+    sessionId: mockSession,
+    client: transport,
+  });
+}
+/** Reports the browser as online or offline without firing an event, as a retained callback could observe. */
+function setBrowserOnline(online: boolean) {
+  Object.defineProperty(globalThis.navigator, 'onLine', { value: online, configurable: true });
 }
 
 function failure(status: number, code: string) {
@@ -176,9 +217,26 @@ beforeEach(() => {
       return Response.json({ items: [currentVariant, ...extraVariants], cursor: null });
     if (url.pathname.endsWith('/write-capabilities')) return serveCapabilities();
     if (url.pathname.endsWith('/stock-adjustments')) return serveAdjust(init);
+    if (url.pathname.endsWith('/inventory/stock-movements'))
+      return Response.json({
+        items: [],
+        access: { order: true, actor: true, note: true },
+        nextCursor: null,
+      });
     throw new Error('Unexpected test request');
   });
   transport = createApiClient('http://api.test', { fetch: fetchMock });
+  // The staged host exists only on web with a known, current browser connection.
+  platformReplacement = jest.replaceProperty(Platform, 'OS', 'web');
+  setBrowserOnline(true);
+  onlineManager.setOnline(true);
+  mockSelection = createWorkspaceSelectionProof();
+  commitSelection();
+});
+afterEach(() => {
+  mockSessionListeners.clear();
+  onlineManager.setOnline(true);
+  Reflect.deleteProperty(globalThis.navigator, 'onLine');
 });
 afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 
@@ -348,7 +406,9 @@ describe('Inventory route adjust stock', () => {
     await waitFor(() => expect(screen.queryByText(/could not confirm/i)).toBeNull());
     await waitFor(() => expect(stockCalls().length).toBeGreaterThan(1));
     await fireEvent.press(await screen.findByRole('button', { name: 'Adjust stock' }));
-    expect(await screen.findByText(/earlier adjustment may have saved/i)).toBeOnTheScreen();
+    expect(
+      await screen.findByText(/earlier adjustment of this variant may have saved/i)
+    ).toBeOnTheScreen();
     expect(screen.queryByTestId('stockAdjustmentQuantityInput')).toBeNull();
     expect(adjustCalls()).toHaveLength(1);
   });
@@ -541,7 +601,9 @@ describe('Inventory route adjust stock', () => {
     currentVariant = { ...baseVariant, onHand: 12, available: 8, version: 2 };
     await fireEvent.press(screen.getByRole('button', { name: 'Retry same adjustment' }));
     await waitFor(() => expect(capabilityCalls().length).toBeGreaterThan(capabilityReads));
-    expect(await screen.findByText(/earlier adjustment may have saved/i)).toBeOnTheScreen();
+    expect(
+      await screen.findByText(/earlier adjustment of this variant may have saved/i)
+    ).toBeOnTheScreen();
     expect(adjustCalls()).toHaveLength(1);
   });
 });
@@ -587,7 +649,9 @@ describe('Inventory route unresolved adjustment across replacement', () => {
   async function expectBlockedReopen() {
     await waitFor(() => expect(stockCalls().length).toBeGreaterThan(0));
     await openAdjustmentOnceListSettles(/TEST-ONLY Blue\. On hand/);
-    expect(await screen.findByText(/earlier adjustment may have saved/i)).toBeOnTheScreen();
+    expect(
+      await screen.findByText(/earlier adjustment of this variant may have saved/i)
+    ).toBeOnTheScreen();
     expect(screen.queryByTestId('stockAdjustmentQuantityInput')).toBeNull();
     expect(adjustCalls()).toHaveLength(1);
   }
@@ -601,6 +665,7 @@ describe('Inventory route unresolved adjustment across replacement', () => {
   it('stays blocked after the same user session is replaced', async () => {
     const view = await leaveUnknownAndClose();
     mockSession = 'TEST-ONLY replacement session';
+    await act(async () => commitSelection());
     await view.rerender(<InventoryRoute />);
     await expectBlockedReopen();
   });
@@ -608,8 +673,25 @@ describe('Inventory route unresolved adjustment across replacement', () => {
   it('stays blocked after the API client is replaced', async () => {
     const view = await leaveUnknownAndClose();
     transport = createApiClient('http://api.test', { fetch: fetchMock });
+    await act(async () => commitSelection());
     await view.rerender(<InventoryRoute />);
     await expectBlockedReopen();
+  });
+
+  it('opens the read-only ledger of the blocked variant without sending, and stays blocked after', async () => {
+    const view = await leaveUnknownAndClose();
+    await view.rerender(<InventoryRoute key="opened-again" />);
+    await expectBlockedReopen();
+    await fireEvent.press(screen.getByRole('button', { name: 'View movement history' }));
+    await waitFor(() => expect(historyCalls()).toHaveLength(1));
+    expect(Object.fromEntries(new URL(String(historyCalls()[0]![0])).searchParams)).toMatchObject({
+      variantId: VARIANT,
+    });
+    expect(historyCalls()[0]![1]).toMatchObject({ method: 'GET' });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Back to inventory' }));
+    await expectBlockedReopen();
+    expect(adjustCalls()).toHaveLength(1);
+    expect(stockAdjustmentUncertainty.has(marker())).toBe(true);
   });
 
   it('blocks only that account, workspace and variant', async () => {
@@ -625,7 +707,136 @@ describe('Inventory route unresolved adjustment across replacement', () => {
     await view.rerender(<InventoryRoute key="opened-again" />);
     await openAdjustmentOnceListSettles(/TEST-ONLY Red\. On hand/);
     expect(await screen.findByTestId('stockAdjustmentQuantityInput')).toBeOnTheScreen();
-    expect(screen.queryByText(/earlier adjustment may have saved/i)).toBeNull();
+    expect(screen.queryByText(/earlier adjustment of this variant may have saved/i)).toBeNull();
     expect(stockAdjustmentUncertainty.has(marker('another account'))).toBe(false);
+  });
+});
+
+describe('Inventory route staged host and immediate pre-dispatch proof', () => {
+  it('offers no adjustment on native even with the staged flag on, and reads no capability', async () => {
+    platformReplacement.replaceValue('ios');
+    await render(<InventoryRoute />, { wrapper: Wrapper });
+    await selectVariant();
+    expect(screen.queryByRole('button', { name: 'Adjust stock' })).toBeNull();
+    expect(capabilityCalls()).toHaveLength(0);
+    expect(adjustCalls()).toHaveLength(0);
+  });
+
+  it('offers a form only after a known browser connection and the canonical selection receipt exist', async () => {
+    setBrowserOnline(false);
+    await render(<InventoryRoute />, { wrapper: Wrapper });
+    await openAdjustment();
+    expect(
+      await screen.findByText(/Checking whether stock adjustment is available/)
+    ).toBeOnTheScreen();
+    expect(screen.queryByTestId('stockAdjustmentQuantityInput')).toBeNull();
+    expect(capabilityCalls()).toHaveLength(0);
+    expect(adjustCalls()).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      'the browser goes offline',
+      async () => {
+        setBrowserOnline(false);
+      },
+    ],
+    [
+      'the session is replaced',
+      async () => {
+        mockSession = 'TEST-ONLY replacement session';
+      },
+    ],
+    [
+      'the selection receipt is retired',
+      async () => {
+        await act(async () => mockSelection.retire());
+      },
+    ],
+  ])('sends nothing when %s after the seller reviewed the draft', async (_name, change) => {
+    await render(<InventoryRoute />, { wrapper: Wrapper });
+    await openAdjustment();
+    await typeDraft();
+    await change();
+    await act(async () => {
+      await fireEvent.press(dialogSubmit());
+    });
+    expect(
+      await screen.findByText(/nothing was sent|permission to adjust is unavailable/)
+    ).toBeOnTheScreen();
+    expect(adjustCalls()).toHaveLength(0);
+    expect(
+      stockAdjustmentUncertainty.has(
+        createStockAdjustmentMarkerKey({
+          userId: mockUser,
+          workspaceId: WORKSPACE,
+          variantId: VARIANT,
+        })
+      )
+    ).toBe(false);
+  });
+
+  it.each([
+    ['the browser goes offline', () => setBrowserOnline(false)],
+    ['the session is replaced', () => void (mockSession = 'TEST-ONLY replacement session')],
+    ['the selection receipt is retired', () => mockSelection.retire()],
+  ])(
+    'sends nothing when %s during the final stock re-read, after the fresh capability was proven',
+    async (_name, change) => {
+      await render(<InventoryRoute />, { wrapper: Wrapper });
+      await openAdjustment();
+      await typeDraft();
+      const served = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) => {
+        // The capability read already succeeded; the world changes only while the stock is re-read.
+        if (new URL(String(input)).pathname.endsWith('/products/variants')) change();
+        return served(input, init);
+      });
+      const reads = capabilityCalls().length;
+      await act(async () => {
+        await fireEvent.press(dialogSubmit());
+      });
+      expect(
+        await screen.findByText(/nothing was sent|permission to adjust is unavailable/)
+      ).toBeOnTheScreen();
+      expect(capabilityCalls().length).toBeGreaterThan(reads);
+      expect(adjustCalls()).toHaveLength(0);
+    }
+  );
+
+  it('shows the server receipt and says a retry returned the movement already recorded', async () => {
+    let attempts = 0;
+    serveAdjust = async (init) => {
+      attempts += 1;
+      if (attempts === 1) return failure(500, 'internal_error');
+      currentVariant = { ...baseVariant, onHand: 12, available: 8, version: 2 };
+      return Response.json(adjusted(init), { status: 200 });
+    };
+    await render(<InventoryRoute />, { wrapper: Wrapper });
+    await openAdjustment();
+    await typeDraft();
+    await fireEvent.press(dialogSubmit());
+    await screen.findByText(/could not confirm whether the adjustment saved/i);
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry same adjustment' }));
+    expect(await screen.findByText('Stock adjustment confirmed.')).toBeOnTheScreen();
+    expect(
+      screen.getByText(/Recorded movement \+3\. Current stock: 12 on hand, 8 available\./)
+    ).toBeOnTheScreen();
+    expect(screen.getByText(/nothing was applied twice/)).toBeOnTheScreen();
+    expect(adjustCalls()).toHaveLength(2);
+    const [first, second] = adjustCalls();
+    expect(new Headers(second![1]?.headers).get('Idempotency-Key')).toBe(
+      new Headers(first![1]?.headers).get('Idempotency-Key')
+    );
+    expect(second![1]?.body).toBe(first![1]?.body);
+  });
+
+  it('shows no replay note for a first-time recording', async () => {
+    await render(<InventoryRoute />, { wrapper: Wrapper });
+    await openAdjustment();
+    await typeDraft();
+    await fireEvent.press(dialogSubmit());
+    expect(await screen.findByText(/Recorded movement \+3\./)).toBeOnTheScreen();
+    expect(screen.queryByText(/nothing was applied twice/)).toBeNull();
   });
 });

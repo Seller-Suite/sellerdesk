@@ -4,7 +4,10 @@ import { Banner, Button, Modal, ModalBody, ModalFooter } from '@repo/ui';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
-import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+import {
+  useWorkspaceWriteCapabilities,
+  type CapabilityConnectionProof,
+} from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import { StockAdjustmentDialog } from '../stockAdjustmentDialog/stockAdjustmentDialog';
 import {
@@ -23,10 +26,17 @@ import {
   createStockAdjustmentCapability,
   createStockAdjustmentStock,
   readStockAdjustmentProof,
+  readStockWhileConnected,
 } from './utils';
 
 export type StockAdjustmentMountProps = StockAdjustmentIdentity & {
   owner: StockAdjustmentOwner;
+  /** Authoritative host connectivity; the canonical capability reader yields no proof without a known, current connection. */
+  connection: CapabilityConnectionProof;
+  /** Synchronously true only while the host's authorized visit and latest mounted render are still current. */
+  isHostCurrent: () => boolean;
+  /** Opens the read-only movement ledger of this variant; offered only when an earlier attempt blocks a new adjustment. */
+  onViewHistory?: (variantId: string) => void;
   /** Unique for this opening; it scopes the capability read and the coordinator's terminal guard. */
   openId: string;
   variantId: string;
@@ -79,6 +89,9 @@ function sameStock(left: StockAdjustmentStock, right: StockAdjustmentStock): boo
  */
 export function StockAdjustmentMount({
   owner,
+  connection,
+  isHostCurrent,
+  onViewHistory,
   openId,
   variantId,
   variant,
@@ -92,7 +105,11 @@ export function StockAdjustmentMount({
   onAccessRefused,
   onConfirmed,
 }: StockAdjustmentMountProps) {
-  const capabilities = useWorkspaceWriteCapabilities({ enabled: true, visitId: openId });
+  const capabilities = useWorkspaceWriteCapabilities({
+    enabled: true,
+    visitId: openId,
+    connection,
+  });
   const proof = readStockAdjustmentProof(capabilities.capability, workspaceId);
   const [scope] = useState(() => ({ userId, sessionId, workspaceId, variantId, openId }));
   // One adapter object per proof, so a proof refreshed in the background and one refreshed on demand compare equal.
@@ -134,6 +151,7 @@ export function StockAdjustmentMount({
     liveStock,
     readFreshVariant,
     adapterFor,
+    isHostCurrent,
   });
   useLayoutEffect(() => {
     latest.current = {
@@ -144,6 +162,7 @@ export function StockAdjustmentMount({
       liveStock,
       readFreshVariant,
       adapterFor,
+      isHostCurrent,
     };
   });
   // A refused capability read means this visit lost access; the screen latches it like a denied stock read.
@@ -164,10 +183,13 @@ export function StockAdjustmentMount({
   const refreshCapability = useCallback(
     async (candidate: StockAdjustmentCapability, reviewed: StockAdjustmentStock) => {
       const start = latest.current;
+      const generation = connection.getSnapshot();
       if (
+        generation === null ||
         !adapters.byAdapter.has(candidate) ||
         !start.baseline ||
-        start.client !== start.baseline.client
+        start.client !== start.baseline.client ||
+        !start.isHostCurrent()
       )
         return null;
       const fresh = await start.capabilities.refresh();
@@ -176,32 +198,46 @@ export function StockAdjustmentMount({
       if (
         !freshProof ||
         !held ||
+        !latest.current.isHostCurrent() ||
+        connection.getSnapshot() !== generation ||
+        !latest.current.capabilities.isCurrent(freshProof) ||
         freshProof.memberId !== held.memberId ||
         freshProof.currency !== held.currency ||
         createStockAdjustmentPermissionKey(freshProof.permissions) !==
           createStockAdjustmentPermissionKey(currentPermissions)
       )
         return null;
-      const freshVariant = await latest.current.readFreshVariant(variantId);
+      const freshVariant = await readStockWhileConnected(connection, generation, () =>
+        latest.current.readFreshVariant(variantId)
+      );
       const freshStock = createStockAdjustmentStock(
         scope,
         latest.current.permissions,
         freshVariant
       );
-      if (!freshStock || !sameStock(freshStock, reviewed) || latest.current.client !== held.client)
+      if (
+        !freshStock ||
+        !sameStock(freshStock, reviewed) ||
+        latest.current.client !== held.client ||
+        !latest.current.isHostCurrent()
+      )
         return null;
       return latest.current.adapterFor(freshProof);
     },
-    [adapters, scope, variantId, workspaceId]
+    [adapters, connection, scope, variantId, workspaceId]
   );
   /** The proof must still be the settled read the hook holds, checked synchronously at the moment of writing. */
   const isCapabilityCurrent = useCallback(
     (candidate: StockAdjustmentCapability) => {
       const serverProof = adapters.byAdapter.get(candidate);
+      const { baseline: held, client: currentClient, capabilities: reader } = latest.current;
+      // The reader's own check covers session, selection, connection generation and the settled read; the host adds its visit.
       return (
         serverProof !== undefined &&
+        held?.client === currentClient &&
+        latest.current.isHostCurrent() &&
         readStockAdjustmentProof(serverProof, workspaceId) === serverProof &&
-        latest.current.capabilities.isCurrent(serverProof)
+        reader.isCurrent(serverProof)
       );
     },
     [adapters, workspaceId]
@@ -239,6 +275,7 @@ export function StockAdjustmentMount({
       isCapabilityCurrent={isCapabilityCurrent}
       onClose={close}
       onConfirmed={handleConfirmed}
+      onViewHistory={onViewHistory ? () => onViewHistory(variantId) : undefined}
     />
   );
 }

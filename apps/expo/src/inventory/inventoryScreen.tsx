@@ -11,9 +11,12 @@ import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { createStockAdjustmentSubmission } from './stockAdjustmentSubmission/stockAdjustmentSubmission';
-import { STOCK_ADJUSTMENT_MOUNT_ENABLED } from './constants';
 import { StockHistory } from './stockHistory';
 import { StockWorkspace, type StockVariant } from './stockWorkspace';
+import {
+  createStockAdjustmentConnectionProof,
+  isStockAdjustmentHostAvailable,
+} from './stockAdjustmentMount/utils';
 import { isInventorySessionCoherent } from './utils';
 
 type HistorySelection = { variantId?: string };
@@ -43,6 +46,8 @@ function ScopedInventory({
   const [history, setHistory] = useState<HistorySelection>();
   // One coordinator per authenticated scope; it outlives each dialog so an unresolved attempt keeps blocking writes.
   const [adjustmentOwner] = useState(createStockAdjustmentSubmission);
+  // One connection proof per scope, so the capability reader's attempt identity is stable across renders.
+  const [adjustmentConnection] = useState(createStockAdjustmentConnectionProof);
   const queryClient = useQueryClient();
   const visit = usePrivateReadVisit(() => {
     setHistory(undefined);
@@ -92,7 +97,11 @@ function ScopedInventory({
       </View>
       <StockWorkspace
         actions={{ onViewHistory: openHistory }}
-        adjustment={STOCK_ADJUSTMENT_MOUNT_ENABLED ? { owner: adjustmentOwner } : undefined}
+        adjustment={
+          isStockAdjustmentHostAvailable()
+            ? { owner: adjustmentOwner, connection: adjustmentConnection }
+            : undefined
+        }
         authorizationVisit={visit}
       />
     </View>

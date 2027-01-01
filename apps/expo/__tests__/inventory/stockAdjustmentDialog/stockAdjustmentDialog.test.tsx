@@ -250,7 +250,7 @@ it('retires uncertain submission on scope change and ignores stale confirmation'
   expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
   expect(
     screen.getByText(
-      'An earlier adjustment may have saved. Verify the movement before starting another adjustment.'
+      'An earlier adjustment of this variant may have saved. New adjustments stay blocked until that outcome is confirmed; check the movement history.'
     )
   ).toBeOnTheScreen();
   await act(async () => {
