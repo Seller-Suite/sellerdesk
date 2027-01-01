@@ -5,12 +5,20 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { Button, Screen, Text } from '@repo/ui';
-import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+  type ReactNode,
+} from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { QUERY_STALE_TIME_MS } from './constants';
 import { useConnectivityGate } from './connectivity';
-import type { ConnectivityPort } from './types';
+import type { ConnectivityPort, NativeConnectionProof } from './types';
 import { shouldRetryQuery } from './utils';
 
 // Builds the one query client for an app session: bounded query retries; mutations never retry and never wait for the network,
@@ -73,6 +81,13 @@ function ConnectivityWaitScreen({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+const NativeConnectionProofContext = createContext<NativeConnectionProof | null>(null);
+
+/** No port or web default is ever interpreted as a native positive proof. Consumers must subscribe. */
+export function useNativeConnectionProof(): NativeConnectionProof | null {
+  return useContext(NativeConnectionProofContext);
+}
+
 type QueryProviderProps = PropsWithChildren<{
   userId?: string;
   // Native network source, fixed for the entire provider mount (remount to change it). Unknown, offline or a failed
@@ -106,9 +121,11 @@ export function QueryProvider({
   return (
     <QueryClientProvider client={queryClient}>
       <QueryEnvironment userId={userId} />
-      {gate.isOpen
-        ? children
-        : (connectivityFallback ?? <ConnectivityWaitScreen onRetry={gate.retry} />)}
+      <NativeConnectionProofContext.Provider value={gate.proof}>
+        {gate.isOpen
+          ? children
+          : (connectivityFallback ?? <ConnectivityWaitScreen onRetry={gate.retry} />)}
+      </NativeConnectionProofContext.Provider>
     </QueryClientProvider>
   );
 }
