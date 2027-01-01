@@ -46,6 +46,7 @@ export {
   type UpdateBusinessSettingsInput,
   type UpdateBusinessSettingsRequest,
 } from './businessSettings';
+export * from './operationRecovery';
 export { IDEMPOTENCY_KEY_HEADER, IDEMPOTENCY_KEY_PATTERN } from './idempotency';
 export {
   LOCKOUT_SECONDS,

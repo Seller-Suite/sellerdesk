@@ -3,9 +3,11 @@ import path from 'node:path';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 
 import { readCandidateManifest } from '../utils/candidateManifest';
-import { readMergedChain } from '../utils/mergedChain';
+import { readRepositoryChain } from '../utils/mergedChain';
 import {
   copyFolderUpTo,
+  gitBlobIdOfFile,
+  padIdx,
   readJournal,
   readSnapshotLink,
   removeTempDir,
@@ -17,13 +19,13 @@ import {
 } from '../utils/migrationSequencing';
 
 /**
- * The actual merged chain above 0022, checked against the repository's real Drizzle folder: what each legacy
+ * The recorded repository chain above 0022, checked against the repository's real Drizzle folder: what each legacy
  * cutoff looks like, whether a database at a cutoff would pick up every later migration, and what happens to the
  * staged candidates that have not merged. Database-free. It numbers nothing: every position here is read from the
- * real journal or from mergedChain.json, and "next" is always the real head plus one.
+ * real journal or from the historical chain and reviewed additions, and "next" is always the real head plus one.
  */
 const manifest = readCandidateManifest();
-const chain = readMergedChain();
+const chain = readRepositoryChain();
 const journal = readJournal(REPO_MIGRATIONS_FOLDER);
 // Only an explicitly chosen older folder (MIGRATION_SEQUENCING_FOLDER) may skip these. The real folder never does.
 const describeActualChain =
@@ -34,31 +36,31 @@ describeActualChain('the actual migration chain above 0022', () => {
 
   it('holds the recorded head: the journal has exactly the recorded entries, none missing', () => {
     expect(journal.entries).toHaveLength(chain.head.idx + 1);
-    expect(journal.entries.at(-1)).toEqual(chain.merged.at(-1)?.journalEntry);
+    expect(journal.entries.at(-1)).toEqual(chain.migrations.at(-1)?.journalEntry);
   });
 
-  it('records merged migrations that follow 0022 contiguously, with rising when and a linked snapshot chain', () => {
-    expect(chain.merged.map((item) => item.journalEntry.idx)).toEqual(
-      chain.merged.map((_, position) => baseIdx + 1 + position)
+  it('records migrations that follow 0022 contiguously, with rising when and a linked snapshot chain', () => {
+    expect(chain.migrations.map((item) => item.journalEntry.idx)).toEqual(
+      chain.migrations.map((_, position) => baseIdx + 1 + position)
     );
     let previousWhen = manifest.main.journalHeadWhen;
     let previousSnapshotId = manifest.main.snapshotHeadId;
-    for (const item of chain.merged) {
+    for (const item of chain.migrations) {
       expect(item.journalEntry.when).toBeGreaterThan(previousWhen);
       expect(item.snapshot.prevId).toBe(previousSnapshotId);
       previousWhen = item.journalEntry.when;
       previousSnapshotId = item.snapshot.id;
     }
     expect(chain.head).toEqual({
-      idx: chain.merged.at(-1)?.journalEntry.idx,
-      tag: chain.merged.at(-1)?.journalEntry.tag,
+      idx: chain.migrations.at(-1)?.journalEntry.idx,
+      tag: chain.migrations.at(-1)?.journalEntry.tag,
       when: previousWhen,
       snapshotId: previousSnapshotId,
     });
   });
 
   it('merged each migration with the SQL of its staged candidate, renumbered but not changed', () => {
-    for (const item of chain.merged) {
+    for (const item of chain.historical.merged) {
       const candidate = manifest.candidates.find((c) => c.key === item.candidateKey);
       expect(candidate?.sqlSha256).toBe(item.sqlSha256);
       expect(candidate?.sqlGitBlob).toBe(item.sqlGitBlob);
@@ -68,7 +70,7 @@ describeActualChain('the actual migration chain above 0022', () => {
   });
 
   it('merged each snapshot with its own content (not the candidate file) and never lowered a when', () => {
-    for (const item of chain.merged) {
+    for (const item of chain.historical.merged) {
       const candidate = manifest.candidates.find((c) => c.key === item.candidateKey);
       // The snapshot id may be kept (0023) or new (0024); what is stable is that the file differs from the candidate's.
       expect(item.snapshotGitBlob).not.toBe(candidate?.snapshotGitBlob);
@@ -76,8 +78,17 @@ describeActualChain('the actual migration chain above 0022', () => {
     }
   });
 
+  it('pins separately reviewed additions, without rewriting the historical candidate archive', () => {
+    expect(chain.historical.head.idx).toBe(24);
+    expect(chain.additions.map((item) => item.journalEntry.tag)).toEqual([
+      '0025_operation_recovery_receipts',
+    ]);
+    expect(chain.additions[0]?.sourceCommit).toBe('5fcbe22fcf285565e79f4c358055ae4e493535ab');
+    expect(chain.additions[0]?.snapshot.prevId).toBe(chain.historical.head.snapshotId);
+  });
+
   it('is what the real folder holds, up to the real head', () => {
-    for (const item of chain.merged) {
+    for (const item of chain.migrations) {
       const entry = journal.entries.find((candidate) => candidate.idx === item.journalEntry.idx);
       if (!entry) throw new Error(`the journal has no entry at idx ${item.journalEntry.idx}`);
       expect(entry).toEqual(item.journalEntry);
@@ -85,11 +96,22 @@ describeActualChain('the actual migration chain above 0022', () => {
         item.sqlSha256
       );
       expect(readSnapshotLink(REPO_MIGRATIONS_FOLDER, entry.idx)).toEqual(item.snapshot);
+      expect(gitBlobIdOfFile(path.join(REPO_MIGRATIONS_FOLDER, `${entry.tag}.sql`))).toBe(
+        item.sqlGitBlob
+      );
+      expect(
+        gitBlobIdOfFile(
+          path.join(REPO_MIGRATIONS_FOLDER, 'meta', `${padIdx(entry.idx)}_snapshot.json`)
+        )
+      ).toBe(item.snapshotGitBlob);
     }
   });
 
   describe('legacy cutoffs, each cut from the real folder', () => {
-    const cutoffs = [baseIdx, ...chain.merged.slice(0, -1).map((item) => item.journalEntry.idx)];
+    const cutoffs = [
+      baseIdx,
+      ...chain.migrations.slice(0, -1).map((item) => item.journalEntry.idx),
+    ];
     const created: string[] = [];
     afterAll(() => {
       for (const folder of created) removeTempDir(path.dirname(folder));
@@ -105,7 +127,7 @@ describeActualChain('the actual migration chain above 0022', () => {
         const expectedSnapshotId =
           cut === baseIdx
             ? manifest.main.snapshotHeadId
-            : chain.merged.find((item) => item.journalEntry.idx === cut)?.snapshot.id;
+            : chain.migrations.find((item) => item.journalEntry.idx === cut)?.snapshot.id;
         expect(readSnapshotLink(folder, cut as number)?.id).toBe(expectedSnapshotId);
       }
     );
@@ -133,7 +155,7 @@ describeActualChain('the actual migration chain above 0022', () => {
 
   describe('staged candidates that have not merged, as they claim to ship', () => {
     const unmerged = manifest.candidates.filter(
-      (candidate) => !chain.merged.some((item) => item.candidateKey === candidate.key)
+      (candidate) => !chain.migrations.some((item) => item.candidateKey === candidate.key)
     );
 
     it('still claim an idx at or below the real head and a snapshot parent that is no longer the head', () => {
@@ -158,7 +180,7 @@ describeActualChain('the actual migration chain above 0022', () => {
         .filter((candidate) => candidate.journalEntry.when <= chain.head.when)
         .map((candidate) => candidate.key)
         .sort();
-      expect(skipped).toEqual(['customer', 'invoices']);
+      expect(skipped).toEqual(['customer', 'invoices', 'variant']);
     });
   });
 });

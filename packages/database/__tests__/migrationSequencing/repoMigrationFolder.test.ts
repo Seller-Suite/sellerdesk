@@ -5,11 +5,13 @@ import path from 'node:path';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 
 import { readCandidateManifest } from '../utils/candidateManifest';
-import { readMergedChain } from '../utils/mergedChain';
+import { readRepositoryChain } from '../utils/mergedChain';
 import {
   ceilingFindings,
   definedObjectsInFolder,
   findObjectCollisions,
+  gitBlobIdOfFile,
+  padIdx,
   readJournal,
   readSnapshotLink,
   REPO_MIGRATIONS_FOLDER,
@@ -20,13 +22,14 @@ import {
 
 /**
  * Static checks of the repository's actual Drizzle folder. They only read it. Above 0022 the real folder must hold
- * exactly the migrations recorded in mergedChain.json (the actual merges): one missing or extra fails. Only a run
- * that explicitly sets MIGRATION_SEQUENCING_FOLDER may use an older folder that stops short of the recorded head. A later
- * merge therefore needs a deliberate update of that record; the harness never infers an approval.
+ * exactly the migrations recorded in the historical merged chain and reviewed repository additions: one missing or
+ * extra fails. Only a run that explicitly sets MIGRATION_SEQUENCING_FOLDER may use an older folder that stops
+ * short of the recorded head. A later migration therefore needs a deliberate update of that record; the
+ * harness never infers an approval.
  */
 describe('the repository migration folder', () => {
   const manifest = readCandidateManifest();
-  const mergedChain = readMergedChain();
+  const mergedChain = readRepositoryChain();
   const journal = readJournal(REPO_MIGRATIONS_FOLDER);
 
   it('is a coherent chain: sequential idx and tags, rising when, linked snapshots, no orphans', () => {
@@ -42,30 +45,38 @@ describe('the repository migration folder', () => {
     );
   });
 
-  it('holds exactly the recorded merged chain above 0022: none missing, none extra, each exact', () => {
+  it('holds exactly the recorded repository chain above 0022: none missing, none extra, each exact', () => {
     // Only an explicitly chosen alternate folder may stop short of the recorded head.
     expect(
       ceilingFindings(
         journal.entries,
-        mergedChain.merged,
+        mergedChain.migrations,
         manifest.main.journalHeadIdx,
         USES_ALTERNATE_FOLDER
       )
     ).toEqual([]);
     const above = journal.entries.filter((entry) => entry.idx > manifest.main.journalHeadIdx);
-    if (!USES_ALTERNATE_FOLDER) expect(above).toHaveLength(mergedChain.merged.length);
+    if (!USES_ALTERNATE_FOLDER) expect(above).toHaveLength(mergedChain.migrations.length);
     above.forEach((entry, position) => {
-      const expected = mergedChain.merged[position];
+      const expected = mergedChain.migrations[position];
       expect(sha256OfFile(path.join(REPO_MIGRATIONS_FOLDER, `${entry.tag}.sql`))).toBe(
         expected?.sqlSha256
       );
       expect(readSnapshotLink(REPO_MIGRATIONS_FOLDER, entry.idx)).toEqual(expected?.snapshot);
+      expect(gitBlobIdOfFile(path.join(REPO_MIGRATIONS_FOLDER, `${entry.tag}.sql`))).toBe(
+        expected?.sqlGitBlob
+      );
+      expect(
+        gitBlobIdOfFile(
+          path.join(REPO_MIGRATIONS_FOLDER, 'meta', `${padIdx(entry.idx)}_snapshot.json`)
+        )
+      ).toBe(expected?.snapshotGitBlob);
     });
   });
 
   // Candidates that have not merged. candidates.json is the pre-merge record, so merged keys are read from mergedChain.json.
   const unmerged = manifest.candidates.filter(
-    (candidate) => !mergedChain.merged.some((item) => item.candidateKey === candidate.key)
+    (candidate) => !mergedChain.migrations.some((item) => item.candidateKey === candidate.key)
   );
 
   it('contains no unmerged candidate, whatever number or tag it was merged under', () => {
