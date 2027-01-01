@@ -76,3 +76,34 @@ export function mergedChainFromFolder(
     }),
   };
 }
+
+/** Direct reviewed additions to the repository chain, separate from the historical 0022 candidate archive.
+ * The source commit identifies the exact reviewed pre-merge artifact; it does not claim a merge commit.
+ */
+type RepositoryAddition = Omit<MergedMigration, 'mergeCommit' | 'candidateKey'> & {
+  sourceCommit: string;
+  candidateKey?: never;
+};
+
+export function readRepositoryChain() {
+  const historical = readMergedChain();
+  const additions = JSON.parse(
+    readFileSync(
+      path.resolve(__dirname, '../fixtures/migrationSequencing/repositoryAdditions.json'),
+      'utf8'
+    )
+  ) as RepositoryAddition[];
+  const migrations = [...historical.merged, ...additions];
+  const latest = migrations.at(-1)!;
+  return {
+    head: {
+      idx: latest.journalEntry.idx,
+      tag: latest.journalEntry.tag,
+      when: latest.journalEntry.when,
+      snapshotId: latest.snapshot.id,
+    },
+    migrations,
+    historical,
+    additions,
+  };
+}

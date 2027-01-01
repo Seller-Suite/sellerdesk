@@ -14,6 +14,12 @@ export type ConnectivityPort = {
   subscribe: (listener: (reading: ConnectivityReading) => void) => () => void;
 };
 
+/** A positive generation is valid only within its owning source; null never authorizes dispatch. */
+export type NativeConnectionProof = Readonly<{
+  getSnapshot: () => number | null;
+  subscribe: (notify: () => void) => () => void;
+}>;
+
 export type ConnectivityMonitor = {
   start: (initialState?: AppStateStatus | null) => void;
   stop: () => void;
@@ -21,5 +27,6 @@ export type ConnectivityMonitor = {
   handleAppState: (state: AppStateStatus) => void;
   getStatus: () => ConnectivityStatus;
   getGeneration: () => number;
+  proof: NativeConnectionProof;
   subscribe: (listener: () => void) => () => void;
 };

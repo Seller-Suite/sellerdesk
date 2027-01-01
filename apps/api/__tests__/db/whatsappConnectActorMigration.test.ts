@@ -86,8 +86,8 @@ function readSnapshotIds(idx: number) {
 describe('migration 0024: connect attempt actor (journal, snapshot and SQL)', () => {
   it('is the next entry after the merged assignment migration, later in time and contiguous', () => {
     const entries = readEntries(FULL_MIGRATIONS_FOLDER);
-    expect(entries.at(-1)).toMatchObject({ idx: MIGRATION_IDX, tag: MIGRATION_TAG });
-    expect(entries.at(-2)).toMatchObject({
+    expect(entries[MIGRATION_IDX]).toMatchObject({ idx: MIGRATION_IDX, tag: MIGRATION_TAG });
+    expect(entries[PREVIOUS_IDX_WITH_ASSIGNMENT]).toMatchObject({
       idx: PREVIOUS_IDX_WITH_ASSIGNMENT,
       tag: '0023_inbox_assignment_revision',
     });

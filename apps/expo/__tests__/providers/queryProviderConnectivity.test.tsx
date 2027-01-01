@@ -5,10 +5,15 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Component, useEffect, type PropsWithChildren } from 'react';
+import { Component, useEffect, useSyncExternalStore, type PropsWithChildren } from 'react';
 import { AppState, Platform, Text, type AppStateStatus } from 'react-native';
 
-import { QueryProvider, createQueryClient } from '@/providers/queryProvider';
+import {
+  QueryProvider,
+  createQueryClient,
+  useNativeConnectionProof,
+} from '@/providers/queryProvider';
+import type { NativeConnectionProof } from '@/providers/types';
 
 import { OFFLINE, ONLINE, createFakeConnectivityPort } from '../utils/fakeConnectivityPort';
 
@@ -94,6 +99,65 @@ describe('QueryProvider startup connectivity', () => {
     expect(screen.getByText('private area')).toBeOnTheScreen();
     expect(mounts).toHaveBeenCalledTimes(1);
     expect(onlineManager.isOnline()).toBe(true);
+  });
+
+  it('exposes a current native proof source without remounting children on an offline ABA', async () => {
+    const fake = createFakeConnectivityPort();
+    const observed: { proof?: NativeConnectionProof } = {};
+    const unavailable = () => null;
+    const noSubscribe = () => () => undefined;
+    function ProofConsumer() {
+      const proof = useNativeConnectionProof();
+      const generation = useSyncExternalStore(
+        proof?.subscribe ?? noSubscribe,
+        proof?.getSnapshot ?? unavailable,
+        unavailable
+      );
+      useEffect(() => {
+        if (proof) observed.proof = proof;
+      }, [proof]);
+      return (
+        <Text>{generation === null ? 'native proof absent' : 'native proof ' + generation}</Text>
+      );
+    }
+    const view = await render(
+      <QueryProvider connectivity={fake.port}>
+        <ProofConsumer />
+      </QueryProvider>
+    );
+    expect(screen.queryByText(/native proof /)).toBeNull();
+    fake.resolveRead(ONLINE);
+    await settle();
+    const source = observed.proof!;
+    const first = source.getSnapshot()!;
+    expect(first).not.toBeNull();
+    expect(screen.getByText('native proof ' + first)).toBeOnTheScreen();
+    await act(async () => {
+      fake.emit(OFFLINE);
+      expect(source.getSnapshot()).toBeNull();
+      fake.emit(ONLINE);
+      expect(source.getSnapshot()).not.toBe(first);
+    });
+    const next = source.getSnapshot()!;
+    expect(next).toBeGreaterThan(first);
+    expect(observed.proof).toBe(source);
+    expect(screen.getByText('native proof ' + next)).toBeOnTheScreen();
+    await view.unmount();
+    expect(source.getSnapshot()).toBeNull();
+  });
+
+  it('does not infer a native proof from default onlineManager when no port was provided', async () => {
+    function NoProof() {
+      return (
+        <Text>{useNativeConnectionProof() === null ? 'no native proof' : 'unexpected proof'}</Text>
+      );
+    }
+    await render(
+      <QueryProvider>
+        <NoProof />
+      </QueryProvider>
+    );
+    expect(screen.getByText('no native proof')).toBeOnTheScreen();
   });
 
   it('stays closed while offline and opens when the network returns', async () => {
@@ -280,7 +344,13 @@ describe('QueryProvider startup connectivity', () => {
 
     await secondView.unmount();
     expect(second.unsubscribe).toHaveBeenCalledTimes(1);
-    expect(first.unsubscribe).not.toHaveBeenCalled();
+    expect(first.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(first.port.subscribe).toHaveBeenCalledTimes(2);
+    expect(onlineManager.isOnline()).toBe(false);
+    await act(async () => first.emitToSubscription(0, ONLINE));
+    expect(onlineManager.isOnline()).toBe(false);
+    first.resolveRead(ONLINE);
+    await settle();
     expect(onlineManager.isOnline()).toBe(true);
     await act(async () => first.emit(OFFLINE));
     expect(onlineManager.isOnline()).toBe(false);

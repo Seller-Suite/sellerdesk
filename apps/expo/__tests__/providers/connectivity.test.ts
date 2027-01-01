@@ -408,11 +408,55 @@ describe('createConnectivityMonitor', () => {
       second.emit(OFFLINE);
       expect(onlineManager.isOnline()).toBe(false);
       secondMonitor.stop();
+      expect(onlineManager.isOnline()).toBe(false);
+      first.emit(ONLINE);
       expect(onlineManager.isOnline()).toBe(true);
       first.emit(OFFLINE);
       expect(onlineManager.isOnline()).toBe(false);
       firstMonitor.stop();
       expect(onlineManager.isOnline()).toBe(true);
+    });
+
+    it('retires older proof, deferred reads and old feeds on ownership transfer; handback needs a fresh read', async () => {
+      const first = createFakeConnectivityPort();
+      const second = createFakeConnectivityPort();
+      const a = createConnectivityMonitor(first.port);
+      const b = createConnectivityMonitor(second.port);
+      try {
+        a.start('active');
+        first.emit(ONLINE);
+        const original = a.proof.getSnapshot()!;
+        expect(original).not.toBeNull();
+        a.refresh();
+        b.start('active');
+        expect(a.proof.getSnapshot()).toBeNull();
+        expect(b.proof.getSnapshot()).toBeNull();
+        first.emit(ONLINE);
+        a.refresh();
+        expect(first.port.fetch).toHaveBeenCalledTimes(2);
+        expect(a.proof.getSnapshot()).toBeNull();
+        second.emit(ONLINE);
+        expect(b.proof.getSnapshot()).not.toBeNull();
+        b.stop();
+        expect(b.proof.getSnapshot()).toBeNull();
+        expect(onlineManager.isOnline()).toBe(false);
+        expect(a.proof.getSnapshot()).toBeNull();
+        expect(first.port.subscribe).toHaveBeenCalledTimes(2);
+        expect(first.port.fetch).toHaveBeenCalledTimes(3);
+        first.emitToSubscription(0, ONLINE);
+        first.resolveRead(ONLINE, 1);
+        await flush();
+        expect(a.getStatus()).toBe('unknown');
+        expect(a.proof.getSnapshot()).toBeNull();
+        expect(onlineManager.isOnline()).toBe(false);
+        first.resolveRead(ONLINE, 2);
+        await flush();
+        expect(a.proof.getSnapshot()!).toBeGreaterThan(original);
+        expect(onlineManager.isOnline()).toBe(true);
+      } finally {
+        b.stop();
+        a.stop();
+      }
     });
 
     it('lets the older monitor stop first without disturbing the newer one', () => {

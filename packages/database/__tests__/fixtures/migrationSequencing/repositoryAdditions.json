@@ -1,0 +1,19 @@
+[
+  {
+    "journalEntry": {
+      "idx": 25,
+      "version": "7",
+      "when": 1798823362204,
+      "tag": "0025_operation_recovery_receipts",
+      "breakpoints": true
+    },
+    "sourceCommit": "5fcbe22fcf285565e79f4c358055ae4e493535ab",
+    "sqlSha256": "423ca435c511070457d489d8994360100388be1e6da8abd9d73aba9a6ece3a81",
+    "sqlGitBlob": "ef58b835ab8e12fd0f6de0501e7beb97491201bd",
+    "snapshot": {
+      "id": "fb5446cf-cac7-46e7-a4f6-aa8e101940b6",
+      "prevId": "229be0dc-0ad4-4952-bb44-585528ec6e74"
+    },
+    "snapshotGitBlob": "2c7b5d8299ad0f44a0786647240763b87787451a"
+  }
+]

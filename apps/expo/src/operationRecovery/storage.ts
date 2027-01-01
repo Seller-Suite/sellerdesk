@@ -134,9 +134,7 @@ export function createDeviceRecoveryStore(
       }
     },
 
-    async reconcileAndClear(
-      opening: RecoveryOpening
-    ): Promise<
+    async reconcileAndClear(opening: RecoveryOpening): Promise<
       | Blocked
       | { status: 'empty' }
       | { status: 'pending' | 'unknown' }
