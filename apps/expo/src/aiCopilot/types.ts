@@ -1,6 +1,12 @@
 import type { Permission } from '@repo/contracts';
 
-import type { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+import type {
+  CapabilityConnectionProof,
+  useWorkspaceWriteCapabilities,
+} from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+
+/** Authoritative host connectivity: null while unavailable, and a never-reused number for each recovery. */
+export type AiCopilotConnectionProof = CapabilityConnectionProof;
 
 /** Current canonical server membership snapshot and its live visit check, not a guessed workspace-list member. */
 export type AiCopilotActorProof = Pick<
@@ -26,6 +32,8 @@ export type CopyText = (text: string) => Promise<void>;
 /** One opening of the assistant dialog: the live identity it was opened under, and its own id. */
 export type AiCopilotOpening = {
   scopeKey: string;
+  /** The connection source generation and number it was opened under. */
+  connectionKey: string;
   openingId: string;
 };
 
@@ -35,6 +43,8 @@ export type AiCopilotIdentity = {
   scopeKey: string | null;
   /** Explicitly settled signed-out session; an unsettled missing snapshot is not evidence of logout. */
   signedOut: boolean;
+  /** The connection source generation and reported number when this identity was read; a new source changes it even at the same number. */
+  connectionKey: string;
   /** True while the session and workspace selection are settled and coherent. */
   ready: boolean;
   /** True when the selected workspace grants everything the assistant needs. */

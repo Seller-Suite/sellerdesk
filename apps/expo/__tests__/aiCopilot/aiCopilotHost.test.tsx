@@ -27,11 +27,17 @@ let mockSession: MockSession;
 let mockMemberId: string;
 let mockProofAvailable: boolean;
 let mockProofCurrent: boolean;
+let mockSelectionReady: boolean;
+let mockEpoch: number | null;
+const connectionListeners = new Set<() => void>();
 let mockClient: ReturnType<typeof createApiClient>;
 let mockFetch: jest.Mock<Promise<Response>, [RequestInfo | URL, RequestInit?]>;
 
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: mockSelectionReady,
+  }),
 }));
 jest.mock('@/lib/authClient', () => ({ authClient: { useSession: () => mockSession } }));
 jest.mock('@repo/api-client', () => ({
@@ -164,6 +170,33 @@ function actorProof(): AiCopilotActorProof {
   };
 }
 
+/** Synthetic authoritative connection proof: null is unavailable, and each recovery is a new number. */
+const connection = {
+  getSnapshot: () => mockEpoch,
+  subscribe: (notify: () => void) => {
+    connectionListeners.add(notify);
+    return () => {
+      connectionListeners.delete(notify);
+    };
+  },
+};
+
+/** Publishes a new connection generation (or null for unavailable) to every subscriber. */
+async function setConnection(epoch: number | null) {
+  await act(async () => {
+    mockEpoch = epoch;
+    connectionListeners.forEach((notify) => notify());
+  });
+}
+
+const hostWithConnection = (conversationId = CONVERSATION_ID) => (
+  <AiCopilotHost
+    conversationId={conversationId}
+    actorProof={actorProof()}
+    connection={connection}
+  />
+);
+
 const host = (conversationId = CONVERSATION_ID) => (
   <AiCopilotHost conversationId={conversationId} actorProof={actorProof()} />
 );
@@ -219,6 +252,9 @@ beforeEach(() => {
   mockMemberId = MEMBER_A;
   mockProofAvailable = true;
   mockProofCurrent = true;
+  mockSelectionReady = true;
+  mockEpoch = 1;
+  connectionListeners.clear();
   mockFetch = jest.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
     Response.json(replyBody(OLD_TEXT))
   );
@@ -841,5 +877,359 @@ describe('AiCopilotHost offline asking', () => {
     });
     await act(async () => onlineManager.setOnline(true));
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+const handoffBody = () => ({
+  memberId: mockMemberId,
+  proposal: {
+    kind: 'handoff',
+    scope,
+    reason: 'disputed',
+    summary: 'TEST-ONLY: Customer disputes a charge.',
+    cause: 'provider',
+  },
+  draftOnly: true,
+  generatedAt,
+});
+
+describe('AiCopilotHost staged seller review through the typed transport', () => {
+  it('shows a handoff with its reason and summary, a Dismiss only, and no send, order or copy control', async () => {
+    mockFetch.mockResolvedValue(Response.json(handoffBody()));
+    await render(host(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    expect(await screen.findByText('The request is disputed.')).toBeOnTheScreen();
+    expect(screen.getByText('TEST-ONLY: Customer disputes a charge.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: FORBIDDEN_CONTROLS })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^copy/i })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByText('Draft rejected. Nothing was sent or saved.')).toBeOnTheScreen();
+    expect(screen.queryByText('TEST-ONLY: Customer disputes a charge.')).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetString).not.toHaveBeenCalled();
+  });
+
+  it('copies only the seller-edited reply, once, and never sends it', async () => {
+    await render(host(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    await fireEvent.changeText(
+      await screen.findByLabelText(REPLY_LABEL),
+      '  TEST-ONLY: edited by seller  '
+    );
+    expect(screen.getByText('You edited this suggestion.')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy reply' }));
+    expect(mockSetString).toHaveBeenCalledTimes(1);
+    expect(mockSetString).toHaveBeenCalledWith('TEST-ONLY: edited by seller');
+    expect(screen.queryByRole('button', { name: FORBIDDEN_CONTROLS })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a draft locally, and the retained Copy of that draft cannot reach the clipboard', async () => {
+    await render(host(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    await screen.findByLabelText(REPLY_LABEL);
+    const retainedCopy = retainPress('Copy reply');
+    await fireEvent.press(screen.getByRole('button', { name: 'Reject draft' }));
+    expect(screen.getByText('Draft rejected. Nothing was sent or saved.')).toBeOnTheScreen();
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    await act(async () => {
+      await retainedCopy();
+    });
+    expect(mockSetString).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 403 on the request denies this identity, keeps the reason text fixed, and refreshes grants', async () => {
+    mockFetch.mockResolvedValueOnce(refusal(403, 'forbidden'));
+    await render(host(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    expect(
+      await screen.findByText('You do not have access to the assistant in this workspace.')
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('TEST-ONLY server text')).toBeNull();
+    expect(invalidateSpy).toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AiCopilotHost workspace selection proof', () => {
+  it('has a disabled entry, opens nothing and requests nothing while the workspace selection is unsettled', async () => {
+    mockSelectionReady = false;
+    const view = await render(host(), { wrapper: Wrapper });
+    const retainedOpen = retainPress('Assistant');
+    expect(screen.getByRole('button', { name: 'Assistant' })).toBeDisabled();
+    await act(async () => {
+      await retainedOpen();
+    });
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
+    mockSelectionReady = true;
+    await view.rerender(host());
+    expect(screen.getByRole('button', { name: 'Assistant' })).toBeEnabled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('drops a shown draft when the selection becomes unsettled, and retained Ask and Copy do nothing after it settles', async () => {
+    const view = await render(host(), { wrapper: Wrapper });
+    await openAssistant();
+    const retainedAsk = retainPress('Draft with assistant');
+    await askForDraft();
+    await screen.findByDisplayValue(OLD_TEXT);
+    const retainedCopy = retainPress('Copy reply');
+    mockSelectionReady = false;
+    await view.rerender(host());
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    mockSelectionReady = true;
+    await view.rerender(host());
+    await openAssistant();
+    await act(async () => {
+      await retainedAsk();
+      await retainedCopy();
+    });
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetString).not.toHaveBeenCalled();
+  });
+});
+
+describe('AiCopilotHost authoritative connection proof', () => {
+  it('has a disabled entry and requests nothing while the proof is unavailable, then works on a new generation', async () => {
+    mockEpoch = null;
+    const view = await render(hostWithConnection(), { wrapper: Wrapper });
+    const retainedOpen = retainPress('Assistant');
+    expect(screen.getByRole('button', { name: 'Assistant' })).toBeDisabled();
+    await act(async () => {
+      await retainedOpen();
+    });
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    await setConnection(2);
+    await view.rerender(hostWithConnection());
+    await openAssistant();
+    await askForDraft();
+    expect(await screen.findByDisplayValue(OLD_TEXT)).toBeOnTheScreen();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('an offline and online return during a request aborts it and its late answer never shows or copies', async () => {
+    const pending = deferred<Response>();
+    mockFetch.mockReturnValueOnce(pending.promise);
+    await render(hostWithConnection(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    const signal = signalOfCall();
+    await setConnection(null);
+    await setConnection(2);
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve(Response.json(replyBody(OLD_TEXT))));
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(screen.queryByLabelText(REPLY_LABEL)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    expect(mockSetString).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a recovery published with no offline render in between still retires the opening and the late answer', async () => {
+    const pending = deferred<Response>();
+    mockFetch.mockReturnValueOnce(pending.promise);
+    await render(hostWithConnection(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    await setConnection(2);
+    await act(async () => pending.resolve(Response.json(replyBody(OLD_TEXT))));
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains nothing from a shown draft across an offline and online return: Ask and Copy are no-ops', async () => {
+    await render(hostWithConnection(), { wrapper: Wrapper });
+    await openAssistant();
+    const retainedAsk = retainPress('Draft with assistant');
+    await askForDraft();
+    await screen.findByDisplayValue(OLD_TEXT);
+    const retainedCopy = retainPress('Copy reply');
+    await setConnection(null);
+    await setConnection(2);
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    await act(async () => {
+      await retainedAsk();
+      await retainedCopy();
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetString).not.toHaveBeenCalled();
+    await openAssistant();
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    await act(async () => {
+      await retainedAsk();
+      await retainedCopy();
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetString).not.toHaveBeenCalled();
+  });
+
+  it('refuses a retained Ask the moment the proof is lost, before any rerender', async () => {
+    await render(hostWithConnection(), { wrapper: Wrapper });
+    await openAssistant();
+    const retainedAsk = retainPress('Draft with assistant');
+    mockEpoch = null;
+    await act(async () => retainedAsk());
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('a refusal stays latched across an offline and online return of the same identity', async () => {
+    mockFetch.mockResolvedValueOnce(refusal(403, 'forbidden'));
+    await render(hostWithConnection(), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    await screen.findByText('You do not have access to the assistant in this workspace.');
+    await setConnection(null);
+    await setConnection(2);
+    expect(
+      screen.getByText('You do not have access to the assistant in this workspace.')
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** An independent connection source with its own epoch, so a test can replace one source with another. */
+function createConnectionSource(initialEpoch: number | null) {
+  let epoch = initialEpoch;
+  const listeners = new Set<() => void>();
+  return {
+    source: {
+      getSnapshot: () => epoch,
+      subscribe: (notify: () => void) => {
+        listeners.add(notify);
+        return () => {
+          listeners.delete(notify);
+        };
+      },
+    },
+    /** Publishes a new epoch (or null for unavailable) from this source only. */
+    async publish(next: number | null) {
+      await act(async () => {
+        epoch = next;
+        listeners.forEach((notify) => notify());
+      });
+    },
+  };
+}
+
+type ConnectionSource = ReturnType<typeof createConnectionSource>['source'];
+
+const hostWithSource = (source?: ConnectionSource) => (
+  <AiCopilotHost conversationId={CONVERSATION_ID} actorProof={actorProof()} connection={source} />
+);
+
+describe('AiCopilotHost connection source identity', () => {
+  it('a source replaced at the same epoch retires the opening and every retained Open, Ask and Copy, even after the new source goes offline', async () => {
+    const a = createConnectionSource(1);
+    const b = createConnectionSource(1);
+    const view = await render(hostWithSource(a.source), { wrapper: Wrapper });
+    const retainedOpen = retainPress('Assistant');
+    await openAssistant();
+    const retainedAsk = retainPress('Draft with assistant');
+    await askForDraft();
+    await screen.findByDisplayValue(OLD_TEXT);
+    const retainedCopy = retainPress('Copy reply');
+    await view.rerender(hostWithSource(b.source));
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    await b.publish(null);
+    await act(async () => {
+      await retainedOpen();
+      await retainedAsk();
+      await retainedCopy();
+    });
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    await b.publish(1);
+    await act(async () => {
+      await retainedOpen();
+      await retainedAsk();
+      await retainedCopy();
+    });
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetString).not.toHaveBeenCalled();
+    await openAssistant();
+    await askForDraft();
+    expect(await screen.findByDisplayValue(OLD_TEXT)).toBeOnTheScreen();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('the old source going offline or returning no longer affects the replaced one', async () => {
+    const a = createConnectionSource(1);
+    const b = createConnectionSource(1);
+    const view = await render(hostWithSource(a.source), { wrapper: Wrapper });
+    await view.rerender(hostWithSource(b.source));
+    await openAssistant();
+    await a.publish(null);
+    await a.publish(2);
+    expect(screen.getByRole('button', { name: 'Draft with assistant' })).toBeOnTheScreen();
+    await askForDraft();
+    expect(await screen.findByDisplayValue(OLD_TEXT)).toBeOnTheScreen();
+  });
+
+  it('a request in flight when the source is replaced at the same epoch is aborted and its late answer is dropped', async () => {
+    const pending = deferred<Response>();
+    mockFetch.mockReturnValueOnce(pending.promise);
+    const a = createConnectionSource(1);
+    const b = createConnectionSource(1);
+    const view = await render(hostWithSource(a.source), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    const signal = signalOfCall();
+    await view.rerender(hostWithSource(b.source));
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve(Response.json(replyBody(OLD_TEXT))));
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(mockSetString).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('removing the proof and adding the same source back at the same epoch is not an unbroken link', async () => {
+    const a = createConnectionSource(1);
+    const view = await render(hostWithSource(a.source), { wrapper: Wrapper });
+    const retainedOpen = retainPress('Assistant');
+    await openAssistant();
+    const retainedAsk = retainPress('Draft with assistant');
+    await askForDraft();
+    await screen.findByDisplayValue(OLD_TEXT);
+    const retainedCopy = retainPress('Copy reply');
+    await view.rerender(hostWithSource(undefined));
+    await view.rerender(hostWithSource(a.source));
+    expect(screen.queryByDisplayValue(OLD_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    await act(async () => {
+      await retainedOpen();
+      await retainedAsk();
+      await retainedCopy();
+    });
+    expect(screen.queryByRole('button', { name: 'Close assistant' })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockSetString).not.toHaveBeenCalled();
+  });
+
+  it('a refusal of the same visit stays latched across a source replacement and a removal and re-add', async () => {
+    mockFetch.mockResolvedValueOnce(refusal(403, 'forbidden'));
+    const a = createConnectionSource(1);
+    const b = createConnectionSource(1);
+    const view = await render(hostWithSource(a.source), { wrapper: Wrapper });
+    await openAssistant();
+    await askForDraft();
+    const denial = 'You do not have access to the assistant in this workspace.';
+    await screen.findByText(denial);
+    await view.rerender(hostWithSource(b.source));
+    expect(screen.getByText(denial)).toBeOnTheScreen();
+    await view.rerender(hostWithSource(undefined));
+    await view.rerender(hostWithSource(b.source));
+    expect(screen.getByText(denial)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

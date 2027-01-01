@@ -19,7 +19,12 @@ import { DraftOrderReview } from './draftOrderReview';
 import { HandoffReview } from './handoffReview';
 import { useAiProposal } from './hooks';
 import { ReplyReview } from './replyReview';
-import type { AiCopilotActorProof, AiCopilotVisitScope, CopyText } from './types';
+import type {
+  AiCopilotActorProof,
+  AiCopilotConnectionProof,
+  AiCopilotVisitScope,
+  CopyText,
+} from './types';
 import { useAiCopilotIdentity } from './useAiCopilotIdentity';
 import { AiCopilotRetiredError, describeProposalFailure } from './utils';
 
@@ -28,6 +33,11 @@ export type AiCopilotPanelProps = {
   conversationId: string;
   /** Current canonical workspace membership snapshot and authoritative live check. */
   actorProof: AiCopilotActorProof;
+  /**
+   * Authoritative connectivity from the host root; when supplied, a loss, any recovery, or a replaced, removed or
+   * re-added source retires this panel's visit, so the object must be referentially stable across renders.
+   */
+  connection?: AiCopilotConnectionProof;
   /** Clipboard writer; defaults to the device clipboard. Tests inject their own. */
   copyText?: CopyText;
   /** Told, with the identity the request ran under, when the server refused it; the host latches it across openings. */
@@ -296,12 +306,21 @@ function ScopedAiCopilotPanel({
 export function AiCopilotPanel({
   conversationId,
   actorProof,
+  connection,
   copyText = copyToDeviceClipboard,
   onAccessDenied,
   isHostCurrent,
 }: AiCopilotPanelProps) {
-  const { scopeKey, ready, authorized, workspaceId, memberId, permissions, isProofCurrent } =
-    useAiCopilotIdentity(conversationId, actorProof);
+  const {
+    scopeKey,
+    ready,
+    authorized,
+    workspaceId,
+    memberId,
+    permissions,
+    isProofCurrent,
+    connectionKey,
+  } = useAiCopilotIdentity(conversationId, actorProof, connection);
   const liveScope = useRef<string | null>(null);
 
   // The live registration: actions compare their visit's scope with this, read fresh when they run.
@@ -324,7 +343,7 @@ export function AiCopilotPanel({
   }
   return (
     <ScopedAiCopilotPanel
-      key={scopeKey}
+      key={`${scopeKey}:${connectionKey}`}
       scopeKey={scopeKey}
       workspaceId={workspaceId}
       memberId={memberId}
