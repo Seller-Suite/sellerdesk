@@ -8,11 +8,8 @@ export const OVERVIEW_QUERY_KEY = 'workspace-overview';
 /** The permission the setup readiness read requires on the server; the client only avoids asking without it. */
 export const OVERVIEW_READINESS_PERMISSION: Permission = 'channels.manage';
 
-/**
- * Overview's private panels use a browser-specific authority and connection proof. The root has a native
- * connectivity provider, but Overview does not yet bind its device lifecycle to that proof. Keep native
- * false until the module's exact native integration is validated; web uses its own observed events.
- */
+/** No static proof is ever inferred on a device. The actual Overview route may supply its positive
+ * current native connectivity/foreground/focus proof; standalone callers default closed. */
 export const OVERVIEW_NATIVE_CONNECTIVITY_PROVEN = false;
 
 /** The paired actor-bound read-only route is mounted with the verified aggregate reader. Never fall back to the workspace-only GET. */
@@ -153,7 +150,7 @@ export const OVERVIEW_STRINGS = {
   retry: 'Try again',
   nativeUnavailableTitle: 'Business overview is not available on this device yet',
   nativeUnavailableDescription:
-    'The private business overview is currently supported on the web app. Nothing from your business is requested or shown here. Your account stays available below.',
+    'A verified device connection is required to see the private business overview. Nothing from your business is requested or shown here. Your account stays available below.',
   offline: 'You are offline. Nothing is shown here until you are back online.',
   refusedTitle: 'Your access to this business changed',
   refusedDescription:

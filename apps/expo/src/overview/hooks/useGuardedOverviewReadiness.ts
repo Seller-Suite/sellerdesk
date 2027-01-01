@@ -8,6 +8,7 @@ import {
 import type { ReceiptHealth, WorkspaceWriteCapabilities } from '@repo/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import type { CapabilityConnectionProof } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
@@ -71,7 +72,8 @@ export function useGuardedOverviewReadiness({
       resolveApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__),
       {
         auth: {
-          usesBrowserCookies: true,
+          usesBrowserCookies: Platform.OS === 'web',
+          getCookie: () => authClient.getCookie(),
           captureRequestCurrent: () => opening.isCurrent,
           captureUnauthorized: () =>
             opening.isCurrent() ? captureRegisteredSessionRecheck() : undefined,

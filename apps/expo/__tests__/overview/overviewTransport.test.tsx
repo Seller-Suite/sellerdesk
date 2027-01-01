@@ -7,12 +7,15 @@ import {
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useLayoutEffect, type PropsWithChildren } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { AppState, Dimensions, Platform, type AppStateStatus } from 'react-native';
 
 import OverviewRoute from '@/app/(workspace)/home';
+import { createConnectivityMonitor } from '@/providers/connectivity';
+import type { ConnectivityMonitor, ConnectivityReading } from '@/providers/types';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
+import { blurRoute, focusRoute, resetRouterMock, routerPush } from '../utils/customerRouterMock';
 import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
 import { createApp } from '../../../api/src/app';
 import { createActorBoundReceiptHealthRoutes } from '../../../api/src/modules/inbox/readiness/actorBoundRoutes';
@@ -50,11 +53,25 @@ const mockSession = () => ({
     session: { id: 'session-1', userId: OVERVIEW_USER_ID },
   },
 });
-jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn() }),
-  useFocusEffect: (callback: () => void | (() => void)) =>
-    jest.requireActual('react').useLayoutEffect(callback, [callback]),
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+let mockMonitor: ConnectivityMonitor | undefined;
+let mockGetCookie: () => Promise<string> | string;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockMonitor?.proof ?? null,
 }));
+const mockButtons: Record<string, (() => unknown)[]> = {};
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual('@repo/ui');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    Button: (props: { label: string; accessibilityLabel?: string; onPress: () => unknown }) => {
+      (mockButtons[props.accessibilityLabel ?? props.label] ??= []).push(props.onPress);
+      return createElement(actual.Button, props);
+    },
+  };
+});
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
@@ -66,6 +83,7 @@ jest.mock('@/lib/authClient', () => ({
   authClient: {
     $store: { atoms: { session: { get: () => mockSession(), listen: () => () => undefined } } },
     signOut: jest.fn(),
+    getCookie: () => mockGetCookie(),
     useSession: () => mockSession(),
   },
 }));
@@ -81,6 +99,7 @@ let requests: {
   method: string;
   cache: RequestCache | undefined;
   body?: BodyInit | null;
+  cookie?: string | null;
 }[];
 let queryClient: QueryClient;
 
@@ -93,6 +112,7 @@ const fakeFetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =
     method: request?.method ?? init?.method ?? 'GET',
     cache: init?.cache ?? request?.cache,
     body: init?.body,
+    cookie: new Headers(init?.headers ?? request?.headers).get('Cookie'),
   });
   const reply = replies[url];
   if (!reply) throw new Error(`unexpected request ${url}`);
@@ -127,8 +147,16 @@ function failure(status: number, code: string): Reply {
 
 let platformOs: { restore: () => void };
 let fetchMock: jest.SpyInstance;
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+const physicalAppListeners = new Set<(state: AppStateStatus) => void>();
+let publishNetwork: (reading: ConnectivityReading) => void;
 
 afterEach(() => {
+  mockMonitor?.stop();
+  mockMonitor = undefined;
+  physicalAppListeners.clear();
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+  jest.mocked(AppState.addEventListener).mockRestore();
   platformOs.restore();
   fetchMock.mockRestore();
 });
@@ -136,6 +164,25 @@ afterEach(() => {
 beforeEach(() => {
   platformOs = jest.replaceProperty(Platform, 'OS', 'web');
   jest.clearAllMocks();
+  resetRouterMock();
+  mockMonitor = undefined;
+  mockGetCookie = async () => 'session=TEST-ONLY-native';
+  physicalAppListeners.clear();
+  for (const label of Object.keys(mockButtons)) delete mockButtons[label];
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    const callback = listener as (state: AppStateStatus) => void;
+    physicalAppListeners.add(callback);
+    return {
+      remove: () => {
+        physicalAppListeners.delete(callback);
+      },
+    };
+  });
   Object.defineProperty(
     globalThis.navigator ?? (globalThis.navigator = {} as Navigator),
     'onLine',
@@ -261,10 +308,10 @@ describe('Overview on a device without connectivity proof', () => {
 });
 
 describe('Overview with the actual paired actor-bound API mount and literal read-only gate', () => {
-  function pair(readinessMemberId: string) {
+  function pair(readinessMemberId: string, expectedCookie = 'session=TEST-ONLY-browser') {
     const readReceiptHealth = jest.fn(async () => buildHealth());
     const getSessionUser = jest.fn(async (headers: Headers) =>
-      headers.get('Cookie') === 'session=TEST-ONLY-browser'
+      headers.get('Cookie') === expectedCookie
         ? { id: OVERVIEW_USER_ID, name: 'TEST-ONLY Asha', role: 'user' }
         : null
     );
@@ -318,6 +365,23 @@ describe('Overview with the actual paired actor-bound API mount and literal read
     expect(requests.every(({ cache }) => cache === 'no-store')).toBe(true);
   });
 
+  it('reads exact native actor-bound readiness through the real paired API mount without external transport', async () => {
+    await native('android');
+    const backend = pair(OVERVIEW_MEMBER_ID, 'session=TEST-ONLY-native');
+    await render(<OverviewRoute />, { wrapper: Wrapper });
+    expect(await screen.findByLabelText('Channels: 2')).toBeOnTheScreen();
+    expect(backend.readReceiptHealth).toHaveBeenCalledTimes(1);
+    expect(backend.readReceiptHealth).toHaveBeenCalledWith({
+      userId: OVERVIEW_USER_ID,
+      workspaceId: OVERVIEW_WORKSPACE_ID,
+      memberId: OVERVIEW_MEMBER_ID,
+    });
+    expect(readinessCalls()[0]?.cookie).toBe('session=TEST-ONLY-native');
+    expect(requests.map(({ method, url }) => `${method} ${url}`).sort()).toEqual(
+      [`GET ${CAPABILITIES_URL}`, `POST ${READINESS_URL}`].sort()
+    );
+  });
+
   it('does not display any readiness when the actual route resolves the account to another member', async () => {
     const backend = pair(OVERVIEW_OTHER_WORKSPACE_ID);
     await render(<OverviewRoute />, { wrapper: Wrapper });
@@ -326,4 +390,203 @@ describe('Overview with the actual paired actor-bound API mount and literal read
     expect(screen.queryByLabelText('Channels: 2')).toBeNull();
     expect(requests.map(({ url }) => url)).toEqual([CAPABILITIES_URL, READINESS_URL]);
   });
+});
+
+const readinessCalls = () => requests.filter(({ url }) => url === READINESS_URL);
+async function native(os: 'ios' | 'android') {
+  platformOs.restore();
+  platformOs = jest.replaceProperty(Platform, 'OS', os);
+  apiClient = createApiClient('http://api.test', {
+    fetch: fakeFetch,
+    auth: { usesBrowserCookies: false, getCookie: () => 'session=TEST-ONLY-root' },
+  });
+  mockMonitor = createConnectivityMonitor({
+    fetch: () => Promise.resolve({ isConnected: true, isServiceReachable: true }),
+    subscribe(listener) {
+      publishNetwork = listener;
+      return () => undefined;
+    },
+  });
+  mockMonitor.start('active');
+  await waitFor(() => expect(mockMonitor?.proof.getSnapshot()).not.toBeNull());
+}
+function publishAppState(state: AppStateStatus) {
+  AppState.currentState = state;
+  physicalAppListeners.forEach((listener) => listener(state));
+}
+function held<T>() {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+it.each(['ios', 'android'] as const)(
+  'admits only existing read-only source panels and links on a proven native %s opening',
+  async (os) => {
+    await native(os);
+    Dimensions.set({
+      window: { width: 390, height: 900, scale: 1, fontScale: 1 },
+      screen: { width: 390, height: 900, scale: 1, fontScale: 1 },
+    });
+    await render(<OverviewRoute />, { wrapper: Wrapper });
+    expect(await screen.findByLabelText('Channels: 2')).toBeOnTheScreen();
+    expect(screen.getByTestId('overview-attention')).toBeOnTheScreen();
+    expect(screen.getByTestId('overview-layout-narrow')).toBeOnTheScreen();
+    expect(screen.getByText(/not verified from here/)).toBeOnTheScreen();
+    expect(screen.queryByText(/revenue|sales|conversion|growth/i)).toBeNull();
+    expect(requests.map(({ method, url }) => `${method} ${url}`).sort()).toEqual(
+      [`GET ${CAPABILITIES_URL}`, `POST ${READINESS_URL}`].sort()
+    );
+    expect(readinessCalls()[0]).toMatchObject({
+      cache: 'no-store',
+      cookie: 'session=TEST-ONLY-native',
+    });
+    expect(JSON.parse(String(readinessCalls()[0]?.body))).toEqual({
+      expectedMemberId: OVERVIEW_MEMBER_ID,
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Open Orders' }));
+    expect(routerPush).toHaveBeenCalledWith('/orders');
+  }
+);
+
+it('never asks for native readiness without the existing channels.manage permission', async () => {
+  await native('ios');
+  mockWorkspace = buildSelectedWorkspace({
+    role: WorkspaceRole.AGENT,
+    permissions: AGENT_PERMISSIONS,
+  });
+  replies[CAPABILITIES_URL] = () =>
+    Response.json(
+      buildCapabilities({
+        permissions: [...AGENT_PERMISSIONS],
+        canCreateProduct: false,
+        canAdjustStock: false,
+      })
+    );
+  await render(<OverviewRoute />, { wrapper: Wrapper });
+  expect(await screen.findByLabelText('Create orders: Available')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Channels: 2')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open Business settings' })).toBeNull();
+  expect(requests.map(({ url }) => url)).toEqual([CAPABILITIES_URL]);
+});
+
+it('has only the existing account cover with a positive native monitor but unknown actual foreground', async () => {
+  await native('ios');
+  publishAppState('inactive');
+  await render(<OverviewRoute />, { wrapper: Wrapper });
+  expect(await screen.findByTestId('overview-native-unavailable')).toBeOnTheScreen();
+  expect(screen.queryByTestId('overview-workspace')).toBeNull();
+  expect(screen.queryByTestId('overview-readiness')).toBeNull();
+  expect(screen.queryByTestId('overview-shortcuts')).toBeNull();
+  expect(requests).toEqual([]);
+});
+
+it.each(['focus', 'foreground', 'network'] as const)(
+  'retires held native credentials and source navigation synchronously during a batched %s ABA',
+  async (kind) => {
+    await native('android');
+    const oldCookie = held<string>();
+    const cookieRead = jest.fn(() => oldCookie.promise);
+    mockGetCookie = cookieRead;
+    await render(<OverviewRoute />, { wrapper: Wrapper });
+    await screen.findByRole('button', { name: 'Open Orders' });
+    await waitFor(() => expect(cookieRead).toHaveBeenCalledTimes(1));
+    const old = mockButtons['Open Orders']?.at(-1);
+    expect(old).toBeDefined();
+    const before = readinessCalls().length;
+    expect(before).toBe(0);
+    await act(async () => {
+      if (kind === 'focus') {
+        blurRoute();
+        focusRoute();
+      } else if (kind === 'foreground') {
+        publishAppState('background');
+        publishAppState('active');
+      } else {
+        publishNetwork({ isConnected: false, isServiceReachable: false });
+        publishNetwork({ isConnected: true, isServiceReachable: true });
+      }
+      old?.();
+      mockGetCookie = async () => 'session=TEST-ONLY-fresh';
+      oldCookie.release('session=TEST-ONLY-retired');
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await screen.findByLabelText('Channels: 2');
+    expect(readinessCalls()).toHaveLength(1);
+    expect(readinessCalls()[0]?.cookie).toBe('session=TEST-ONLY-fresh');
+    await act(async () => old?.());
+    expect(routerPush).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Open Orders' }));
+    expect(routerPush).toHaveBeenCalledWith('/orders');
+  }
+);
+
+it('keeps a native same-visit actual late refusal through account-only offline cover and drops its body', async () => {
+  await native('ios');
+  const late = held<Response>();
+  replies[READINESS_URL] = () => late.promise;
+  await render(<OverviewRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(readinessCalls()).toHaveLength(1));
+  await act(async () => publishNetwork({ isConnected: false, isServiceReachable: false }));
+  expect(await screen.findByTestId('overview-native-unavailable')).toBeOnTheScreen();
+  expect(screen.queryByTestId('overview-workspace')).toBeNull();
+  expect(
+    queryClient
+      .getQueryCache()
+      .getAll()
+      .some((query) => query.queryKey[0] === 'workspace-overview')
+  ).toBe(false);
+  const reply = Response.json(
+    { error: { code: 'forbidden', message: 'TEST-ONLY private old refusal' } },
+    { status: 403 }
+  );
+  const decode = jest.spyOn(reply, 'json');
+  await act(async () => {
+    late.release(reply);
+    await late.promise;
+  });
+  await act(async () => publishNetwork({ isConnected: true, isServiceReachable: true }));
+  expect(await screen.findByTestId('overview-refused')).toBeOnTheScreen();
+  expect(screen.queryByTestId('overview-workspace')).toBeNull();
+  expect(readinessCalls()).toHaveLength(1);
+  expect(decode).not.toHaveBeenCalled();
+});
+
+it('a newly committed workspace visit A→B→A does not inherit an old native refusal', async () => {
+  await native('ios');
+  const late = held<Response>();
+  let reads = 0;
+  replies[READINESS_URL] = () =>
+    ++reads === 1
+      ? late.promise
+      : Response.json({ memberId: OVERVIEW_MEMBER_ID, health: buildHealth() });
+  await render(<OverviewRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(readinessCalls()).toHaveLength(1));
+  const fingerprint = [...mockWorkspace.permissions].sort().join(',');
+  const actor = { userId: OVERVIEW_USER_ID, sessionId: 'session-1', client: apiClient };
+  await act(async () => {
+    mockSelection.retire();
+    mockSelection.commit(OVERVIEW_OTHER_WORKSPACE_ID, fingerprint, actor);
+    mockSelection.retire();
+    mockSelection.commit(OVERVIEW_WORKSPACE_ID, fingerprint, actor);
+  });
+  await screen.findByLabelText('Channels: 2');
+  expect(readinessCalls()).toHaveLength(2);
+  const reply = Response.json(
+    { error: { code: 'forbidden', message: 'TEST-ONLY private old refusal' } },
+    { status: 403 }
+  );
+  const decode = jest.spyOn(reply, 'json');
+  await act(async () => {
+    late.release(reply);
+    await late.promise;
+  });
+  expect(screen.getByLabelText('Channels: 2')).toBeOnTheScreen();
+  expect(screen.queryByTestId('overview-refused')).toBeNull();
+  expect(decode).not.toHaveBeenCalled();
+  expect(readinessCalls()).toHaveLength(2);
 });
