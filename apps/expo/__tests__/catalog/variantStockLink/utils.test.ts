@@ -88,7 +88,22 @@ describe('resolveVariantStockGate', () => {
       WORKSPACE,
       MEMBER,
       READ,
+      null,
+      null,
     ]);
+  });
+
+  it('retires the key on a new root/selection or browser connection generation', () => {
+    const original = input();
+    const scoped = (opening: string, generation: number) =>
+      resolveVariantStockGate({
+        ...original,
+        authorization: { ...original.authorization!, opening },
+        connection: { ...original.connection!, generation },
+      })!.scopeKey;
+    expect(scoped('first', 1)).not.toBe(scoped('next', 1));
+    expect(scoped('first', 1)).not.toBe(scoped('first', 2));
+    expect(scoped('first', 1)).toBe(scoped('first', 1));
   });
 
   it('binds the scope key to the current client id', () => {

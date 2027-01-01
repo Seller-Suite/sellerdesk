@@ -1,21 +1,21 @@
 # Staged catalog to variant ledger host (W41)
 
-The feature and its tests are owned here; `hostWiring.patch` is **not applied**. The existing
-Products screen continues to use its ordinary product and variant views. The optional dispatch
-guard additions to the existing catalog variants reader and StockHistory do not change ordinary
-callers.
+The feature is staged through the actual Products route, with the feature flag still literally
+false. The ordinary product and variant views are unchanged while it is off. The preserved
+`hostWiring.patch` is a historical artifact, superseded by the actual guarded wiring; do not
+apply it. The existing catalog/StockHistory dispatch guards are reused.
 
 - The staged host requires a settled coherent user/session, the same current workspace selection,
   exact catalog identity and current member/permission proof from the existing typed capability
   reader. It compares current client/permission/actor and member; it does not enable or require
   any write flags. The capability GET is admitted only after explicit host authorization
   and connectivity are ready.
-- The external host must supply `selectionCurrent` from the canonical W20/W30 account-bound
-  workspace list/selection. It must be an imperative current proof, not an assumed membership or
-  a constant true. W33's authoritative capability snapshot must land before this route is enabled.
-  The central capability reader additionally needs an immediate pre-dispatch check of the live
-  attempt, signal, selection and connectivity; a settled render alone is not enough for a
-  request scheduled by a retired attempt.
+- The canonical route captures the exact current root session proof and workspace selection
+  receipt (including the session, user, authenticated client, workspace and current grants), and
+  compares them synchronously with each read and retained callback. The staged capability hook
+  also receives the authoritative connection source, never a compatibility fallback. An earlier
+  root/selection/connection generation cannot re-admit a retired request or navigation action.
+  The true-gate test host is synthetic; this is not a rollout authorization.
 - The default connection proof is browser-only, current online and known. Native and SSR remain
   refused until W27's actual native connectivity policy and initialization are integrated. No
   root provider or connectivity flag changes are made here.
@@ -23,19 +23,20 @@ callers.
   or member/connection/session/selection proof is absent or unsettled. Current proof is checked
   before and after each variant/history request and before retained retry, paging and navigation.
   The view is keyed by the exact opening scope including member; same-ID return never resurrects
-  a retired view. Real same-visit access denial closes the parent latch.
+  a retired view. A real capability HTTP 401/403/404 is relayed directly to the original
+  outer authorization visit, even if the per-attempt capability reader unmounted; late
+  refusal cannot disappear on the next connectivity opening.
 - History deliberately uses the existing bounded typed no-store stock movements GET, exact loaded
   variant ID, opaque cursor, signed movement deltas and existing redaction policy. It never infers
   a trend, snapshot balance, customer detail or stock write. No selection is sent in a navigation URL.
 
-The staged patch contains a parent session-readiness correction and the conditional host link,
-preserving the ordinary variant view when the link is off. It does not supply an ownership
-proof or enable `VARIANT_STOCK_LINK_ENABLED`. The central W20/W30/W33/W27 integration must
-wire those facts and reverify actual scope, patch preimages and the parent host against then-current
-main. The route cannot be activated by applying this patch alone.
+The mounted staged branch is tested through the real Products route with synthetic current
+root/session/selection receipts and a typed synthetic GET-only transport, both narrow and wide.
+The production `VARIANT_STOCK_LINK_ENABLED` remains false; unknown native connectivity remains
+refused. Reverify physical platform connectivity and current actor authorization before any
+separately approved rollout. No stock write or seed data is involved.
 
 ```sh
-git apply --check apps/expo/src/catalog/variantStockLink/staged/hostWiring.patch
 pnpm --filter @repo/expo test -- __tests__/catalog/variantStockLink
 ```
 

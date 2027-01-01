@@ -1,9 +1,9 @@
 import { useApiClient } from '@repo/api-client';
 import { Text } from '@repo/ui';
-import { useEffect, useId } from 'react';
+import { useId } from 'react';
 
 import { authClient } from '@/lib/authClient';
-import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
@@ -22,6 +22,8 @@ type Props = {
   visit: PrivateReadVisit;
   /** Must be supplied by the canonical W20/W30 host, not inferred from the selected workspace row. */
   selectionCurrent: () => boolean;
+  /** Unique root and selection proof opening, retained only for this read stretch. */
+  opening: string;
   enabled?: boolean;
   /** Test or future platform-proof seam. The default intentionally refuses unknown native connectivity. */
   connectionOverride?: CatalogConnectionProof;
@@ -37,8 +39,8 @@ function LoadingLinkedCatalog() {
 }
 
 /**
- * Staged composition of the current capability reader and variant/ledger view. No route imports it today.
- * The gate remains off; the central host must supply workspace-list ownership and verified connectivity
+ * Staged composition of the current capability reader and variant/ledger view, guarded by the actual route.
+ * The gate remains off; the canonical host supplies exact workspace selection and verified connectivity
  * before this reads even the capability. The server's GET remains the authorization boundary.
  */
 export function StagedVariantStockEntry({
@@ -47,13 +49,14 @@ export function StagedVariantStockEntry({
   product,
   visit,
   selectionCurrent,
+  opening,
   enabled = VARIANT_STOCK_LINK_ENABLED,
   connectionOverride,
 }: Props) {
   const clientId = useCatalogClientId();
   const session = authClient.useSession();
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const browserConnection = useVariantStockConnection();
+  const browserConnection = useVariantStockConnection(enabled && connectionOverride === undefined);
   const connection = connectionOverride ?? browserConnection;
   const userId = session.data?.user?.id;
   const sessionId = session.data?.session?.id;
@@ -72,6 +75,9 @@ export function StagedVariantStockEntry({
   const ready = Boolean(
     isCatalogReadSettled(session, isSelectionReady) &&
     selectionCurrent() &&
+    connection.source !== undefined &&
+    connection.generation !== null &&
+    connection.generation !== undefined &&
     connection.ready &&
     connection.isCurrent() &&
     selectedWorkspace.id === workspaceId &&
@@ -80,8 +86,8 @@ export function StagedVariantStockEntry({
   );
   return (
     <CapabilityLinkedEntry
-      key={currentScope}
-      {...{ scope, workspaceId, product, visit, selectionCurrent }}
+      key={JSON.stringify([currentScope, opening, connection.generation])}
+      {...{ scope, workspaceId, product, visit, selectionCurrent, opening }}
       userId={userId}
       sessionId={sessionId}
       ready={ready}
@@ -97,6 +103,7 @@ function CapabilityLinkedEntry({
   product,
   visit,
   selectionCurrent,
+  opening,
   userId,
   sessionId,
   ready,
@@ -112,10 +119,9 @@ function CapabilityLinkedEntry({
   const { capability, isCurrent, error } = useWorkspaceWriteCapabilities({
     enabled: ready && !visit.refused,
     visitId: instance,
+    connection: connection.source,
+    onAccessRefused: visit.refuse,
   });
-  useEffect(() => {
-    if (isPrivateReadRefusal(error)) visit.refuse();
-  }, [error, visit]);
   // The read hook comes from the same authenticated session and client, and validates the server's
   // persisted permissions and member. It is not a write gate for this read-only feature.
   const authorization =
@@ -127,6 +133,7 @@ function CapabilityLinkedEntry({
           workspaceId: capability.workspaceId,
           memberId: capability.memberId,
           permissions: capability.permissions,
+          opening,
           isCurrent: () => selectionCurrent() && connection.isCurrent() && isCurrent(capability),
         }
       : null;

@@ -15,6 +15,7 @@ import { useCatalogClientId } from '@/catalog/hooks';
 import { CatalogSearch } from '@/catalog/catalogResults';
 import { VariantStockLinkedRow } from '@/catalog/variantStockLink/variantStockLinkedRow';
 import { usePrivateReadVisit, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const OTHER_WORKSPACE = '22222222-2222-4222-8222-222222222222';
@@ -37,29 +38,42 @@ let mockFeatureEnabled = true;
 let mockPresenterOnline = true;
 let mockProofCurrent = true;
 let mockMember = MEMBER;
+let mockSelection = createWorkspaceSelectionProof();
+const mockConnectionSource = {
+  getSnapshot: () => (mockPresenterOnline ? 1 : null),
+  subscribe: () => () => undefined,
+};
 
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: mockReady }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: mockReady,
+    selectionProof: mockSelection.proof,
+  }),
 }));
+function mockSnapshot() {
+  return {
+    isPending: mockPending,
+    isRefetching: mockRefetching,
+    error: mockSessionError,
+    data: mockUser
+      ? {
+          user: { id: mockUser },
+          session: mockSession
+            ? { id: mockSession, userId: mockSessionOwner ?? mockUser }
+            : undefined,
+        }
+      : undefined,
+  };
+}
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: mockPending,
-      isRefetching: mockRefetching,
-      error: mockSessionError,
-      data: mockUser
-        ? {
-            user: { id: mockUser },
-            session: mockSession
-              ? { id: mockSession, userId: mockSessionOwner ?? mockUser }
-              : undefined,
-          }
-        : undefined,
-    }),
+    useSession: () => mockSnapshot(),
+    $store: { atoms: { session: { get: () => mockSnapshot(), listen: () => () => undefined } } },
   },
 }));
 // Record the real search props so a handler retained from an earlier commit can be replayed.
@@ -268,6 +282,12 @@ beforeEach(() => {
     throw new Error('Unexpected test request');
   });
   transport = createApiClient('http://api.test', { fetch: fetchMock });
+  mockSelection = createWorkspaceSelectionProof();
+  mockSelection.commit(WORKSPACE, READ.join(','), {
+    userId: mockUser!,
+    sessionId: mockSession!,
+    client: transport,
+  });
 });
 afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 
@@ -295,11 +315,17 @@ function StagedHost({
       workspaceId={WORKSPACE}
       product={product}
       visit={visit}
+      opening="synthetic-opening"
       selectionCurrent={() => mockReady && mockProofCurrent}
       connectionOverride={
         useDefaultConnection
           ? undefined
-          : { ready: mockPresenterOnline, isCurrent: () => mockPresenterOnline }
+          : {
+              ready: mockPresenterOnline,
+              isCurrent: () => mockPresenterOnline,
+              source: mockConnectionSource,
+              generation: mockConnectionSource.getSnapshot(),
+            }
       }
     />
   );

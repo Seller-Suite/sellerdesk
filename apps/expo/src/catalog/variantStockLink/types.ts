@@ -1,6 +1,8 @@
 import type { ApiClient } from '@repo/api-client';
 import type { Permission } from '@repo/contracts';
 
+import type { CapabilityConnectionProof } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+
 import type { Variant } from '../catalogRows';
 
 /** The only facts about a variant that the history view needs; all come from the server row. */
@@ -14,6 +16,8 @@ export type CatalogReadProof = {
   workspaceId: string;
   memberId: string;
   permissions: readonly Permission[];
+  /** Immutable root/selection opening when composed by the actual route. */
+  opening?: string;
   /** The actual reader must reject a retired, refetching or superseded proof synchronously. */
   isCurrent: () => boolean;
 };
@@ -22,6 +26,9 @@ export type CatalogReadProof = {
 export type CatalogConnectionProof = {
   ready: boolean;
   isCurrent: () => boolean;
+  /** The exact live generation is mandatory for the staged capability admission. */
+  source?: CapabilityConnectionProof;
+  generation?: number | null;
 };
 
 /** A coherent, authorized scope in which a stock-history read may start; null means no link. */
