@@ -5,7 +5,7 @@ import {
   verificationCodeSchema,
 } from '@repo/contracts';
 import { Button, FormField, LoadingScreen, Screen, Text, TextInput } from '@repo/ui';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { TextInput as NativeTextInput } from 'react-native';
 
 import { runAuthRequest } from '@/auth/authActions';
@@ -59,7 +59,7 @@ export function AccountSettingsScreen() {
   const dispatchProof = root?.proof;
   const identity = resolveSessionIdentity(session.data);
   const emailAuthority = useAccountEmailProof(identity);
-  const isSettled =
+  const sdkSettled =
     !session.isPending && !session.isRefetching && !session.error && emailAuthority.matches;
   const isDispatchCurrent = () =>
     Boolean(
@@ -69,6 +69,21 @@ export function AccountSettingsScreen() {
       dispatchProof.authority.sessionId === identity?.sessionId &&
       root?.isCurrent(dispatchProof) === true
     );
+  // An independently settled SDK email snapshot is not permission to display account data.
+  const isSettled = sdkSettled && isDispatchCurrent();
+  const [, recheckRootCommit] = useReducer((value: number) => value + 1, 0);
+  useLayoutEffect(() => {
+    if (!sdkSettled || isSettled || !dispatchProof || !root) return;
+    let active = true;
+    // The actual parent registers a replacement proof during its layout commit, after this
+    // child's render. Recheck only this exact captured identity; never infer or retry a session.
+    void Promise.resolve().then(() => {
+      if (active && isDispatchCurrent()) recheckRootCommit();
+    });
+    return () => {
+      active = false;
+    };
+  });
 
   if (!identity) {
     if (session.isPending && !session.data) return <LoadingScreen />;
@@ -459,7 +474,9 @@ function EmailVerificationFlow({
           ) : null}
         </>
       )}
-      {error && !error.field ? <Text accessibilityRole="alert">{error.message}</Text> : null}
+      {isSettled && error && !error.field ? (
+        <Text accessibilityRole="alert">{error.message}</Text>
+      ) : null}
     </Screen>
   );
 }
