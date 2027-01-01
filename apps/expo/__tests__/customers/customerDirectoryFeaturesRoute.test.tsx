@@ -1,14 +1,13 @@
 import { ApiClientProvider, createApiClient, type ApiClient } from '@repo/api-client';
 import type { Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 
 import CustomersRoute from '@/app/(workspace)/customers';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
-import type { CapabilityConnectionProof } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import {
   TEST_CUSTOMER_ID,
@@ -73,29 +72,13 @@ let client: ApiClient;
 let queryClient: QueryClient;
 let root: ReturnType<typeof createRootSessionProofFixture>;
 let noteAnswer: (customerId: string) => Promise<Response>;
-let connection: ReturnType<typeof createConnection>;
+let platformReplacement: jest.ReplaceProperty<typeof Platform.OS>;
+let capabilityMember: string;
 
-/** A synthetic connection proof with a retired generation for each offline/online event. */
-function createConnection() {
-  let epoch = 1;
-  let current: number | null = 1;
-  const listeners = new Set<() => void>();
-  const proof: CapabilityConnectionProof = {
-    getSnapshot: () => current,
-    subscribe(notify) {
-      listeners.add(notify);
-      return () => {
-        listeners.delete(notify);
-      };
-    },
-  };
-  return {
-    proof,
-    set(online: boolean) {
-      current = online ? ++epoch : null;
-      listeners.forEach((notify) => notify());
-    },
-  };
+/** Exercises the real application's browser connection proof, not a feature prop override. */
+function setBrowserOnline(online: boolean) {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: online });
+  onlineManager.setOnline(online);
 }
 
 /** A real response held by the synthetic transport, independent of rendered component lifetime. */
@@ -152,7 +135,7 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     return Response.json(
       {
         workspaceId: WORKSPACE,
-        memberId: MEMBER,
+        memberId: capabilityMember,
         currency: 'INR',
         permissions: PERMISSIONS,
         canCreateOrder: false,
@@ -205,6 +188,7 @@ function Providers({ children }: PropsWithChildren) {
   );
 }
 
+const originalOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine');
 const oldWindow = Dimensions.get('window');
 const oldScreen = Dimensions.get('screen');
 beforeEach(() => {
@@ -225,12 +209,17 @@ beforeEach(() => {
     sessionId: SESSION,
   });
   root = createRootSessionProofFixture(() => mockSession);
-  connection = createConnection();
+  platformReplacement = jest.replaceProperty(Platform, 'OS', 'web');
+  setBrowserOnline(true);
+  capabilityMember = MEMBER;
   noteAnswer = async (customerId) => notes(customerId, 'TEST-ONLY note');
   jest.spyOn(globalThis, 'fetch').mockImplementation(serve);
 });
 afterEach(() => {
   jest.restoreAllMocks();
+  if (originalOnline) Object.defineProperty(navigator, 'onLine', originalOnline);
+  else Reflect.deleteProperty(navigator, 'onLine');
+  onlineManager.setOnline(true);
   queryClient.clear();
 });
 afterAll(() => Dimensions.set({ window: oldWindow, screen: oldScreen }));
@@ -238,10 +227,7 @@ afterAll(() => Dimensions.set({ window: oldWindow, screen: oldScreen }));
 /** Opens the current customer from the actual mounted route, not an isolated feature panel. */
 async function open(width = 390) {
   Dimensions.set(buildWindow(width));
-  const view = await render(
-    <CustomersRoute featuresEnabled featureConnection={connection.proof} />,
-    { wrapper: Providers }
-  );
+  const view = await render(<CustomersRoute />, { wrapper: Providers });
   await fireEvent.press(await screen.findByRole('button', FIRST));
   return view;
 }
@@ -260,6 +246,18 @@ describe.each([390, 1280])('mounted read-only customer features at width %i', (w
       screen.queryByRole('button', { name: /Save customer|Add tag|Remove tag|Create note/ })
     ).toBeNull();
     expect(calls.some((call) => call.path.endsWith('/customer-tags'))).toBe(false);
+    expect(
+      calls
+        .filter((call) => call.method !== 'GET')
+        .map(({ method, path }) => [method, path])
+        .sort()
+    ).toEqual(
+      [
+        ['POST', `${BASE}/customers/search`],
+        ['POST', `${BASE}/inbox/customers/${TEST_CUSTOMER_ID}/notes/actor-bound`],
+        ['POST', `${BASE}/inbox/customers/${TEST_CUSTOMER_ID}/profile/actor-bound`],
+      ].sort()
+    );
     expect(featureCalls()).toHaveLength(3);
     for (const call of featureCalls()) {
       expect(call.cache).toBe('no-store');
@@ -276,7 +274,7 @@ describe.each([390, 1280])('mounted read-only customer features at width %i', (w
 });
 
 it('does not read the added features with an unknown connection', async () => {
-  connection.set(false);
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
   await open();
   expect(
     await screen.findByText('Additional customer details require a verified connection.')
@@ -309,8 +307,8 @@ it('discards a retired feature response across a same-act connection ABA and rea
   await open();
   await waitFor(() => expect(reads).toBe(1));
   await act(async () => {
-    connection.set(false);
-    connection.set(true);
+    setBrowserOnline(false);
+    setBrowserOnline(true);
   });
   expect(await screen.findByText('TEST-ONLY fresh note')).toBeOnTheScreen();
   await act(async () => first.resolve(notes(TEST_CUSTOMER_ID, 'TEST-ONLY late retired note')));
@@ -340,4 +338,59 @@ it('latches a genuine late refusal from a previous profile for the original dire
   ).toBeOnTheScreen();
   expect(screen.queryByText('TEST-ONLY other note')).toBeNull();
   expect(screen.queryByRole('button', FIRST)).toBeNull();
+});
+
+it('preserves the native directory and recent orders without inferring a feature connection', async () => {
+  platformReplacement.replaceValue('ios');
+  await open();
+  expect(await screen.findByLabelText('Total orders: 2')).toBeOnTheScreen();
+  expect(screen.getByText('TEST-VIP')).toBeOnTheScreen();
+  expect(screen.getByRole('link', { name: /^Open order ORD-001001/ })).toBeOnTheScreen();
+  expect(featureCalls()).toHaveLength(0);
+  expect(calls.some((call) => call.path.endsWith('/write-capabilities'))).toBe(false);
+});
+
+it('refuses feature transport before the selected workspace actor matches the current root', async () => {
+  mockSelection.commit(WORKSPACE, [...PERMISSIONS].sort().join(','), {
+    client,
+    userId: USER,
+    sessionId: 'TEST-ONLY retired session',
+  });
+  await open();
+  expect(await screen.findByLabelText('Total orders: 2')).toBeOnTheScreen();
+  expect(featureCalls()).toHaveLength(0);
+  expect(calls.some((call) => call.path.endsWith('/write-capabilities'))).toBe(false);
+});
+
+it('does not display a notes page bound to a different customer', async () => {
+  noteAnswer = async () => notes(TEST_OTHER_CUSTOMER_ID, 'TEST-ONLY mismatched note');
+  await open();
+  expect(await screen.findByLabelText('Location: TEST-ONLY Asha location')).toBeOnTheScreen();
+  expect(await screen.findByText('Customer notes could not be loaded.')).toBeOnTheScreen();
+  expect(screen.queryByText('TEST-ONLY mismatched note')).toBeNull();
+});
+
+it('refuses a different member capability on a subsequent opening of the same directory visit', async () => {
+  await open(1280);
+  await screen.findByText('TEST-ONLY note');
+  capabilityMember = '66666666-6666-4666-8666-666666666666';
+  await fireEvent.press(screen.getByRole('button', SECOND));
+  expect(
+    await screen.findByText('You do not have access to customers in this workspace.')
+  ).toBeOnTheScreen();
+  expect(featureCalls()).toHaveLength(3);
+});
+
+it('does not start feature transport with a root proof from a different authenticated identity', async () => {
+  root = createRootSessionProofFixture(() => ({
+    ...mockSession,
+    data: {
+      user: { id: USER },
+      session: { id: 'TEST-ONLY other root session', userId: USER },
+    },
+  }));
+  await open();
+  expect(await screen.findByLabelText('Total orders: 2')).toBeOnTheScreen();
+  expect(featureCalls()).toHaveLength(0);
+  expect(calls.some((call) => call.path.endsWith('/write-capabilities'))).toBe(false);
 });

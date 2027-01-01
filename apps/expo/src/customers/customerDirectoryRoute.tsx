@@ -50,7 +50,7 @@ function useRouteFocus() {
 }
 
 /** Read-only feature mount is enabled only with the paired actual API/CORS integration. */
-export const CUSTOMER_DIRECTORY_FEATURES_READ_ENABLED: boolean = false;
+export const CUSTOMER_DIRECTORY_FEATURES_READ_ENABLED: boolean = true;
 
 type RouteProps = {
   featuresEnabled?: boolean;
