@@ -142,7 +142,7 @@ describe('searchCustomerSegment statements', () => {
       [],
     ]);
     const name = '\uFEFFAlice';
-    const cursor = encodeSegmentCursor(TAG_ID, name, CUSTOMER_ID);
+    const cursor = encodeSegmentCursor({ ...caller, tagId: TAG_ID }, name, CUSTOMER_ID);
     await searchCustomerSegment(harness.db, {
       ...caller,
       body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID, cursor },
@@ -158,7 +158,11 @@ describe('searchCustomerSegment statements', () => {
       [{ matchingCount: 5 }],
       [member],
     ]);
-    const cursor = encodeSegmentCursor(TAG_ID, 'TEST-ONLY 😀😀😀', CUSTOMER_ID);
+    const cursor = encodeSegmentCursor(
+      { ...caller, tagId: TAG_ID },
+      'TEST-ONLY 😀😀😀',
+      CUSTOMER_ID
+    );
     await searchCustomerSegment(harness.db, {
       ...caller,
       body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID, cursor },
@@ -190,7 +194,7 @@ describe('searchCustomerSegment statements', () => {
     expect(page.items).toHaveLength(CUSTOMER_SEGMENT_PAGE_SIZE);
     expect(page.nextCursor).toBe(
       encodeSegmentCursor(
-        TAG_ID,
+        { ...caller, tagId: TAG_ID },
         'TEST-ONLY Alice',
         full[CUSTOMER_SEGMENT_PAGE_SIZE - 1]!.customerId
       )
@@ -221,7 +225,7 @@ describe('searchCustomerSegment statements', () => {
           body: {
             expectedMemberId: MEMBER_ID,
             tagId: OTHER_TAG_ID,
-            cursor: encodeSegmentCursor(TAG_ID, 'x', CUSTOMER_ID),
+            cursor: encodeSegmentCursor({ ...caller, tagId: TAG_ID }, 'x', CUSTOMER_ID),
           },
         },
         'validation_failed',
@@ -317,7 +321,7 @@ describe('listCustomerSegmentTags statements', () => {
     });
     expect(page.items).toHaveLength(CUSTOMER_SEGMENT_TAG_PAGE_SIZE);
     const last = rows[CUSTOMER_SEGMENT_TAG_PAGE_SIZE - 1]!;
-    expect(page.nextCursor).toBe(encodeTagCursor(last.name, last.tagId));
+    expect(page.nextCursor).toBe(encodeTagCursor(caller, last.name, last.tagId));
     await full.close();
   });
 
@@ -325,7 +329,10 @@ describe('listCustomerSegmentTags statements', () => {
     const harness = recordingDatabase([AGENT_ROW, []]);
     await listCustomerSegmentTags(harness.db, {
       ...caller,
-      body: { expectedMemberId: MEMBER_ID, cursor: encodeTagCursor('TEST-ONLY 🏷️', TAG_ID) },
+      body: {
+        expectedMemberId: MEMBER_ID,
+        cursor: encodeTagCursor(caller, 'TEST-ONLY 🏷️', TAG_ID),
+      },
     });
     expect(harness.statements[1]!.sql).toContain('("tags"."name", "tags"."id") > ($');
     expect(harness.statements[1]!.params).toEqual(expect.arrayContaining(['TEST-ONLY 🏷️', TAG_ID]));
