@@ -18,12 +18,18 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { useState, type PropsWithChildren } from 'react';
 
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
+
 import { BUSINESS_SETTINGS_STRINGS as COPY } from '@/settings/constants';
 import { WorkspaceProvider } from '@/shell/workspaceContext';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
+import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
 import { installFakeBrowser } from '../utils/fakeBrowser';
 import { createMemoryStorage, createTestQueryClient } from '../utils/shellTestProviders';
+
+const mockNavigation = { isFocused: () => true, addListener: () => () => undefined };
+jest.mock('expo-router', () => ({ useNavigation: () => mockNavigation }));
 
 const mockSession = {
   data: {
@@ -151,6 +157,8 @@ let server: Server;
 let queryClient: QueryClient;
 let role: WorkspaceRole;
 let browser: ReturnType<typeof installFakeBrowser>;
+let root: ReturnType<typeof createRootSessionProofFixture>;
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 const originalWindow = (globalThis as { window?: unknown }).window;
 
 /** The providers the route runs under in the app: theme, query client, typed transport and the real workspace provider. */
@@ -158,15 +166,23 @@ function Wrapper({ children }: PropsWithChildren) {
   const [storage] = useState(() => createMemoryStorage().storage);
   const [themeStorage] = useState(() => ({ read: () => 'light' as const, write: jest.fn() }));
   return (
-    <ThemeModeProvider storage={themeStorage}>
-      <QueryClientProvider client={queryClient}>
-        <ApiClientProvider client={server.transport}>
-          <WorkspaceProvider storage={storage} userId="user-1" workspaces={[workspaceFor(role)]}>
-            {children}
-          </WorkspaceProvider>
-        </ApiClientProvider>
-      </QueryClientProvider>
-    </ThemeModeProvider>
+    <root.Wrapper>
+      <ThemeModeProvider storage={themeStorage}>
+        <QueryClientProvider client={queryClient}>
+          <ApiClientProvider client={server.transport}>
+            <WorkspaceSelectionHostProvider sessionId="session-1" client={server.transport}>
+              <WorkspaceProvider
+                storage={storage}
+                userId="user-1"
+                workspaces={[workspaceFor(role)]}
+              >
+                {children}
+              </WorkspaceProvider>
+            </WorkspaceSelectionHostProvider>
+          </ApiClientProvider>
+        </QueryClientProvider>
+      </ThemeModeProvider>
+    </root.Wrapper>
   );
 }
 
@@ -179,7 +195,13 @@ function startAs(memberRole: WorkspaceRole) {
   server = createServer(memberRole);
   queryClient = createTestQueryClient();
   queryClient.setQueryData(WORKSPACES_KEY, [workspaceFor(memberRole)]);
+  root = createRootSessionProofFixture(() => mockSession);
   browser = installFakeBrowser();
+  Object.defineProperties(document, {
+    visibilityState: { value: 'visible' },
+    hasFocus: { value: () => true },
+  });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
   (globalThis as { window?: unknown }).window = {
     addEventListener: jest.fn(),
     removeEventListener: jest.fn(),
@@ -205,6 +227,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => queryClient.clear());
   browser.restore();
+  if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+  else Reflect.deleteProperty(globalThis, 'navigator');
   (globalThis as { window?: unknown }).window = originalWindow;
   // Nothing outside the synthetic server was reached.
   expect(server.state.unexpected).toEqual([]);
@@ -262,4 +286,21 @@ describe('a save that does not write', () => {
     expect(server.routes()).toEqual(['GET business-settings']);
     expect(queryClient.getQueryState(WORKSPACES_KEY)?.isInvalidated).toBe(false);
   });
+});
+
+it('keeps an existing web edit draft through connection loss without admitting any read or save while offline', async () => {
+  startAs(WorkspaceRole.OWNER);
+  await openForm();
+  await editName('Synthetic unsaved offline draft');
+  const before = server.routes().length;
+  await act(async () => onlineManager.setOnline(false));
+  expect(screen.getByDisplayValue('Synthetic unsaved offline draft')).toBeOnTheScreen();
+  expect(saveButton()).toBeDisabled();
+  await act(async () => undefined);
+  expect(server.routes()).toHaveLength(before);
+  expect(server.state.patches).toEqual([]);
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(screen.getByDisplayValue('Synthetic unsaved offline draft')).toBeOnTheScreen();
+  expect(server.state.patches).toEqual([]);
 });

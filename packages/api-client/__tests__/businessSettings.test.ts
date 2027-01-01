@@ -52,6 +52,59 @@ describe('getBusinessSettings', () => {
     ).rejects.toThrow('actor receipt');
   });
 
+  it('does not dispatch a guarded read that retires while native credentials are held', async () => {
+    let release!: (cookie: string) => void;
+    const cookie = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const getCookie = jest.fn(() => cookie);
+    const fetchMock = jest.fn(async () => Response.json({ settings, actorMemberId: MEMBER_ID }));
+    const client = createApiClient('http://api.test', {
+      fetch: fetchMock,
+      auth: { usesBrowserCookies: false, getCookie },
+    });
+    let current = true;
+    const read = getBusinessSettings(client, WORKSPACE_ID, {
+      includeActor: true,
+      isCurrent: () => current,
+    });
+    expect(getCookie).toHaveBeenCalledTimes(1);
+    current = false;
+    release('session=retired');
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not decode a late private success and preserves only a real late refusal status', async () => {
+    for (const status of [200, 401, 403, 404]) {
+      let release!: (response: Response) => void;
+      const response = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      const fetchMock = jest.fn(() => response);
+      const client = createApiClient('http://api.test', { fetch: fetchMock });
+      let current = true;
+      const read = getBusinessSettings(client, WORKSPACE_ID, {
+        includeActor: true,
+        isCurrent: () => current,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      current = false;
+      const answer = Response.json({ settings, actorMemberId: MEMBER_ID }, { status });
+      const decode = jest.spyOn(answer, 'json');
+      release(answer);
+      if (status === 200) await expect(read).rejects.toThrow('retired');
+      else
+        await expect(read).rejects.toMatchObject({
+          name: 'ApiError',
+          status,
+          code: 'unknown_error',
+          message: 'Request failed',
+        });
+      expect(decode).not.toHaveBeenCalled();
+    }
+  });
+
   it('throws a typed ApiError for a denied caller and returns no data', async () => {
     const { client } = setup(
       Response.json({ error: { code: 'forbidden', message: 'No access.' } }, { status: 403 })

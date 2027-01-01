@@ -20,12 +20,20 @@ import { useState, type PropsWithChildren } from 'react';
 import { Dimensions } from 'react-native';
 
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
+
 import { BUSINESS_SETTINGS_STRINGS as COPY } from '@/settings/constants';
 import { WorkspaceProvider } from '@/shell/workspaceContext';
 
 import { installFakeBrowser } from '../utils/fakeBrowser';
 import { buildWindow } from '../utils/quickEditFixtures';
 import { createMemoryStorage, createTestQueryClient } from '../utils/shellTestProviders';
+
+// These pre-existing form/write tests exercise their explicitly synthetic route opening.
+// The real native root, selection, navigation and connection proof is covered separately.
+jest.mock('@/inbox/received/actionOpening', () => {
+  const opening = { isCurrent: () => true, signal: new AbortController().signal };
+  return { useInboxActionOpening: () => ({ opening, localOpening: opening }) };
+});
 
 type Session = {
   data: {

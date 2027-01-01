@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import type { InboxActionOpening } from '@/inbox/received/actionOpening';
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
@@ -18,48 +19,52 @@ class RetiredViewError extends Error {
 
 /**
  * Reads the business settings into one private query owned by this mounted view. The key carries the
- * authorization scope (user, session, transport, workspace, permissions) and a per-mount id, the
+ * opaque per-opening mount id (never user/session/workspace metadata), and the
  * cache entry is removed on teardown, and a real refusal retires the whole authorization visit.
  */
 export function useBusinessSettings(
-  scope: string,
   workspaceId: string,
   visit: PrivateReadVisit,
   isAuthorized: () => boolean,
-  bindMember: (memberId: string) => boolean
+  bindMember: (memberId: string) => boolean,
+  opening: InboxActionOpening,
+  viewOpening: InboxActionOpening,
+  readReady: boolean
 ) {
   const client = useApiClient();
   const cache = useQueryClient();
   const mount = useId();
-  const key = [BUSINESS_SETTINGS_QUERY_KEY, scope, mount];
+  const key = [BUSINESS_SETTINGS_QUERY_KEY, mount];
   const active = useRef(false);
   useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      cache.removeQueries({ queryKey: [BUSINESS_SETTINGS_QUERY_KEY, scope, mount], exact: true });
+      cache.removeQueries({ queryKey: [BUSINESS_SETTINGS_QUERY_KEY, mount], exact: true });
     };
-  }, [cache, scope, mount]);
+  }, [cache, mount]);
   /** Reports whether this mounted view, its visit and the current authentication still match. */
   function isLive() {
-    return active.current && visit.isCurrent() && isAuthorized();
+    return active.current && visit.isCurrent() && isAuthorized() && viewOpening.isCurrent();
   }
   const query = useQuery({
     queryKey: key,
-    enabled: !visit.refused,
+    enabled: !visit.refused && readReady,
     retry: false,
+    networkMode: 'always',
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       // The view, the visit and the authenticated scope must all still be live before the request leaves and before its answer is kept.
-      if (!isLive()) throw new RetiredViewError();
+      if (!isLive() || !opening.isCurrent()) throw new RetiredViewError();
       try {
         const receipt = await getBusinessSettings(client, workspaceId, {
           signal,
           includeActor: true,
+          isCurrent: () => isLive() && opening.isCurrent(),
         });
-        if (!isLive()) throw new RetiredViewError();
+        if (!isLive() || !opening.isCurrent()) throw new RetiredViewError();
         // A same-user membership replacement cannot inherit a former member's private view or unknown write.
         if (!bindMember(receipt.actorMemberId)) {
           active.current = false;

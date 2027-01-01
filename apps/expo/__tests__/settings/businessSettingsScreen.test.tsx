@@ -76,6 +76,13 @@ jest.mock('@repo/api-client', () => {
 // eslint-disable-next-line import/first
 import { ApiError } from '@repo/api-client';
 
+// These pre-existing form/write tests exercise their explicitly synthetic route opening.
+// The real native root, selection, navigation and connection proof is covered separately.
+jest.mock('@/inbox/received/actionOpening', () => {
+  const opening = { isCurrent: () => true, signal: new AbortController().signal };
+  return { useInboxActionOpening: () => ({ opening, localOpening: opening }) };
+});
+
 const VERSION = '2026-12-30T10:15:30.123Z';
 const NEXT_VERSION = '2026-12-30T10:16:00.000Z';
 const settings: BusinessSettings = {
