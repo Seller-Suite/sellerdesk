@@ -90,13 +90,13 @@ type Props = {
   isProfileCurrent: () => boolean;
   visit: PrivateReadVisit;
   actorBinding: CustomerDirectoryFeatureActor;
-  /** Only synthetic tests/future verified native connectivity may provide a separate proof. */
+  /** Exact positive native read connection from the route or an explicitly injected synthetic proof. */
   connectionOverride?: CapabilityConnectionProof;
 };
 
 /**
  * The actual directory's selected profile uses the existing controlled feature section, with a
- * root-owned actor and exact browser connection. No write is enabled here, even if the role permits it.
+ * root-owned actor and exact read connection. No write is enabled here, even if the role permits it.
  */
 export function CustomerDirectoryFeaturesHost({
   scope,
