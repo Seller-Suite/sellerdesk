@@ -23,7 +23,12 @@ describe('catalog metadata edit through the actual products route', () => {
     category: null,
   };
 
-  function createTestApp(tenant: OrderTenant, enabled = true, userId = tenant.userId) {
+  function createTestApp(
+    tenant: OrderTenant,
+    enabled = true,
+    userId = tenant.userId,
+    metadataEditEnabled = enabled
+  ) {
     return new Hono().route(
       '/',
       createProductRoutes({
@@ -42,7 +47,7 @@ describe('catalog metadata edit through the actual products route', () => {
           throw new Error('not a stock adjustment');
         },
         createEnabled: enabled,
-        metadataEditEnabled: enabled,
+        metadataEditEnabled,
         stockAdjustEnabled: false,
       })
     );
@@ -159,5 +164,74 @@ describe('catalog metadata edit through the actual products route', () => {
     expect((await send(createTestApp(tenant), tenant)).status).toBe(403);
     const [product] = await db.select().from(products).where(eq(products.id, tenant.productId));
     expect(product).toMatchObject({ name: 'Cotton kurta', version: 1 });
+  });
+  it('readiness uses exact actor and both existing gates, stored role, canonical active revision, no writes', async () => {
+    const { db } = test;
+    const tenant = await orderTenant(db);
+    const other = await orderTenant(db);
+    await db
+      .update(workspaceMembers)
+      .set({ role: WorkspaceRole.ADMIN })
+      .where(eq(workspaceMembers.id, tenant.memberId));
+    const before = await db.select().from(products).where(eq(products.id, tenant.productId));
+    const path = (
+      productId = tenant.productId,
+      memberId = tenant.memberId,
+      userId = tenant.userId
+    ) =>
+      `/api/workspaces/${tenant.workspaceId}/products/${productId}/metadata/edit-readiness?expectedMemberId=${memberId}&expectedUserId=${userId}`;
+    const get = (app: ReturnType<typeof createTestApp>, url = path()) =>
+      app.request(url, { headers: { 'x-test-auth': '1' } });
+    for (const [createEnabled, metadataEditEnabled] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const) {
+      const response = await get(
+        createTestApp(tenant, createEnabled, tenant.userId, metadataEditEnabled)
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(await response.json()).toMatchObject({
+        actor: {
+          workspaceId: tenant.workspaceId,
+          memberId: tenant.memberId,
+          userId: tenant.userId,
+        },
+        product: { id: tenant.productId, version: 1 },
+        canEditMetadata: createEnabled && metadataEditEnabled,
+      });
+    }
+    const app = createTestApp(tenant);
+    const uppercase = await get(
+      app,
+      path(
+        tenant.productId.toUpperCase(),
+        tenant.memberId.toUpperCase(),
+        tenant.userId.toUpperCase()
+      )
+    );
+    expect(uppercase.status).toBe(200);
+    expect((await get(app, path(tenant.productId, other.memberId))).status).toBe(404);
+    expect((await get(app, path(tenant.productId, tenant.memberId, other.userId))).status).toBe(
+      404
+    );
+    expect((await get(createTestApp(tenant, true, other.userId))).status).toBe(404);
+    expect((await get(app, path(other.productId))).status).toBe(404);
+    expect((await get(app, path() + '&extra=true')).status).toBe(422);
+    await db
+      .update(workspaceMembers)
+      .set({ role: WorkspaceRole.AGENT })
+      .where(eq(workspaceMembers.id, tenant.memberId));
+    expect(await (await get(app)).json()).toMatchObject({ canEditMetadata: false });
+    await db
+      .update(workspaceMembers)
+      .set({ removedAt: new Date() })
+      .where(eq(workspaceMembers.id, tenant.memberId));
+    expect((await get(app)).status).toBe(404);
+    expect(await db.select().from(products).where(eq(products.id, tenant.productId))).toEqual(
+      before
+    );
   });
 });

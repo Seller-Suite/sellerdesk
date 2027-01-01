@@ -1,4 +1,9 @@
-import { WorkspaceStatus, isWorkspaceRole, permissionsForRole } from '@repo/contracts';
+import {
+  WorkspaceStatus,
+  isWorkspaceRole,
+  permissionsForRole,
+  type WorkspaceRole,
+} from '@repo/contracts';
 import { workspaceMembers, workspaces } from '@repo/database';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -18,7 +23,7 @@ const idSchema = z.uuid();
 export async function authorizeCatalogReader(
   tx: CatalogReadTransaction,
   actor: CatalogReadActor
-): Promise<void> {
+): Promise<WorkspaceRole> {
   const { workspaceId, memberId, actorUserId, permissions } = actor;
   if (![workspaceId, memberId, actorUserId].every((id) => idSchema.safeParse(id).success)) {
     throw new CatalogReadRefusal('workspace_not_found');
@@ -44,4 +49,5 @@ export async function authorizeCatalogReader(
   ) {
     throw new CatalogReadRefusal('forbidden');
   }
+  return member.role;
 }

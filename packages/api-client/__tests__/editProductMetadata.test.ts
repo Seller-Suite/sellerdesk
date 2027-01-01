@@ -1,5 +1,9 @@
 import { createApiClient } from '../src/client';
-import { editProductMetadata, getProductMetadata } from '../src/editProductMetadata';
+import {
+  editProductMetadata,
+  getProductMetadata,
+  getProductMetadataReadiness,
+} from '../src/editProductMetadata';
 
 const scope = {
   workspaceId: '11111111-1111-4111-8111-111111111111',
@@ -100,4 +104,32 @@ it('refuses mismatched draft member before dispatch and mismatched actor attesta
   await expect(editProductMetadata(second.client, scope, input)).rejects.toThrow('Unexpected');
   const third = setup(Response.json({ actor: wrongActor, product }));
   await expect(getProductMetadata(third.client, scope)).rejects.toThrow('Unexpected');
+});
+
+it('strict readiness attests exact actor and target, no legacy fallback, no write', async () => {
+  const value = { actor, product, canEditMetadata: false };
+  const { client, fetchMock } = setup(Response.json(value));
+  const signal = new AbortController().signal;
+  await expect(getProductMetadataReadiness(client, scope, signal)).resolves.toEqual(value);
+  const [raw, init] = fetchMock.mock.calls[0]!;
+  const url = new URL(String(raw));
+  expect(url.pathname).toBe(path + '/edit-readiness');
+  expect(url.searchParams.get('expectedMemberId')).toBe(scope.memberId);
+  expect(url.searchParams.get('expectedUserId')).toBe(scope.userId);
+  expect(init).toMatchObject({ method: 'GET', cache: 'no-store', signal });
+  for (const bad of [
+    { actor, product },
+    { ...value, extra: true },
+    { ...value, actor: { ...actor, memberId: scope.productId } },
+    { ...value, product: { ...product, id: scope.workspaceId } },
+  ]) {
+    const trial = setup(Response.json(bad));
+    await expect(getProductMetadataReadiness(trial.client, scope)).rejects.toThrow('Unexpected');
+    expect(trial.fetchMock).toHaveBeenCalledTimes(1);
+  }
+  const old = setup(new Response(null, { status: 404 }));
+  await expect(getProductMetadataReadiness(old.client, scope)).rejects.toMatchObject({
+    status: 404,
+  });
+  expect(old.fetchMock).toHaveBeenCalledTimes(1);
 });

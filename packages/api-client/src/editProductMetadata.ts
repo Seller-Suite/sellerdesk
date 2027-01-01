@@ -2,6 +2,8 @@ import {
   editProductMetadataInputSchema,
   editProductMetadataResponseSchema,
   editProductMetadataScopeSchema,
+  productMetadataReadinessResponseSchema,
+  type ProductMetadataReadiness,
   type EditProductMetadataInput,
   type EditProductMetadataResponse,
   type EditProductMetadataScope,
@@ -76,5 +78,33 @@ export async function getProductMetadata(
   ) {
     throw new ApiError(result.status, 'unknown_error', 'Unexpected product metadata response.');
   }
+  return parsed.data;
+}
+
+/** Strict readiness never falls back to the legacy metadata read or create-product capability. */
+export async function getProductMetadataReadiness(
+  client: ApiClient,
+  scope: EditProductMetadataScope,
+  signal?: AbortSignal
+): Promise<ProductMetadataReadiness> {
+  const target = editProductMetadataScopeSchema.parse(scope);
+  const result = await client.api.workspaces[':workspaceId'].products[':productId'].metadata[
+    'edit-readiness'
+  ].$get(
+    {
+      param: { workspaceId: target.workspaceId, productId: target.productId },
+      query: { expectedMemberId: target.memberId, expectedUserId: target.userId },
+    },
+    { init: { signal, cache: 'no-store' } }
+  );
+  if (!result.ok) throw await toApiError(result);
+  const parsed = productMetadataReadinessResponseSchema.safeParse(await result.json());
+  if (
+    result.status !== 200 ||
+    !parsed.success ||
+    !sameActor(parsed.data.actor, target) ||
+    !sameId(parsed.data.product.id, target.productId)
+  )
+    throw new ApiError(result.status, 'unknown_error', 'Unexpected product metadata readiness.');
   return parsed.data;
 }
