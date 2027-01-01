@@ -19,7 +19,9 @@ export function createApp({
   businessSettingsRoutes = new Hono<WorkspaceContext>(),
   orderCustomerRoutes = new Hono<WorkspaceContext>(),
   customerDirectoryRoutes = new Hono<WorkspaceContext>(),
+  customerFeaturesRoutes = new Hono<WorkspaceContext>(),
   orderRoutes = new Hono<WorkspaceContext>(),
+  invoiceDraftRoutes = new Hono<WorkspaceContext>(),
   orderPaymentRoutes = new Hono<WorkspaceContext>(),
   customerPrivacyRoutes = new Hono<WorkspaceContext>(),
   receiptHealthRoutes = new Hono<WorkspaceContext>(),
@@ -41,6 +43,8 @@ export function createApp({
     .route('/', receiptHealthRoutes)
     .route('/', orderCustomerRoutes)
     .route('/', customerDirectoryRoutes)
+    .route('/', customerFeaturesRoutes)
+    .route('/', invoiceDraftRoutes)
     .route('/', orderRoutes)
     .route('/', productRoutes)
     .route('/', orderPaymentRoutes)

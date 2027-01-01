@@ -1,6 +1,6 @@
 import { Box, Screen, useIsWideLayout } from '@repo/ui';
 import type { ApiError } from '@repo/api-client';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 
 import { CustomerCard } from '../components/customerCard';
 import { OrderActionsPanel } from '../components/orderActionsPanel';
@@ -13,7 +13,7 @@ import { OrderTotalsCard } from '../components/orderTotalsCard';
 import { PaymentCard } from '../components/paymentCard';
 import { ReturnCard } from '../components/returnCard';
 import { ORDER_DETAIL_STRINGS } from '../constants';
-import { useOrderDetail } from '../hooks/useOrderDetail';
+import { useOrderDetail, type OrderDetailReadProof } from '../hooks/useOrderDetail';
 import type { OrderWorkspaceScope, OrderErrorView } from '../types';
 import { buildOrderScopeKey, toOrderErrorView } from '../utils';
 
@@ -31,6 +31,8 @@ export type OrderDetailScreenProps = {
    * API client agree should pass it; left off, the rest of the detail works and no stock record is read.
    */
   returnStockEnabled?: boolean;
+  /** Read-only optional host slot, admitted only by the exact settled order detail opening. */
+  invoiceDraft?: (proof: OrderDetailReadProof, refuse: (error: ApiError) => void) => ReactNode;
 };
 
 /** Heading of a failed read, chosen by the kind of failure. */
@@ -64,6 +66,7 @@ function OrderDetailContent({
   onBack,
   onAccessLost,
   returnStockEnabled = false,
+  invoiceDraft,
 }: OrderDetailScreenProps) {
   const target = {
     userId: workspace.userId,
@@ -126,6 +129,14 @@ function OrderDetailContent({
       target={target}
     />
   );
+  // Ledger summaries can change independently of the order version. Every changed snapshot
+  // or refetch retires the preview rather than displaying an earlier remaining amount.
+  const invoice =
+    invoiceDraft && detail.settledProof && detail.settledProof.isCurrent() && !readError ? (
+      <Fragment key={JSON.stringify([order.id, order.version, order.payment])}>
+        {invoiceDraft(detail.settledProof, setHistoryRefusal)}
+      </Fragment>
+    ) : null;
   const items = <OrderItemsCard items={order.items} />;
   const customer = <CustomerCard order={order} />;
   const summary = <OrderStateSummary order={order} />;
@@ -149,6 +160,7 @@ function OrderDetailContent({
             {totals}
             {payment}
             {returnCard}
+            {invoice}
           </Column>
         </Box>
       ) : (
@@ -159,6 +171,7 @@ function OrderDetailContent({
           {totals}
           {payment}
           {returnCard}
+          {invoice}
           {items}
           {customer}
           {summary}

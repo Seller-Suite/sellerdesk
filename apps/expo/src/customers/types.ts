@@ -48,6 +48,8 @@ export type CustomerDirectoryScope = {
   /** The user the actual session belongs to; the route builds a scope only when it equals `userId`. */
   sessionUserId: string;
   clientRevision: number;
+  /** Canonical root identity epoch for the paired feature host; a readiness gap does not reuse a different identity. */
+  rootIdentityEpoch?: number;
   workspaceId: string;
   permissions: readonly Permission[];
 };

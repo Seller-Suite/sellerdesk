@@ -24,7 +24,12 @@ export const SAFE_ERROR_CATEGORIES: ReadonlyMap<string, string> = new Map([
 
 export const RETRY_AFTER_HEADER = 'X-Retry-After';
 export const CORS_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS'];
-export const CORS_ALLOWED_HEADERS = ['Content-Type', 'Idempotency-Key', 'X-Expected-Member-Id'];
+export const CORS_ALLOWED_HEADERS = [
+  'Content-Type',
+  'Idempotency-Key',
+  'X-Expected-Member-Id',
+  'X-Expected-User-Id',
+];
 export const CORS_MAX_AGE_SECONDS = 600;
 export const MAX_ERROR_CAUSE_DEPTH = 5;
 

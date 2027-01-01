@@ -3,10 +3,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
+import type { CapabilityConnectionProof } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
+import { CustomerDirectoryFeaturesHost } from './customerDirectoryFeaturesHost';
 import { CustomerDirectoryScreen } from './customerDirectoryScreen';
 import { createCustomerDirectoryReader } from './reader';
 import type { CustomerDirectoryScope, CustomerOrderNavigator } from './types';
@@ -46,12 +49,19 @@ function useRouteFocus() {
   return { ...committed, isFocused };
 }
 
-/**
- * Mounts the customer directory for one coherent session, client, workspace and permission set. Nothing may be read
- * while the session is pending, refetching or errored, or the workspace selection is pending, or when the session's user and id disagree or
- * are absent; a missing session is never claimed as signed out here.
- */
-export function CustomerDirectoryRoute() {
+/** Read-only feature mount is enabled only with the paired actual API/CORS integration. */
+export const CUSTOMER_DIRECTORY_FEATURES_READ_ENABLED: boolean = true;
+
+type RouteProps = {
+  featuresEnabled?: boolean;
+  featureConnection?: CapabilityConnectionProof;
+};
+
+/** Mounts the existing directory and its paired read-only feature host for a coherent session. */
+export function CustomerDirectoryRoute({
+  featuresEnabled = CUSTOMER_DIRECTORY_FEATURES_READ_ENABLED,
+  featureConnection,
+}: RouteProps = {}) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const {
@@ -69,10 +79,40 @@ export function CustomerDirectoryRoute() {
   const reader = useMemo(() => createCustomerDirectoryReader(client), [client]);
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
   const { data, isPending, isRefetching, error } = authClient.useSession();
+  const root = useRootSessionDispatch();
   const userId = data?.user?.id;
   const sessionId = data?.session?.id;
   const sessionUserId = data?.session?.userId;
   const coherent = Boolean(userId) && Boolean(sessionId) && sessionUserId === userId;
+  const rootAuthority = root?.proof?.authority;
+  const observedEpoch =
+    featuresEnabled &&
+    rootAuthority?.kind === 'signed-in' &&
+    rootAuthority.userId === userId &&
+    rootAuthority.sessionId === sessionId
+      ? root?.proof?.identityEpoch
+      : undefined;
+  // Keep the same-auth refusal owner over a readiness gap, but never across root identity ABA.
+  const [lastRoot, setLastRoot] = useState<{
+    userId: string;
+    sessionId: string;
+    epoch: number;
+  } | null>(null);
+  if (
+    observedEpoch !== undefined &&
+    userId &&
+    sessionId &&
+    (!lastRoot ||
+      lastRoot.userId !== userId ||
+      lastRoot.sessionId !== sessionId ||
+      lastRoot.epoch !== observedEpoch)
+  )
+    setLastRoot({ userId, sessionId, epoch: observedEpoch });
+  const rootIdentityEpoch =
+    observedEpoch ??
+    (lastRoot && lastRoot.userId === userId && lastRoot.sessionId === sessionId
+      ? lastRoot.epoch
+      : undefined);
   const ready = !isPending && !isRefetching && !error && isSelectionReady && coherent;
   const refreshAuthorization = useCallback(
     () => void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
@@ -87,6 +127,7 @@ export function CustomerDirectoryRoute() {
           clientRevision,
           workspaceId: selectedWorkspace.id,
           permissions: selectedWorkspace.permissions,
+          ...(featuresEnabled && rootIdentityEpoch !== undefined ? { rootIdentityEpoch } : {}),
         }
       : null;
   return (
@@ -99,6 +140,8 @@ export function CustomerDirectoryRoute() {
       screenFocused={screenFocused}
       screenFocusGeneration={screenFocusGeneration}
       isScreenFocused={isScreenFocused}
+      FeatureHost={featuresEnabled ? CustomerDirectoryFeaturesHost : undefined}
+      featureConnection={featureConnection}
     />
   );
 }

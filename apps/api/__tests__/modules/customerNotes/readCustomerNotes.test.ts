@@ -39,6 +39,15 @@ const note = {
 };
 
 describe('private notes read-only database boundary', () => {
+  it('preserves the existing canonical base64url cursor wire format', () => {
+    const position = { workspaceId, customerId, id: itemId, createdAt: stamp };
+    const legacy = Buffer.from(JSON.stringify(position), 'utf8').toString('base64url');
+    expect(encodeCustomerNotesCursor(position)).toBe(legacy);
+    expect(decodeCustomerNotesCursor(legacy, scope)).toEqual(position);
+    expect(decodeCustomerNotesCursor(`${legacy}=`, scope)).toBeNull();
+    expect(decodeCustomerNotesCursor(legacy, { ...scope, workspaceId: randomUUID() })).toBeNull();
+  });
+
   it('reads actor, customer and notes in a single bounded read-only snapshot', async () => {
     const { db, calls } = createFakeDatabase([actor, customer, [note]]);
     const transaction = jest.spyOn(db, 'transaction');

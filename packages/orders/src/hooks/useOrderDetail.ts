@@ -1,7 +1,8 @@
 import type { ApiError } from '@repo/api-client';
 import { getOrderDetail, useApiClient } from '@repo/api-client';
+import type { InvoiceDraftOrder } from '@repo/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { OrderTarget } from '../api/orderRequests';
 import type { OrderDetailView } from '../types';
@@ -20,6 +21,14 @@ import {
 } from './orderQueryKeys';
 import { useOrderMutationGuard } from './orderScope';
 
+/** Exact settled cache opening; a refetch (even with identical data) invalidates it before a render. */
+export type OrderDetailReadProof = {
+  isCurrent: () => boolean;
+  subscribe: (notify: () => void) => () => void;
+  /** Refuses a draft for a different order revision or a changed ledger snapshot. */
+  matchesDraft: (draft: InvoiceDraftOrder) => boolean;
+};
+
 /** What the order detail read hands to the screen; the order is absent whenever access is lost or not yet confirmed. */
 export type OrderDetailRead = {
   data: OrderDetailView | undefined;
@@ -27,6 +36,8 @@ export type OrderDetailRead = {
   isError: boolean;
   /** True once the server refused the read with 401, 403 or 404, or the member may not read orders at all. */
   isAccessLost: boolean;
+  /** Available only for the exact successful, idle and unrefused order detail cache state. */
+  settledProof: OrderDetailReadProof | null;
   refetch: () => void;
 };
 
@@ -83,11 +94,52 @@ export function useOrderDetail(target: OrderTarget, historyRefusal?: ApiError): 
     void refetch();
   }, [lostError, refetch]);
 
+  const cacheState = queryClient.getQueryState(orderDetailQueryKey(target));
+  const settled = Boolean(
+    !lostError &&
+    query.isSuccess &&
+    query.fetchStatus === 'idle' &&
+    cacheState?.status === 'success' &&
+    cacheState.fetchStatus === 'idle' &&
+    cacheState.data === query.data
+  );
+  const settledProof = useMemo<OrderDetailReadProof | null>(() => {
+    if (!settled || !cacheState) return null;
+    const key = orderDetailQueryKey(target);
+    const order = query.data;
+    if (!order) return null;
+    const isCurrent = () => queryClient.getQueryState(key) === cacheState;
+    return {
+      isCurrent,
+      subscribe: (notify) => queryClient.getQueryCache().subscribe(notify),
+      matchesDraft: (draft) =>
+        isCurrent() &&
+        draft.id === order.id &&
+        draft.version === order.version &&
+        draft.orderNumber === order.orderNumber &&
+        draft.currency === order.currency &&
+        draft.status === order.status &&
+        draft.paymentStatus === order.paymentStatus &&
+        draft.payment.paidMinor === order.payment.paidMinor &&
+        draft.payment.refundedMinor === order.payment.refundedMinor &&
+        draft.payment.netPaidMinor === order.payment.netPaidMinor &&
+        draft.payment.remainingMinor === order.payment.remainingMinor &&
+        draft.totals.subtotalMinor === order.totals.subtotalMinor &&
+        draft.totals.discountMinor === order.totals.discountMinor &&
+        draft.totals.taxMinor === order.totals.taxMinor &&
+        draft.totals.shippingMinor === order.totals.shippingMinor &&
+        draft.totals.totalMinor === order.totals.totalMinor,
+    };
+    // The scope key represents every query key field; cacheState is the exact opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryClient, scopeKey, cacheState, settled]);
+
   return {
     data: lostError ? undefined : query.data,
     error: lostError ?? query.error,
     isError: lostError !== null || query.isError,
     isAccessLost: lostError !== null,
+    settledProof,
     refetch: reload,
   };
 }
