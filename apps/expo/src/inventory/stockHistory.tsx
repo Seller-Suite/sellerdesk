@@ -2,12 +2,17 @@ import { getStockHistory, type ApiClient } from '@repo/api-client';
 import type { Permission, StockHistoryAccess, StockHistoryItem } from '@repo/contracts';
 import { Button, Text } from '@repo/ui';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 
 import { INVENTORY_HISTORY_QUERY_ROOT } from './constants';
+import {
+  StockHistoryDateFilter,
+  isWithinStockHistoryWindow,
+  type StockHistoryWindow,
+} from './stockHistoryDateFilter';
 
 const HISTORY_PAGE_SIZE = 25;
 const HISTORY_MAX_PAGES = 20;
@@ -122,9 +127,19 @@ export function StockHistory({
     accessStore.getSnapshot,
     accessStore.getSnapshot
   );
+  // The applied window belongs to this view only; changing it starts a new query with no cursor.
+  const [dateWindow, setDateWindow] = useState<StockHistoryWindow>({});
+  const { from, to } = dateWindow;
   const queryKey = useMemo(
-    () => [INVENTORY_HISTORY_QUERY_ROOT, scopeKey, instance, variantId ?? null],
-    [scopeKey, instance, variantId]
+    () => [
+      INVENTORY_HISTORY_QUERY_ROOT,
+      scopeKey,
+      instance,
+      variantId ?? null,
+      from ?? null,
+      to ?? null,
+    ],
+    [scopeKey, instance, variantId, from, to]
   );
   const query = useInfiniteQuery({
     queryKey,
@@ -138,7 +153,7 @@ export function StockHistory({
         const page = await getStockHistory(
           client,
           workspaceId,
-          { limit: HISTORY_PAGE_SIZE, variantId, cursor: pageParam },
+          { limit: HISTORY_PAGE_SIZE, variantId, from, to, cursor: pageParam },
           { signal }
         );
         if (isReadCurrent && (signal.aborted || !isReadCurrent()))
@@ -148,6 +163,9 @@ export function StockHistory({
           variantId &&
           page.items.some((row) => row.variant.id.toLowerCase() !== variantId.toLowerCase())
         )
+          throw new Error('Unexpected stock history page.');
+        // Rows must also lie inside the half-open window this query asked for.
+        if (page.items.some((row) => !isWithinStockHistoryWindow(row.occurredAt, { from, to })))
           throw new Error('Unexpected stock history page.');
         // Narrow on each validated page even if a later page fails or this history view retires.
         // A retired authorization identity cannot affect the current visit.
@@ -254,6 +272,11 @@ export function StockHistory({
                 ? 'Movements for the selected variant.'
                 : 'Movements for all variants in this workspace.'}
             </Text>
+            <StockHistoryDateFilter
+              onApply={(nextWindow) => {
+                if (isCurrent()) setDateWindow(nextWindow);
+              }}
+            />
             <Text className="text-muted-foreground">
               Recorded stock changes only. Before and after balances are not available.
             </Text>
@@ -287,7 +310,11 @@ export function StockHistory({
         ListEmptyComponent={
           query.data && !query.isError ? (
             <Text>
-              {query.hasNextPage ? 'No movements in loaded pages.' : 'No recorded stock movements.'}
+              {query.hasNextPage
+                ? 'No movements in loaded pages.'
+                : from || to
+                  ? 'No recorded stock movements in this date range.'
+                  : 'No recorded stock movements.'}
             </Text>
           ) : null
         }
@@ -296,7 +323,7 @@ export function StockHistory({
             <Text>
               {variantId
                 ? 'Stopped at the loaded history limit. More movements may exist.'
-                : 'Stopped at the loaded history limit. Select a variant in inventory to narrow the results.'}
+                : 'Stopped at the loaded history limit. Narrow the dates or select a variant in inventory to narrow the results.'}
             </Text>
           ) : query.hasNextPage && !query.isError ? (
             <Button
