@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { PERMISSIONS } from '../permissions';
 import { CHANNEL_STATES } from './constants';
 
 /** Page size used when the client does not ask for one, and the most it may ask for. */
@@ -94,3 +95,49 @@ export const templateSelectionSchema = z.strictObject({
   language: z.string().min(1).max(TEMPLATE_LANGUAGE_MAX_LENGTH),
 });
 export type TemplateSelection = z.infer<typeof templateSelectionSchema>;
+
+/** Strict, body-only preview. The original GET contract and selection identity stay unchanged. */
+export const templatePreviewRequestSchema = templateChooserQuerySchema.extend({
+  expectedUserId: z.uuid(),
+  expectedSessionId: z.uuid(),
+  expectedMemberId: z.uuid(),
+  expectedConversationId: z.uuid(),
+  expectedPermissions: z
+    .array(z.enum(PERMISSIONS))
+    .min(1)
+    .max(PERMISSIONS.length)
+    .refine(
+      (permissions) =>
+        permissions.includes('inbox.read') && new Set(permissions).size === permissions.length
+    ),
+});
+export type TemplatePreviewRequest = z.input<typeof templatePreviewRequestSchema>;
+
+/** The exact actor and conversation attestation; no credential or provider data is returned. */
+export const templatePreviewResponseSchema = templateChooserResponseSchema
+  .extend({
+    channel: templateChooserChannelSchema.strict(),
+    items: z
+      .array(
+        approvedTemplateSchema
+          .strict()
+          .extend({ buttons: z.array(approvedTemplateButtonSchema.strict()) })
+      )
+      .max(TEMPLATE_CHOOSER_MAX_LIMIT),
+    cursor: templateChooserQuerySchema.shape.cursor.unwrap().nullable(),
+    workspaceId: z.uuid(),
+    userId: z.uuid(),
+    sessionId: z.uuid(),
+    memberId: z.uuid(),
+    conversationId: z.uuid(),
+    permissions: z
+      .array(z.enum(PERMISSIONS))
+      .min(1)
+      .max(PERMISSIONS.length)
+      .refine(
+        (permissions) =>
+          permissions.includes('inbox.read') && new Set(permissions).size === permissions.length
+      ),
+  })
+  .strict();
+export type TemplatePreviewResponse = z.output<typeof templatePreviewResponseSchema>;

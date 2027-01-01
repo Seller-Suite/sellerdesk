@@ -6,3 +6,10 @@ export type {
   TemplateSelectionHandler,
   TemplateWindowState,
 } from './types';
+
+export { TemplatePreviewOnlyChooser } from './previewOnlyChooser';
+export type {
+  TemplatePreviewOpening,
+  TemplatePreviewOnlyChooserProps,
+  TemplatePreviewPort,
+} from './previewOnlyChooser';
