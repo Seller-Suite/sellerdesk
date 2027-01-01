@@ -6,6 +6,7 @@ import { useComingSoon } from '@/shell/hooks/useComingSoon';
 import { ShellHeader } from '@/shell/shellHeader';
 
 import { FirstChannelConnection } from './firstChannelConnection';
+import { useChannelConnectAction } from './connectAction';
 import { FooterWave } from './footerWave';
 import { inboxStrings } from './strings';
 import type { ConnectChannel } from './types';
@@ -19,10 +20,12 @@ export function InboxScreen() {
   const showCards = screenSize !== 'mobile';
   const { top } = useSafeAreaInsets();
   const showComingSoon = useComingSoon();
+  const connectAction = useChannelConnectAction();
 
   // Tells the person that connecting this channel is not available yet.
   function handleConnect(channel: ConnectChannel) {
-    showComingSoon(buildConnectComingSoonMessage(channel.name));
+    if (connectAction) connectAction(channel);
+    else showComingSoon(buildConnectComingSoonMessage(channel.name));
   }
 
   return (

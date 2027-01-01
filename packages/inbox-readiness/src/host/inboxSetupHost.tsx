@@ -149,7 +149,8 @@ export function InboxSetupHost({
           userId: expectedUser,
           sessionId: expectedSession,
         },
-        signal
+        signal,
+        live
       );
       // A refusal is deliberately not swallowed; a replaced response never becomes private UI state.
       if (!live()) throw new ReadinessRetiredError();

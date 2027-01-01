@@ -25,6 +25,7 @@ export function createApp({
   orderPaymentRoutes = new Hono<WorkspaceContext>(),
   customerPrivacyRoutes = new Hono<WorkspaceContext>(),
   receiptHealthRoutes = new Hono<WorkspaceContext>(),
+  actorBoundReceiptHealthRoutes = new Hono<WorkspaceContext>(),
   workspaceMemberRoutes = new Hono<WorkspaceContext>(),
   inventoryRoutes = new Hono<WorkspaceContext>(),
   orderReturnRoutes = new Hono<WorkspaceContext>(),
@@ -41,6 +42,7 @@ export function createApp({
     .route('/', inboxRoutes)
     .route('/', templateChooserRoutes)
     .route('/', receiptHealthRoutes)
+    .route('/', actorBoundReceiptHealthRoutes)
     .route('/', orderCustomerRoutes)
     .route('/', customerDirectoryRoutes)
     .route('/', customerFeaturesRoutes)

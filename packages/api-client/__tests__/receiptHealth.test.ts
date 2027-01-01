@@ -229,6 +229,100 @@ describe('actor-bound receipt health staged client', () => {
       expect(decode).not.toHaveBeenCalled();
     }
   });
+  it('does not recheck the root for a late 401 after only the caller opening retires', async () => {
+    let finish!: (response: Response) => void;
+    let dispatched!: () => void;
+    const sent = new Promise<void>((resolve) => {
+      dispatched = resolve;
+    });
+    const delayed = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const response = Response.json(
+      { error: { code: 'private-canary', message: 'private-canary' } },
+      { status: 401 }
+    );
+    const decode = jest.spyOn(response, 'json');
+    const recheck = jest.fn();
+    const captureRoot = jest.fn(() => () => true);
+    const fallback = jest.fn();
+    const { client, attempt, retire, isCurrent } = actorFixture(
+      () => {
+        dispatched();
+        return delayed;
+      },
+      {
+        auth: {
+          usesBrowserCookies: true,
+          captureRequestCurrent: captureRoot,
+          captureUnauthorized: () => recheck,
+          onUnauthorized: fallback,
+        },
+      }
+    );
+    const pending = readActorBoundReceiptHealth(client, attempt, isCurrent);
+    await sent;
+    retire();
+    finish(response);
+    await expect(pending).rejects.toMatchObject({
+      status: 401,
+      code: 'unknown_error',
+      message: 'Request failed',
+    });
+    expect(captureRoot).toHaveBeenCalledTimes(1);
+    expect(recheck).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('runs only the captured recheck while both root and caller remain current', async () => {
+    const captured = jest.fn();
+    const fallback = jest.fn();
+    const { client, attempt, isCurrent } = actorFixture(
+      async () =>
+        Response.json({ error: { code: 'unauthorized', message: 'Sign in' } }, { status: 401 }),
+      {
+        auth: {
+          usesBrowserCookies: true,
+          captureRequestCurrent: () => () => true,
+          captureUnauthorized: () => captured,
+          onUnauthorized: fallback,
+        },
+      }
+    );
+    await expect(readActorBoundReceiptHealth(client, attempt, isCurrent)).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(captured).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it('withholds success after captured root retires during body decoding even if caller stays current', async () => {
+    let root = true;
+    let start!: () => void;
+    let finish!: (body: unknown) => void;
+    const decoding = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const body = new Promise<unknown>((resolve) => {
+      finish = resolve;
+    });
+    const response = Response.json({});
+    jest.spyOn(response, 'json').mockImplementation(() => {
+      start();
+      return body;
+    });
+    const { client, attempt, isCurrent } = actorFixture(async () => response, {
+      auth: { usesBrowserCookies: true, captureRequestCurrent: () => () => root },
+    });
+    const pending = readActorBoundReceiptHealth(client, attempt, isCurrent);
+    await decoding;
+    root = false;
+    finish({ memberId: MEMBER_ID, health });
+    await expect(pending).rejects.toBeInstanceOf(ReceiptHealthAttemptRetiredError);
+  });
+
   it('checks active success status before decoding and rejects any other success', async () => {
     const response = Response.json({ memberId: MEMBER_ID, health }, { status: 201 });
     const decode = jest.spyOn(response, 'json');
