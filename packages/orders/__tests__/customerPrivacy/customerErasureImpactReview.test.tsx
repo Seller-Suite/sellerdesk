@@ -804,13 +804,17 @@ describe('known connection retirement', () => {
     const view = await mount({ api });
     await waitFor(() => expect(ordersCount()).toHaveTextContent('2'));
     const retained = mockRefreshHandlers.at(-1)!;
+    mockCommittedOrderCounts.length = 0;
     await act(async () => {
       retained();
       retained();
     });
     await waitFor(() => expect(api.requests).toHaveLength(2));
+    // The new request must never dispatch while the prior answer is still displayed or cached.
     expect(ordersCount()).toBeNull();
     expect(screen.getByTestId('erasure-impact-loading')).toBeOnTheScreen();
+    expect(cachedReviews(view.queryClient)).toBe(0);
+    expect(mockCommittedOrderCounts).not.toContain('2');
     await act(async () => onlineManager.setOnline(false));
     expect(screen.getByTestId('erasure-impact-offline')).toBeOnTheScreen();
     expect(cachedReviews(view.queryClient)).toBe(0);
