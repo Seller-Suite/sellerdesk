@@ -114,3 +114,94 @@ describe('requestAiProposal with current member proof', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('strict mounted opening', () => {
+  const memberId = 'e1111111-1111-4111-8111-111111111111';
+  const userId = 'e0000000-1111-4111-8111-111111111111';
+  const strict = () => ({
+    expectedMemberId: memberId,
+    expectedUserId: userId,
+    isCurrent: () => true,
+  });
+  it('requires both attestations and never falls back when the older actor-bound route rejects the body', async () => {
+    const successful = createClient(Response.json({ ...body, memberId, userId }));
+    await expect(requestAiProposal(successful.client, scope, strict())).resolves.toEqual(body);
+    expect(JSON.parse(String(successful.fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      expectedMemberId: memberId,
+      expectedUserId: userId,
+    });
+    for (const value of [
+      { ...body, memberId },
+      { ...body, memberId, userId: CONVERSATION_ID },
+    ]) {
+      const rejected = createClient(Response.json(value));
+      await expect(requestAiProposal(rejected.client, scope, strict())).rejects.toBeInstanceOf(
+        AiProposalScopeError
+      );
+    }
+    const old = createClient(new Response(null, { status: 422 }));
+    await expect(requestAiProposal(old.client, scope, strict())).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(old.fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(old.fetchMock.mock.calls[0]?.[0])).toContain('/proposals/actor-bound');
+  });
+
+  it('checks the same exact native request after the asynchronous cookie lookup, not just before it', async () => {
+    let release!: (cookie: string) => void;
+    let generation = 0;
+    const captured = generation;
+    const getCookie = jest.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          release = resolve;
+        })
+    );
+    const transport = jest.fn();
+    const client = createApiClient('https://synthetic-ai.invalid', {
+      fetch: transport,
+      auth: { usesBrowserCookies: false, getCookie },
+    });
+    const outstanding = requestAiProposal(client, scope, {
+      ...strict(),
+      isCurrent: () => generation === captured,
+    });
+    expect(getCookie).toHaveBeenCalledTimes(1);
+    generation += 2; // an ABA is not the same opening
+    release('TEST=replacement');
+    await expect(outstanding).rejects.toMatchObject({ name: 'AbortError' });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 401, 403, 404])(
+    'keeps late status %i only, never decodes the retired body',
+    async (status) => {
+      let current = true;
+      const response = Response.json({ ...body, memberId, userId }, { status });
+      const json = jest.spyOn(response, 'json');
+      const client = createApiClient('https://synthetic-ai.invalid', {
+        fetch: async () => {
+          current = false;
+          return response;
+        },
+      });
+      const work = requestAiProposal(client, scope, { ...strict(), isCurrent: () => current });
+      if (status === 200) await expect(work).rejects.toMatchObject({ name: 'AbortError' });
+      else await expect(work).rejects.toMatchObject({ status, code: 'unknown_error' });
+      expect(json).not.toHaveBeenCalled();
+    }
+  );
+
+  it('discards a success whose body decoder completes after the child is retired', async () => {
+    let current = true;
+    const response = Response.json({ ...body, memberId, userId });
+    jest.spyOn(response, 'json').mockImplementation(async () => {
+      current = false;
+      return { ...body, memberId, userId };
+    });
+    const { client } = createClient(response);
+    await expect(
+      requestAiProposal(client, scope, { ...strict(), isCurrent: () => current })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});

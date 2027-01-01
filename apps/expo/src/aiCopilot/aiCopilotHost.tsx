@@ -1,4 +1,5 @@
 import { Button, Modal, ModalBody, Text } from '@repo/ui';
+import type { ApiError } from '@repo/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
@@ -11,6 +12,7 @@ import type {
   AiCopilotActorProof,
   AiCopilotConnectionProof,
   AiCopilotOpening,
+  AiCopilotThreadAuthority,
   CopyText,
 } from './types';
 import { useAiCopilotIdentity } from './useAiCopilotIdentity';
@@ -27,6 +29,8 @@ export type AiCopilotHostProps = {
    * it must be referentially stable across renders (memoize it), never rebuilt inline.
    */
   connection?: AiCopilotConnectionProof;
+  /** Required by the actual conversation adapter, never inferred from render-only state. */
+  authority?: AiCopilotThreadAuthority;
   /** Clipboard writer; defaults to the device clipboard. Tests inject their own. */
   copyText?: CopyText;
   topInset?: number;
@@ -54,6 +58,7 @@ export function AiCopilotHost({
   conversationId,
   actorProof,
   connection,
+  authority,
   copyText,
   topInset,
   bottomInset,
@@ -91,7 +96,15 @@ export function AiCopilotHost({
 
   /** Latches a refusal for the identity it ran under, but only while that is still the live identity, and refreshes the grants. */
   const reportDenied = useCallback(
-    (deniedScopeKey: string) => {
+    (deniedScopeKey: string, error: ApiError) => {
+      // Always forward the concrete refusal to the original Inbox identity, even
+      // after this modal or child host retired. The captured visit owns its latch.
+      if (authority) {
+        authority.onRefusal(error);
+        // The actual Inbox visit owns retirement and refusal recovery. A retired
+        // modal must never invalidate a replacement root's workspace queries.
+        return;
+      }
       if (liveIdentity.current === null || liveIdentity.current !== deniedScopeKey) {
         return;
       }
@@ -100,7 +113,7 @@ export function AiCopilotHost({
       // Refreshes the workspace grants, so a role change on the server can clear the denial through a changed identity.
       void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
     },
-    [retire, queryClient]
+    [retire, queryClient, authority]
   );
 
   // Retire every earlier callback and discard the opening on a missing/changed snapshot, but do not clear
@@ -150,7 +163,8 @@ export function AiCopilotHost({
       scopeKey !== null &&
       liveActionScope.current === scopeKey &&
       liveGeneration.current === generation &&
-      isProofCurrent()
+      isProofCurrent() &&
+      (!authority || (!authority.signal.aborted && authority.isCurrent()))
     );
   }
 
@@ -212,6 +226,7 @@ export function AiCopilotHost({
               connection={connection}
               copyText={copyText}
               onAccessDenied={reportDenied}
+              authority={authority}
               isHostCurrent={isCurrentRender}
             />
           </ModalBody>
