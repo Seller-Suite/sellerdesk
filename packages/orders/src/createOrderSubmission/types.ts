@@ -9,6 +9,13 @@ export type SubmissionScope = OrderWorkspaceScope & {
   writeAccess: boolean;
 };
 
+// Last-moment authority for one dispatch. `isCurrent` is evaluated synchronously immediately before the
+// request leaves; an abort of `signal` afterwards leaves the outcome unknown, never "not created".
+export type DispatchGuard = Readonly<{
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+}>;
+
 export type SubmissionState =
   | {
       status:

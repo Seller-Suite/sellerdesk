@@ -8,6 +8,8 @@ import { createOrderSubmission } from '@repo/orders';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { CreateOrderHost } from '@/orders/createOrderHost';
+import { createFakeConnection } from '../utils/connectionFixture';
+import { createMirroredSelection, createMirroredSessionAtom } from '../utils/selectionAuthority';
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '22222222-2222-4222-8222-222222222222';
@@ -28,18 +30,37 @@ const PREFIX = '/api/workspaces/' + WORKSPACE;
 let mockPermissions: Permission[];
 let mockUser: string;
 let mockPending: boolean;
+let mockClient: object | undefined;
+const currentSession = () => ({
+  data: { user: { id: 'user' }, session: { id: 'session', userId: mockUser } },
+  isPending: mockPending,
+});
+// Synthetic provider selection proof and session atom that mirror the mocks, as the canonical hook requires.
+const mockSelection = createMirroredSelection(() => ({
+  workspaceId: WORKSPACE,
+  permissions: mockPermissions,
+  userId: 'user',
+  sessionId: 'session',
+  client: mockClient,
+}));
+const mockSessionAtom = createMirroredSessionAtom(currentSession);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: { id: WORKSPACE, permissions: mockPermissions },
     isSelectionReady: true,
+    selectionProof: mockSelection.proof,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      data: { user: { id: 'user' }, session: { id: 'session', userId: mockUser } },
-      isPending: mockPending,
-    }),
+    useSession: () => currentSession(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockSessionAtom.atom;
+        },
+      },
+    },
   },
 }));
 
@@ -61,10 +82,12 @@ function deferred() {
 // Keep the actual capability hook, typed clients, screen, coordinator and query cache.
 async function setup(
   read: (index: number) => Response | Promise<Response>,
-  write?: () => Promise<Response>
+  write?: () => Promise<Response>,
+  options: { live?: boolean } = {}
 ) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const onAccessLost = jest.fn();
+  const connection = createFakeConnection(options.live ?? true);
   const coordinator = createOrderSubmission();
   const requests: {
     path: string;
@@ -119,10 +142,16 @@ async function setup(
   const client = createApiClient('https://api.test', { fetch: transport });
   // Re-render the same visit with a replaced client or a new opening.
   function view(openId = 'visit', api = client) {
+    mockClient = api;
     return (
       <QueryClientProvider client={queries}>
         <ApiClientProvider client={api}>
-          <CreateOrderHost openId={openId} coordinator={coordinator} onAccessLost={onAccessLost} />
+          <CreateOrderHost
+            openId={openId}
+            coordinator={coordinator}
+            connection={connection.proof}
+            onAccessLost={onAccessLost}
+          />
         </ApiClientProvider>
       </QueryClientProvider>
     );
@@ -130,6 +159,7 @@ async function setup(
   const result = await render(view());
   return {
     requests,
+    connection,
     coordinator,
     client,
     onAccessLost,
@@ -178,6 +208,15 @@ it.each([
     cache: 'no-store',
     path: PREFIX + '/write-capabilities',
   });
+});
+
+it('reads nothing and never opens an editor while the connection is unknown, as on native', async () => {
+  const { requests, onAccessLost } = await setup(() => Response.json(GRANT), undefined, {
+    live: false,
+  });
+  expect(requests).toHaveLength(0);
+  expect(screen.queryByTestId('manual-order-draft')).toBeNull();
+  expect(onAccessLost).not.toHaveBeenCalled();
 });
 
 it('does not render before proof and retires an editor if the API client changes', async () => {

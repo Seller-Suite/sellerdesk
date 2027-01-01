@@ -8,7 +8,8 @@ import {
 } from '@repo/contracts';
 import { buildPermissionsKey, isAccessLostError } from '../utils';
 import { receiptMatchesInput } from './receipt';
-import type { SubmissionRegistry, SubmissionScope, SubmissionState } from './types';
+import type { DispatchGuard, SubmissionRegistry, SubmissionScope, SubmissionState } from './types';
+import { deepFreeze } from './utils';
 
 // Capture the authority for one opening without holding a mutable permissions array.
 function scopeIdentity(scope: SubmissionScope | null) {
@@ -130,18 +131,46 @@ function createVisit(
 
   // Only an explicit retry may repeat the private Zod snapshot. A later refusal
   // cannot tell us whether a previous attempt committed before its response was lost.
-  async function send() {
+  async function send(guard?: DispatchGuard) {
     if (!pending || active) return;
     const retrying = state.status === 'uncertain';
+    // Nothing has left this runtime yet: a stale proof dispatches nothing. A first send drops its
+    // payload and key; a retry keeps the marker of the earlier unverified attempt.
+    if (guard && (guard.signal.aborted || !guard.isCurrent())) {
+      if (!retrying) pending = undefined;
+      close();
+      return;
+    }
     const controller = new AbortController();
     active = controller;
+    let guardAborted = false;
+    // Cancel the in-flight request when the dispatch proof is aborted, remembering the cause.
+    const abortFromGuard = () => {
+      guardAborted = true;
+      controller.abort();
+    };
+    guard?.signal.addEventListener('abort', abortFromGuard, { once: true });
     state = { status: 'submitting' };
+    // An abort from the guard (not a close) after dispatch leaves the outcome unknown.
+    const markUnknownIfAbandoned = () => {
+      if (guardAborted && active === controller && state.status === 'submitting')
+        state = { status: 'uncertain' };
+    };
     try {
       const outcome = await createOrder(client, workspaceId, pending.input, {
         idempotencyKey: pending.idempotencyKey,
         signal: controller.signal,
       });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        markUnknownIfAbandoned();
+        return;
+      }
+      // The host's current authority can retire before React unmounts this screen. A late
+      // response after that retirement cannot expose a receipt or establish the outcome.
+      if (guard && !guard.isCurrent()) {
+        state = { status: 'uncertain' };
+        return;
+      }
       if (!pending || !receiptMatchesInput(pending.input, outcome)) {
         state = { status: 'uncertain' };
         return;
@@ -150,7 +179,10 @@ function createVisit(
       state = { status: 'created', outcome };
       pending = undefined;
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        markUnknownIfAbandoned();
+        return;
+      }
       // Refusal after an ambiguous attempt cannot establish its outcome. Retire this visit,
       // including its private payload and key, but retain the minimal reconciliation marker.
       if (retrying && isAccessLostError(error)) {
@@ -169,12 +201,13 @@ function createVisit(
         state = { status: 'uncertain' };
       }
     } finally {
+      guard?.signal.removeEventListener('abort', abortFromGuard);
       active = undefined;
     }
   }
 
-  // Validate and copy the entire draft before assigning a fresh key.
-  async function submit(input: CreateManualOrderInput) {
+  // Validate and deep-freeze a copy of the entire reviewed draft before assigning a fresh key.
+  async function submit(input: CreateManualOrderInput, guard?: DispatchGuard) {
     if (!['ready', 'invalid', 'keyUnavailable'].includes(state.status)) return;
     if (isBlockedByOtherCustomer()) {
       state = { status: 'reconciliationRequired' };
@@ -203,13 +236,13 @@ function createVisit(
       state = { status: 'keyUnavailable' };
       return;
     }
-    pending = { input: parsed.data, idempotencyKey };
-    return send();
+    pending = { input: deepFreeze(parsed.data), idempotencyKey };
+    return send(guard);
   }
 
-  // Never accept an edited payload for a replay.
-  async function retry() {
-    if (state.status === 'uncertain') await send();
+  // Never accept an edited payload for a replay; the original frozen payload and key are reused.
+  async function retry(guard?: DispatchGuard) {
+    if (state.status === 'uncertain') await send(guard);
   }
 
   // The receipt remains authoritative: callers cannot mutate the stored nested order snapshot.

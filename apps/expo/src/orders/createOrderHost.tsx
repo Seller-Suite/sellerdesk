@@ -6,17 +6,21 @@ import {
   type VerifyOrderWrite,
 } from '@repo/orders';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+
+import type { CreateOrderConnectionProof } from './createOrderEntry/types';
 
 type HostProps = {
   // The owner keeps this coordinator across openings and issues a new ID for each visit.
   coordinator: ReturnType<typeof createOrderSubmission>;
   openId: string;
   onAccessLost: () => void;
+  // Authoritative connection for dispatch. Unknown or offline never verifies a write.
+  connection: CreateOrderConnectionProof;
 };
 
 // No editor or capability lookup until the authenticated workspace and picker permissions agree.
@@ -66,17 +70,30 @@ function OrderVisit({
   openId,
   coordinator,
   onAccessLost,
+  connection,
   userId,
   sessionId,
   workspaceId,
 }: HostProps & { userId: string; sessionId: string; workspaceId: string }) {
   const client = useApiClient();
   const queries = useQueryClient();
-  const [owner] = useState(() => ({ client, queries, coordinator }));
+  const [owner] = useState(() => ({ client, queries, coordinator, connection }));
   const [closed, setClosed] = useState(false);
   const sameOwner =
-    owner.client === client && owner.queries === queries && owner.coordinator === coordinator;
-  const read = useWorkspaceWriteCapabilities({ enabled: sameOwner && !closed, visitId: openId });
+    owner.client === client &&
+    owner.queries === queries &&
+    owner.coordinator === coordinator &&
+    owner.connection === connection;
+  const online = useSyncExternalStore(
+    connection.subscribe,
+    () => connection.getSnapshot() !== null,
+    () => false
+  );
+  const read = useWorkspaceWriteCapabilities({
+    enabled: sameOwner && !closed,
+    visitId: openId,
+    connection,
+  });
   const [checking, setChecking] = useState<WorkspaceWriteCapabilities | null>(null);
   const live = useRef<typeof read | null>(null);
   useLayoutEffect(() => {
@@ -138,7 +155,19 @@ function OrderVisit({
     setClosed(true);
     onAccessLost();
   }, [onAccessLost]);
-  const proof = read.capability ?? (read.isPending ? checking : null);
+  // While offline or re-reading, keep rendering the last permitted proof so the seller's private draft
+  // survives a connection gap. It only keeps the screen up: every dispatch still needs a fresh verified proof.
+  const [retained, setRetained] = useState<WorkspaceWriteCapabilities | null>(null);
+  const fresh = read.capability ?? (read.isPending ? checking : null);
+  const freshPermitted =
+    sameOwner &&
+    !read.error &&
+    fresh?.canCreateOrder === true &&
+    fresh.workspaceId === workspaceId &&
+    orderCurrencySchema.safeParse(fresh.currency).success;
+  // Derived state, set during render: remember the newest permitted proof for a later connection gap.
+  if (fresh && freshPermitted && fresh !== retained) setRetained(fresh);
+  const proof = fresh ?? (read.isPending || !online ? retained : null);
   const currency = orderCurrencySchema.safeParse(proof?.currency);
   const permitted =
     sameOwner &&
@@ -147,8 +176,9 @@ function OrderVisit({
     proof.workspaceId === workspaceId &&
     currency.success;
   useLayoutEffect(() => {
-    if (!sameOwner || read.error || (!read.isPending && !permitted)) deny();
-  }, [sameOwner, read.error, read.isPending, permitted, deny]);
+    // A lost connection is not a refusal; a settled read that no longer permits creation is.
+    if (!sameOwner || read.error || (!read.isPending && online && !permitted)) deny();
+  }, [sameOwner, read.error, read.isPending, online, permitted, deny]);
   if (closed || !permitted || !currency.success || !proof) return null;
   const scope = {
     sessionId,
@@ -164,6 +194,7 @@ function OrderVisit({
       scope={scope}
       onAccessLost={deny}
       verifyWrite={verifyWrite}
+      online={online}
       capability={{
         scope,
         orderWritesEnabled: true,

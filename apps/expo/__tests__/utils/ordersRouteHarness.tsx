@@ -198,15 +198,24 @@ export function createTransport(state: RouteState) {
   };
 }
 
+let activeClient: ApiClient | undefined;
+
+/** The client the latest wrapper provides; the synthetic selection proof binds its actor authority to it. */
+export function getActiveClient(): ApiClient | undefined {
+  return activeClient;
+}
+
 /** One Query cache and a swappable real client over the disposable transport. */
 export function createWrapper(fetchMock: ReturnType<typeof createTransport>['fetchMock']) {
   const holder: { client: ApiClient } = {
     client: createApiClient('http://api.test', { fetch: fetchMock }),
   };
+  activeClient = holder.client;
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {
     replaceClient() {
       holder.client = createApiClient('http://api.test', { fetch: fetchMock });
+      activeClient = holder.client;
     },
     Wrapper({ children }: PropsWithChildren) {
       return (

@@ -16,6 +16,7 @@ import type { DraftOrderLinesController } from '../manualOrder/orderLines/types'
 import { ManualOrderProductPicker } from '../manualOrder/productPicker/productPicker';
 import { canUseCustomerPicker } from '../manualOrder/utils';
 import { formatMinorAmount } from '../utils';
+import { OFFLINE_DRAFT_NOTICE } from './constants';
 import { readShippingMinor } from './utils';
 
 import { SubmissionStatus } from './submissionStatus';
@@ -29,6 +30,8 @@ export type CreateOrderDraftScreenProps = {
   capability?: OrderWriteCapability | undefined;
   open: boolean;
   onAccessLost: () => void;
+  // False while the host has no live connection proof: the draft is kept but cannot be sent.
+  online?: boolean;
 };
 
 // Remount the entire editor before another account, workspace or opening can see private state.
@@ -43,6 +46,7 @@ function DraftVisit({
   onAccessLost,
   capability,
   verifyWrite,
+  online,
 }: Omit<CreateOrderDraftScreenProps, 'open'>) {
   const [closed, setClosed] = useState(false);
   const notified = useRef(false);
@@ -94,6 +98,7 @@ function DraftVisit({
       }
       scope={scope}
       onAccessLost={refuse}
+      online={online}
     />
   );
 }
@@ -104,12 +109,14 @@ function CustomerVisit({
   onAccessLost,
   capability,
   verifyWrite,
+  online = true,
 }: Omit<CreateOrderDraftScreenProps, 'open'>) {
   const { state, run, choice, choose, checking } = useSubmission(
     scope,
     capability,
     onAccessLost,
-    verifyWrite
+    verifyWrite,
+    online
   );
   // Accept only a saved customer supplied by the scoped picker.
   function select(selection: CustomerPickerSelection | null) {
@@ -129,7 +136,7 @@ function CustomerVisit({
   if (state && !['ready', 'invalid', 'keyUnavailable'].includes(state.status)) {
     return (
       <Screen>
-        <SubmissionStatus state={state} retry={() => void run()} />
+        <SubmissionStatus state={state} retry={() => void run()} online={online} />
       </Screen>
     );
   }
@@ -156,6 +163,7 @@ function CustomerVisit({
           <ManualOrderLinesSession key={choice.visit} workspace={scope} open>
             {(controller) => (
               <DraftFields
+                online={online}
                 submit={state ? run : undefined}
                 scope={current}
                 controller={controller}
@@ -190,11 +198,13 @@ function DraftFields({
   controller,
   submit,
   onAccessLost,
+  online,
 }: {
   scope: DraftScope;
   controller: DraftOrderLinesController;
   submit: ReturnType<typeof useSubmission>['run'] | undefined;
   onAccessLost: () => void;
+  online: boolean;
 }) {
   const [owner] = useState(() => captureDraftOwner(scope));
   const fulfilmentScope = {
@@ -309,10 +319,16 @@ function DraftFields({
                 Catalog prices can change. The server applies current prices and taxes when it
                 creates the order.
               </Text>
+              {!online ? (
+                <Text variant="body" accessibilityLiveRegion="polite" testID="draft-offline">
+                  {OFFLINE_DRAFT_NOTICE}
+                </Text>
+              ) : null}
               {submit ? (
                 <Button
                   testID="draft-create"
                   label="Create order at current prices"
+                  disabled={!online}
                   onPress={() => {
                     if (live.current === token) void submit(composition.input);
                   }}
