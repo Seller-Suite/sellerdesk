@@ -142,6 +142,7 @@ describe('POST messages', () => {
     ['idempotency_conflict', 409, 'idempotency_conflict'],
     ['retry_not_allowed', 409, 'retry_not_allowed'],
     ['service_unavailable', 503, 'service_unavailable'],
+    ['rate_limited', 429, 'rate_limited'],
     ['template_not_approved', 422, 'template_not_approved'],
     ['template_params_invalid', 422, 'template_params_invalid'],
     ['not_found', 404, 'conversation_not_found'],
@@ -152,6 +153,7 @@ describe('POST messages', () => {
     const response = await post('/messages', { clientMessageId, text: 'Hello' });
     expect(response.status).toBe(status);
     expect((await response.json()).error.code).toBe(code);
+    expect(response.headers.get('Retry-After')).toBe(failure === 'rate_limited' ? '60' : null);
   });
 
   it('does not expose unexpected failures', async () => {
@@ -213,6 +215,17 @@ describe('POST messages/:messageId/retry', () => {
     expect((await post(`/messages/${messageId}/retry`, {})).status).toBe(409);
     expect(retryMock).toHaveBeenCalledTimes(2);
   });
+
+  it.each(['rate_limited', 'service_unavailable'])(
+    'maps retry admission failure %s without a misleading delay for unavailable service',
+    async (failure) => {
+      retryMock.mockRejectedValueOnce(new Error(failure));
+      const response = await post(`/messages/${messageId}/retry`, {});
+      expect(response.status).toBe(failure === 'rate_limited' ? 429 : 503);
+      expect((await response.json()).error.code).toBe(failure);
+      expect(response.headers.get('Retry-After')).toBe(failure === 'rate_limited' ? '60' : null);
+    }
+  );
 
   it('hides other workspaces and never reaches the service', async () => {
     const other = await app.request(

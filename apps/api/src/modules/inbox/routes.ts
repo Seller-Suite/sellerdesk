@@ -280,6 +280,15 @@ export function createInboxRoutes({
               API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
               'This request does not match the original.'
             );
+          case 'rate_limited':
+            // The admission window lasts at most 60 seconds; avoid claiming an exact remaining TTL.
+            c.header('Retry-After', '60');
+            return jsonError(
+              c,
+              429,
+              API_ERROR_CODES.RATE_LIMITED,
+              'Sending limit reached. Try again later.'
+            );
           case 'service_unavailable':
             return jsonError(
               c,

@@ -1,6 +1,7 @@
 import { readBusinessSettings } from './modules/businessSettings/readBusinessSettings';
 import { createBusinessSettingsRoutes } from './modules/businessSettings/routes';
 import { updateBusinessSettings } from './modules/businessSettings/updateBusinessSettings';
+import { createAdmissionBudget } from './modules/inbox/admissionBudget';
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
@@ -154,7 +155,15 @@ const loops = createInboxLoops({
 const inboxRoutes = createInboxRoutes({
   db,
   // Provider sends are accepted only when a sender runs; otherwise they would queue unseen.
-  outbound: createOutbound(loops.providerSends),
+  outbound: createOutbound(
+    loops.providerSends,
+    createAdmissionBudget({
+      redis,
+      namespace: env.REDIS_RATE_LIMIT_PREFIX,
+      memberLimit: env.INBOX_SEND_LIMIT_PER_MEMBER_PER_MINUTE,
+      workspaceLimit: env.INBOX_SEND_LIMIT_PER_WORKSPACE_PER_MINUTE,
+    })
+  ),
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });

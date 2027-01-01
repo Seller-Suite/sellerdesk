@@ -19,6 +19,7 @@ import {
   previewFields,
   project,
 } from './repository';
+import type { AdmissionBudget } from './admissionBudget';
 import { canonicalHash, canonicalPayload, hashMatches } from './canonical';
 import { InboxError } from './errors';
 import type { Message, Receipt, Send, Transaction } from './types';
@@ -260,7 +261,13 @@ export async function send(workspaceId: string, db: Database, input: Send) {
 
 // Report whether the stored send was replayed so routes can answer 200 instead of 202.
 // With providerSends off, a new provider send is refused before any row is written.
-export function submit(workspaceId: string, db: Database, input: Send, providerSends = true) {
+export function submit(
+  workspaceId: string,
+  db: Database,
+  input: Send,
+  providerSends = true,
+  admission?: AdmissionBudget
+) {
   return db.transaction(async (tx) => {
     const { conversationId, memberId, actorUserId, clientMessageId, kind, content, isPrivate } =
       input;
@@ -361,6 +368,7 @@ export function submit(workspaceId: string, db: Database, input: Send, providerS
           throw new Error('template_params_invalid');
       }
     }
+    if (!isPrivate && admission) await admission(workspaceId, memberId);
     const [msg] = await tx
       .insert(messages)
       .values({
