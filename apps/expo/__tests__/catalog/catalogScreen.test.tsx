@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { ThemeModeProvider } from '@repo/ui';
 import { useEffect, useState, type PropsWithChildren } from 'react';
+import { Dimensions } from 'react-native';
 
 import CatalogRoute from '@/app/(workspace)/products';
 
@@ -99,6 +100,15 @@ function Wrapper({ children }: PropsWithChildren) {
     </ThemeModeProvider>
   );
 }
+
+/** Sets the synthetic window size, the only layout input the row density reads. */
+async function setWindowWidth(width: number) {
+  await act(async () => {
+    Dimensions.set({ window: { width, height: 800, scale: 1, fontScale: 1 } });
+  });
+}
+
+afterEach(() => setWindowWidth(750));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -253,6 +263,7 @@ it('recovers failed inventory and shows default label and missing SKU truthfully
   mockVariants
     .mockRejectedValueOnce(new Error('TEST-ONLY inventory failure'))
     .mockResolvedValue({ items: [plain], cursor: null });
+  await setWindowWidth(1280);
   await render(<CatalogRoute />, { wrapper: Wrapper });
   await fireEvent.press(
     await screen.findByRole('button', { name: 'View variants for TEST-ONLY Product' })

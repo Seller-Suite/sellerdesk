@@ -45,7 +45,7 @@ const STATE_ROUTES = [
     name: 'productsDrilldown',
     path: '/products',
     expectText: 'TEST-ONLY Linen shirt',
-    steps: [{ click: 'View variants for TEST-ONLY Linen shirt', expectText: 'SKU: LIN-BLU-M' }],
+    steps: [{ click: 'View variants for TEST-ONLY Linen shirt', expectText: 'Blue / M' }],
   },
   {
     name: 'inventoryDetail',
