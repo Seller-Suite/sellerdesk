@@ -1,5 +1,23 @@
 appId: ${MAESTRO_APP_ID}
 ---
+# Real signed-out startup; requires a fresh preview test installation and reachable preview API.
+# Do not enter a real address, request an OTP, use social login or access a customer workspace.
 - launchApp:
     clearState: true
-- assertVisible: 'Hello, world'
+- extendedWaitUntil:
+    visible: 'Welcome back'
+    timeout: 30000
+- assertVisible: SellerSet
+- assertVisible: 'Enter your email to receive a sign-in code.'
+- assertVisible: 'Email address'
+- assertVisible: 'Send sign-in code'
+
+# Empty submission is rejected by the actual form schema before any OTP request.
+- tapOn: 'Send sign-in code'
+- assertVisible: 'Enter a valid email address\.'
+- assertVisible: 'Welcome back'
+- assertVisible: 'Send sign-in code'
+- assertNotVisible: 'Check your email'
+- assertNotVisible: 'Verify and sign in'
+# Authenticated order-first acceptance remains a separate flow requiring an approved synthetic
+# session and workspace fixture. This smoke does not authenticate or prove native business flows.

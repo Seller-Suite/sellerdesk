@@ -8,6 +8,11 @@ import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 import { MembersScreen } from '@/workspaceMembers/membersScreen';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
+const clients = new Set<QueryClient>();
+afterEach(() => {
+  clients.forEach((client) => client.clear());
+  clients.clear();
+});
 const WORKSPACE_ID = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
 const SELF_ID = '8a1d2c3b-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const AGENT_ID = '5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -75,6 +80,7 @@ async function renderScreen(
   const client = createApiClient('http://api.test', { fetch: fetchMock });
   const storage = { read: async () => null, write: async () => undefined };
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.add(queryClient);
   await render(
     <ThemeModeProvider storage={storage}>
       <QueryClientProvider client={queryClient}>
@@ -82,6 +88,7 @@ async function renderScreen(
           <MembersScreen
             onLeftWorkspace={onLeftWorkspace}
             ready
+            opening={{ memberId: SELF_ID, isCurrent: () => true, subscribe: () => () => undefined }}
             scopeKey="scope-1"
             workspaceId={WORKSPACE_ID}
           />
@@ -422,7 +429,16 @@ describe('MembersScreen', () => {
     });
 
     it('refreshes the workspace list after the signed-in member changes their own role, not someone else’s', async () => {
-      const { fetchMock } = createServer({ write: () => roleChanged() });
+      const { fetchMock } = createServer({
+        write: (url) =>
+          url.endsWith(SELF_ID)
+            ? Response.json({
+                member: { id: SELF_ID, role: WorkspaceRole.ADMIN, version: '11' },
+                previousRole: WorkspaceRole.OWNER,
+                replayed: false,
+              })
+            : roleChanged(),
+      });
       const { queryClient } = await renderScreen(fetchMock);
       const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
 

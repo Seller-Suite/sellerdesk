@@ -7,7 +7,12 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { AiCopilotPanel } from './aiCopilotPanel';
 import { AI_COPILOT_HOST_STRINGS, AI_COPILOT_STRINGS } from './constants';
-import type { AiCopilotActorProof, AiCopilotOpening, CopyText } from './types';
+import type {
+  AiCopilotActorProof,
+  AiCopilotConnectionProof,
+  AiCopilotOpening,
+  CopyText,
+} from './types';
 import { useAiCopilotIdentity } from './useAiCopilotIdentity';
 
 export type AiCopilotHostProps = {
@@ -15,6 +20,13 @@ export type AiCopilotHostProps = {
   conversationId: string;
   /** Canonical workspace membership proof from the current capability visit, never a workspace-list guess. */
   actorProof: AiCopilotActorProof;
+  /**
+   * Authoritative connectivity from the host root. When supplied, nothing opens, asks or copies while it is
+   * unavailable, and any offline and online return retires the opening. Absent, behaviour is unchanged.
+   * The object's identity is part of the opening: replacing, removing or re-adding it retires the opening, so
+   * it must be referentially stable across renders (memoize it), never rebuilt inline.
+   */
+  connection?: AiCopilotConnectionProof;
   /** Clipboard writer; defaults to the device clipboard. Tests inject their own. */
   copyText?: CopyText;
   topInset?: number;
@@ -35,24 +47,24 @@ export type AiCopilotHostProps = {
  * dialog closed, latches a denial for exactly that identity: later openings show the denial and request
  * nothing. A refusal under another identity is ignored. The denial clears only on a newly settled identity or explicit settled logout. A missing
  * or errored session snapshot cannot clear it, and a late refusal during that gap is still recorded.
+ * A connection proof, when supplied, is part of that identity: its loss or any recovery retires the opening.
  * Without the assistant's grants there is no entry point. Nothing is requested until the seller asks inside.
  */
 export function AiCopilotHost({
   conversationId,
   actorProof,
+  connection,
   copyText,
   topInset,
   bottomInset,
 }: AiCopilotHostProps) {
   const queryClient = useQueryClient();
-  const { scopeKey, signedOut, ready, authorized, isProofCurrent } = useAiCopilotIdentity(
-    conversationId,
-    actorProof
-  );
+  const { scopeKey, signedOut, ready, authorized, isProofCurrent, connectionKey } =
+    useAiCopilotIdentity(conversationId, actorProof, connection);
   const [opening, setOpening] = useState<AiCopilotOpening | null>(null);
   const [deniedFor, setDeniedFor] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
-  const [observed, setObserved] = useState({ scopeKey, ready });
+  const [observed, setObserved] = useState({ scopeKey, ready, connectionKey });
   // Only settled, coherent proof or explicit logout can replace the last confirmed authorization scope.
   const [confirmedScope, setConfirmedScope] = useState<string | null>(ready ? scopeKey : null);
   const nextConfirmedScope = signedOut
@@ -93,16 +105,25 @@ export function AiCopilotHost({
 
   // Retire every earlier callback and discard the opening on a missing/changed snapshot, but do not clear
   // a refusal for the last confirmed actor merely because session/workspace data is temporarily unavailable.
-  if (observed.scopeKey !== scopeKey || observed.ready !== ready) {
-    setObserved({ scopeKey, ready });
+  if (
+    observed.scopeKey !== scopeKey ||
+    observed.ready !== ready ||
+    observed.connectionKey !== connectionKey
+  ) {
+    setObserved({ scopeKey, ready, connectionKey });
     setGeneration(generation + 1);
-    if (observed.scopeKey !== scopeKey) {
+    if (observed.scopeKey !== scopeKey || observed.connectionKey !== connectionKey) {
       setOpening(null);
     }
   }
   const isDenied = ready && deniedFor !== null && deniedFor === scopeKey;
   const activeOpening =
-    opening !== null && opening.scopeKey === scopeKey && ready && authorized && !isDenied
+    opening !== null &&
+    opening.scopeKey === scopeKey &&
+    opening.connectionKey === connectionKey &&
+    ready &&
+    authorized &&
+    !isDenied
       ? opening
       : null;
   if (opening && !activeOpening) {
@@ -140,7 +161,7 @@ export function AiCopilotHost({
     }
     openingCount.current += 1;
     retire();
-    setOpening({ scopeKey, openingId: String(openingCount.current) });
+    setOpening({ scopeKey, connectionKey, openingId: String(openingCount.current) });
   }
 
   /** Ends the opening this render shows; the panel unmounts, aborting any request in flight and dropping its draft. */
@@ -185,9 +206,10 @@ export function AiCopilotHost({
         {activeOpening ? (
           <ModalBody>
             <AiCopilotPanel
-              key={`${activeOpening.scopeKey}:${activeOpening.openingId}`}
+              key={`${activeOpening.scopeKey}:${activeOpening.openingId}:${activeOpening.connectionKey}`}
               conversationId={conversationId}
               actorProof={actorProof}
+              connection={connection}
               copyText={copyText}
               onAccessDenied={reportDenied}
               isHostCurrent={isCurrentRender}

@@ -1,6 +1,8 @@
 import { MEMBER_ADMIN_ERROR_CODES, WorkspaceRole, permissionsForRole } from '@repo/contracts';
 import { Hono } from 'hono';
 
+import type { SessionUserReader, WorkspaceMembershipFinder } from '../../../src/middleware/types';
+
 import {
   MemberAdminError,
   type MemberAdminErrorKind,
@@ -42,6 +44,8 @@ function buildApp(
     changeMemberRole?: MemberRoleChanger;
     removeMember?: MemberRemover;
     readMemberRoster?: MemberRosterReader;
+    getSessionUser?: SessionUserReader;
+    findMembership?: WorkspaceMembershipFinder;
   } = {}
 ) {
   const {
@@ -58,9 +62,11 @@ function buildApp(
   const app = new Hono().route(
     '/',
     createWorkspaceMemberRoutes({
-      getSessionUser: async () => (signedIn ? TEST_USER : null),
-      findMembership: async (workspaceId) =>
-        member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
+      getSessionUser: options.getSessionUser ?? (async () => (signedIn ? TEST_USER : null)),
+      findMembership:
+        options.findMembership ??
+        (async (workspaceId) =>
+          member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null),
       writesEnabled,
       ...services,
     })
@@ -102,6 +108,59 @@ describe('workspace member routes (stubbed services)', () => {
       });
     });
 
+    it.each([TARGET_ID, 'invalid-member'])(
+      'refuses a retired or malformed expected actor before reading (%s)',
+      async (expectedMemberId) => {
+        const { app, services } = buildApp();
+        const refused = await app.request(ROSTER_PATH, {
+          headers: { 'X-Expected-Member-Id': expectedMemberId },
+        });
+        expect(refused.status).toBe(404);
+        expect(refused.headers.get('Cache-Control')).toMatch(/no-store/);
+        expect(services.readMemberRoster).not.toHaveBeenCalled();
+        const current = await app.request(ROSTER_PATH, {
+          headers: { 'X-Expected-Member-Id': MEMBER_ID },
+        });
+        expect(current.status).toBe(200);
+        expect(services.readMemberRoster).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('discards the roster if its original session is revoked during the snapshot', async () => {
+      const getSessionUser = jest
+        .fn<ReturnType<SessionUserReader>, Parameters<SessionUserReader>>()
+        .mockResolvedValueOnce(TEST_USER)
+        .mockResolvedValueOnce(null);
+      const { app, services } = buildApp({ getSessionUser });
+      const response = await app.request(ROSTER_PATH, {
+        headers: { 'x-test-session': 'synthetic-original' },
+      });
+      expect(response.status).toBe(401);
+      expect(response.headers.get('Cache-Control')).toMatch(/no-store/);
+      expect(await response.json()).not.toHaveProperty('members');
+      expect(services.readMemberRoster).toHaveBeenCalledTimes(1);
+      expect(getSessionUser).toHaveBeenCalledTimes(2);
+      expect(getSessionUser.mock.calls[1]?.[0].get('x-test-session')).toBe('synthetic-original');
+    });
+
+    it.each([
+      [null, 404],
+      [{ memberId: TARGET_ID, role: WorkspaceRole.ADMIN }, 404],
+      [{ memberId: MEMBER_ID, role: WorkspaceRole.AGENT }, 403],
+    ] as const)(
+      'discards the snapshot after membership/role changes (%s)',
+      async (fresh, status) => {
+        const findMembership = jest
+          .fn<ReturnType<WorkspaceMembershipFinder>, Parameters<WorkspaceMembershipFinder>>()
+          .mockResolvedValueOnce({ memberId: MEMBER_ID, role: WorkspaceRole.ADMIN })
+          .mockResolvedValueOnce(fresh);
+        const response = await buildApp({ findMembership }).app.request(ROSTER_PATH);
+        expect(response.status).toBe(status);
+        expect(response.headers.get('Cache-Control')).toMatch(/no-store/);
+        expect(await response.json()).not.toHaveProperty('members');
+      }
+    );
+
     it('answers 401 without a session and 404 for a non-member or malformed workspace', async () => {
       expect((await buildApp({ signedIn: false }).app.request(ROSTER_PATH)).status).toBe(401);
       expect((await buildApp({ member: false }).app.request(ROSTER_PATH)).status).toBe(404);
@@ -142,6 +201,43 @@ describe('workspace member routes (stubbed services)', () => {
       expect((await broken.app.request(ROSTER_PATH)).status).toBe(500);
     });
   });
+
+  it.each(['PATCH', 'POST'] as const)(
+    'refuses %s when the expected actor is no longer resolved',
+    async (method) => {
+      const { app, services } = buildApp();
+      const response = await write(
+        app,
+        method,
+        method === 'PATCH' ? MEMBER_PATH : REMOVE_PATH,
+        method === 'PATCH' ? ROLE_BODY : REMOVE_BODY,
+        { 'Idempotency-Key': 'key-1', 'X-Expected-Member-Id': TARGET_ID }
+      );
+      expect(response.status).toBe(404);
+      expect(services.changeMemberRole).not.toHaveBeenCalled();
+      expect(services.removeMember).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['PATCH', 'POST'] as const)(
+    'does not dispatch %s if the original session retires after validation',
+    async (method) => {
+      const getSessionUser = jest
+        .fn<ReturnType<SessionUserReader>, Parameters<SessionUserReader>>()
+        .mockResolvedValueOnce(TEST_USER)
+        .mockResolvedValueOnce(null);
+      const { app, services } = buildApp({ getSessionUser });
+      const response = await write(
+        app,
+        method,
+        method === 'PATCH' ? MEMBER_PATH : REMOVE_PATH,
+        method === 'PATCH' ? ROLE_BODY : REMOVE_BODY
+      );
+      expect(response.status).toBe(401);
+      expect(services.changeMemberRole).not.toHaveBeenCalled();
+      expect(services.removeMember).not.toHaveBeenCalled();
+    }
+  );
 
   describe('role change', () => {
     it('calls the service with the session identity, the path member and the validated body', async () => {

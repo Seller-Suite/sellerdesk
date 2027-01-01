@@ -119,6 +119,6 @@ export const SHELL_MODULES: readonly ShellModule[] = [
     icon: 'settings',
     mobileTab: 'more',
     isBuilt: true,
-    href: '/account-settings',
+    href: '/settings',
   },
 ];

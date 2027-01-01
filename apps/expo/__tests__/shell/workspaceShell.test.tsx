@@ -147,6 +147,7 @@ describe('WorkspaceShell', () => {
     expect(screen.getByText('screen:inbox')).toBeOnTheScreen();
     expect(screen.getByText('screen:orders')).toBeOnTheScreen();
     expect(screen.getByText('screen:products')).toBeOnTheScreen();
+    expect(screen.getByText('screen:settings')).toBeOnTheScreen();
     expect(screen.getByText('screen:account-settings')).toBeOnTheScreen();
   });
 
@@ -209,7 +210,9 @@ describe('WorkspaceShell', () => {
 
     await render(<WorkspaceShell />, { wrapper });
 
-    expect(await screen.findByRole('link', { name: 'Settings' })).toBeSelected();
+    const settingsLink = await screen.findByRole('link', { name: 'Settings' });
+    expect(settingsLink).toBeSelected();
+    expect(settingsLink).toHaveProp('href', '/settings');
     expect(screen.getByRole('link', { name: 'Overview' })).toHaveProp('href', '/home');
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/home', replace: true });
   });
@@ -269,7 +272,7 @@ describe('WorkspaceShell', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it.each(['/members', '/business-settings'])(
+  it.each(['/settings', '/members', '/business-settings', '/account-settings'])(
     'keeps the Settings link selected on the %s screen on a wide screen',
     async (path) => {
       setWindowWidth(1280);
@@ -288,7 +291,7 @@ describe('WorkspaceShell', () => {
     }
   );
 
-  it.each(['/members', '/business-settings'])(
+  it.each(['/settings', '/members', '/business-settings', '/account-settings'])(
     'selects no primary tab on the %s screen on a narrow screen, and offers Settings through More',
     async (path) => {
       setWindowWidth(390);
@@ -308,7 +311,7 @@ describe('WorkspaceShell', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'More' }));
       await fireEvent.press(await screen.findByRole('menuitem', { name: 'Settings' }));
 
-      expect(mockReplace).toHaveBeenCalledWith('/account-settings');
+      expect(mockReplace).toHaveBeenCalledWith('/settings');
     }
   );
 
@@ -342,6 +345,10 @@ describe('WorkspaceShell', () => {
     expect(await screen.findByText('screen:orders/[orderId]')).toBeOnTheScreen();
     expect(mockScreenOptions).toHaveBeenCalledWith('orders/[orderId]', { title: 'Orders' });
     expect(mockScreenOptions).toHaveBeenCalledWith('members', { title: 'Team members' });
+    expect(mockScreenOptions).toHaveBeenCalledWith('settings', { title: 'Settings' });
+    expect(mockScreenOptions).toHaveBeenCalledWith('account-settings', {
+      title: 'Account settings',
+    });
     expect(mockScreenOptions).toHaveBeenCalledWith('business-settings', {
       title: 'Business settings',
     });
@@ -428,7 +435,7 @@ describe('WorkspaceShell', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'More' }));
     await fireEvent.press(await screen.findByRole('menuitem', { name: 'Settings' }));
 
-    expect(mockReplace).toHaveBeenCalledWith('/account-settings');
+    expect(mockReplace).toHaveBeenCalledWith('/settings');
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

@@ -291,6 +291,7 @@ describe('navigation model helpers', () => {
   it('maps the shipped built routes to their modules, and no planned route to one', () => {
     expect(resolveActiveModuleKey(SHELL_MODULES, '/home')).toBe('overview');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/inbox')).toBe('inbox');
+    expect(resolveActiveModuleKey(SHELL_MODULES, '/settings')).toBe('settings');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/account-settings')).toBe('settings');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/orders')).toBe('orders');
     expect(resolveActiveModuleKey(SHELL_MODULES, '/products')).toBe('products');

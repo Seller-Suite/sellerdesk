@@ -98,7 +98,8 @@ export async function listCustomerSegmentTags(
   // below independently rechecks this actual user, member, workspace and role before reading private rows.
   if (input.data.expectedMemberId.toLowerCase() !== request.memberId.toLowerCase())
     throw new CustomerSegmentError('forbidden');
-  const after = input.data.cursor === undefined ? null : decodeTagCursor(input.data.cursor);
+  const after =
+    input.data.cursor === undefined ? null : decodeTagCursor(input.data.cursor, request);
   if (input.data.cursor !== undefined && !after)
     throw new CustomerSegmentError('validation_failed');
 
@@ -145,7 +146,7 @@ export async function listCustomerSegmentTags(
       items: page.map((row) => ({ ...row, customerCount: countByTag.get(row.tagId) ?? 0 })),
       nextCursor:
         rows.length > CUSTOMER_SEGMENT_TAG_PAGE_SIZE && last
-          ? encodeTagCursor(last.name, last.tagId)
+          ? encodeTagCursor(request, last.name, last.tagId)
           : null,
     });
   }, CUSTOMER_SEGMENT_READ_TRANSACTION);
@@ -169,7 +170,8 @@ export async function searchCustomerSegment(
     throw new CustomerSegmentError('forbidden');
   const { search, cursor } = input.data;
   const tagId = input.data.tagId.toLowerCase();
-  const after = cursor === undefined ? null : decodeSegmentCursor(cursor, tagId);
+  const cursorScope = { ...request, tagId, search };
+  const after = cursor === undefined ? null : decodeSegmentCursor(cursor, cursorScope);
   if (cursor !== undefined && !after) throw new CustomerSegmentError('validation_failed');
 
   return db.transaction(async (tx) => {
@@ -232,7 +234,7 @@ export async function searchCustomerSegment(
       items,
       nextCursor:
         rows.length > CUSTOMER_SEGMENT_PAGE_SIZE && last
-          ? encodeSegmentCursor(tagId, last.displayName, last.customerId)
+          ? encodeSegmentCursor(cursorScope, last.displayName, last.customerId)
           : null,
     });
   }, CUSTOMER_SEGMENT_READ_TRANSACTION);

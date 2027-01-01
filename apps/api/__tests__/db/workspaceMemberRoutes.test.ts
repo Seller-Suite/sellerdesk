@@ -8,7 +8,7 @@ import {
   memberManagementResponseSchema,
   removeMemberResponseSchema,
 } from '@repo/contracts';
-import { auditEvents, users, type Database } from '@repo/database';
+import { auditEvents, users, workspaceMembers, type Database } from '@repo/database';
 import { eq } from 'drizzle-orm';
 
 import type { SessionUser } from '../../src/middleware/types';
@@ -150,6 +150,26 @@ describe('workspace member routes (real Postgres, synthetic data)', () => {
       const text = await response.text();
       expect(text).not.toMatch(/Member [0-9a-f]{6}/);
       expect(await readStoredMember(db, owner.memberId)).toBeDefined();
+    });
+
+    it('does not release a real snapshot when the acting membership is removed before the route responds', async () => {
+      const finder = createWorkspacesDependencies(db, async () => null);
+      let inspections = 0;
+      const app = buildApp(false, async (workspace, user) => {
+        inspections++;
+        if (inspections === 2) {
+          await db
+            .update(workspaceMembers)
+            .set({ removedAt: new Date() })
+            .where(eq(workspaceMembers.id, agent.memberId));
+        }
+        return finder.findMembership(workspace, user);
+      });
+      const response = await send(app, agent, 'GET', rosterPath());
+      expect(inspections).toBe(2);
+      expect(response.status).toBe(404);
+      expect(response.headers.get('Cache-Control')).toMatch(/no-store/);
+      expect(await response.json()).not.toHaveProperty('members');
     });
 
     it('answers nothing after the member is removed, even with an earlier roster in hand', async () => {

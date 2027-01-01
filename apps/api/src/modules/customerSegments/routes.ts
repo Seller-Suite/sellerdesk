@@ -6,8 +6,9 @@ import {
   CUSTOMER_SEGMENT_TAGS_PATH,
   customerSegmentSearchBodySchema,
   customerSegmentTagsBodySchema,
+  roleHasPermission,
 } from '@repo/contracts';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
 import { AUTH_MESSAGES } from '../../middleware/constants';
@@ -67,6 +68,29 @@ export function createCustomerSegmentRoutes({
       ? undefined
       : jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, CUSTOMER_SEGMENT_MESSAGE.invalid);
 
+  /** Repeat the real session and active-membership lookups after the private snapshot, before returning it. */
+  const authorizeResponse = async (c: Context<WorkspaceContext>) => {
+    const original = c.get('user');
+    const { workspaceId, memberId } = c.get('workspace');
+    const current = await getSessionUser(c.req.raw.headers);
+    if (!current || current.id.toLowerCase() !== original.id.toLowerCase()) {
+      throw new CustomerSegmentError('forbidden');
+    }
+    const membership = await findMembership(workspaceId, current.id);
+    if (
+      !membership ||
+      membership.memberId.toLowerCase() !== memberId.toLowerCase() ||
+      !roleHasPermission(membership.role, CUSTOMER_SEGMENT_READ_PERMISSION)
+    ) {
+      throw new CustomerSegmentError('forbidden');
+    }
+    // Membership lookup itself may have waited while the authenticated session changed.
+    const finalUser = await getSessionUser(c.req.raw.headers);
+    if (!finalUser || finalUser.id.toLowerCase() !== original.id.toLowerCase()) {
+      throw new CustomerSegmentError('forbidden');
+    }
+  };
+
   return new Hono<WorkspaceContext>()
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/${CUSTOMER_SEGMENT_ROUTE}`)
     .onError((error, c) => {
@@ -111,15 +135,15 @@ export function createCustomerSegmentRoutes({
         // The claim is only a constraint: authentication and middleware still own the actual actor.
         if (body.expectedMemberId.toLowerCase() !== memberId.toLowerCase())
           throw new CustomerSegmentError('forbidden');
-        return c.json(
-          await listTags({
-            workspaceId,
-            memberId,
-            userId: c.get('user').id,
-            permissions,
-            body,
-          })
-        );
+        const page = await listTags({
+          workspaceId,
+          memberId,
+          userId: c.get('user').id,
+          permissions,
+          body,
+        });
+        await authorizeResponse(c);
+        return c.json(page);
       }
     )
     .post(
@@ -134,15 +158,15 @@ export function createCustomerSegmentRoutes({
         // The claim is only a constraint: authentication and middleware still own the actual actor.
         if (body.expectedMemberId.toLowerCase() !== memberId.toLowerCase())
           throw new CustomerSegmentError('forbidden');
-        return c.json(
-          await searchSegment({
-            workspaceId,
-            memberId,
-            userId: c.get('user').id,
-            permissions,
-            body,
-          })
-        );
+        const page = await searchSegment({
+          workspaceId,
+          memberId,
+          userId: c.get('user').id,
+          permissions,
+          body,
+        });
+        await authorizeResponse(c);
+        return c.json(page);
       }
     );
 }

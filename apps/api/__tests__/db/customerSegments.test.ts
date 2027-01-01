@@ -24,6 +24,7 @@ import {
   listCustomerSegmentTags,
   searchCustomerSegment,
 } from '../../src/modules/customerSegments/segments';
+import { createWorkspacesDependencies } from '../../src/modules/workspaces/utils';
 import { inboxTenant } from '../utils/inboxFixtures';
 import { orderTenant, type OrderTenant } from '../utils/orderFixtures';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
@@ -262,6 +263,32 @@ describe('customer segmentation (real Postgres)', () => {
       expect(firstCursor).not.toBeNull();
       const replayed = await post(server, 'search', { tagId: emptyTagId, cursor: firstCursor! });
       expect(replayed.status).toBe(422);
+      const changedSearch = await post(server, 'search', {
+        tagId: vipTagId,
+        search: 'Twin',
+        cursor: firstCursor!,
+      });
+      expect(changedSearch.status).toBe(422);
+      const filteredFirst = customerSegmentSearchResponseSchema.parse(
+        await (await post(server, 'search', { tagId: vipTagId, search: 'Twin' })).json()
+      );
+      expect(filteredFirst.nextCursor).not.toBeNull();
+      const filteredNext = customerSegmentSearchResponseSchema.parse(
+        await (
+          await post(server, 'search', {
+            tagId: vipTagId,
+            search: '  Twin  ',
+            cursor: filteredFirst.nextCursor!,
+          })
+        ).json()
+      );
+      expect(filteredNext.matchingCount).toBe(CUSTOMER_SEGMENT_PAGE_SIZE + 3);
+      expect(filteredNext.items).toHaveLength(3);
+      const omittedSearch = await post(server, 'search', {
+        tagId: vipTagId,
+        cursor: filteredFirst.nextCursor!,
+      });
+      expect(omittedSearch.status).toBe(422);
       expect((await post(server, 'search', { tagId: vipTagId, cursor: 'AAAA' })).status).toBe(422);
     });
 
@@ -380,6 +407,40 @@ describe('customer segmentation (real Postgres)', () => {
       expect((await post(retained, 'tags', {})).status).toBe(403);
       expect((await post(retained, 'search', { tagId: vipTagId })).status).toBe(403);
     });
+  });
+
+  describe('authorization at response time', () => {
+    it.each(['tags', 'search'] as const)(
+      'withholds a real %s snapshot after the member is removed',
+      async (path) => {
+        const session = async () => ({ id: tenant.userId, name: 'TEST-ONLY User', role: 'user' });
+        const { findMembership } = createWorkspacesDependencies(db, session);
+        const removeMember = async () => {
+          await db
+            .update(workspaceMembers)
+            .set({ removedAt: new Date() })
+            .where(eq(workspaceMembers.id, tenant.memberId));
+        };
+        const server = createCustomerSegmentRoutes({
+          getSessionUser: session,
+          findMembership,
+          listTags: async (request) => {
+            const page = await listCustomerSegmentTags(db, request);
+            await removeMember();
+            return page;
+          },
+          searchSegment: async (request) => {
+            const page = await searchCustomerSegment(db, request);
+            await removeMember();
+            return page;
+          },
+        });
+        const refused = await post(server, path, path === 'tags' ? {} : { tagId: vipTagId });
+        expect(refused.status).toBe(403);
+        expect(refused.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(JSON.stringify(await refused.json())).not.toMatch(/TEST-ONLY Alice|TEST-ONLY VIP/);
+      }
+    );
   });
 
   describe('read-only', () => {

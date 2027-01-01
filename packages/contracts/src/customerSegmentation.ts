@@ -22,12 +22,12 @@ export const CUSTOMER_SEGMENT_SEARCH_PATH = 'search';
 export const CUSTOMER_SEGMENT_PAGE_SIZE = 20;
 export const CUSTOMER_SEGMENT_TAG_PAGE_SIZE = 50;
 /**
- * A customer cursor is base64url of 16 tag-id bytes, 16 customer-id bytes and the last name's UTF-8 bytes. A
- * name is at most 120 code points of at most 4 bytes, so at most ceil((32 + 480) * 4 / 3) = 683 characters.
+ * A v2 member cursor carries one version byte, 32 context-fingerprint bytes, 16 customer-id bytes
+ * and the last name's UTF-8 bytes. The maximum is ceil((49 + 480) * 4 / 3) = 706 characters.
  */
-export const CUSTOMER_SEGMENT_CURSOR_MAX_LENGTH = 700;
-/** A tag cursor is 16 id bytes plus a name of at most 40 code points: ceil((16 + 160) * 4 / 3) = 235 characters. */
-export const CUSTOMER_SEGMENT_TAG_CURSOR_MAX_LENGTH = 240;
+export const CUSTOMER_SEGMENT_CURSOR_MAX_LENGTH = 720;
+/** A v2 tag cursor carries the same 49 fixed bytes plus a name of at most 40 code points (279 characters max). */
+export const CUSTOMER_SEGMENT_TAG_CURSOR_MAX_LENGTH = 280;
 
 /** A string of 1..max code points, matching the database's char_length limits (an emoji counts once). */
 function boundedCodePoints(max: number) {
@@ -51,7 +51,7 @@ export const customerSegmentTagsBodySchema = z.strictObject({
   cursor: cursorText(CUSTOMER_SEGMENT_TAG_CURSOR_MAX_LENGTH).optional(),
 });
 
-/** One selected existing tag, optionally the directory's explicit search, and a cursor bound to that tag. */
+/** One selected existing tag, optionally the directory's explicit search, and a cursor bound to the actor, workspace, tag and search. */
 export const customerSegmentSearchBodySchema = z.strictObject({
   expectedMemberId: z.uuid(),
   tagId: z.uuid(),

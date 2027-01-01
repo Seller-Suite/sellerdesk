@@ -10,7 +10,12 @@ import { useRef } from 'react';
 import type { MemberChangeOutcome, PendingMemberAction } from '../types';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
-import { describeMemberFailure, memberManagementScopeKey, toChangePayload } from '../utils';
+import {
+  describeMemberFailure,
+  isWorkspaceAccessLost,
+  memberManagementScopeKey,
+  toChangePayload,
+} from '../utils';
 
 /**
  * Sends one confirmed member change. The same intended change keeps one idempotency key, so a retry after a
@@ -22,11 +27,21 @@ export function useMemberChange({
   workspaceId,
   scopeKey,
   isActive,
+  currentSignal,
+  expectedMemberId,
+  mayDispatch,
+  onSettled,
+  onAccessLost,
 }: {
   workspaceId: string;
   scopeKey: string;
   /** Live check that the view, session readiness and visit are still current when an answer arrives. */
   isActive: () => boolean;
+  currentSignal: () => AbortSignal | undefined;
+  expectedMemberId: string | undefined;
+  mayDispatch: (action: PendingMemberAction) => boolean;
+  onSettled: (action: PendingMemberAction) => void;
+  onAccessLost: () => void;
 }) {
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -34,11 +49,23 @@ export function useMemberChange({
 
   return useMutation<MemberChangeOutcome, unknown, PendingMemberAction>({
     mutationFn: async (action) => {
+      if (!isActive() || !mayDispatch(action)) throw new Error('Member action retired.');
       const payload = toChangePayload(action);
       const idempotencyKey = keys.current.keyFor(payload);
       const scope = { workspaceId, memberId: action.member.id };
-      const options = { idempotencyKey };
+      const signal = currentSignal();
+      const options = { idempotencyKey, signal, expectedMemberId };
       let outcome: MemberChangeOutcome;
+      // The mutation engine can invoke this after the confirmation event has retired.
+      if (
+        !expectedMemberId ||
+        !signal ||
+        signal.aborted ||
+        currentSignal() !== signal ||
+        !isActive() ||
+        !mayDispatch(action)
+      )
+        throw new Error('Member action retired.');
       if (action.kind === 'role') {
         await changeWorkspaceMemberRole(
           client,
@@ -75,9 +102,11 @@ export function useMemberChange({
       }
     },
     onError: (error) => {
+      if (isWorkspaceAccessLost(error)) onAccessLost();
       if (isActive() && describeMemberFailure(error).refreshed) {
         void queryClient.invalidateQueries({ queryKey: memberManagementScopeKey(scopeKey) });
       }
     },
+    onSettled: (_data, _error, action) => onSettled(action),
   });
 }

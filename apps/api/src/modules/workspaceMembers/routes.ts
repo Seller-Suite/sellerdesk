@@ -6,6 +6,7 @@ import {
   MEMBER_ADMIN_ERROR_CODES,
   changeMemberRoleInputSchema,
   removeMemberInputSchema,
+  permissionsForRole,
 } from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -24,6 +25,26 @@ import { MemberAdminError } from './errors';
 import type { WorkspaceMemberRoutesDependencies } from './types';
 
 const memberIdSchema = z.uuid();
+const EXPECTED_MEMBER_HEADER = 'X-Expected-Member-Id';
+
+/** A new mounted caller supplies its expected acting membership. It can only narrow the actor
+ * already resolved by requireWorkspace. Legacy callers may omit it. */
+const requireExpectedMember = createMiddleware<WorkspaceContext>(async (c, next) => {
+  const expected = c.req.header(EXPECTED_MEMBER_HEADER);
+  if (
+    expected !== undefined &&
+    (!memberIdSchema.safeParse(expected).success || expected !== c.get('workspace').memberId)
+  ) {
+    return jsonError(
+      c,
+      404,
+      API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+      AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+    );
+  }
+  await next();
+  return undefined;
+});
 
 /** Builds the member-specific error envelope for the codes the shared error list does not hold. */
 function memberConflict(c: Context, code: string, message: string) {
@@ -155,20 +176,44 @@ export function createWorkspaceMemberRoutes({
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/${MEMBERS_ROUTE_SEGMENT}`)
     .use('*', requireAuth(getSessionUser))
     .use('*', requireWorkspace(findMembership))
-    .get('/management', requirePermission('members.view'), async (c) => {
+    .get('/management', requireExpectedMember, requirePermission('members.view'), async (c) => {
       try {
         // Tenant, member, user and permissions come from the validated session and live membership.
-        const { workspaceId, memberId, permissions } = c.get('workspace');
-        return c.json(
-          await readMemberRoster({
-            workspaceId,
-            actorMemberId: memberId,
-            actorUserId: c.get('user').id,
-            permissions,
-            writesEnabled,
-          }),
-          200
-        );
+        const { workspaceId, memberId, role, permissions } = c.get('workspace');
+        const actorUserId = c.get('user').id;
+        const result = await readMemberRoster({
+          workspaceId,
+          actorMemberId: memberId,
+          actorUserId,
+          permissions,
+          writesEnabled,
+        });
+        // The repeatable-read snapshot can finish after revocation or a member/role replacement.
+        // Revalidate the same actor and original request headers before releasing its private names.
+        const membership = await findMembership(workspaceId, actorUserId);
+        const freshUser = await getSessionUser(c.req.raw.headers);
+        if (freshUser?.id !== actorUserId) {
+          return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+        }
+        if (
+          membership?.memberId !== memberId ||
+          result.workspaceId !== workspaceId ||
+          result.currentMemberId !== memberId
+        ) {
+          return jsonError(
+            c,
+            404,
+            API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+            AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+          );
+        }
+        if (
+          membership.role !== role ||
+          !permissionsForRole(membership.role).includes('members.view')
+        ) {
+          return jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, AUTH_MESSAGES.FORBIDDEN);
+        }
+        return c.json(result, 200);
       } catch (error) {
         return toMemberAdminResponse(c, error);
       }
@@ -176,6 +221,7 @@ export function createWorkspaceMemberRoutes({
     .patch(
       '/:memberId',
       requireWritesEnabled,
+      requireExpectedMember,
       requirePermission('members.manage'),
       requireJsonBody,
       zValidator('json', changeMemberRoleInputSchema, bodyValidationHandler),
@@ -186,6 +232,10 @@ export function createWorkspaceMemberRoutes({
         }
         try {
           const { workspaceId, memberId } = c.get('workspace');
+          const freshUser = await getSessionUser(c.req.raw.headers);
+          if (freshUser?.id !== c.get('user').id) {
+            return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+          }
           const result = await changeMemberRole({
             workspaceId,
             actorMemberId: memberId,
@@ -203,6 +253,7 @@ export function createWorkspaceMemberRoutes({
     .post(
       '/:memberId/remove',
       requireWritesEnabled,
+      requireExpectedMember,
       requireJsonBody,
       zValidator('json', removeMemberInputSchema, bodyValidationHandler),
       async (c) => {
@@ -212,6 +263,10 @@ export function createWorkspaceMemberRoutes({
         }
         try {
           const { workspaceId, memberId } = c.get('workspace');
+          const freshUser = await getSessionUser(c.req.raw.headers);
+          if (freshUser?.id !== c.get('user').id) {
+            return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+          }
           const result = await removeMember({
             workspaceId,
             actorMemberId: memberId,
