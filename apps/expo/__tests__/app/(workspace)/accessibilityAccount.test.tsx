@@ -37,6 +37,7 @@ jest.mock('@repo/api-client', () => ({
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockUseSession(),
+    $store: { atoms: { session: { get: () => mockUseSession(), listen: () => () => undefined } } },
     signOut: jest.fn(),
     emailOtp: {
       sendVerificationOtp: jest.fn(),
@@ -99,7 +100,9 @@ describe.each([
   beforeEach(() => Dimensions.set(buildWindow(width)));
 
   it('names the email field from its visible label, with the keyboard and autofill type that suit it', async () => {
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
 
     const field = screen.getByLabelText('Email address');
     expect(field).toHaveProp('value', 'current@example.com');
@@ -112,7 +115,9 @@ describe.each([
 
   it('announces an invalid address as an alert and sends nothing, then accepts a corrected one', async () => {
     requestEmailChange.mockResolvedValue(SENT);
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
 
     await fireEvent.changeText(screen.getByLabelText('Email address'), 'not-an-email');
     await fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
@@ -131,7 +136,9 @@ describe.each([
 
   it('names the code field with a hint that says where the code went, and announces a short code as an alert', async () => {
     sendVerificationOtp.mockResolvedValue(SENT);
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
     await fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
 
     const code = await screen.findByLabelText('Verification code');
@@ -153,7 +160,9 @@ describe.each([
 
   it('returns from code entry to the address field with no stale code or alert left behind', async () => {
     sendVerificationOtp.mockResolvedValue(SENT);
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
     await fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
     await fireEvent.changeText(await screen.findByLabelText('Verification code'), '12');
     await fireEvent.press(screen.getByRole('button', { name: 'Verify email' }));
@@ -176,7 +185,9 @@ describe.each([
         finishSend = resolve;
       })
     );
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
 
     // The press resolves only when the request does, so it is awaited after the in-flight state is checked.
     const pressed = fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
@@ -206,7 +217,9 @@ describe.each([
       },
     };
     sendVerificationOtp.mockResolvedValueOnce(refusal);
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
     await fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -217,7 +230,9 @@ describe.each([
 
   it('shows a verified address as plain text with no form control left to operate', async () => {
     mockUseSession.mockReturnValue(buildSession({ emailVerified: true }));
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
 
     expect(screen.getByText('current@example.com · Verified')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Email address')).toBeNull();
@@ -238,7 +253,9 @@ describe.each([
       },
     };
     sendVerificationOtp.mockResolvedValueOnce(refusal);
-    await render(<AccountSettingsRoute />);
+    await render(<AccountSettingsRoute />, {
+      wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+    });
     await fireEvent.press(screen.getByRole('button', { name: 'Send verification code' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -250,7 +267,9 @@ describe.each([
   describe('when the session is not ready to authorise a change', () => {
     it('shows a labelled progress indicator while the first session read is pending, and no form', async () => {
       mockUseSession.mockReturnValue(buildSession({ data: null, isPending: true }));
-      await render(<AccountSettingsRoute />);
+      await render(<AccountSettingsRoute />, {
+        wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+      });
 
       expect(screen.getByRole('progressbar')).toBeOnTheScreen();
       expect(screen.queryByLabelText('Email address')).toBeNull();
@@ -259,7 +278,9 @@ describe.each([
 
     it('announces a refreshing session politely and withdraws the form until it settles', async () => {
       mockUseSession.mockReturnValue(buildSession({ isRefetching: true }));
-      await render(<AccountSettingsRoute />);
+      await render(<AccountSettingsRoute />, {
+        wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+      });
 
       const status = screen.getByRole('progressbar');
       expect(status).toHaveTextContent('Checking your session…');
@@ -269,15 +290,17 @@ describe.each([
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
-    it('fails closed with an alert and a named Retry when the session cannot be read, and Retry re-reads it', async () => {
+    it('fails closed with an alert and defers unreadable session retry to the root', async () => {
       const session = buildSession({ data: null, error: new Error('TEST-ONLY session failure') });
       mockUseSession.mockReturnValue(session);
-      await render(<AccountSettingsRoute />);
+      await render(<AccountSettingsRoute />, {
+        wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+      });
 
       expect(screen.getByRole('alert')).toHaveTextContent('Could not check your session.');
       expect(screen.queryByLabelText('Email address')).toBeNull();
-      await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
-      expect(session.refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(session.refetch).not.toHaveBeenCalled();
       expect(sendVerificationOtp).not.toHaveBeenCalled();
     });
 
@@ -285,7 +308,9 @@ describe.each([
       const session = buildSession();
       session.data!.session.userId = 'someone-else';
       mockUseSession.mockReturnValue(session);
-      await render(<AccountSettingsRoute />);
+      await render(<AccountSettingsRoute />, {
+        wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+      });
 
       expect(screen.getByRole('alert')).toHaveTextContent('Could not check your session.');
       expect(screen.queryByLabelText('Email address')).toBeNull();
@@ -296,7 +321,9 @@ describe.each([
 
     it('asks a signed-out visitor to sign in, as plain text and without a Retry', async () => {
       mockUseSession.mockReturnValue(buildSession({ data: null }));
-      await render(<AccountSettingsRoute />);
+      await render(<AccountSettingsRoute />, {
+        wrapper: createRootSessionProofFixture(() => mockUseSession()).Wrapper,
+      });
 
       expect(screen.getByText('Sign in to manage your email address.')).toBeOnTheScreen();
       expect(screen.queryByRole('alert')).toBeNull();

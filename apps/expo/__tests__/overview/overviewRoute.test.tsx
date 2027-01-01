@@ -14,6 +14,7 @@ import type { TestInstance } from 'test-renderer';
 
 import OverviewRoute from '@/app/(workspace)/home';
 import { OVERVIEW_NATIVE_CONNECTIVITY_PROVEN } from '@/overview/constants';
+import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
 
 import {
   AGENT_PERMISSIONS,
@@ -49,6 +50,9 @@ let mockSessionError: Error | undefined;
 let mockApiClient: object;
 const mockPush = jest.fn();
 const mockSignOut = jest.fn();
+const mockGetSession = jest.fn();
+let sessionSequence = 0;
+let proofFixture: ReturnType<typeof createRootSessionProofFixture>;
 const mockCapabilities = jest.fn();
 const mockReadiness = jest.fn();
 
@@ -62,10 +66,12 @@ jest.mock('@/shell/workspaceContext', () => ({
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     signOut: (...args: unknown[]) => mockSignOut(...args),
+    getSession: (...args: unknown[]) => mockGetSession(...args),
     useSession: () => ({
       isPending: mockPending,
       isRefetching: mockRefetching,
       error: mockSessionError,
+      refetch: jest.fn().mockResolvedValue(undefined),
       data: mockUser
         ? { user: mockUser, session: { id: mockSessionId, userId: mockSessionUserId } }
         : undefined,
@@ -86,7 +92,9 @@ function Wrapper({ children }: PropsWithChildren) {
   useEffect(() => () => client.clear(), []);
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        <proofFixture.Wrapper>{children}</proofFixture.Wrapper>
+      </QueryClientProvider>
     </ThemeModeProvider>
   );
 }
@@ -113,6 +121,15 @@ beforeEach(() => {
   mockCapabilities.mockReset();
   mockReadiness.mockReset();
   mockSignOut.mockReset();
+  mockGetSession.mockReset();
+  proofFixture = createRootSessionProofFixture(() => ({
+    isPending: mockPending,
+    isRefetching: mockRefetching,
+    error: mockSessionError,
+    data: mockUser
+      ? { user: mockUser, session: { id: mockSessionId, userId: mockSessionUserId } }
+      : null,
+  }));
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   setWindowWidth(1280);
   mockUser = {
@@ -122,7 +139,7 @@ beforeEach(() => {
     username: 'asha_shop',
     emailVerified: true,
   };
-  mockSessionId = 'session-1';
+  mockSessionId = `session-${++sessionSequence}`;
   mockSessionUserId = 'user-1';
   mockPending = false;
   mockRefetching = false;
@@ -548,12 +565,14 @@ describe('navigation and account', () => {
   });
 
   it('signs out and clears every cached read', async () => {
-    mockSignOut.mockResolvedValue({ error: null });
+    mockSignOut.mockResolvedValue({ data: { success: true }, error: null });
     const clear = jest.spyOn(client, 'clear');
     await render(<OverviewRoute />, { wrapper: Wrapper });
     await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(clear).toHaveBeenCalled());
-    expect(screen.queryByText('Could not sign out. Please try again.')).toBeNull();
+    expect(
+      screen.queryByText('Sign-out outcome is unknown. Check sign-out status before trying again.')
+    ).toBeNull();
   });
 
   it.each([
@@ -565,9 +584,21 @@ describe('navigation and account', () => {
     await render(<OverviewRoute />, { wrapper: Wrapper });
     await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not sign out. Please try again.'
+      'Sign-out outcome is unknown. Check sign-out status before trying again.'
     );
     expect(clear).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Check sign-out status' })).toBeOnTheScreen();
+    mockGetSession.mockResolvedValue({ data: null, error: null });
+    await fireEvent.press(screen.getByRole('button', { name: 'Check sign-out status' }));
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockGetSession).toHaveBeenCalledTimes(1);
+  });
+  it('refuses a retained overview sign-out before React commits a changed actor', async () => {
+    await render(<OverviewRoute />, { wrapper: Wrapper });
+    const old = retainPress(screen.getByRole('button', { name: 'Sign out' }));
+    mockSessionId = 'replacement-session';
+    await act(async () => old());
+    expect(mockSignOut).not.toHaveBeenCalled();
   });
 });
 
@@ -759,7 +790,7 @@ describe('private freshness', () => {
 
   it('keeps sign out working with the current session while offline', async () => {
     onlineManager.setOnline(false);
-    mockSignOut.mockResolvedValue({ error: null });
+    mockSignOut.mockResolvedValue({ data: { success: true }, error: null });
     const clear = jest.spyOn(client, 'clear');
     await render(<OverviewRoute />, { wrapper: Wrapper });
     await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
@@ -777,7 +808,7 @@ describe('native proof unavailable', () => {
     async (os) => {
       platformOs.restore();
       platformOs = jest.replaceProperty(Platform, 'OS', os);
-      mockSignOut.mockResolvedValue({ error: null });
+      mockSignOut.mockResolvedValue({ data: { success: true }, error: null });
       const clear = jest.spyOn(client, 'clear');
       await render(<OverviewRoute />, { wrapper: Wrapper });
       expect(await screen.findByTestId('overview-native-unavailable')).toBeOnTheScreen();

@@ -1,9 +1,9 @@
 import { useApiClient } from '@repo/api-client';
-import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { AUTH_ROUTES } from '@/auth/constants';
+import { useGuardedSignOut } from '@/auth/hooks/useGuardedSignOut';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { SetupSessionContext } from '@/workspaces/hooks/useWorkspaceSetup';
@@ -35,7 +35,7 @@ function getClientNumber(client: object) {
  */
 export default function CreateWorkspaceRoute() {
   const { data, isPending, isRefetching, error } = authClient.useSession();
-  const queryClient = useQueryClient();
+  const guard = useGuardedSignOut();
   const client = useApiClient();
   const router = useRouter();
   const { workspaces, selectWorkspace } = useWorkspaceContext();
@@ -87,12 +87,12 @@ export default function CreateWorkspaceRoute() {
     [epoch]
   );
 
-  /** Signs out and clears cached data; resolves false when the sign-out was refused or could not be reached. */
+  /** The shared sign-out lifecycle never replays an ambiguous mutation. */
   async function signOutSeller() {
-    const result = await authClient.signOut();
-    if (result.error) return false;
-    queryClient.clear();
-    return true;
+    if (!guard.isLive()) return false;
+    return guard.phase === 'unknown' || guard.phase === 'confirmed'
+      ? guard.reconcile()
+      : guard.signOut();
   }
 
   return (
@@ -100,6 +100,7 @@ export default function CreateWorkspaceRoute() {
       <OnboardingScreen
         key={identity}
         onSignOut={signOutSeller}
+        signOutPhase={guard.phase}
         onWorkspaceCreated={handleWorkspaceCreated}
         userId={readyUserId}
       />
