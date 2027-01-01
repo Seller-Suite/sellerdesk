@@ -96,21 +96,25 @@ export function withChannelRoster(
     },
   };
   // Keeps only the rows of the requested channel in a list or search answer.
-  const keepChannel = (read: (input: never) => Promise<unknown>) => async (input: ListInput) => {
-    const response = (await read(input as never)) as Answer;
-    const channelId = input.query?.channelId ?? input.json?.channelId;
-    if (!channelId || !response.ok) return response;
-    const body = (await response.json()) as { items: { channelId: string }[] };
-    return answer(200, {
-      ...body,
-      items: body.items.filter((item) => item.channelId === channelId),
-    });
-  };
-  const inbox = fake.client.api.workspaces[':workspaceId'].inbox;
+  const keepChannel =
+    (read: (input: never, options?: never) => Promise<unknown>) =>
+    async (input: ListInput, options?: unknown) => {
+      const response = (await read(input as never, options as never)) as Answer;
+      const channelId = input.query?.channelId ?? input.json?.channelId;
+      if (!channelId || !response.ok) return response;
+      const body = (await response.json()) as { items: { channelId: string }[] };
+      return answer(200, {
+        ...body,
+        items: body.items.filter((item) => item.channelId === channelId),
+      });
+    };
+  const workspace = fake.client.api.workspaces[':workspaceId'];
+  const inbox = workspace.inbox;
   const client = {
     api: {
       workspaces: {
         ':workspaceId': {
+          ...workspace,
           inbox: {
             ...inbox,
             channels,

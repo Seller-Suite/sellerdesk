@@ -1,4 +1,4 @@
-import { createApiClient, createAuthenticatedFetch } from '../src';
+import { createApiClient, createAuthenticatedFetch, registerRequestDispatchGuard } from '../src';
 import { SESSION_RECHECK_TIMEOUT_MS } from '../src/constants';
 
 type FetchArgs = [RequestInfo | URL, RequestInit?];
@@ -638,5 +638,75 @@ describe('captured root request authority', () => {
     await expect(request('https://api.test/x')).rejects.toMatchObject({ name: 'AbortError' });
     expect(getCookie).not.toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
+  });
+});
+
+describe('per-request dispatch guard', () => {
+  it('refuses a stale native command before credentials are read', async () => {
+    const baseFetch = createFetchMock();
+    const getCookie = jest.fn(() => 'session=synthetic');
+    const controller = new AbortController();
+    const release = registerRequestDispatchGuard(controller.signal, () => false);
+    try {
+      const request = createAuthenticatedFetch({ usesBrowserCookies: false, getCookie }, baseFetch);
+      await expect(
+        request('http://api.test/command', { signal: controller.signal })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(getCookie).not.toHaveBeenCalled();
+      expect(baseFetch).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+  });
+
+  it('captures one exact native generation before a deferred cookie and checks it again before dispatch', async () => {
+    let current = true;
+    let resolveCookie!: (value: string) => void;
+    const getCookie = jest.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveCookie = resolve;
+        })
+    );
+    const baseFetch = createFetchMock();
+    const client = createApiClient('http://api.test', {
+      fetch: baseFetch,
+      auth: { usesBrowserCookies: false, getCookie },
+    });
+    const controller = new AbortController();
+    const release = registerRequestDispatchGuard(controller.signal, () => current);
+    try {
+      const pending = client.health.$get(undefined, { init: { signal: controller.signal } });
+      expect(getCookie).toHaveBeenCalledTimes(1);
+      current = false;
+      resolveCookie('session=synthetic');
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      expect(baseFetch).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+  });
+
+  it('does not falsely cancel a dispatched successful response after the command generation changes', async () => {
+    let current = true;
+    let resolveResponse!: (value: Response) => void;
+    const baseFetch = jest.fn<Promise<Response>, FetchArgs>(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveResponse = resolve;
+        })
+    );
+    const controller = new AbortController();
+    const release = registerRequestDispatchGuard(controller.signal, () => current);
+    try {
+      const request = createAuthenticatedFetch({ usesBrowserCookies: true }, baseFetch);
+      const pending = request('http://api.test/command', { signal: controller.signal });
+      expect(baseFetch).toHaveBeenCalledTimes(1);
+      current = false;
+      resolveResponse(new Response('{}', { status: 200 }));
+      await expect(pending).resolves.toHaveProperty('status', 200);
+    } finally {
+      release();
+    }
   });
 });

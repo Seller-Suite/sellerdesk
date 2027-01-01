@@ -1,3 +1,4 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import { InboxHome } from '@/inbox/inboxHome';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -18,8 +19,24 @@ let mockFake = createFakeInbox();
 let mockRoster = withChannelRoster(mockFake, {});
 let mockWorkspace: { id: string; timezone: string; permissions: string[] } | undefined;
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => jest.requireMock('@repo/api-client').useApiClient(),
+});
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: true,
+    selectionProof: mockAuthority.selectionProof,
+  }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
@@ -39,7 +56,10 @@ jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockRoster.client,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useNavigation: () => mockAuthority.navigation,
+}));
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default

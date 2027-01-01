@@ -1,4 +1,4 @@
-import { toApiError, type ApiClient } from '@repo/api-client';
+import { ApiError, toApiError, type ApiClient } from '@repo/api-client';
 import {
   cursorSchema,
   inboxConversationDetailSchema,
@@ -10,9 +10,18 @@ import {
   type InboxConversationsPage,
 } from '@repo/contracts';
 
+import { EXPECTED_MEMBER_HEADER } from './constants';
 import type { MarkReadInput, RequestOptions, TimelinePage } from './types';
 
 const NO_STORE: RequestInit = { cache: 'no-store' };
+
+/** Builds the request options for a read: no-store, cancellable, and naming the selected member when one is proved. */
+function readOptions({ signal, expectedMemberId }: RequestOptions) {
+  return {
+    ...(expectedMemberId ? { headers: { [EXPECTED_MEMBER_HEADER]: expectedMemberId } } : {}),
+    init: { ...NO_STORE, signal },
+  };
+}
 
 /** Reads an opaque keyset cursor from a response body; anything but null or a valid token is rejected. */
 function parseCursor(body: unknown) {
@@ -29,15 +38,22 @@ export async function searchInboxConversations(
   client: ApiClient,
   workspaceId: string,
   request: InboxConversationSearchRequest,
-  { signal }: RequestOptions = {}
+  options: RequestOptions = {}
 ): Promise<InboxConversationsPage> {
   const json = inboxConversationSearchRequestSchema.parse(request);
   const response = await client.api.workspaces[':workspaceId'].inbox.search.$post(
     { param: { workspaceId }, json },
-    { init: { ...NO_STORE, signal } }
+    readOptions(options)
   );
   if (!response.ok) throw await toApiError(response);
-  return inboxConversationsPageSchema.parse(await response.json());
+  const page = inboxConversationsPageSchema.parse(await response.json());
+  // A page that names another member than the one selected is refused like the server's own not-found.
+  if (
+    options.expectedMemberId &&
+    page.counts.currentMemberId.toLowerCase() !== options.expectedMemberId.toLowerCase()
+  )
+    throw new ApiError(404, 'workspace_not_found', 'Workspace not found.');
+  return page;
 }
 
 /** Reads one conversation's detail; a conversation outside the workspace is the same 404 as a missing one. */
@@ -45,11 +61,11 @@ export async function getInboxConversation(
   client: ApiClient,
   workspaceId: string,
   conversationId: string,
-  { signal }: RequestOptions = {}
+  options: RequestOptions = {}
 ): Promise<InboxConversationDetail> {
   const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
     ':conversationId'
-  ].$get({ param: { workspaceId, conversationId } }, { init: { ...NO_STORE, signal } });
+  ].$get({ param: { workspaceId, conversationId } }, readOptions(options));
   if (!response.ok) throw await toApiError(response);
   return inboxConversationDetailSchema.parse(await response.json());
 }
@@ -60,13 +76,13 @@ export async function listInboxTimeline(
   workspaceId: string,
   conversationId: string,
   { cursor, limit }: { cursor?: string; limit: number },
-  { signal }: RequestOptions = {}
+  options: RequestOptions = {}
 ): Promise<TimelinePage> {
   const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
     ':conversationId'
   ].timeline.$get(
     { param: { workspaceId, conversationId }, query: { limit: String(limit), cursor } },
-    { init: { ...NO_STORE, signal } }
+    readOptions(options)
   );
   if (!response.ok) throw await toApiError(response);
   const body: unknown = await response.json();
@@ -82,13 +98,47 @@ export async function markInboxConversationRead(
   client: ApiClient,
   workspaceId: string,
   conversationId: string,
-  { throughMessageId }: MarkReadInput
+  { throughMessageId }: MarkReadInput,
+  options: RequestOptions = {}
 ): Promise<void> {
   const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
     ':conversationId'
-  ].read.$post({
-    param: { workspaceId, conversationId },
-    json: { source: 'open', throughMessageId },
-  });
+  ].read.$post(
+    {
+      param: { workspaceId, conversationId },
+      json: { source: 'open', throughMessageId },
+    },
+    readOptions(options)
+  );
+  if (!response.ok) throw await toApiError(response);
+}
+
+/** Resolves or reopens a conversation. The server checks the live session actor again and owns what the status means. */
+export async function setInboxConversationStatus(
+  client: ApiClient,
+  workspaceId: string,
+  conversationId: string,
+  status: 'open' | 'resolved',
+  options: RequestOptions = {}
+): Promise<void> {
+  const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
+    ':conversationId'
+  ].status.$post(
+    { param: { workspaceId, conversationId }, json: { status } },
+    readOptions(options)
+  );
+  if (!response.ok) throw await toApiError(response);
+}
+
+/** Marks a conversation unread for this seller; the server keeps the mark until the seller reads it again. */
+export async function markInboxConversationUnread(
+  client: ApiClient,
+  workspaceId: string,
+  conversationId: string,
+  options: RequestOptions = {}
+): Promise<void> {
+  const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
+    ':conversationId'
+  ].unread.$post({ param: { workspaceId, conversationId } }, readOptions(options));
   if (!response.ok) throw await toApiError(response);
 }

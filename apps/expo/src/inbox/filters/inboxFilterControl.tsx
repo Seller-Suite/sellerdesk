@@ -14,9 +14,11 @@ import type { useInboxFilters } from './useInboxFilters';
 export function InboxFilterControl({
   filters,
   roster,
+  datesOnly = false,
 }: {
   filters: ReturnType<typeof useInboxFilters>;
   roster?: InboxChannelRosterView;
+  datesOnly?: boolean;
 }) {
   const { applied, sheetSession, activeCount, open, close, apply, reset } = filters;
   const fromLabel = applied.from ? INBOX_FILTER_STRINGS.chipFrom(applied.from) : undefined;
@@ -47,9 +49,16 @@ export function InboxFilterControl({
         onApply={(value, stillValid) =>
           sheetSession !== null && apply(sheetSession, value, stillValid)
         }
-        onReset={() => sheetSession !== null && reset(sheetSession)}
+        onReset={() => {
+          if (sheetSession === null) return;
+          // Without a current roster, reset only dates; the applied channel is carried.
+          if (datesOnly) apply(sheetSession, { channelId: applied.channelId });
+          else reset(sheetSession);
+        }}
         onClose={() => sheetSession !== null && close(sheetSession)}
         roster={roster}
+        editor={filters.editor}
+        isOpeningCurrent={filters.isCurrent}
       />
     </View>
   );

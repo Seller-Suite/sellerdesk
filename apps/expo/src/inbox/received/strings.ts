@@ -4,6 +4,7 @@ export const receivedStrings = {
   loadingInbox: 'Loading conversations',
   sessionUnconfirmed:
     'We could not confirm your session, so the inbox is hidden. Reload to try again.',
+  memberProofFailed: 'We could not confirm your access to this inbox. Try again.',
   noAccess: 'You do not have access to the inbox in this workspace.',
   listError: 'Could not load conversations.',
   conversationTitle: 'Conversation',
@@ -49,10 +50,15 @@ export const receivedStrings = {
   windowExpired: 'The 24-hour reply window has closed.',
   deliveryFailed: 'Not delivered',
   activity: 'Conversation activity',
+  actionsLabel: 'Conversation actions',
+  resolve: 'Resolve',
+  reopen: 'Reopen',
+  markUnread: 'Mark unread',
+  actionFailed: 'Could not update this conversation. Try again.',
   needsAction: 'Needs action',
   resolved: 'Resolved',
   unreadCount: (count: number) => `${count} unread`,
-  conversationLabel: (name: string, preview: string, unread: number) =>
-    `${name}${unread > 0 ? `, ${unread} unread` : ''}${preview ? `, ${preview}` : ''}`,
+  conversationLabel: (name: string, preview: string, unread: number, needsAction = false) =>
+    `${name}${unread > 0 ? `, ${unread} unread` : ''}${needsAction ? ', needs action' : ''}${preview ? `, ${preview}` : ''}`,
   channelLabel: { whatsapp: 'WhatsApp', instagram: 'Instagram' },
 } as const;

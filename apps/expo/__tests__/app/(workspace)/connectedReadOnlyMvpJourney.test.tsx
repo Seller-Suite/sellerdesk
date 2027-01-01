@@ -1,3 +1,5 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
+import { RootSessionDispatchProvider } from '@/auth/rootSessionDispatch';
 // Synthetic mounted route acceptance for the missing customer → existing order → Inbox journey.
 // The existing readOnlyJourney suite covers the full Orders/fulfilment/payment/catalog/inventory flow;
 // this suite joins those read surfaces to actual workspace-list/selection ownership and private customer/chat reads.
@@ -15,6 +17,7 @@ import {
   timelineItemSchema,
   WindowState,
   WorkspaceRole,
+  workspaceWriteCapabilitiesSchema,
   type WorkspaceListItem,
 } from '@repo/contracts';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
@@ -145,10 +148,27 @@ let storage: ReturnType<typeof createMemoryStorage>['storage'];
 let timelineHold: Promise<Response> | undefined;
 let listHold: Promise<Response> | undefined;
 let customerRefused: boolean;
+// When set, the server resolves this session to a different member than the one it proved, so every read naming the proved member is refused.
+let memberDrifted: boolean;
 const unexpected: string[] = [];
-const requests: { url: URL; method: string; cache?: RequestCache; body?: unknown }[] = [];
+const requests: {
+  url: URL;
+  method: string;
+  cache?: RequestCache;
+  body?: unknown;
+  expectedMember?: string;
+}[] = [];
 const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>();
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => mockSession,
+  readWorkspace: () => ({ isSelectionReady: false }),
+  readClient: () => client,
+});
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/lib/authClient', () => ({
   authClient: { useSession: () => mockSession, signOut: jest.fn() },
 }));
@@ -158,6 +178,7 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void | (() => void)) =>
     jest.requireActual<typeof import('react')>('react').useEffect(effect, [effect]),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
+  useNavigation: () => mockAuthority.navigation,
 }));
 // Shell navigation itself is represented by the test host, not a second mock of the workspace selection/auth logic.
 jest.mock('@/shell/shellHeader', () => ({ ShellHeader: () => null }));
@@ -190,7 +211,8 @@ async function serve(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(input instanceof Request ? input.url : String(input));
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
   const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-  requests.push({ url, method, cache: init?.cache, body });
+  const expectedMember = new Headers(init?.headers).get('x-expected-member-id') ?? undefined;
+  requests.push({ url, method, cache: init?.cache, body, expectedMember });
   if (url.pathname === '/api/workspaces' && method === 'GET')
     return reply(listWorkspacesResponseSchema.parse({ workspaces: WORKSPACES }));
   const prefix = `/api/workspaces/${ACME}/`;
@@ -223,6 +245,29 @@ async function serve(input: RequestInfo | URL, init?: RequestInit) {
           ],
           nextCursor: null,
         })
+      );
+    if (path === 'write-capabilities' && method === 'GET')
+      return reply(
+        workspaceWriteCapabilitiesSchema.parse({
+          workspaceId: ACME,
+          memberId: MEMBER,
+          currency: 'INR',
+          permissions: WORKSPACES[0]!.permissions,
+          canCreateOrder: false,
+          canCreateProduct: false,
+          canAdjustStock: false,
+        })
+      );
+    // A read that names a member other than the one the server resolved is the same not-found a non-member gets.
+    if (
+      path.startsWith('inbox/conversations') &&
+      method === 'GET' &&
+      memberDrifted &&
+      requests.at(-1)?.expectedMember
+    )
+      return reply(
+        { error: { code: 'workspace_not_found', message: 'Workspace not found.' } },
+        404
       );
     if (path === 'inbox/channels' && method === 'GET')
       return reply(
@@ -274,22 +319,25 @@ function Provider({ children }: PropsWithChildren) {
     mockSession.data?.session.userId === mockSession.data?.user.id &&
     mockSession.data?.user.id
   );
+  const root = mockAuthority.root();
   return (
-    <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-      <ToastProvider>
-        <QueryClientProvider client={queryClient}>
-          <ApiClientProvider client={client}>
-            <WorkspaceSelectionHostProvider
-              sessionId={mockSession.data?.session.id}
-              client={client}
-              isSettled={settled}
-            >
-              <WorkspaceReadHost>{children}</WorkspaceReadHost>
-            </WorkspaceSelectionHostProvider>
-          </ApiClientProvider>
-        </QueryClientProvider>
-      </ToastProvider>
-    </ThemeModeProvider>
+    <RootSessionDispatchProvider proof={root.proof} isCurrent={root.isCurrent}>
+      <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
+        <ToastProvider>
+          <QueryClientProvider client={queryClient}>
+            <ApiClientProvider client={client}>
+              <WorkspaceSelectionHostProvider
+                sessionId={mockSession.data?.session.id}
+                client={client}
+                isSettled={settled}
+              >
+                <WorkspaceReadHost>{children}</WorkspaceReadHost>
+              </WorkspaceSelectionHostProvider>
+            </ApiClientProvider>
+          </QueryClientProvider>
+        </ToastProvider>
+      </ThemeModeProvider>
+    </RootSessionDispatchProvider>
   );
 }
 function JourneyHost() {
@@ -342,6 +390,7 @@ beforeEach(() => {
   requests.length = unexpected.length = 0;
   timelineHold = listHold = undefined;
   customerRefused = false;
+  memberDrifted = false;
   mockSession = {
     data: { user: { id: USER }, session: { id: SESSION, userId: USER } },
     isPending: false,
@@ -401,6 +450,31 @@ describe.each([
     expect(await screen.findByText(PRIVATE_MESSAGE)).toBeOnTheScreen();
     expect(fromAcme(`inbox/conversations/${CONVERSATION}/timeline`)).toHaveLength(1);
     expect(requests.filter(({ url }) => url.pathname === '/api/workspaces')).toHaveLength(1);
+    // The member was proved once by the server, and every conversation read named exactly that member.
+    expect(fromAcme('write-capabilities')).toHaveLength(1);
+    const conversationReads = requests.filter(({ url }) =>
+      url.pathname.startsWith(`/api/workspaces/${ACME}/inbox/conversations`)
+    );
+    expect(conversationReads.length).toBeGreaterThanOrEqual(3);
+    expect(conversationReads.map(({ expectedMember }) => expectedMember)).toEqual(
+      conversationReads.map(() => MEMBER)
+    );
+  });
+  it('shows nothing private once the server resolves this session to a different member than the one it proved', async () => {
+    await render(<JourneyHost />, { wrapper: Provider });
+    await customerButton();
+    await go('inbox');
+    await conversationRow();
+    await openThread();
+    expect(await screen.findByText(PRIVATE_MESSAGE)).toBeOnTheScreen();
+    memberDrifted = true;
+    // On a narrow screen the open thread hides the list, so go back to it before refreshing.
+    const back = screen.queryByRole('button', { name: 'Back to conversations' });
+    if (back) await fireEvent.press(back);
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByTestId('inbox-access-changed')).toBeOnTheScreen();
+    expect(screen.queryByText(PRIVATE_MESSAGE)).toBeNull();
+    expect(screen.queryByText(PRIVATE_PREVIEW)).toBeNull();
   });
   it('drops held prior-tenant timeline after a real selection switch and reads fresh when the authorized workspace returns', async () => {
     await render(<JourneyHost />, { wrapper: Provider });

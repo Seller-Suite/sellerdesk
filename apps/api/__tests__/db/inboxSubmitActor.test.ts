@@ -581,10 +581,26 @@ describe('marking a thread read is bound to the same actor', () => {
     await readBy(t);
     expect(await readRows()).toHaveLength(1);
     await expect(
-      command(t.workspaceId, test.db, t.memberId, t.conversationId, 'read')
+      command(
+        t.workspaceId,
+        test.db,
+        t.memberId,
+        t.conversationId,
+        'read',
+        undefined,
+        undefined as never
+      )
     ).rejects.toThrow('forbidden');
     await expect(
-      command(t.workspaceId, test.db, t.memberId, t.conversationId, 'arrival')
+      command(
+        t.workspaceId,
+        test.db,
+        t.memberId,
+        t.conversationId,
+        'arrival',
+        undefined,
+        undefined as never
+      )
     ).rejects.toThrow('forbidden');
   });
 

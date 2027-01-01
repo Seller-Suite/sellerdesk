@@ -15,6 +15,7 @@ import {
   useInboxRefreshCoordinator,
   useInboxRefreshTarget,
 } from '../lifecycle/inboxRefreshBoundary';
+import { withInboxRequestSignal } from '../received/requestSignal';
 import { searchInboxConversations } from '../received/api';
 import { isRefusalError } from '../received/visit';
 
@@ -40,6 +41,8 @@ export type InboxConversationListParams = {
   searchGeneration: number;
   filters: InboxFilterValue;
   generation: number;
+  /** The member this session was proved to be in the workspace; every read names it and an answer for another member is refused. */
+  expectedMemberId?: string;
 };
 
 /** What the query cache holds for one key right now, read at the moment a callback runs. */
@@ -81,6 +84,7 @@ export function useInboxConversationList({
   searchGeneration,
   filters,
   generation,
+  expectedMemberId,
 }: InboxConversationListParams) {
   const queryClient = useQueryClient();
   const lifecycle = useInboxRefreshCoordinator();
@@ -152,15 +156,15 @@ export function useInboxConversationList({
     if (!isLive()) throw new StaleInboxReadError();
     try {
       // A search goes only through the POST body helper; the GET list never carries a term.
-      const page =
+      const page = await withInboxRequestSignal(signal, visit.signal, (requestSignal) =>
         search === undefined
-          ? await listInboxConversations(
+          ? listInboxConversations(
               client,
               workspaceId,
               { limit: INBOX_LIST_PAGE_SIZE, cursor: pageParam, tab, channelId, from, to },
-              { signal }
+              { signal: requestSignal, expectedMemberId }
             )
-          : await searchInboxConversations(
+          : searchInboxConversations(
               client,
               workspaceId,
               {
@@ -172,8 +176,9 @@ export function useInboxConversationList({
                 from,
                 to,
               },
-              { signal }
-            );
+              { signal: requestSignal, expectedMemberId }
+            )
+      );
       // A late success from a retired read is dropped before it can touch rows or the member binding.
       if (!isLive()) throw new StaleInboxReadError();
       // Rows must belong to the chosen channel as well as the server-verified workspace.

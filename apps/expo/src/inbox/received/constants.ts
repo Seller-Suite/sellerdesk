@@ -16,3 +16,9 @@ export const INBOX_TABS = [
 
 // Roots of every inbox query key, so one prefix invalidates a workspace's inbox.
 export const INBOX_QUERY_ROOT = 'inbox';
+
+// Root of the member proof's cache key. It is deliberately not the inbox root, so a brief outage that purges the inbox cache keeps the proof.
+export const MEMBER_PROOF_QUERY_ROOT = 'inbox-member-proof';
+
+// Request header naming the member this session was proved to be; the server refuses a read for any other member.
+export const EXPECTED_MEMBER_HEADER = 'X-Expected-Member-Id';
