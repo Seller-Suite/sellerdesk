@@ -198,3 +198,237 @@ it('preserves a retired browser 401 without invoking its captured session rechec
   expect(recheck).not.toHaveBeenCalled();
   expect(decode).not.toHaveBeenCalled();
 });
+
+describe('exact tag opening and outcome rejection paths', () => {
+  it('rejects invalid opening ids, empty sessions, foreign clients and aborted attempts before fetch', async () => {
+    const h = harness(Response.json(baseResponse));
+    const other = harness(Response.json(baseResponse));
+    for (const invalid of [
+      { ...h.opening, workspaceId: 'invalid' },
+      { ...h.opening, userId: 'invalid' },
+      { ...h.opening, memberId: 'invalid' },
+      { ...h.opening, customerId: 'invalid' },
+    ]) {
+      await expect(readCustomerTagPage(h.client, invalid, () => true)).rejects.toThrow(
+        'Invalid customer tag opening.'
+      );
+    }
+    for (const retired of [
+      { ...h.opening, client: other.client },
+      { ...h.opening, sessionId: '' },
+    ]) {
+      await expect(readCustomerTagPage(h.client, retired, () => true)).rejects.toBeInstanceOf(
+        CustomerTagOpeningRetiredError
+      );
+    }
+    const abort = new AbortController();
+    abort.abort();
+    await expect(
+      readCustomerTagPage(h.client, h.opening, () => true, undefined, abort.signal)
+    ).rejects.toBeInstanceOf(CustomerTagOpeningRetiredError);
+    expect(h.observed).toHaveLength(0);
+    expect(other.observed).toHaveLength(0);
+  });
+
+  it('preserves a current native refusal with exactly one unauthorized recheck and no replay', async () => {
+    const recheck = jest.fn();
+    const fetchMock = jest.fn(async () =>
+      Response.json({ error: { code: 'unauthorized', message: 'Sign in again' } }, { status: 401 })
+    );
+    const client = createCustomerTagsClient('https://api.example.test', {
+      fetch: fetchMock,
+      auth: {
+        usesBrowserCookies: false,
+        getCookie: async () => 'session=TEST',
+        onUnauthorized: recheck,
+      },
+    });
+    const opening = Object.freeze({ client, ...actor, customerId, sessionId: 'session' });
+    await expect(readCustomerTagPage(client, opening, () => true)).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+      message: 'Sign in again',
+    });
+    expect(recheck).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a current transport failure without replay', async () => {
+    const networkError = new Error('network unavailable');
+    const fetchMock = jest.fn(async () => {
+      throw networkError;
+    });
+    const client = createCustomerTagsClient('https://api.example.test', { fetch: fetchMock });
+    const opening = Object.freeze({ client, ...actor, customerId, sessionId: 'session' });
+    await expect(readCustomerTagPage(client, opening, () => true)).rejects.toBe(networkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects retired non-refusal bodies without decoding', async () => {
+    let current = true;
+    const response = Response.json(baseResponse);
+    const decode = jest.spyOn(response, 'json');
+    const client = createCustomerTagsClient('https://api.example.test', {
+      fetch: async () => {
+        current = false;
+        return response;
+      },
+    });
+    const opening = Object.freeze({ client, ...actor, customerId, sessionId: 'session' });
+    await expect(readCustomerTagPage(client, opening, () => current)).rejects.toBeInstanceOf(
+      CustomerTagOpeningRetiredError
+    );
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unexpected successful status and malformed current body', async () => {
+    const status = harness(Response.json(baseResponse, { status: 201 }));
+    await expect(readCustomerTagPage(status.client, status.opening, () => true)).rejects.toThrow(
+      'Unexpected customer tag response.'
+    );
+    const malformed = harness(new Response('not json'));
+    await expect(
+      readCustomerTagPage(malformed.client, malformed.opening, () => true)
+    ).rejects.toThrow('Invalid customer tag response.');
+    expect(status.observed).toHaveLength(1);
+    expect(malformed.observed).toHaveLength(1);
+  });
+
+  it.each([401, 403, 404, 409])(
+    'does not expose a private error body decoded after retirement (status %i)',
+    async (status) => {
+      let current = true;
+      let release!: (body: unknown) => void;
+      let reached!: () => void;
+      const decoding = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const response = new Response(null, { status });
+      response.json = jest.fn(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+            reached();
+          })
+      );
+      const client = createCustomerTagsClient('https://api.example.test', {
+        fetch: async () => response,
+      });
+      const opening = Object.freeze({ client, ...actor, customerId, sessionId: 'session' });
+      const pending = readCustomerTagPage(client, opening, () => current);
+      await decoding;
+      current = false;
+      release({ error: { code: 'private_error', message: 'PRIVATE' } });
+      if (status === 409) {
+        await expect(pending).rejects.toBeInstanceOf(CustomerTagOpeningRetiredError);
+      } else {
+        await expect(pending).rejects.toMatchObject({
+          status,
+          code: 'unknown_error',
+          message: 'Request failed',
+        });
+      }
+    }
+  );
+
+  it.each([
+    { ...actor, workspaceId: uuid(9) },
+    { ...actor, memberId: uuid(9) },
+  ])('rejects a page with a foreign workspace or member', async (foreignActor) => {
+    const h = harness(Response.json({ actor: foreignActor, items: [tag], nextCursor: null }));
+    await expect(readWorkspaceTagPage(h.client, h.opening, () => true)).rejects.toThrow(
+      'Unexpected customer tag actor.'
+    );
+    expect(h.observed).toHaveLength(1);
+  });
+
+  it('rejects an assigned page attesting another customer', async () => {
+    const h = harness(
+      Response.json({
+        actor,
+        customerId: uuid(9),
+        customerVersion: 1,
+        items: [tag],
+        nextCursor: null,
+      })
+    );
+    await expect(readCustomerTagPage(h.client, h.opening, () => true)).rejects.toThrow(
+      'Unexpected customer tag customer.'
+    );
+    expect(h.observed).toHaveLength(1);
+  });
+
+  it('accepts exact existing-tag no-op without advancing version, but rejects mismatched receipts', async () => {
+    const input = { expectedCustomerVersion: 1, tag: { kind: 'existing' as const, tagId: tag.id } };
+    const noop = { ...baseResponse, changed: false, customerVersion: 1 };
+    const h = harness(Response.json(noop));
+    expect(await addCustomerTagLink(h.client, h.opening, () => true, input)).toEqual(noop);
+    expect(await h.observed[0]!.json()).toEqual(input);
+    for (const invalid of [
+      { ...noop, tag: { ...tag, id: uuid(9) } },
+      { ...noop, customerVersion: 2 },
+    ]) {
+      const other = harness(Response.json(invalid));
+      await expect(
+        addCustomerTagLink(other.client, other.opening, () => true, input)
+      ).rejects.toThrow();
+      expect(other.observed).toHaveLength(1);
+    }
+  });
+
+  it('rejects a removal receipt for another tag instead of inferring success', async () => {
+    const h = harness(
+      Response.json({ ...baseResponse, state: 'unlinked', tag: { ...tag, id: uuid(9) } })
+    );
+    await expect(
+      removeCustomerTagLink(h.client, h.opening, () => true, tag.id, {
+        expectedCustomerVersion: 1,
+      })
+    ).rejects.toThrow('Unexpected removed tag.');
+    expect(h.observed).toHaveLength(1);
+  });
+
+  it('honors an upstream authority refusal before native credentials or transport', async () => {
+    const getCookie = jest.fn(async () => 'session=TEST');
+    const fetchMock = jest.fn(async () => Response.json(baseResponse));
+    const client = createCustomerTagsClient('https://api.example.test', {
+      fetch: fetchMock,
+      auth: {
+        usesBrowserCookies: false,
+        getCookie,
+        captureRequestCurrent: () => () => false,
+      },
+    });
+    const opening = Object.freeze({ client, ...actor, customerId, sessionId: 'session' });
+    await expect(readCustomerTagPage(client, opening, () => true)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(getCookie).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['workspaceId', 'userId', 'memberId', 'customerId', 'sessionId'] as const)(
+    'does not dispatch when the captured %s changes during credential lookup',
+    async (key) => {
+      let release!: (cookie: string) => void;
+      let reached!: () => void;
+      const lookup = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const h = harness(Response.json(baseResponse), {
+        getCookie: () =>
+          new Promise<string>((resolve) => {
+            release = resolve;
+            reached();
+          }),
+      });
+      const mutableOpening = { ...h.opening };
+      const pending = readCustomerTagPage(h.client, mutableOpening, () => true);
+      await lookup;
+      mutableOpening[key] = uuid(9);
+      release('session=TEST');
+      await expect(pending).rejects.toBeInstanceOf(CustomerTagOpeningRetiredError);
+      expect(h.observed).toHaveLength(0);
+    }
+  );
+});
