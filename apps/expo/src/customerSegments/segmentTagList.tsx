@@ -13,6 +13,7 @@ type Props = {
   failure: CustomerSegmentFailureKind | null;
   items: readonly Tag[];
   hasMore: boolean;
+  limited: boolean;
   loadingMore: boolean;
   selectedTagId: string | null;
   onRetry: () => void;
@@ -26,6 +27,7 @@ export function SegmentTagList({
   failure,
   items,
   hasMore,
+  limited,
   loadingMore,
   selectedTagId,
   onRetry,
@@ -79,6 +81,11 @@ export function SegmentTagList({
               failedMessage={CUSTOMER_SEGMENT_MESSAGES.tagsFailed}
               onRetry={onLoadMore}
             />
+          ) : null}
+          {limited && !failure ? (
+            <Text accessibilityLiveRegion="polite" variant="caption">
+              {CUSTOMER_SEGMENT_MESSAGES.limited}
+            </Text>
           ) : null}
           {hasMore && !failure ? (
             <Button

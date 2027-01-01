@@ -76,6 +76,7 @@ function segments(
       scope={scope}
       ready={options.ready ?? true}
       reader={reader}
+      access={{ epoch: 0, isCurrent: () => true }}
       onAccessLost={options.onAccessLost}
     />
   );

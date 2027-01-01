@@ -14,11 +14,14 @@ const member = { customerId: id, displayName: 'TEST-ONLY Customer', phoneLast4: 
 
 /** Returns whether the search body parses. */
 const searchOk = (body: Record<string, unknown>) =>
-  customerSegmentSearchBodySchema.safeParse(body).success;
+  customerSegmentSearchBodySchema.safeParse({ expectedMemberId: id, ...body }).success;
 
 describe('customer segmentation bodies', () => {
   it('requires one tag id and trims the explicit search', () => {
-    expect(customerSegmentSearchBodySchema.parse({ tagId: id, search: '  abc  ' })).toEqual({
+    expect(
+      customerSegmentSearchBodySchema.parse({ expectedMemberId: id, tagId: id, search: '  abc  ' })
+    ).toEqual({
+      expectedMemberId: id,
       tagId: id,
       search: 'abc',
     });
@@ -31,7 +34,9 @@ describe('customer segmentation bodies', () => {
     expect(searchOk({ tagId: id, tagIds: [id] })).toBe(false);
     expect(searchOk({ tagId: id, match: 'any' })).toBe(false);
     expect(searchOk({ tagId: id, search: 'ab\u0000c' })).toBe(false);
-    expect(customerSegmentTagsBodySchema.safeParse({ tagId: id }).success).toBe(false);
+    expect(
+      customerSegmentTagsBodySchema.safeParse({ expectedMemberId: id, tagId: id }).success
+    ).toBe(false);
   });
 
   it('counts the search in Unicode code points, not UTF-16 units', () => {
@@ -47,8 +52,15 @@ describe('customer segmentation bodies', () => {
     expect(searchOk({ tagId: id, cursor: `${longest}A` })).toBe(false);
     expect(searchOk({ tagId: id, cursor: 'a b' })).toBe(false);
     const tagCursor = 'A'.repeat(CUSTOMER_SEGMENT_TAG_CURSOR_MAX_LENGTH + 1);
-    expect(customerSegmentTagsBodySchema.safeParse({ cursor: tagCursor }).success).toBe(false);
-    expect(customerSegmentTagsBodySchema.parse({})).toEqual({});
+    expect(
+      customerSegmentTagsBodySchema.safeParse({ expectedMemberId: id, cursor: tagCursor }).success
+    ).toBe(false);
+    expect(customerSegmentTagsBodySchema.parse({ expectedMemberId: id })).toEqual({
+      expectedMemberId: id,
+    });
+    expect(customerSegmentTagsBodySchema.safeParse({}).success).toBe(false);
+    expect(customerSegmentSearchBodySchema.safeParse({ tagId: id }).success).toBe(false);
+    expect(searchOk({ expectedMemberId: 'not-a-uuid', tagId: id })).toBe(false);
   });
 });
 

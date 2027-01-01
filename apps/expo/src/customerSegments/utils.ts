@@ -59,6 +59,7 @@ export function customerSegmentScopeKey(scope: CustomerSegmentScope) {
     scope.clientRevision,
     scope.workspaceId,
     [...scope.permissions].sort().join(','),
+    scope.memberId,
   ] as const;
 }
 

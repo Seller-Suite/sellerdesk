@@ -46,11 +46,14 @@ const cursorText = (max: number) =>
 
 /** Lists one page of the workspace's existing tags, ordered by name then id; name order is the database collation's, and the id breaks ties. */
 export const customerSegmentTagsBodySchema = z.strictObject({
+  // Exact previously proved membership; the server compares it to the current authenticated member.
+  expectedMemberId: z.uuid(),
   cursor: cursorText(CUSTOMER_SEGMENT_TAG_CURSOR_MAX_LENGTH).optional(),
 });
 
 /** One selected existing tag, optionally the directory's explicit search, and a cursor bound to that tag. */
 export const customerSegmentSearchBodySchema = z.strictObject({
+  expectedMemberId: z.uuid(),
   tagId: z.uuid(),
   search: customerDirectoryListBodySchema.shape.search,
   cursor: cursorText(CUSTOMER_SEGMENT_CURSOR_MAX_LENGTH).optional(),

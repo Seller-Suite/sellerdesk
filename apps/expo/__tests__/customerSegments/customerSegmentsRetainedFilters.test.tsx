@@ -106,6 +106,7 @@ async function renderSegments(onAccessLost?: () => void) {
       scope={TEST_SEGMENT_SCOPE}
       ready
       reader={reader}
+      access={{ epoch: 0, isCurrent: () => true }}
       onAccessLost={onAccessLost}
     />,
     { wrapper: Wrapper }
@@ -202,6 +203,29 @@ async function useDesktopWidth() {
     ReactNative.Dimensions.set({ window: { width: 1280, height: 800, scale: 1, fontScale: 1 } });
   });
 }
+
+describe('event-time tag row authority', () => {
+  it('rejects a retained loaded tag when a head/background refetch has started, even before render', async () => {
+    await renderSegments();
+    await screen.findByRole('button', VIP_ROW);
+    const stale = latestSelectTag();
+    const waiting = deferRead();
+    listTags.mockReturnValueOnce(waiting.promise);
+    const tagsQuery = client
+      .getQueryCache()
+      .findAll({ queryKey: ['customer-segments'] })
+      .find((query) => query.queryKey.includes('tags'))!;
+    await act(async () => {
+      void client.refetchQueries({ queryKey: tagsQuery.queryKey, exact: true });
+      stale(TEST_TAG_ID);
+    });
+    expect(searchSegment).not.toHaveBeenCalled();
+    await act(async () => waiting.reject(new Error('TEST-ONLY head refetch failed')));
+    await screen.findByText('Could not load tags.');
+    await act(async () => stale(TEST_TAG_ID));
+    expect(searchSegment).not.toHaveBeenCalled();
+  });
+});
 
 describe('retained search form callbacks', () => {
   it('does nothing when a submit retained from draft A runs after draft B was typed', async () => {

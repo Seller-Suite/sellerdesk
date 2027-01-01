@@ -76,7 +76,7 @@ describe('searchCustomerSegment statements', () => {
     ]);
     const page = await searchCustomerSegment(harness.db, {
       ...caller,
-      body: { tagId: TAG_ID.toUpperCase(), search: 'alice' },
+      body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID.toUpperCase(), search: 'alice' },
     });
     expect(page).toEqual({
       tag: { tagId: TAG_ID, name: 'TEST-ONLY VIP' },
@@ -115,7 +115,10 @@ describe('searchCustomerSegment statements', () => {
       [{ matchingCount: 0 }],
       [],
     ]);
-    await searchCustomerSegment(harness.db, { ...caller, body: { tagId: TAG_ID } });
+    await searchCustomerSegment(harness.db, {
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID },
+    });
     const text = harness.statements.map((statement) => statement.sql).join('\n');
     for (const forbidden of [
       '"orders"',
@@ -140,7 +143,10 @@ describe('searchCustomerSegment statements', () => {
     ]);
     const name = '\uFEFFAlice';
     const cursor = encodeSegmentCursor(TAG_ID, name, CUSTOMER_ID);
-    await searchCustomerSegment(harness.db, { ...caller, body: { tagId: TAG_ID, cursor } });
+    await searchCustomerSegment(harness.db, {
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID, cursor },
+    });
     expect(harness.statements[3]!.params).toContain(name);
     await harness.close();
   });
@@ -153,7 +159,10 @@ describe('searchCustomerSegment statements', () => {
       [member],
     ]);
     const cursor = encodeSegmentCursor(TAG_ID, 'TEST-ONLY 😀😀😀', CUSTOMER_ID);
-    await searchCustomerSegment(harness.db, { ...caller, body: { tagId: TAG_ID, cursor } });
+    await searchCustomerSegment(harness.db, {
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID, cursor },
+    });
     const rows = harness.statements[3]!;
     expect(rows.sql).toContain('("customers"."display_name", "customers"."id") > ($');
     expect(rows.params).toEqual(expect.arrayContaining(['TEST-ONLY 😀😀😀', CUSTOMER_ID]));
@@ -174,7 +183,10 @@ describe('searchCustomerSegment statements', () => {
       [{ matchingCount: full.length }],
       full,
     ]);
-    const page = await searchCustomerSegment(harness.db, { ...caller, body: { tagId: TAG_ID } });
+    const page = await searchCustomerSegment(harness.db, {
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID },
+    });
     expect(page.items).toHaveLength(CUSTOMER_SEGMENT_PAGE_SIZE);
     expect(page.nextCursor).toBe(
       encodeSegmentCursor(
@@ -189,14 +201,28 @@ describe('searchCustomerSegment statements', () => {
   it('refuses before opening a transaction when the claim, body or cursor is unusable', async () => {
     const harness = recordingDatabase([]);
     const refusals: [Parameters<typeof searchCustomerSegment>[1], string][] = [
-      [{ ...caller, permissions: [], body: { tagId: TAG_ID } }, 'forbidden'],
-      [{ ...caller, workspaceId: 'nope', body: { tagId: TAG_ID } }, 'forbidden'],
-      [{ ...caller, body: { tagId: 'nope' } }, 'validation_failed'],
-      [{ ...caller, body: { tagId: TAG_ID, cursor: 'AAAA' } }, 'validation_failed'],
+      [{ ...caller, body: { expectedMemberId: OTHER_TAG_ID, tagId: TAG_ID } }, 'forbidden'],
+      [
+        { ...caller, permissions: [], body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID } },
+        'forbidden',
+      ],
+      [
+        { ...caller, workspaceId: 'nope', body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID } },
+        'forbidden',
+      ],
+      [{ ...caller, body: { expectedMemberId: MEMBER_ID, tagId: 'nope' } }, 'validation_failed'],
+      [
+        { ...caller, body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID, cursor: 'AAAA' } },
+        'validation_failed',
+      ],
       [
         {
           ...caller,
-          body: { tagId: OTHER_TAG_ID, cursor: encodeSegmentCursor(TAG_ID, 'x', CUSTOMER_ID) },
+          body: {
+            expectedMemberId: MEMBER_ID,
+            tagId: OTHER_TAG_ID,
+            cursor: encodeSegmentCursor(TAG_ID, 'x', CUSTOMER_ID),
+          },
         },
         'validation_failed',
       ],
@@ -214,14 +240,20 @@ describe('searchCustomerSegment statements', () => {
   it('refuses a missing live member and a tag outside the workspace without reading customers', async () => {
     const gone = recordingDatabase([[]]);
     await expect(
-      searchCustomerSegment(gone.db, { ...caller, body: { tagId: TAG_ID } })
+      searchCustomerSegment(gone.db, {
+        ...caller,
+        body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID },
+      })
     ).rejects.toEqual(new CustomerSegmentError('forbidden'));
     expect(gone.statements).toHaveLength(1);
     await gone.close();
 
     const missingTag = recordingDatabase([AGENT_ROW, []]);
     await expect(
-      searchCustomerSegment(missingTag.db, { ...caller, body: { tagId: TAG_ID } })
+      searchCustomerSegment(missingTag.db, {
+        ...caller,
+        body: { expectedMemberId: MEMBER_ID, tagId: TAG_ID },
+      })
     ).rejects.toEqual(new CustomerSegmentError('not_found'));
     expect(missingTag.statements).toHaveLength(2);
     await missingTag.close();
@@ -238,7 +270,10 @@ describe('listCustomerSegmentTags statements', () => {
       ],
       [{ tagId: TAG_ID, customerCount: 3 }],
     ]);
-    const page = await listCustomerSegmentTags(harness.db, { ...caller, body: {} });
+    const page = await listCustomerSegmentTags(harness.db, {
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID },
+    });
     expect(page).toEqual({
       items: [
         { tagId: TAG_ID, name: 'TEST-ONLY VIP', customerCount: 3 },
@@ -262,7 +297,9 @@ describe('listCustomerSegmentTags statements', () => {
 
   it('skips the count query for an empty page and emits a cursor only past a full page', async () => {
     const empty = recordingDatabase([AGENT_ROW, []]);
-    await expect(listCustomerSegmentTags(empty.db, { ...caller, body: {} })).resolves.toEqual({
+    await expect(
+      listCustomerSegmentTags(empty.db, { ...caller, body: { expectedMemberId: MEMBER_ID } })
+    ).resolves.toEqual({
       items: [],
       nextCursor: null,
     });
@@ -274,7 +311,10 @@ describe('listCustomerSegmentTags statements', () => {
       name: `TEST-ONLY 🏷️ ${index}`,
     }));
     const full = recordingDatabase([AGENT_ROW, rows, []]);
-    const page = await listCustomerSegmentTags(full.db, { ...caller, body: {} });
+    const page = await listCustomerSegmentTags(full.db, {
+      ...caller,
+      body: { expectedMemberId: MEMBER_ID },
+    });
     expect(page.items).toHaveLength(CUSTOMER_SEGMENT_TAG_PAGE_SIZE);
     const last = rows[CUSTOMER_SEGMENT_TAG_PAGE_SIZE - 1]!;
     expect(page.nextCursor).toBe(encodeTagCursor(last.name, last.tagId));
@@ -285,7 +325,7 @@ describe('listCustomerSegmentTags statements', () => {
     const harness = recordingDatabase([AGENT_ROW, []]);
     await listCustomerSegmentTags(harness.db, {
       ...caller,
-      body: { cursor: encodeTagCursor('TEST-ONLY 🏷️', TAG_ID) },
+      body: { expectedMemberId: MEMBER_ID, cursor: encodeTagCursor('TEST-ONLY 🏷️', TAG_ID) },
     });
     expect(harness.statements[1]!.sql).toContain('("tags"."name", "tags"."id") > ($');
     expect(harness.statements[1]!.params).toEqual(expect.arrayContaining(['TEST-ONLY 🏷️', TAG_ID]));
@@ -293,10 +333,20 @@ describe('listCustomerSegmentTags statements', () => {
 
     const refused = recordingDatabase([]);
     await expect(
-      listCustomerSegmentTags(refused.db, { ...caller, body: { cursor: 'AAAA' } })
+      listCustomerSegmentTags(refused.db, {
+        ...caller,
+        body: { expectedMemberId: MEMBER_ID, cursor: 'AAAA' },
+      })
     ).rejects.toMatchObject({ kind: 'validation_failed' });
     await expect(
-      listCustomerSegmentTags(refused.db, { ...caller, permissions: [], body: {} })
+      listCustomerSegmentTags(refused.db, { ...caller, body: { expectedMemberId: OTHER_TAG_ID } })
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    await expect(
+      listCustomerSegmentTags(refused.db, {
+        ...caller,
+        permissions: [],
+        body: { expectedMemberId: MEMBER_ID },
+      })
     ).rejects.toMatchObject({ kind: 'forbidden' });
     expect(refused.opened()).toBe(0);
     await refused.close();

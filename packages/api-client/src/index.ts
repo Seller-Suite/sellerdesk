@@ -114,4 +114,14 @@ export {
   type WhatsAppConnectStartOptions,
 } from './whatsappConnect';
 
+export {
+  ATTACHMENT_RESPONSE_MISMATCH_MESSAGE,
+  AttachmentResponseMismatchError,
+  createInboxAttachmentsClient,
+  getInboxAttachmentDownloadUrl,
+  getInboxAttachmentUploadReceipt,
+  type AttachmentRequestOptions,
+  type InboxAttachmentsClient,
+} from './inboxAttachments';
 export { listInboxChannelRoster } from './inboxChannelRoster';
+export * from './actorBoundReceiptHealth';
