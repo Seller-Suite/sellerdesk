@@ -31,6 +31,7 @@ import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext
 import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 
 import { buildWindow } from '../../utils/quickEditFixtures';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
 
 // Records every render's press handler per landing row, so a test can fire a callback an older render or an earlier visit retained.
@@ -75,6 +76,7 @@ let mockSession: TestSession;
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession,
+    $store: { atoms: { session: { get: () => mockSession, listen: () => () => undefined } } },
     signOut: jest.fn(),
     emailOtp: {
       sendVerificationOtp: jest.fn(),
@@ -317,6 +319,17 @@ function SessionWrapper({ children }: PropsWithChildren) {
   );
 }
 
+let rootSession: ReturnType<typeof createRootSessionProofFixture>;
+
+/** Adds the synthetic root session authority, read from the same session the SDK stand-in serves, around the workspace providers. */
+function RootedSessionWrapper({ children }: PropsWithChildren) {
+  return (
+    <rootSession.Wrapper>
+      <SessionWrapper>{children}</SessionWrapper>
+    </rootSession.Wrapper>
+  );
+}
+
 /** Mounts the host on one route inside the session providers. */
 async function openJourney(
   initial: RoutePath,
@@ -324,10 +337,11 @@ async function openJourney(
   withActorProof = true
 ) {
   initialWorkspaces = buildWorkspaces(role);
+  rootSession = createRootSessionProofFixture(() => mockSession);
   return await render(
     <JourneyHost initial={initial} navigated={navigated} withActorProof={withActorProof} />,
     {
-      wrapper: SessionWrapper,
+      wrapper: RootedSessionWrapper,
     }
   );
 }

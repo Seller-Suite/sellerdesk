@@ -31,6 +31,7 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { modalPropsAround } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
 
 jest.mock('expo-router', () => ({
@@ -53,6 +54,7 @@ let mockSession: TestSession;
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession,
+    $store: { atoms: { session: { get: () => mockSession, listen: () => () => undefined } } },
     signOut: jest.fn(),
     emailOtp: {
       sendVerificationOtp: jest.fn(),
@@ -312,9 +314,21 @@ function SessionWrapper({ children }: PropsWithChildren) {
   );
 }
 
+let rootSession: ReturnType<typeof createRootSessionProofFixture>;
+
+/** Adds the synthetic root session authority, read from the same session the SDK stand-in serves, around the workspace providers. */
+function RootedSessionWrapper({ children }: PropsWithChildren) {
+  return (
+    <rootSession.Wrapper>
+      <SessionWrapper>{children}</SessionWrapper>
+    </rootSession.Wrapper>
+  );
+}
+
 /** Mounts the host on one route inside the session providers. */
 async function openJourney(initial: RouteName) {
-  return render(<JourneyHost initial={initial} />, { wrapper: SessionWrapper });
+  rootSession = createRootSessionProofFixture(() => mockSession);
+  return render(<JourneyHost initial={initial} />, { wrapper: RootedSessionWrapper });
 }
 
 /** Finds a settings field by its visible label; a required field's label carries a trailing asterisk. */
