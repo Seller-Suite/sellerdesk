@@ -92,10 +92,12 @@ describe('describeAssignmentError', () => {
     expect(describeAssignmentError(new ApiError(409, code, 'Server text.'))).toContain(text);
   });
 
-  it('falls back to a retryable message for other API errors and unknown failures', () => {
+  it('reports uncertainty and requires a fresh assignment review for other API errors and unknown failures', () => {
     expect(describeAssignmentError(new ApiError(500, 'internal_error', 'x'))).toContain(
-      'not saved'
+      'could not verify'
     );
-    expect(describeAssignmentError(new TypeError('Network request failed'))).toContain('not saved');
+    expect(describeAssignmentError(new TypeError('Network request failed'))).toContain(
+      'could not verify'
+    );
   });
 });

@@ -1,5 +1,10 @@
 import type { InboxAssignmentAppType } from '@repo/api';
 import {
+  actorBoundAssignmentChangeRequestSchema,
+  actorBoundAssignmentChangeResponseSchema,
+  actorBoundAssignmentRequestSchema,
+  actorBoundAssignmentResponseSchema,
+  actorBoundAssignmentRosterResponseSchema,
   assignConversationResultSchema,
   conversationAssignmentSchema,
   isAssignableMemberRole,
@@ -14,7 +19,7 @@ import { hc } from 'hono/client';
 
 import { createAuthenticatedFetch } from './authenticatedFetch';
 import type { ApiClient, ApiClientOptions } from './client';
-import { toApiError } from './errors';
+import { ApiError, toApiError } from './errors';
 
 /** The typed Hono client for the conversation assignment routes. */
 export type InboxAssignmentClient = ReturnType<typeof hc<InboxAssignmentAppType>>;
@@ -122,4 +127,172 @@ export async function listAssignableMembers(
   }
   const { members } = workspaceMembersResponseSchema.parse(await response.json());
   return members.filter((member) => isAssignableMemberRole(member.role));
+}
+
+/** A staged assignment request is owned by exactly one canonical host opening. */
+export type ActorBoundAssignmentAttempt = Readonly<{
+  client: InboxAssignmentClient;
+  workspaceId: string;
+  conversationId: string;
+  memberId: string;
+  /** A synchronous live root, selection, conversation and capability/connection check. */
+  isCurrent: () => boolean;
+}>;
+
+export class AssignmentAttemptRetiredError extends Error {
+  constructor() {
+    super('Assignment opening retired.');
+    this.name = 'AssignmentAttemptRetiredError';
+  }
+}
+
+function createBoundGuard(
+  client: InboxAssignmentClient,
+  attempt: ActorBoundAssignmentAttempt,
+  signal?: AbortSignal
+) {
+  const expected = { ...attempt };
+  const live = () =>
+    client === expected.client &&
+    attempt.client === expected.client &&
+    attempt.workspaceId === expected.workspaceId &&
+    attempt.memberId === expected.memberId &&
+    attempt.conversationId === expected.conversationId &&
+    attempt.isCurrent === expected.isCurrent &&
+    !signal?.aborted &&
+    expected.isCurrent();
+  return { expected, live };
+}
+
+/** Never decode a retired body. A concrete late authorization refusal can still retire
+ * the original host's same-auth latch, without exposing its private body. */
+function retiredResponse(response: { status: number }): never {
+  if ([401, 403, 404].includes(response.status))
+    throw new ApiError(response.status, 'unknown_error', 'Request failed');
+  throw new AssignmentAttemptRetiredError();
+}
+
+async function guardedBoundResponse<T>(
+  response: { status: number; ok: boolean; json(): Promise<unknown> },
+  live: () => boolean,
+  schema: { parse(value: unknown): T }
+): Promise<T> {
+  if (!live()) retiredResponse(response);
+  if (!response.ok) {
+    let error: unknown;
+    try {
+      error = await toApiError(response);
+    } catch (thrown) {
+      error = thrown;
+    }
+    if (!live()) retiredResponse(response);
+    throw error;
+  }
+  if (response.status !== 200) throw new AssignmentResponseMismatchError();
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch (error) {
+    if (!live()) retiredResponse(response);
+    throw error;
+  }
+  if (!live()) retiredResponse(response);
+  const parsed = schema.parse(raw);
+  if (!live()) retiredResponse(response);
+  return parsed;
+}
+
+function assertAttestation(
+  attempt: ActorBoundAssignmentAttempt,
+  result: { workspaceId: string; memberId: string },
+  conversationId: string
+) {
+  if (
+    result.workspaceId.toLowerCase() !== attempt.workspaceId.toLowerCase() ||
+    result.memberId.toLowerCase() !== attempt.memberId.toLowerCase() ||
+    conversationId.toLowerCase() !== attempt.conversationId.toLowerCase()
+  )
+    throw new AssignmentResponseMismatchError();
+}
+
+export async function getActorBoundAssignment(
+  client: InboxAssignmentClient,
+  attempt: ActorBoundAssignmentAttempt,
+  { signal }: AssignmentRequestOptions = {}
+): Promise<ConversationAssignment> {
+  const { expected, live } = createBoundGuard(client, attempt, signal);
+  if (!live()) throw new AssignmentAttemptRetiredError();
+  const param = { workspaceId: expected.workspaceId, conversationId: expected.conversationId };
+  const json = actorBoundAssignmentRequestSchema.parse({ expectedMemberId: expected.memberId });
+  const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
+    ':conversationId'
+  ].assignment['actor-bound'].$post({ param, json }, { init: { signal, cache: 'no-store' } });
+  const result = await guardedBoundResponse(response, live, actorBoundAssignmentResponseSchema);
+  if (!live()) retiredResponse(response);
+  assertAttestation(expected, result, result.assignment.conversationId);
+  return result.assignment;
+}
+
+export async function listActorBoundAssignmentMembers(
+  client: InboxAssignmentClient,
+  attempt: ActorBoundAssignmentAttempt,
+  { signal }: AssignmentRequestOptions = {}
+): Promise<WorkspaceMember[]> {
+  const { expected, live } = createBoundGuard(client, attempt, signal);
+  if (!live()) throw new AssignmentAttemptRetiredError();
+  const param = { workspaceId: expected.workspaceId, conversationId: expected.conversationId };
+  const json = actorBoundAssignmentRequestSchema.parse({ expectedMemberId: expected.memberId });
+  const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
+    ':conversationId'
+  ].assignment['actor-bound-members'].$post(
+    { param, json },
+    { init: { signal, cache: 'no-store' } }
+  );
+  const result = await guardedBoundResponse(
+    response,
+    live,
+    actorBoundAssignmentRosterResponseSchema
+  );
+  if (!live()) retiredResponse(response);
+  assertAttestation(expected, result, result.conversationId);
+  if (!result.members.some((member) => member.id === expected.memberId))
+    throw new AssignmentResponseMismatchError();
+  return result.members.filter((member) => isAssignableMemberRole(member.role));
+}
+
+export async function changeActorBoundAssignment(
+  client: InboxAssignmentClient,
+  attempt: ActorBoundAssignmentAttempt,
+  input: AssignConversationInput,
+  { signal }: AssignmentRequestOptions = {}
+): Promise<AssignConversationResult> {
+  const { expected, live } = createBoundGuard(client, attempt, signal);
+  if (!live()) throw new AssignmentAttemptRetiredError();
+  const param = { workspaceId: expected.workspaceId, conversationId: expected.conversationId };
+  const json = actorBoundAssignmentChangeRequestSchema.parse({
+    ...input,
+    expectedMemberId: expected.memberId,
+  });
+  const response = await client.api.workspaces[':workspaceId'].inbox.conversations[
+    ':conversationId'
+  ].assignee['actor-bound'].$put({ param, json }, { init: { signal, cache: 'no-store' } });
+  const result = await guardedBoundResponse(
+    response,
+    live,
+    actorBoundAssignmentChangeResponseSchema
+  );
+  if (!live()) retiredResponse(response);
+  assertAttestation(expected, result, result.result.conversationId);
+  if (
+    !isAssignmentResultForRequest(
+      {
+        conversationId: expected.conversationId,
+        assigneeMemberId: json.assigneeMemberId,
+        expectedAssignmentRevision: json.expectedAssignmentRevision,
+      },
+      result.result
+    )
+  )
+    throw new AssignmentResponseMismatchError();
+  return result.result;
 }

@@ -22,6 +22,8 @@ type ChangeRequest = {
 };
 
 /** What the latest committed render shows; every press, retry and close is checked against it at the moment it acts. */
+type AmbiguousRecovery = { generation: number; assignmentUpdates: number; memberUpdates: number };
+
 type CommittedState = {
   generation: number;
   isOpen: boolean;
@@ -94,6 +96,8 @@ export function useConversationAssignment({
     accessLost: boolean;
   } | null>(null);
   const inFlight = useRef(false);
+  const recovery = useRef<AmbiguousRecovery | null>(null);
+  const [recoveryState, setRecoveryState] = useState<AmbiguousRecovery | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   // Reports whether a read started in `readGeneration` may still run or be used: the same committed opening, open, ready and not refused.
@@ -158,7 +162,20 @@ export function useConversationAssignment({
     isAssignmentRefusal(membersQuery.error);
   const canChange = ready && !accessLost && mayReply;
   const hasError = assignmentQuery.isError || membersQuery.isError;
-  const isRefreshing = assignmentQuery.isFetching || membersQuery.isFetching;
+  const recoveryPending = Boolean(
+    recoveryState &&
+    recoveryState.generation === generation &&
+    !(
+      assignmentQuery.isSuccess &&
+      membersQuery.isSuccess &&
+      assignmentQuery.fetchStatus === 'idle' &&
+      membersQuery.fetchStatus === 'idle' &&
+      (queryClient.getQueryState(assignmentKey)?.dataUpdateCount ?? 0) >
+        recoveryState.assignmentUpdates &&
+      (queryClient.getQueryState(membersKey)?.dataUpdateCount ?? 0) > recoveryState.memberUpdates
+    )
+  );
+  const isRefreshing = assignmentQuery.isFetching || membersQuery.isFetching || recoveryPending;
   const seen = assignmentQuery.data;
   // Nothing loaded is ever shown unless this very render is open, ready, coherent and unrefused: a cached roster or assignment can
   // outlive a readiness change by a render, and the layout effect that drops it runs only after that render was produced.
@@ -186,6 +203,15 @@ export function useConversationAssignment({
       rows,
     };
     live.current = { onChanged, onClose, accessLost };
+    // Clear the synchronous barrier only after a committed render has both fresh
+    // authoritative reads, or this generation has definitively retired.
+    if (
+      recovery.current &&
+      (recovery.current.generation !== generation ||
+        (recovery.current === recoveryState && !recoveryPending))
+    ) {
+      recovery.current = null;
+    }
   });
   useLayoutEffect(
     () => () => {
@@ -203,14 +229,26 @@ export function useConversationAssignment({
     queryClient.removeQueries({ queryKey: membersKey, exact: true });
   }, [queryClient, assignmentKey, membersKey]);
 
+  // Read the live query-core state as well as the last committed UI. A refetch
+  // can begin synchronously before its observer has committed isRefreshing.
+  const queriesSettled = () =>
+    [assignmentKey, membersKey].every((key) => {
+      const current = queryClient.getQueryState(key);
+      return (
+        current?.status === 'success' && current.fetchStatus === 'idle' && !current.isInvalidated
+      );
+    });
+
   // Reports whether a chosen row may still be sent right now: the same committed opening, open, ready, coherent, changeable, with the
   // revision and the row exactly as they were when it was chosen.
   const isChangeCurrent = (request: ChangeRequest) => {
     const latest = committed.current;
     if (!latest || !visit.isCurrent()) return false;
+    if (recovery.current?.generation === request.generation) return false;
     if (latest.generation !== request.generation || !latest.enabled || !latest.canChange)
       return false;
-    if (latest.accessLost || latest.hasError || latest.isRefreshing) return false;
+    if (latest.accessLost || latest.hasError || latest.isRefreshing || !queriesSettled())
+      return false;
     if (latest.revision !== request.expectedAssignmentRevision) return false;
     return latest.rows.some(
       (row) =>
@@ -253,6 +291,24 @@ export function useConversationAssignment({
         !state.isRefreshing &&
         state.revision !== null;
       if (isCoherentOpening) {
+        if (!queriesSettled()) {
+          void queryClient.invalidateQueries({ queryKey: assignmentKey, exact: true });
+          return;
+        }
+        // A delayed successful change may be older than a read already committed
+        // by another writer. Never regress the authoritative revision or close
+        // as if the returned assignee were still current.
+        const current = queryClient.getQueryData<ConversationAssignment>(assignmentKey);
+        if (
+          (state.revision !== null && state.revision > result.assignmentRevision) ||
+          (current &&
+            (current.assignmentRevision > result.assignmentRevision ||
+              (current.assignmentRevision === result.assignmentRevision &&
+                current.assigneeMemberId !== result.assigneeMemberId)))
+        ) {
+          void queryClient.invalidateQueries({ queryKey: assignmentKey, exact: true });
+          return;
+        }
         const assignment: ConversationAssignment = {
           conversationId: result.conversationId,
           assigneeMemberId: result.assigneeMemberId,
@@ -263,8 +319,10 @@ export function useConversationAssignment({
         latest.onClose();
         return;
       }
-      // Another opening of a verified sheet may only learn that its data is stale; it takes no data and tells no one.
-      if (state.generation !== request.generation) {
+      // A verified but refreshing/newer opening may only learn that its data is
+      // stale. A read begun before this commit cannot be assumed to include it.
+      // Re-read rather than applying the retired result or closing a different opening.
+      if (state.enabled && !state.accessLost) {
         void queryClient.invalidateQueries({ queryKey: assignmentKey, exact: true });
       }
     },
@@ -277,11 +335,25 @@ export function useConversationAssignment({
         visit.refuse();
         return;
       }
-      if (error instanceof AssignmentResponseMismatch) {
+      // A transport/5xx/malformed response may follow a committed assignment. Install
+      // this synchronous barrier *before* invalidating queries and before onSettled
+      // releases inFlight. A retained old callback cannot race the React commit.
+      if (
+        error instanceof AssignmentResponseMismatch ||
+        !(error instanceof ApiError) ||
+        error.status >= 500
+      ) {
+        const pending: AmbiguousRecovery = {
+          generation: request.generation,
+          assignmentUpdates: queryClient.getQueryState(assignmentKey)?.dataUpdateCount ?? 0,
+          memberUpdates: queryClient.getQueryState(membersKey)?.dataUpdateCount ?? 0,
+        };
+        recovery.current = pending;
+        setRecoveryState(pending);
         void queryClient.invalidateQueries({ queryKey: assignmentKey, exact: true });
+        void queryClient.invalidateQueries({ queryKey: membersKey, exact: true });
         return;
       }
-      if (!(error instanceof ApiError)) return;
       if (error.code === ASSIGNMENT_API_ERRORS.CONFLICT) {
         void queryClient.invalidateQueries({ queryKey: assignmentKey, exact: true });
       }

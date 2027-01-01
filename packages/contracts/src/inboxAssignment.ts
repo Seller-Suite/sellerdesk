@@ -72,3 +72,31 @@ export const workspaceMembersResponseSchema = z.object({
   members: z.array(workspaceMemberSchema),
 });
 export type WorkspaceMembersResponse = z.infer<typeof workspaceMembersResponseSchema>;
+
+/** Staged request: a caller's expected member may only narrow server authority. */
+export const actorBoundAssignmentRequestSchema = z.strictObject({
+  expectedMemberId: z.uuid(),
+});
+
+export const actorBoundAssignmentChangeRequestSchema = assignConversationInputSchema.extend(
+  actorBoundAssignmentRequestSchema.shape
+);
+
+const assignmentActorSchema = z.strictObject({
+  workspaceId: z.uuid(),
+  memberId: z.uuid(),
+});
+
+/** Every private success independently attests the actual server actor and requested scope. */
+export const actorBoundAssignmentResponseSchema = assignmentActorSchema.extend({
+  assignment: conversationAssignmentSchema,
+});
+
+export const actorBoundAssignmentRosterResponseSchema = assignmentActorSchema.extend({
+  conversationId: z.uuid(),
+  members: z.array(z.strictObject(workspaceMemberSchema.shape)),
+});
+
+export const actorBoundAssignmentChangeResponseSchema = assignmentActorSchema.extend({
+  result: assignConversationResultSchema,
+});

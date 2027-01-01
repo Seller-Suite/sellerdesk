@@ -90,6 +90,11 @@ export { AiProposalScopeError, requestAiProposal } from './aiCopilot';
 
 export {
   ASSIGNMENT_RESPONSE_MISMATCH_MESSAGE,
+  AssignmentAttemptRetiredError,
+  changeActorBoundAssignment,
+  getActorBoundAssignment,
+  listActorBoundAssignmentMembers,
+  type ActorBoundAssignmentAttempt,
   AssignmentResponseMismatchError,
   changeConversationAssignment,
   createInboxAssignmentClient,

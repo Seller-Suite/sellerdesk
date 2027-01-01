@@ -159,6 +159,116 @@ describe('Conversation assignment over HTTP and Postgres', () => {
     expect(alreadyClear).toMatchObject({ changed: false, assignmentRevision: 2 });
   });
 
+  it('attests the actual actor, protects the minimal roster, and retains the existing CAS', async () => {
+    const { app, thread, workspaceId, conversationId, actor, onChange } = await fixture();
+    const teammate = await addMember(test.db, workspaceId, { role: WorkspaceRole.MODERATOR });
+    const request = (suffix: string, body: object, method = 'POST', base = thread) =>
+      app.request(`${base}/${suffix}`, {
+        method,
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+    const proof = { expectedMemberId: actor() };
+    const wrong = await request('assignment/actor-bound', { expectedMemberId: teammate });
+    expect(wrong.status).toBe(404);
+    expect(wrong.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(
+      (await request('assignment/actor-bound', { ...proof, userId: randomUUID() })).status
+    ).toBe(422);
+    const read = await request('assignment/actor-bound', proof);
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual({
+      workspaceId,
+      memberId: actor(),
+      assignment: {
+        conversationId,
+        assigneeMemberId: null,
+        assignmentRevision: 0,
+      },
+    });
+    const foreign = await inboxTenant(test.db);
+    const foreignConversation = await addConversation(
+      test.db,
+      foreign.workspaceId,
+      foreign.channelId
+    );
+    const foreignThread = thread.replace(conversationId, foreignConversation);
+    expect(
+      (await request('assignment/actor-bound-members', proof, 'POST', foreignThread)).status
+    ).toBe(404);
+    const roster = await request('assignment/actor-bound-members', proof);
+    expect(roster.status).toBe(200);
+    const members = await roster.json();
+    expect(members).toEqual({
+      workspaceId,
+      memberId: actor(),
+      conversationId,
+      members: expect.arrayContaining([
+        {
+          id: actor(),
+          displayName: expect.any(String),
+          role: WorkspaceRole.AGENT,
+          joinedAt: expect.any(String),
+        },
+        {
+          id: teammate,
+          displayName: expect.any(String),
+          role: WorkspaceRole.MODERATOR,
+          joinedAt: expect.any(String),
+        },
+      ]),
+    });
+    for (const member of members.members)
+      expect(Object.keys(member).sort()).toEqual(['displayName', 'id', 'joinedAt', 'role']);
+    const input = { ...proof, assigneeMemberId: teammate, expectedAssignmentRevision: 0 };
+    const changed = await request('assignee/actor-bound', input, 'PUT');
+    expect(changed.status).toBe(200);
+    const result = {
+      conversationId,
+      assigneeMemberId: teammate,
+      assignmentRevision: 1,
+      changed: true,
+    };
+    expect(await changed.json()).toEqual({ workspaceId, memberId: actor(), result });
+    expect(await (await request('assignee/actor-bound', input, 'PUT')).json()).toEqual({
+      workspaceId,
+      memberId: actor(),
+      result: { ...result, changed: false },
+    });
+    expect(
+      (await request('assignee/actor-bound', { ...input, assigneeMemberId: null }, 'PUT')).status
+    ).toBe(409);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('withholds a completed change when the actor membership is retired after commit', async () => {
+    const { app, thread, actor, actAs, onChange, workspaceId } = await fixture();
+    const teammate = await addMember(test.db, workspaceId);
+    const original = actor();
+    onChange.mockImplementationOnce(() => actAs(teammate));
+    const response = await app.request(`${thread}/assignee/actor-bound`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        expectedMemberId: original,
+        assigneeMemberId: teammate,
+        expectedAssignmentRevision: 0,
+      }),
+    });
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    actAs(original);
+    const read = await app.request(`${thread}/assignment/actor-bound`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ expectedMemberId: original }),
+    });
+    expect(await read.json()).toMatchObject({
+      assignment: { assigneeMemberId: teammate, assignmentRevision: 1 },
+    });
+  });
+
   it('lets an actor assign the conversation to themselves', async () => {
     const { assign, read, actor } = await fixture();
     expect((await assign(actor(), 0)).status).toBe(200);
