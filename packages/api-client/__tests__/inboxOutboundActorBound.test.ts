@@ -235,3 +235,53 @@ it('vetoes a stale root registration even while an independently supplied openin
   await expect(call).rejects.toMatchObject({ name: 'AbortError' });
   expect(transport).not.toHaveBeenCalled();
 });
+
+it('matches validated UUIDs by value for upper-case actor, conversation and message requests and response attestations', async () => {
+  // Include hex letters so uppercase truly differs from the canonical wire spelling.
+  const upper = (id: string) => id.toUpperCase();
+  const ids = {
+    workspaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    memberId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    conversationId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  };
+  const messageId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const clientMessageId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const lowerResult = { ...result, id: messageId, conversationId: ids.conversationId };
+  const first = { ...ids, clientMessageId, result: lowerResult };
+  // The strict contract has no top-level conversationId (it is attested in result).
+  const { conversationId: _conversationId, ...send } = first;
+  const retry = {
+    workspaceId: upper(ids.workspaceId),
+    userId: upper(ids.userId),
+    memberId: upper(ids.memberId),
+    result: { ...lowerResult, id: upper(messageId), conversationId: upper(ids.conversationId) },
+  };
+  const transport = jest
+    .fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>()
+    .mockResolvedValueOnce(Response.json(send, { status: 202 }))
+    .mockResolvedValueOnce(Response.json(retry, { status: 202 }));
+  const { client, attempt } = setup(transport);
+  const upperAttempt = Object.freeze({
+    ...attempt,
+    workspaceId: upper(ids.workspaceId),
+    userId: upper(ids.userId),
+    memberId: upper(ids.memberId),
+    conversationId: upper(ids.conversationId),
+  });
+  await expect(
+    sendActorBoundInboxMessage(client, upperAttempt, () => true, {
+      ...input,
+      clientMessageId: upper(clientMessageId),
+    })
+  ).resolves.toEqual({ status: 202, ...send });
+  const lowerAttempt = Object.freeze({ ...attempt, ...ids });
+  await expect(
+    retryActorBoundInboxMessage(client, lowerAttempt, () => true, messageId, {
+      acknowledgeDuplicate: false,
+    })
+  ).resolves.toEqual(retry);
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(String(transport.mock.calls[0]?.[0])).toContain(upper(ids.conversationId));
+  expect(String(transport.mock.calls[1]?.[0])).toContain(messageId);
+});

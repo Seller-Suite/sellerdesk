@@ -1,10 +1,23 @@
 import { randomUUID } from 'node:crypto';
 
-import { OrderDomainError, resolveOrderCurrency } from '@repo/contracts';
-import { productCreateRequests, productVariants, products, type Database } from '@repo/database';
+import { OrderDomainError, resolveOrderCurrency, WorkspaceStatus } from '@repo/contracts';
+import {
+  productCreateRequests,
+  productVariants,
+  products,
+  workspaces,
+  type Database,
+} from '@repo/database';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import { toFieldMessages } from '../../middleware/utils';
+import {
+  assertLegacyOperationKeyAvailable,
+  lockOperationKey,
+  OperationKeyAdmissionError,
+  recoveryOperationKey,
+  type LegacyOperationKeyMode,
+} from '../operationRecovery/admission';
 import { PRODUCT_CREATE_LOCK_NAMESPACE, PRODUCT_MESSAGES } from './constants';
 import { ProductRequestError } from './errors';
 import {
@@ -13,12 +26,19 @@ import {
   salePriceForVariant,
   type CreateProductInput,
 } from './schema';
-import type { CatalogWritePolicy, CreateProductRequest, CreateProductResult, Tx } from './types';
+import type {
+  CatalogWritePolicy,
+  CreateProductOptions,
+  CreateProductRequest,
+  CreateProductResult,
+  Tx,
+} from './types';
 import {
   assertIdempotencyKey,
   authorizeActor,
   hashProductRequest,
   isSkuConflict,
+  isUuid,
   orderVariantsLikeRequest,
   toPublicProduct,
 } from './utils';
@@ -28,7 +48,7 @@ import { readVariantDetails, writeVariantDetails } from './variantDetails';
 type Reader = Database | Tx;
 
 /** Maps each requested SKU already used in the workspace to the variant field that asked for it. */
-async function findTakenSkuFields(
+export async function findTakenSkuFields(
   reader: Reader,
   workspaceId: string,
   input: CreateProductInput
@@ -54,7 +74,7 @@ async function findTakenSkuFields(
 }
 
 /** Parses the untrusted body with the strict schema; any failure is a field-level validation error. */
-function parseInput(input: unknown): CreateProductInput {
+export function parseInput(input: unknown): CreateProductInput {
   const result = createProductInputSchema.safeParse(input);
   if (!result.success) {
     throw new ProductRequestError('validation_failed', toFieldMessages(result.error.issues));
@@ -122,17 +142,48 @@ async function findReplay(
 
 /**
  * Writes the product, its variants and the durable key record inside the open transaction; any throw rolls
- * all of it back. Order: member lock, key lock, replay lookup, SKU check, writes.
+ * all of it back. In aware legacy mode, common admission lock first, actual workspace/member authorization,
+ * then registry refusal. Disabled/registered callers retain the existing member lock, legacy advisory, replay and write path.
+ * Registered callers already hold common admission through executeRegisteredOperation and must not use the legacy mode.
  */
-async function createInTransaction(
+export async function createInTransaction(
   tx: Tx,
   request: CreateProductRequest,
-  canWriteCatalog: CatalogWritePolicy
+  canWriteCatalog: CatalogWritePolicy,
+  legacyKeyMode: LegacyOperationKeyMode = 'disabled'
 ): Promise<CreateProductResult> {
-  const workspaceCurrency = await authorizeActor(tx, request, canWriteCatalog);
-  const { workspaceId, memberId } = request.actor;
+  const { workspaceId, memberId, userId } = request.actor;
   const { idempotencyKey } = request;
+  if (legacyKeyMode === 'recovery-aware') {
+    const operationId =
+      typeof idempotencyKey === 'string' ? recoveryOperationKey(idempotencyKey) : undefined;
+    if (operationId) {
+      // Validate syntax before any SQL, then serialize with prepare/fence/registered writers.
+      // Do not inspect the registry before the actual actor has been authorized.
+      if (![workspaceId, memberId, userId].every(isUuid))
+        throw new ProductRequestError('forbidden');
+      await lockOperationKey(tx, workspaceId, operationId, 'wait');
+      // Keep the actual workspace active for this aware transaction; the existing member
+      // authorization holds the member share lock. Same lock order as registered admission.
+      const [workspace] = await tx
+        .select({ status: workspaces.status })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .for('share');
+      if (workspace?.status !== WorkspaceStatus.ACTIVE) throw new ProductRequestError('forbidden');
+    }
+  }
+  const workspaceCurrency = await authorizeActor(tx, request, canWriteCatalog);
   assertIdempotencyKey(idempotencyKey);
+  // The common key lock is already held for a canonical recovery UUID. Reentering that
+  // transaction-scoped lock lets the common helper check the actual registered row only
+  // after the stored member and injected catalog policy have both been verified.
+  if (legacyKeyMode === 'recovery-aware')
+    await assertLegacyOperationKeyAvailable(tx, {
+      mode: legacyKeyMode,
+      workspaceId,
+      idempotencyKey,
+    });
   const input = parseInput(request.input);
   let currency: string;
   try {
@@ -211,11 +262,29 @@ async function createInTransaction(
 export async function createProduct(
   db: Database,
   request: CreateProductRequest,
-  canWriteCatalog: CatalogWritePolicy
+  canWriteCatalog: CatalogWritePolicy,
+  options: CreateProductOptions = {}
 ): Promise<CreateProductResult> {
+  // In recovery mode only the registered writer may create; a bare key could commit without its receipt.
+  if (options.recovery === 'required') {
+    throw new ProductRequestError('forbidden');
+  }
   try {
+    const legacyKeyMode = options.legacyKeyMode ?? 'disabled';
+    if (legacyKeyMode === 'recovery-aware') {
+      return await db.transaction(
+        (tx) => createInTransaction(tx, request, canWriteCatalog, legacyKeyMode),
+        { isolationLevel: 'read committed' }
+      );
+    }
+    if (legacyKeyMode !== 'disabled') throw new ProductRequestError('forbidden');
     return await db.transaction((tx) => createInTransaction(tx, request, canWriteCatalog));
   } catch (error) {
+    if (error instanceof OperationKeyAdmissionError) {
+      throw new ProductRequestError(
+        error.kind === 'invalid_scope' ? 'forbidden' : 'idempotency_conflict'
+      );
+    }
     if (!isSkuConflict(error)) {
       throw error;
     }

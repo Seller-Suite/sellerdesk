@@ -224,8 +224,10 @@ export function createInboxRoutes({
     expected: { expectedUserId: string; expectedMemberId: string }
   ) => {
     if (
-      c.get('user').id !== expected.expectedUserId ||
-      c.get('workspace').memberId !== expected.expectedMemberId
+      // All supplied ids have passed the strict UUID request schema. PostgreSQL UUIDs
+      // have a canonical lower-case spelling; case is not a different actor.
+      c.get('user').id.toLowerCase() !== expected.expectedUserId.toLowerCase() ||
+      c.get('workspace').memberId.toLowerCase() !== expected.expectedMemberId.toLowerCase()
     )
       throw new Error('workspace_not_found');
   };

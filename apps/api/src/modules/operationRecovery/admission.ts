@@ -5,9 +5,11 @@ import { operationRecoveryReceipts, type Database } from '@repo/database';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
+import type { LegacyOperationKeyMode } from './types';
+
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
-export type LegacyOperationKeyMode = 'disabled' | 'recovery-aware';
+export type { LegacyOperationKeyMode } from './types';
 
 export class OperationKeyAdmissionError extends Error {
   constructor(readonly kind: 'invalid_scope' | 'registered_key' | 'unsupported_isolation') {

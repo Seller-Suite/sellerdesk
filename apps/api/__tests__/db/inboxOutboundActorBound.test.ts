@@ -53,19 +53,26 @@ async function fixture(providerSends = false) {
       outbound,
       getSessionUser: async () => ({ id: base.userId, name: 'Synthetic seller', role: 'user' }),
       findMembership: async (workspaceId) =>
-        workspaceId === base.workspaceId
+        workspaceId.toLowerCase() === base.workspaceId.toLowerCase()
           ? { memberId: base.memberId, role: WorkspaceRole.AGENT }
           : null,
     })
   );
   const path = `/api/workspaces/${base.workspaceId}/inbox/conversations/${receipt.conversationId}/messages`;
   const actor = { expectedUserId: base.userId, expectedMemberId: base.memberId };
-  const post = (suffix: string, body: unknown) =>
-    app.request(path + suffix, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+  const post = (suffix: string, body: unknown, uppercaseTarget = false) =>
+    app.request(
+      (uppercaseTarget
+        ? path
+            .replace(base.workspaceId, base.workspaceId.toUpperCase())
+            .replace(receipt.conversationId, receipt.conversationId.toUpperCase())
+        : path) + suffix,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
   return { ...base, conversationId: receipt.conversationId, actor, post, send, retry };
 }
 
@@ -297,4 +304,53 @@ it('mounts the real app and typed native SDK; replacement credentials cannot wri
   expect(send).toHaveBeenCalledTimes(2);
   expect(retry).not.toHaveBeenCalled();
   expect(await counts()).toEqual({ messages: 1, outbox: 0, attempts: 0 });
+});
+
+it('accepts uppercase UUID spelling for the same actor and target, preserving one canonical send and retry row', async () => {
+  const f = await fixture(true);
+  const upperActor = {
+    expectedUserId: f.actor.expectedUserId.toUpperCase(),
+    expectedMemberId: f.actor.expectedMemberId.toUpperCase(),
+  };
+  const input = {
+    text: 'Synthetic casing replay',
+    clientMessageId: 'eeeeeeee-1234-4abc-8def-aaaaaaaaaaaa'.toUpperCase(),
+    isPrivate: false,
+  };
+  const first = await f.post('/actor-bound', { ...upperActor, input }, true);
+  expect(first.status).toBe(202);
+  const answer = await first.json();
+  expect(answer.result.conversationId).toBe(f.conversationId);
+  expect(answer.clientMessageId).toBe(input.clientMessageId.toLowerCase());
+  const replay = await f.post('/actor-bound', {
+    ...f.actor,
+    input: { ...input, clientMessageId: input.clientMessageId.toLowerCase() },
+  });
+  expect(replay.status).toBe(200);
+  expect((await replay.json()).result.id).toBe(answer.result.id);
+  expect(await counts()).toEqual({ messages: 1, outbox: 1, attempts: 0 });
+  await test.db
+    .update(inboxMessages)
+    .set({ deliveryStatus: 'failed' })
+    .where(eq(inboxMessages.id, answer.result.id));
+  await test.db
+    .update(inboxOutbox)
+    .set({ status: 'failed' })
+    .where(eq(inboxOutbox.inboxMessageId, answer.result.id));
+  const retry = await f.post(
+    '/' + answer.result.id.toUpperCase() + '/retry/actor-bound',
+    {
+      ...upperActor,
+      input: { acknowledgeDuplicate: false },
+    },
+    true
+  );
+  expect(retry.status).toBe(202);
+  expect((await retry.json()).result).toMatchObject({
+    id: answer.result.id,
+    conversationId: f.conversationId,
+    deliveryStatus: 'pending',
+    retryEligible: false,
+  });
+  expect(await counts()).toEqual({ messages: 1, outbox: 1, attempts: 0 });
 });

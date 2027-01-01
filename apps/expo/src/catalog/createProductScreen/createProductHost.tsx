@@ -1,39 +1,144 @@
 import { useApiClient } from '@repo/api-client';
 import { orderCurrencySchema, type WorkspaceWriteCapabilities } from '@repo/contracts';
 import { Text } from '@repo/ui';
-import { useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { createSettingsLandingConnection } from '@/settings/settingsLanding/settingsLandingHost';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
+import type { RecoverableProductOwner } from '../createProductRecovery/createRecoverableProductSubmission';
 import type { createProductSubmission } from '../createProductSubmission/createProductSubmission';
 import type { SubmissionContext } from '../createProductSubmission/types';
+import { RecoverableCreateProductScreen } from './recoverableCreateProductScreen';
 import {
   CreateProductScreen,
   type ProductScreenContext,
   type ProductWriteProof,
 } from './createProductScreen';
 
+type LegacyOwner = ReturnType<typeof createProductSubmission>;
 type Props = {
-  /** Keep the owner above form opens. Replace only after external reconciliation. */
-  owner: ReturnType<typeof createProductSubmission>;
+  /** Keep the owner above form opens. The recoverable owner retains only an encrypted pair across restarts. */
+  owner: LegacyOwner | RecoverableProductOwner;
   openId: string | null;
+  /** Actual route must synchronously retire its particular opening when Back is pressed. */
+  isOpeningCurrent?: () => boolean;
+  subscribeOpening?: (notify: () => void) => () => void;
 };
 type Read = ReturnType<typeof useWorkspaceWriteCapabilities>;
 type Scope = Omit<SubmissionContext, 'active' | 'writeEnabled'>;
+const unavailable = () => null;
+const noSubscription = () => () => undefined;
 
 /** Bind a single mounted visit to the actual selected workspace and active session. No route is registered. */
-export function CreateProductHost({ owner, openId }: Props) {
+export function CreateProductHost({ owner, openId, isOpeningCurrent, subscribeOpening }: Props) {
   const client = useApiClient();
-  const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
+  const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
+  const root = useRootSessionDispatch();
+  const rootProof = root?.proof;
+  const receipt = useSyncExternalStore(
+    selectionProof?.subscribe ?? noSubscription,
+    selectionProof?.getSnapshot ?? unavailable,
+    unavailable
+  );
+  const [source] = useState(createSettingsLandingConnection);
+  const focus = useSyncExternalStore(source.connection.subscribe, source.getFocus, unavailable);
+  useFocusEffect(
+    useCallback(() => {
+      source.setFocused(true);
+      return () => source.setFocused(false);
+    }, [source])
+  );
   const session = authClient.useSession();
   const userId = session.data?.user.id;
   const sessionId = session.data?.session.id;
-  const enabled = Boolean(
-    openId?.trim() && selectedWorkspace?.permissions.includes('products.write')
+  const authority = rootProof?.authority;
+  const renderedRoot = Boolean(
+    rootProof?.access?.canUseWorkspace &&
+    authority?.kind === 'signed-in' &&
+    authority.sessionId === sessionId &&
+    authority.userId === userId &&
+    session.data?.session?.userId === userId &&
+    !session.isPending &&
+    !session.isRefetching &&
+    !session.error
   );
-  const read = useWorkspaceWriteCapabilities({ enabled, visitId: openId ?? '' });
+  const rootReady = renderedRoot && root?.isCurrent(rootProof) === true;
+  const [, recheckRoot] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    let mounted = true;
+    if (renderedRoot && !rootReady) {
+      queueMicrotask(() => {
+        if (mounted && root?.isCurrent(rootProof) === true) recheckRoot();
+      });
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [renderedRoot, rootReady, root, rootProof]);
+  const connection = useMemo(
+    () => ({
+      subscribe(notify: () => void) {
+        const stopNetwork = source.connection.subscribe(notify);
+        const stopOpening = subscribeOpening?.(notify);
+        return () => {
+          stopNetwork();
+          stopOpening?.();
+        };
+      },
+      getSnapshot: () =>
+        root?.isCurrent(rootProof) === true && isOpeningCurrent?.() === true
+          ? source.connection.getSnapshot()
+          : null,
+    }),
+    [source, root, rootProof, isOpeningCurrent, subscribeOpening]
+  );
+  const generation = useSyncExternalStore(
+    connection.subscribe,
+    connection.getSnapshot,
+    unavailable
+  );
+  const permissionFingerprint = selectedWorkspace?.permissions.slice().sort().join(',');
+  const current = () =>
+    Boolean(
+      isOpeningCurrent?.() === true &&
+      rootReady &&
+      root?.isCurrent(rootProof) === true &&
+      focus !== null &&
+      source.getFocus() === focus &&
+      generation !== null &&
+      connection.getSnapshot() === generation &&
+      isSelectionReady &&
+      receipt &&
+      selectionProof?.getSnapshot() === receipt &&
+      receipt.workspaceId === selectedWorkspace?.id &&
+      receipt.permissionFingerprint === permissionFingerprint &&
+      receipt.authority?.userId === userId &&
+      receipt.authority?.sessionId === sessionId &&
+      receipt.authority?.client === client
+    );
+  const recoverable = 'isSupported' in owner;
+  const enabled = Boolean(
+    openId?.trim() &&
+    selectedWorkspace?.permissions.includes('products.write') &&
+    (!recoverable || current())
+  );
+  const read = useWorkspaceWriteCapabilities({
+    enabled,
+    visitId: openId ?? '',
+    connection: recoverable ? connection : undefined,
+  });
   if (!openId) return null;
   if (
     !enabled ||
@@ -54,11 +159,14 @@ export function CreateProductHost({ owner, openId }: Props) {
     workspaceId,
     openId,
     [...permissions].sort(),
+    recoverable ? focus : null,
+    recoverable ? generation : null,
   ]);
   return (
     <Visit
       key={identity}
       owner={owner}
+      isOpeningCurrent={recoverable ? current : undefined}
       read={read}
       scope={{ client, openId, userId, sessionId, workspaceId, permissions }}
     />
@@ -71,7 +179,17 @@ function Unavailable() {
 }
 
 /** Keep the disabled form mounted only during its own explicit preflight, never a background refresh. */
-function Visit({ scope, owner, read }: { scope: Scope; owner: Props['owner']; read: Read }) {
+function Visit({
+  scope,
+  owner,
+  read,
+  isOpeningCurrent,
+}: {
+  scope: Scope;
+  owner: Props['owner'];
+  read: Read;
+  isOpeningCurrent?: () => boolean;
+}) {
   const [checking, setChecking] = useState<{
     client: Scope['client'];
     proof: WorkspaceWriteCapabilities;
@@ -92,6 +210,7 @@ function Visit({ scope, owner, read }: { scope: Scope; owner: Props['owner']; re
       key={JSON.stringify([proof.memberId, proof.currency])}
       scope={scope}
       owner={owner}
+      isOpeningCurrent={isOpeningCurrent}
       read={read}
       proof={proof}
       setChecking={setChecking}
@@ -106,11 +225,13 @@ function Editor({
   read,
   proof,
   setChecking,
+  isOpeningCurrent,
 }: {
   scope: Scope;
   owner: Props['owner'];
   read: Read;
   proof: WorkspaceWriteCapabilities;
+  isOpeningCurrent?: () => boolean;
   setChecking: (
     value: { client: Scope['client']; proof: WorkspaceWriteCapabilities } | null
   ) => void;
@@ -139,20 +260,25 @@ function Editor({
       verifier: {
         initial,
         async refresh() {
+          if (isOpeningCurrent && !isOpeningCurrent()) return null;
           setChecking({ client: scope.client, proof });
           try {
             const fresh = await read.refresh();
-            if (!fresh || seen.has(fresh)) return null;
+            if (!fresh || seen.has(fresh) || (isOpeningCurrent && !isOpeningCurrent())) return null;
             seen.add(fresh);
             return bind(fresh);
           } finally {
             setChecking(null);
           }
         },
-        isCurrent: (candidate) => read.isCurrent(originals.get(candidate) ?? null),
+        isCurrent: (candidate) =>
+          (!isOpeningCurrent || isOpeningCurrent()) &&
+          read.isCurrent(originals.get(candidate) ?? null),
       },
     };
   });
   if (context.client !== scope.client) return <Unavailable />;
+  if ('isSupported' in owner)
+    return <RecoverableCreateProductScreen owner={owner} context={context} />;
   return <CreateProductScreen owner={owner} context={context} />;
 }

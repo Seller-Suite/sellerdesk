@@ -25,6 +25,7 @@ export type ProductWriteProof = SubmissionContext & {
 
 /** A stable verifier belongs to one visit. Its initial proof cannot authorize a press. */
 export type ProductScreenContext = ProductWriteProof & {
+  isRecoveryCurrent?: () => boolean;
   verifier: {
     initial: ProductWriteProof;
     refresh: () => Promise<ProductWriteProof | null>;
@@ -33,7 +34,7 @@ export type ProductScreenContext = ProductWriteProof & {
 };
 
 /** Capture immutable identity values before awaiting a fresh server read. */
-function scopeKey(scope: ProductWriteProof) {
+export function scopeKey(scope: ProductWriteProof) {
   return JSON.stringify([
     scope.openId,
     scope.sessionId,
@@ -55,10 +56,19 @@ type Props = {
 };
 type Handle = NonNullable<ReturnType<Props['owner']['sync']>>;
 
+/** Any submission owner that binds one authorized scope at a time, such as the recoverable owner. */
+export type OwnerLike<H extends { close: () => void }> = {
+  sync: (context: ProductScreenContext | null) => H | undefined;
+};
+
 // Bind the coordinator only while React subscribes to this committed scope.
 // A replacement starts without a handle so the old form cannot survive a tenant switch.
-function createBinding({ owner, context }: Props, identity: string | null) {
-  let handle: Handle | null | undefined;
+export function createBinding<H extends { close: () => void }>(
+  { owner, context }: { owner: OwnerLike<H>; context: ProductScreenContext | null },
+  identity: string | null
+) {
+  let handle: H | null | undefined;
+  let liveProof: ProductWriteProof | null = null;
   const client = context?.client;
   const verifier = context?.verifier;
   const seen = new WeakSet<ProductWriteProof>();
@@ -91,6 +101,7 @@ function createBinding({ owner, context }: Props, identity: string | null) {
     accept(proof: ProductWriteProof | null) {
       if (!proof || seen.has(proof) || !matches(proof)) return false;
       seen.add(proof);
+      liveProof = proof;
       return true;
     },
     identity,
@@ -98,9 +109,14 @@ function createBinding({ owner, context }: Props, identity: string | null) {
     subscribe: (notify: () => void) => {
       const initial = verifier?.initial;
       if (initial) seen.add(initial);
-      handle = owner.sync(initial && matches(initial) ? context : null) ?? null;
+      liveProof = initial && matches(initial) ? initial : null;
+      handle =
+        owner.sync(
+          context && liveProof ? { ...context, isRecoveryCurrent: () => matches(liveProof) } : null
+        ) ?? null;
       notify();
       return () => {
+        liveProof = null;
         handle?.close();
         handle = undefined;
       };
@@ -146,7 +162,7 @@ function AuthorizedForm({
   unresolved,
 }: {
   currency: OrderCurrency;
-  binding: ReturnType<typeof createBinding>;
+  binding: ReturnType<typeof createBinding<Handle>>;
   handle: Handle;
   unresolved: boolean;
 }) {

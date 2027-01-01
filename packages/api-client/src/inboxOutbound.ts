@@ -133,6 +133,12 @@ async function responseBody<T>(
   return parsed;
 }
 
+/** These values have been validated by the request/path and response UUID schemas.
+ * Only hexadecimal spelling is normalized; the live opening's opaque identity stays exact. */
+function sameUuid(left: string, right: string) {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
 function attest(
   expected: ActorBoundInboxOutboundAttempt,
   response: {
@@ -143,10 +149,10 @@ function attest(
   }
 ) {
   if (
-    response.workspaceId !== expected.workspaceId ||
-    response.userId !== expected.userId ||
-    response.memberId !== expected.memberId ||
-    response.result.conversationId !== expected.conversationId
+    !sameUuid(response.workspaceId, expected.workspaceId) ||
+    !sameUuid(response.userId, expected.userId) ||
+    !sameUuid(response.memberId, expected.memberId) ||
+    !sameUuid(response.result.conversationId, expected.conversationId)
   )
     mismatch();
 }
@@ -191,7 +197,7 @@ export async function sendActorBoundInboxMessage(
   attest(expected, answer);
   const status = Number(response.status);
   if (
-    answer.clientMessageId !== json.input.clientMessageId ||
+    !sameUuid(answer.clientMessageId, json.input.clientMessageId) ||
     answer.result.isPrivate !== json.input.isPrivate ||
     (status !== 200 && status !== (answer.result.isPrivate ? 201 : 202)) ||
     (status === 202 &&
@@ -234,6 +240,6 @@ export async function retryActorBoundInboxMessage(
   const answer = await responseBody(response, live, actorBoundInboxRetryResponseSchema);
   assert();
   attest(expected, answer);
-  if (Number(response.status) !== 202 || answer.result.id !== messageId) mismatch();
+  if (Number(response.status) !== 202 || !sameUuid(answer.result.id, messageId)) mismatch();
   return answer;
 }

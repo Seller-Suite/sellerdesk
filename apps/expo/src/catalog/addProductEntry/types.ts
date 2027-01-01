@@ -1,4 +1,4 @@
-import type { createProductSubmission } from '../createProductSubmission/createProductSubmission';
+import type { RecoverableProductOwner } from '../createProductRecovery/createRecoverableProductSubmission';
 
-/** The one coordinator that outlives form opens and route remounts. */
-export type AddProductOwner = ReturnType<typeof createProductSubmission>;
+/** The one recoverable coordinator that outlives form opens and route remounts. */
+export type AddProductOwner = RecoverableProductOwner;
