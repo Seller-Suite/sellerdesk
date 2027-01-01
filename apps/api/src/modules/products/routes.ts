@@ -4,6 +4,7 @@ import {
   IDEMPOTENCY_KEY_HEADER,
   IDEMPOTENCY_KEY_PATTERN,
   catalogListQuerySchema,
+  editProductMetadataInputSchema,
   catalogVariantsQuerySchema,
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
@@ -23,6 +24,12 @@ import type {
 import { jsonError, toFieldMessages } from '../../middleware/utils';
 import { PRODUCT_MESSAGES, STOCK_ADJUSTMENTS_SEGMENT } from '../productManagement/constants';
 import { ProductRequestError } from '../productManagement/errors';
+import {
+  editProductMetadata,
+  ProductMetadataEditError,
+} from '../productManagement/editProductMetadata';
+import { catalogWritePolicy } from '../productManagement/policy';
+import { readProductMetadata } from '../productManagement/readProductMetadata';
 import { adjustStockInputSchema, createProductInputSchema } from '../productManagement/schema';
 import type { ProductCreator, StockAdjuster } from '../productManagement/types';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
@@ -40,6 +47,8 @@ type Dependencies = {
   createEnabled: boolean;
   /** Its own default-off gate: enabling product creation never enables stock adjustment. */
   stockAdjustEnabled: boolean;
+  /** Independent opt-in, never inherits create activation. */
+  metadataEditEnabled?: boolean;
 };
 
 /** Returns the standard error envelope for invalid filters instead of querying the database. */
@@ -179,6 +188,7 @@ export function createProductRoutes({
   adjustStock,
   createEnabled,
   stockAdjustEnabled,
+  metadataEditEnabled = false,
 }: Dependencies) {
   const read = requirePermission('products.read');
   return new Hono<WorkspaceContext>()
@@ -220,6 +230,65 @@ export function createProductRoutes({
           listOptionValues(db, readActor(c), nameId.data, c.req.valid('query'))
         );
         return 'page' in result ? c.json(result.page) : respondToCatalogRefusal(c, result.refusal);
+      }
+    )
+    .get('/:productId/metadata', read, async (c) => {
+      const productId = z.uuid().safeParse(c.req.param('productId'));
+      if (!productId.success)
+        return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
+      const result = await readOrRefusal(() =>
+        readProductMetadata(db, readActor(c), productId.data)
+      );
+      if (result.refusal !== undefined) return respondToCatalogRefusal(c, result.refusal);
+      if (!result.page) return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, 'Product not found.');
+      return c.json(result.page, 200);
+    })
+    .patch(
+      '/:productId/metadata',
+      requirePermission('products.write'),
+      refuseWhenDisabled(createEnabled && metadataEditEnabled, PRODUCT_MESSAGES.WRITES_DISABLED),
+      requireJsonBody,
+      zValidator('json', editProductMetadataInputSchema, validate),
+      async (c) => {
+        const { workspaceId, memberId } = c.get('workspace');
+        try {
+          const result = await editProductMetadata(
+            db,
+            {
+              actor: { workspaceId, memberId, userId: c.get('user').id },
+              productId: c.req.param('productId'),
+              input: c.req.valid('json'),
+            },
+            catalogWritePolicy
+          );
+          return c.json(result, 200);
+        } catch (error) {
+          if (!(error instanceof ProductMetadataEditError)) throw error;
+          switch (error.kind) {
+            case 'forbidden':
+              return jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, PRODUCT_MESSAGES.FORBIDDEN);
+            case 'not_found':
+              return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, 'Product not found.');
+            case 'validation_failed':
+              return jsonError(
+                c,
+                422,
+                API_ERROR_CODES.VALIDATION_FAILED,
+                'Check the product details.',
+                error.fields
+              );
+            case 'version_conflict':
+              return c.json(
+                {
+                  error: {
+                    code: 'product_version_conflict',
+                    message: 'Product changed. Reload before editing.',
+                  },
+                },
+                409
+              );
+          }
+        }
       }
     )
     .post(
