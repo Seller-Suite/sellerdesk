@@ -7,6 +7,7 @@ import { useState, type PropsWithChildren } from 'react';
 
 import OrdersRoute from '@/app/(workspace)/orders';
 import { buildWindow } from '../utils/quickEditFixtures';
+import { createOrderDirectoryAuthorityFixture } from '../utils/orderDirectoryAuthorityFixture';
 
 const mockStatusMenus: MenuItem[][] = [];
 // Keep the real menu and rendering; record the plain item callback so tests can deliberately
@@ -37,7 +38,11 @@ const mockProcess = jest.fn();
 const mockCancel = jest.fn();
 let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: true,
+    selectionProof: mockAuthority.selection,
+  }),
 }));
 type MockSession = {
   data: { user: { id: string }; session: { id: string; userId: string } } | null;
@@ -54,12 +59,46 @@ const readySession = (sessionId = 'test-session'): MockSession => ({
 });
 let mockSession: MockSession = readySession();
 let mockTransport = {};
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  () => mockSession,
+  () => mockWorkspace,
+  () => mockTransport
+);
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+jest.mock('@/orders/createOrderEntry/connection', () => ({
+  ...jest.requireActual('@/orders/createOrderEntry/connection'),
+  createOrderConnectionProof: jest.requireActual('../utils/connectionFixture').routeConnection
+    .proof,
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../utils/connectionFixture').routeConnection.proof,
+}));
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession },
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
 }));
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockTransport,
+  getWorkspaceWriteCapabilities: async () => ({
+    workspaceId: mockWorkspace.id,
+    memberId: '22222222-2222-4222-8222-222222222222',
+    currency: 'INR',
+    permissions: mockWorkspace.permissions,
+    canCreateOrder: false,
+    canCreateProduct: false,
+    canAdjustStock: false,
+  }),
   listOrders: (...args: unknown[]) => mockList(...args),
   searchOrders: (...args: unknown[]) => mockSearch(...args),
   getOrderDetail: (...args: unknown[]) => mockDetail(...args),
@@ -116,7 +155,7 @@ const detail = {
 };
 
 /** Uses the real route and React Query with a fake authenticated transport. */
-function Wrapper({ children }: PropsWithChildren) {
+function TransportWrapper({ children }: PropsWithChildren) {
   const [client] = useState(
     () =>
       new QueryClient({
@@ -129,6 +168,8 @@ function Wrapper({ children }: PropsWithChildren) {
     </ThemeModeProvider>
   );
 }
+
+const Wrapper = mockAuthority.wrap(TransportWrapper);
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -662,7 +703,7 @@ function renderWithRetainingCache() {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </ThemeModeProvider>
   );
-  return { client, wrapper };
+  return { client, wrapper: mockAuthority.wrap(wrapper) };
 }
 
 const privateOrderQueries = (client: QueryClient, kind: string) =>

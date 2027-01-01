@@ -6,9 +6,12 @@ import OrdersRoute from '@/app/(workspace)/orders';
 import {
   capabilityFor,
   createTransport,
+  getActiveClient,
+  WORKSPACE_ID,
   createWrapper,
   listedOrder,
 } from '../utils/ordersRouteHarness';
+import { createOrderDirectoryAuthorityFixture } from '../utils/orderDirectoryAuthorityFixture';
 import { buildWindow } from '../utils/quickEditFixtures';
 
 type MockSession = {
@@ -21,14 +24,35 @@ let mockSession: MockSession;
 let mockSelectionReady = true;
 // The latest press handler the app handed to each button, so a test can call one after its owner retires it.
 const mockPresses = new Map<string, () => void>();
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  () => mockSession,
+  () => (mockSelectionReady ? { id: WORKSPACE_ID, permissions: ['orders.read'] } : null),
+  getActiveClient
+);
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../utils/connectionFixture').routeConnection.proof,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: { id: '11111111-1111-4111-8111-111111111111', permissions: ['orders.read'] },
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockAuthority.selection,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession },
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
 }));
 jest.mock('@repo/ui', () => {
   const actual = jest.requireActual('@repo/ui');
@@ -75,7 +99,7 @@ function findRefreshHandler(): () => void {
 async function setup() {
   Dimensions.set(buildWindow(390));
   const transport = createTransport({
-    capability: () => capabilityFor(),
+    capability: () => capabilityFor({ permissions: ['orders.read'] }),
     list: () =>
       listStatus === 200
         ? Response.json(
@@ -93,8 +117,14 @@ async function setup() {
     create: async () => Response.json({}, { status: 500 }),
   });
   const harness = createWrapper(transport.fetchMock);
-  const view = await render(<OrdersRoute />, { wrapper: harness.Wrapper });
-  return { ...transport, rerender: () => view.rerender(<OrdersRoute />) };
+  const view = await render(<OrdersRoute />, { wrapper: mockAuthority.wrap(harness.Wrapper) });
+  return {
+    ...transport,
+    rerender: async () => {
+      await act(async () => mockAuthority.notify());
+      await view.rerender(<OrdersRoute />);
+    },
+  };
 }
 
 beforeEach(() => {

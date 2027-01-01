@@ -4,7 +4,15 @@ import { Dimensions } from 'react-native';
 
 import OrdersRoute from '@/app/(workspace)/orders';
 
-import { createTransport, createWrapper, listedOrder } from '../utils/ordersRouteHarness';
+import {
+  capabilityFor,
+  createTransport,
+  getActiveClient,
+  WORKSPACE_ID,
+  createWrapper,
+  listedOrder,
+} from '../utils/ordersRouteHarness';
+import { createOrderDirectoryAuthorityFixture } from '../utils/orderDirectoryAuthorityFixture';
 import { buildWindow } from '../utils/quickEditFixtures';
 
 type MockSession = {
@@ -19,13 +27,36 @@ jest.mock('@repo/orders', () => ({
   ...jest.requireActual('@repo/orders'),
   OrderDetailScreen: jest.fn(() => null),
 }));
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  () => mockSession,
+  () => ({ id: WORKSPACE_ID, permissions: ['orders.read'] }),
+  getActiveClient
+);
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../utils/connectionFixture').routeConnection.proof,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: { id: '11111111-1111-4111-8111-111111111111', permissions: ['orders.read'] },
     isSelectionReady: true,
+    selectionProof: mockAuthority.selection,
   }),
 }));
-jest.mock('@/lib/authClient', () => ({ authClient: { useSession: () => mockSession } }));
+jest.mock('@/lib/authClient', () => ({
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
+}));
 
 const LIST_ROW = { name: 'Open order ORD-000001' };
 const readySession = (): MockSession => ({
@@ -43,15 +74,18 @@ const WIDTHS = [
 async function setup(width: number) {
   Dimensions.set(buildWindow(width));
   const transport = createTransport({
-    capability: () => Response.json({}, { status: 404 }),
+    capability: () => capabilityFor({ permissions: ['orders.read'] }),
     list: () => [listedOrder()],
     create: async () => Response.json({}, { status: 500 }),
   });
   const harness = createWrapper(transport.fetchMock);
-  const view = await render(<OrdersRoute />, { wrapper: harness.Wrapper });
+  const view = await render(<OrdersRoute />, { wrapper: mockAuthority.wrap(harness.Wrapper) });
   return {
     ...transport,
-    rerender: () => view.rerender(<OrdersRoute />),
+    rerender: async () => {
+      await act(async () => mockAuthority.notify());
+      await view.rerender(<OrdersRoute />);
+    },
     lists: () => transport.count('GET', '/orders'),
   };
 }

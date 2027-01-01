@@ -2,10 +2,9 @@ import {
   ORDER_NUMBER_PATTERN,
   ORDER_STATUSES,
   orderSearchTextSchema,
-  type OrderListItem,
   type OrderStatus,
 } from '@repo/contracts';
-import { useApiClient } from '@repo/api-client';
+import { ApiError, useApiClient } from '@repo/api-client';
 import { Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -19,105 +18,47 @@ import { ORDER_QUEUES, type OrderQueue } from './constants';
 import { useMountedGate, useOrderAccessVisit, useOrderList, type OrderAccessVisit } from './hooks';
 import { GuardedOrderDetail } from './orderDetailHost';
 import { OrdersSearch } from './ordersSearch/ordersSearch';
-import { OrderStatusQuickEdit } from './quickEdit/orderStatusQuickEdit';
-import type { QuickEditIntent, QuickEditScope } from './quickEdit/types';
-import { isQuickEditTargetCurrent } from './quickEdit/utils';
-import { formatOrderMoney, formatOrderStatus, isOrderReadRefusal } from './utils';
-
-/** Sibling detail and status controls avoid nested buttons; no row contains private customer data. */
-function OrderRow({
-  order,
-  scope,
-  onOpen,
-}: {
-  order: OrderListItem;
-  scope: QuickEditScope;
-  onOpen: (orderId: string) => void;
-}) {
-  const live = useRef<{
-    order: OrderListItem;
-    scope: QuickEditScope;
-    onOpen: typeof onOpen;
-  } | null>(null);
-  useLayoutEffect(() => {
-    live.current = { order, scope, onOpen };
-    return () => {
-      live.current = null;
-    };
-  });
-
-  /** Opens only the current mounted row's authoritative detail. */
-  function openDetail() {
-    const current = live.current;
-    if (current) current.onOpen(current.order.id);
-  }
-
-  /** No list write capability or version exists; only an actual current detail intent is handled. */
-  function handleStatusIntent(intent: QuickEditIntent) {
-    const current = live.current;
-    if (
-      current &&
-      intent.kind === 'openDetail' &&
-      isQuickEditTargetCurrent(intent.target, current.scope, current.order)
-    ) {
-      current.onOpen(current.order.id);
-    }
-  }
-
-  return (
-    <View className="mb-3 gap-2 rounded-lg border border-border bg-card p-4">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Open order ${order.orderNumber}`}
-        onPress={openDetail}
-        className="gap-2 active:opacity-80"
-      >
-        <View className="flex-row flex-wrap items-center justify-between gap-2">
-          <Text variant="title">{order.orderNumber}</Text>
-          <Text>{formatOrderMoney(order.currency, order.totalMinor)}</Text>
-        </View>
-        <Text>
-          {formatOrderStatus(order.paymentStatus)} · {formatOrderStatus(order.fulfilmentStatus)}
-        </Text>
-        {order.returnStatus !== 'none' ? (
-          <Text>Return: {formatOrderStatus(order.returnStatus)}</Text>
-        ) : null}
-        <Text className="text-muted-foreground">
-          {order.unitCount} units · Remaining{' '}
-          {formatOrderMoney(order.currency, order.payment.remainingMinor)}
-        </Text>
-      </Pressable>
-      <OrderStatusQuickEdit
-        allowStepIntents={false}
-        onIntent={handleStatusIntent}
-        row={order}
-        scope={scope}
-      />
-    </View>
-  );
-}
+import { useOrderDirectoryAdmission } from './orderDirectory/admission';
+import type { QuickEditScope } from './quickEdit/types';
+import { formatOrderStatus, isOrderReadRefusal } from './utils';
+import {
+  OrderDirectoryHeader,
+  OrderDirectoryRow,
+  useOrderDirectoryWide,
+} from './orderDirectory/orderDirectoryPresentation';
 
 /** One authorization visit per session, client, workspace and permission set; one real refusal closes it for good. */
 function ScopedOrders({
   scope,
   scopeKey,
   ready,
+  opening,
+  isAuthorityCurrent,
+  authorityError,
+  connectionUnavailable,
+  retryAuthority,
   headerAction,
 }: {
   scope: QuickEditScope;
   scopeKey: string;
   ready: boolean;
+  opening: string | null;
+  isAuthorityCurrent: () => boolean;
+  authorityError: unknown;
+  connectionUnavailable: boolean;
+  retryAuthority: () => void;
   headerAction?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const { workspaceId, userId } = scope;
+  const cacheScope = JSON.stringify([scopeKey, opening]);
   // Removes every private row, detail and payment history this visit could still show; leaves the visit latch alone.
   const retirePrivateCaches = useCallback(() => {
-    queryClient.removeQueries({ queryKey: ['orders', 'list', workspaceId, scopeKey] });
+    queryClient.removeQueries({ queryKey: ['orders', 'list', workspaceId, cacheScope] });
     for (const kind of ['detail', 'payment-history']) {
       queryClient.removeQueries({ queryKey: ['orders', kind, workspaceId, userId] });
     }
-  }, [queryClient, workspaceId, userId, scopeKey]);
+  }, [queryClient, workspaceId, userId, cacheScope]);
   const visit = useOrderAccessVisit(() => {
     retirePrivateCaches();
     void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
@@ -129,11 +70,26 @@ function ScopedOrders({
   useLayoutEffect(() => retirePrivateCaches, [retirePrivateCaches]);
   // The latch outlives a readiness outage, but rows, search text, menus and detail never do.
   if (!ready) return <LoadingOrders />;
-  if (visit.refused) return <OrdersAccessRefusal />;
+  if (visit.refused || isOrderReadRefusal(authorityError)) return <OrdersAccessRefusal />;
+  if (ready && authorityError && !opening) {
+    return (
+      <View className="gap-3 p-4">
+        <Text accessibilityRole="alert">Could not verify order access.</Text>
+        {authorityError instanceof TypeError ||
+        (authorityError instanceof ApiError &&
+          (authorityError.status === 429 || authorityError.status >= 500)) ? (
+          <Button label="Try again" onPress={retryAuthority} />
+        ) : null}
+      </View>
+    );
+  }
+  if (!opening) return <LoadingOrders connectionUnavailable={connectionUnavailable} />;
   return (
     <WorkspaceOrdersContent
       {...scope}
-      scopeKey={scopeKey}
+      key={opening}
+      scopeKey={cacheScope}
+      isAuthorityCurrent={isAuthorityCurrent}
       visit={visit}
       headerAction={headerAction}
     />
@@ -158,10 +114,17 @@ function WorkspaceOrdersContent({
   permissions,
   scopeKey,
   visit,
+  isAuthorityCurrent,
   headerAction,
-}: QuickEditScope & { scopeKey: string; visit: OrderAccessVisit; headerAction?: ReactNode }) {
+}: QuickEditScope & {
+  scopeKey: string;
+  visit: OrderAccessVisit;
+  isAuthorityCurrent: () => boolean;
+  headerAction?: ReactNode;
+}) {
   const queryClient = useQueryClient();
   const isMounted = useMountedGate();
+  const wideDirectory = useOrderDirectoryWide();
   const [status, setStatus] = useState<OrderStatus>();
   const [queue, setQueue] = useState<OrderQueue>();
   const [draft, setDraft] = useState('');
@@ -186,7 +149,12 @@ function WorkspaceOrdersContent({
   const search = exactNumber ? undefined : submitted;
   /** True while this instance and visit are live and the given generation is still the newest applied filter. */
   function isLiveFor(generation: number) {
-    return isMounted() && visit.isCurrent() && latestFilterGeneration.current === generation;
+    return (
+      isMounted() &&
+      visit.isCurrent() &&
+      isAuthorityCurrent() &&
+      latestFilterGeneration.current === generation
+    );
   }
   /** A callback retained by a retired instance, visit or filter must not act or dispatch a read. */
   function isLive() {
@@ -218,7 +186,7 @@ function WorkspaceOrdersContent({
   );
   /** Records a typed draft at once, before any rerender, and retires handlers that captured the old one. */
   function changeDraft(text: string) {
-    if (!isMounted() || !visit.isCurrent()) return;
+    if (!isLive()) return;
     latestDraft.current = text;
     advanceInput();
     setDraft(text);
@@ -266,6 +234,7 @@ function WorkspaceOrdersContent({
         isLive={isLive}
         onAccessLost={refreshWorkspaces}
         onBack={() => {
+          if (!isLive()) return;
           setSelected(undefined);
           void query.refetch();
         }}
@@ -340,8 +309,10 @@ function WorkspaceOrdersContent({
           key={filterGeneration}
           data={orders}
           keyExtractor={(item) => item.id}
+          ListHeaderComponent={wideDirectory && orders.length > 0 ? <OrderDirectoryHeader /> : null}
           renderItem={({ item }) => (
-            <OrderRow
+            <OrderDirectoryRow
+              wide={wideDirectory}
               order={item}
               scope={{ userId, workspaceId, permissions }}
               onOpen={openOrder}
@@ -381,10 +352,17 @@ function WorkspaceOrdersContent({
 }
 
 /** Placeholder while the session, workspace selection or transport is not yet ready. */
-function LoadingOrders() {
+function LoadingOrders({
+  connectionUnavailable = false,
+}: { connectionUnavailable?: boolean } = {}) {
   return (
     <View className="p-4">
       <Text>Loading orders…</Text>
+      {connectionUnavailable ? (
+        <Text accessibilityLiveRegion="polite">
+          Waiting for a connection to verify order access.
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -394,11 +372,13 @@ export function OrdersScreen({ headerAction }: { headerAction?: ReactNode } = {}
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
   const { data, isPending, isRefetching, error } = authClient.useSession();
   const client = useApiClient();
+  const admission = useOrderDirectoryAdmission();
   const [binding, setBinding] = useState({ client, revision: 0 });
   const revision = binding.client === client ? binding.revision : binding.revision + 1;
   if (binding.client !== client) setBinding({ client, revision });
   // Rows are shown only for a settled, coherent session: no revalidation in flight and one user on both records.
   const ready =
+    admission.ready &&
     !isPending &&
     !isRefetching &&
     !error &&
@@ -429,6 +409,11 @@ export function OrdersScreen({ headerAction }: { headerAction?: ReactNode } = {}
       scope={{ userId: data.user.id, workspaceId, permissions }}
       scopeKey={scopeKey}
       ready={ready}
+      opening={admission.opening}
+      isAuthorityCurrent={admission.isCurrent}
+      authorityError={admission.error}
+      connectionUnavailable={admission.connectionUnavailable}
+      retryAuthority={admission.retry}
       headerAction={headerAction}
     />
   );
