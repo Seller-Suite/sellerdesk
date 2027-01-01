@@ -3,6 +3,7 @@ import { IDEMPOTENCY_KEY_PATTERN } from '@repo/contracts';
 import { createOrderSubmission } from '@repo/orders';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Dimensions, Platform } from 'react-native';
+import type { ComponentType, PropsWithChildren } from 'react';
 
 import OrdersRoute from '@/app/(workspace)/orders';
 import { OrdersWithCreateOrder } from '@/orders/createOrderEntry/createOrderEntry';
@@ -24,7 +25,8 @@ import {
   reviewDraft,
   type RouteState,
 } from '../../utils/ordersRouteHarness';
-import { routeConnection } from '../../utils/connectionFixture';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
+import { routeConnection, createFakeConnection } from '../../utils/connectionFixture';
 import { createMirroredSelection, createMirroredSessionAtom } from '../../utils/selectionAuthority';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
@@ -48,6 +50,26 @@ const mockSelection = createMirroredSelection(() => ({
   client: getActiveClient(),
 }));
 const mockSessionAtom = createMirroredSessionAtom(() => mockSession);
+const mockRoot = createRootSessionProofFixture(() => mockSession);
+// Native read-only directory proof is independent of the manual editor's browser-only connection gate.
+const mockNativeDirectory = createFakeConnection();
+jest.mock(
+  'expo-router',
+  () => jest.requireActual('../../utils/customerRouterMock').expoRouterModule
+);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeDirectory.proof,
+}));
+function withRoot(Wrapper: ComponentType<PropsWithChildren>) {
+  return function RootWrapper({ children }: PropsWithChildren) {
+    return (
+      <Wrapper>
+        <mockRoot.Wrapper>{children}</mockRoot.Wrapper>
+      </Wrapper>
+    );
+  };
+}
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
@@ -112,17 +134,17 @@ function sessionFor(sessionId = 'session-1', userId = mockUserId): MockSession {
 async function setup(width = 1280) {
   Dimensions.set(buildWindow(width));
   const transport = createTransport({
-    capability: () => capability,
+    capability: () => (capability instanceof Response ? capability.clone() : capability),
     list: () => listed,
     create: () => create(),
   });
   const harness = createWrapper(transport.fetchMock);
-  let view = await render(<OrdersRoute />, { wrapper: harness.Wrapper });
+  let view = await render(<OrdersRoute />, { wrapper: withRoot(harness.Wrapper) });
   const rerender = () => view.rerender(<OrdersRoute />);
   /** Remount the route from scratch, as after navigating away and back. */
   async function remount() {
     await view.unmount();
-    view = await render(<OrdersRoute />, { wrapper: harness.Wrapper });
+    view = await render(<OrdersRoute />, { wrapper: withRoot(harness.Wrapper) });
   }
   const orderPosts = () =>
     transport.calls.filter((call) => call.method === 'POST' && call.path.endsWith('/orders'));
@@ -137,6 +159,7 @@ async function openEditor() {
 
 beforeEach(() => {
   routeConnection.setLive(true);
+  mockNativeDirectory.setLive(true);
   userCounter += 1;
   mockUserId = `route-user-${userCounter}`;
   mockWorkspace = { id: WORKSPACE_ID, permissions: [...PERMISSIONS] };
@@ -157,7 +180,7 @@ describe('default-off and unauthorized states', () => {
     capability = capabilityFor({ canCreateOrder: false });
     const { count } = await setup();
     await screen.findByRole('button', LIST_ROW);
-    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(1));
+    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(2));
     expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
     expect(count('POST', '/orders')).toBe(0);
   });
@@ -165,20 +188,23 @@ describe('default-off and unauthorized states', () => {
   it('shows the entry when the same synthetic server enables the gate', async () => {
     const { count } = await setup();
     expect(await screen.findByRole('button', CREATE_ENTRY)).toBeOnTheScreen();
-    expect(count('GET', '/write-capabilities')).toBe(1);
+    expect(count('GET', '/write-capabilities')).toBe(2);
   });
 
   it.each(['orders.create', 'orders.read', 'inbox.read', 'products.read'])(
-    'does not even read capabilities without %s',
+    'does not read create capability without %s and only admits the directory with orders.read',
     async (missing) => {
       mockWorkspace = {
         id: WORKSPACE_ID,
         permissions: PERMISSIONS.filter((permission) => permission !== missing),
       };
+      capability = capabilityFor({
+        permissions: PERMISSIONS.filter((permission) => permission !== missing),
+      });
       const { count } = await setup();
       if (missing === 'orders.read') await screen.findByRole('alert');
       else await screen.findByRole('button', LIST_ROW);
-      expect(count('GET', '/write-capabilities')).toBe(0);
+      expect(count('GET', '/write-capabilities')).toBe(missing === 'orders.read' ? 0 : 1);
       expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
     }
   );
@@ -190,21 +216,40 @@ describe('default-off and unauthorized states', () => {
       () => capabilityFor({ canCreateOrder: true, workspaceId: OTHER_WORKSPACE_ID }),
     ],
     ['a missing currency', () => capabilityFor({ canCreateOrder: true, currency: null })],
-  ])('hides the entry for a capability with %s', async (_label, build) => {
-    capability = build();
-    const { count } = await setup();
-    await screen.findByRole('button', LIST_ROW);
-    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(1));
-    expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
-  });
+  ])(
+    'withholds the directory and entry for an invalid current member capability with %s',
+    async (_label, build) => {
+      capability = build();
+      const { count } = await setup();
+      await screen.findByText('Could not verify order access.');
+      await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(1));
+      expect(screen.queryByRole('button', LIST_ROW)).toBeNull();
+      expect(count('GET', '/orders')).toBe(0);
+      expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
+    }
+  );
 
   it.each([401, 403, 404])(
-    'hides the entry for a refused %i capability read, without hiding the list',
+    'withholds the directory and entry for an authoritative %i membership refusal',
     async (status) => {
       capability = Response.json({ error: { code: 'forbidden', message: 'Denied' } }, { status });
       const { count } = await setup();
-      await screen.findByRole('button', LIST_ROW);
+      await screen.findByText('Order access changed. Reopen the workspace and try again.');
       await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(1));
+      expect(screen.queryByRole('button', LIST_ROW)).toBeNull();
+      expect(count('GET', '/orders')).toBe(0);
+      expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
+      expect(count('POST', '/orders')).toBe(0);
+    }
+  );
+
+  it.each(['USD', null] as const)(
+    'allows read-only orders with a canonical %s currency and no create gate',
+    async (currency) => {
+      capability = capabilityFor({ currency, canCreateOrder: false });
+      const { count } = await setup();
+      await screen.findByRole('button', LIST_ROW);
+      await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(2));
       expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
       expect(count('POST', '/orders')).toBe(0);
     }
@@ -302,7 +347,7 @@ describe('enabled flow', () => {
       create: () => create(),
     });
     const harness = createWrapper(transport.fetchMock);
-    await render(<OrdersWithCreateOrder owner={spy} />, { wrapper: harness.Wrapper });
+    await render(<OrdersWithCreateOrder owner={spy} />, { wrapper: withRoot(harness.Wrapper) });
     for (let opening = 0; opening < 3; opening += 1) {
       await openEditor();
       await chooseCustomer();
@@ -331,7 +376,7 @@ describe('enabled flow', () => {
     expect(screen.queryByTestId('manual-order-draft')).toBeNull();
     await fireEvent.press(screen.getByRole('button', BACK));
     await screen.findByRole('button', LIST_ROW);
-    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(4));
+    await waitFor(() => expect(count('GET', '/write-capabilities')).toBe(6));
     expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
   });
 });
@@ -510,17 +555,17 @@ describe('scope changes retire the opening for good', () => {
       finish = resolve;
     });
     const transport = createTransport({
-      capability: () => (++reads > 2 ? pending : capability),
+      capability: () => (++reads > 3 ? pending : capability),
       list: () => listed,
       create: () => create(),
     });
     const harness = createWrapper(transport.fetchMock);
     Dimensions.set(buildWindow(390));
-    const view = await render(<OrdersRoute />, { wrapper: harness.Wrapper });
+    const view = await render(<OrdersRoute />, { wrapper: withRoot(harness.Wrapper) });
     await openEditor();
     await reviewDraft();
     await fireEvent.press(screen.getByTestId('draft-create'));
-    await waitFor(() => expect(transport.count('GET', '/write-capabilities')).toBe(3));
+    await waitFor(() => expect(transport.count('GET', '/write-capabilities')).toBe(4));
     mockSession = sessionFor('session-2');
     await view.rerender(<OrdersRoute />);
     await act(async () => finish(Response.json(capability)));
@@ -536,6 +581,7 @@ describe('retained callbacks', () => {
     const retired = mockPresses.get('Create order');
     expect(retired).toBeDefined();
     mockWorkspace = { id: OTHER_WORKSPACE_ID, permissions: [...PERMISSIONS] };
+    capability = capabilityFor({ workspaceId: OTHER_WORKSPACE_ID });
     await rerender();
     await act(async () => retired?.());
     await screen.findByRole('button', LIST_ROW);
@@ -580,7 +626,7 @@ describe('physical connection gate', () => {
     expect(screen.getByTestId('manual-order-draft')).toBeOnTheScreen();
   });
 
-  it('says creation is web-only on native and reads no capability or write', async () => {
+  it('says creation is web-only on native and performs only read-only directory membership', async () => {
     runAs('ios');
     routeConnection.setLive(false);
     const { count } = await setup();
@@ -589,7 +635,7 @@ describe('physical connection gate', () => {
       /available on the web app/
     );
     expect(screen.queryByRole('button', CREATE_ENTRY)).toBeNull();
-    expect(count('GET', '/write-capabilities')).toBe(0);
+    expect(count('GET', '/write-capabilities')).toBe(1);
     expect(count('POST', '/orders')).toBe(0);
   });
 
@@ -597,8 +643,11 @@ describe('physical connection gate', () => {
     runAs('web');
     routeConnection.setLive(false);
     const { count } = await setup();
-    await screen.findByRole('button', LIST_ROW);
-    expect(await screen.findByTestId('create-order-notice')).toHaveTextContent(/offline/);
+    expect(
+      await screen.findByText('Waiting for a connection to verify order access.')
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', LIST_ROW)).toBeNull();
+    expect(count('GET', '/orders')).toBe(0);
     expect(count('GET', '/write-capabilities')).toBe(0);
     await act(async () => routeConnection.setLive(true));
     expect(await screen.findByRole('button', CREATE_ENTRY)).toBeOnTheScreen();
@@ -633,16 +682,16 @@ describe('physical connection gate', () => {
       finish = resolve;
     });
     const transport = createTransport({
-      capability: () => (++reads > 2 ? pending : capability),
+      capability: () => (++reads > 3 ? pending : capability),
       list: () => listed,
       create: () => create(),
     });
     const harness = createWrapper(transport.fetchMock);
-    await render(<OrdersRoute />, { wrapper: harness.Wrapper });
+    await render(<OrdersRoute />, { wrapper: withRoot(harness.Wrapper) });
     await openEditor();
     await reviewDraft();
     await fireEvent.press(screen.getByTestId('draft-create'));
-    await waitFor(() => expect(transport.count('GET', '/write-capabilities')).toBe(3));
+    await waitFor(() => expect(transport.count('GET', '/write-capabilities')).toBe(4));
     await act(async () => routeConnection.flap());
     await act(async () => finish(Response.json(capability)));
     await waitFor(() => expect(screen.queryByTestId('draft-create')).toBeNull());

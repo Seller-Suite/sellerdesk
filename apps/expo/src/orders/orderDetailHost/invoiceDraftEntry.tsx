@@ -56,6 +56,7 @@ type EntryAuthority = {
   sessionId: string;
   workspaceId: string;
   orderId: string;
+  expectedDirectoryMemberId?: string;
   permissions: readonly Permission[];
   connection: CapabilityConnectionProof;
   isCurrent: () => boolean;
@@ -135,6 +136,9 @@ type EntryProps = {
   detailProof: OrderDetailReadProof;
   /** The enclosing deep link or embedded detail visit must still own this order. */
   isLive: () => boolean;
+  /** The embedded directory's exact member and stable visit (only for a concrete late refusal). */
+  expectedDirectoryMemberId?: string;
+  sameDirectoryVisit?: () => boolean;
   onAccessRefused: (error: ApiError) => void;
 };
 
@@ -144,6 +148,8 @@ export function OrderInvoiceDraftEntry({
   orderId,
   detailProof,
   isLive,
+  expectedDirectoryMemberId,
+  sameDirectoryVisit,
   onAccessRefused,
 }: EntryProps) {
   const root = useRootSessionDispatch();
@@ -213,11 +219,14 @@ export function OrderInvoiceDraftEntry({
       return null;
     // The same exact selection and actual root opening must remain current. Connection,
     // focus or the detail cache may retire independently without borrowing a replacement.
-    const sameAuth = () =>
-      isLive() && root.isCurrent(rootProof) && selectionProof.getSnapshot() === selection;
+    const exactAuth = () => root.isCurrent(rootProof) && selectionProof.getSnapshot() === selection;
+    // Only a concrete refusal uses the captured directory registry/visit across an ordinary
+    // session or selection readiness gap. A standalone detail keeps its exact old predicate.
+    const sameAuth = () => (sameDirectoryVisit ? sameDirectoryVisit() : isLive() && exactAuth());
     const isCurrent = () =>
       mounted() &&
-      sameAuth() &&
+      isLive() &&
+      exactAuth() &&
       focus.getSnapshot() === focused &&
       connection.getSnapshot() === generation &&
       detailProof.isCurrent();
@@ -227,6 +236,7 @@ export function OrderInvoiceDraftEntry({
       sessionId,
       workspaceId: scope.workspaceId,
       orderId,
+      ...(expectedDirectoryMemberId ? { expectedDirectoryMemberId } : {}),
       permissions: [...scope.permissions],
       connection,
       isCurrent,
@@ -261,6 +271,8 @@ export function OrderInvoiceDraftEntry({
     orderId,
     mounted,
     isLive,
+    expectedDirectoryMemberId,
+    sameDirectoryVisit,
     focus,
     focused,
     connection,
@@ -370,6 +382,8 @@ function CapabilityBoundInvoice({
     if (
       !capability ||
       capability.workspaceId !== authority.workspaceId ||
+      (authority.expectedDirectoryMemberId !== undefined &&
+        capability.memberId !== authority.expectedDirectoryMemberId) ||
       capability.permissions.slice().sort().join(',') !==
         authority.permissions.slice().sort().join(',') ||
       !capability.permissions.includes('orders.read')
@@ -410,7 +424,11 @@ function CapabilityBoundInvoice({
       getSnapshot: () => (current() ? proof : null),
       subscribe: (notify) => {
         const stopAuthority = opening.connection.subscribe(notify);
-        const stopCapability = queryClient.getQueryCache().subscribe(notify);
+        // Observers can attach unrelated queries during a parent render. Only settled
+        // cache mutations can change the exact capability proof.
+        const stopCapability = queryClient.getQueryCache().subscribe((event) => {
+          if (event.type === 'updated' || event.type === 'removed') notify();
+        });
         return () => {
           stopAuthority();
           stopCapability();

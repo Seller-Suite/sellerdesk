@@ -24,7 +24,10 @@ import InventoryRoute from '@/app/(workspace)/inventory';
 import OrdersRoute from '@/app/(workspace)/orders';
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
 import ProductsRoute from '@/app/(workspace)/products';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
+import { createMirroredSessionAtom } from '../../utils/selectionAuthority';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { buildWindow } from '../../utils/quickEditFixtures';
@@ -36,9 +39,26 @@ const mockReplace = jest.fn();
 let mockOrderIdParam = '';
 const mockUserId = 'TEST-ONLY user';
 let mockSessionId: string | undefined = 'TEST-ONLY session';
+const mockSession = () => ({
+  isPending: false,
+  isRefetching: false,
+  error: undefined,
+  data: {
+    user: { id: mockUserId },
+    session: mockSessionId ? { id: mockSessionId, userId: mockUserId } : undefined,
+  },
+});
+const mockRoot = createRootSessionProofFixture(mockSession);
+const mockAtom = createMirroredSessionAtom(mockSession);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
 
 // Only the Expo Router navigator calls the order detail route makes are stood in for; the screens under test are real.
 jest.mock('expo-router', () => ({
+  ...jest.requireActual('../../utils/customerRouterMock').expoRouterModule,
   router: {
     canGoBack: () => mockCanGoBack(),
     back: () => mockBack(),
@@ -52,14 +72,14 @@ jest.mock(
 );
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: false,
-      error: undefined,
-      data: {
-        user: { id: mockUserId },
-        session: mockSessionId ? { id: mockSessionId, userId: mockUserId } : undefined,
+    useSession: () => mockSession(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockAtom.atom;
+        },
       },
-    }),
+    },
   },
 }));
 
@@ -326,6 +346,17 @@ function serve(url: URL): Response {
   const isAcme = workspaceId === ACME;
   const isGlobex = workspaceId === GLOBEX;
   if (api === 'api' && workspaces === 'workspaces' && (isAcme || isGlobex)) {
+    if (route === 'write-capabilities') {
+      return Response.json({
+        workspaceId,
+        memberId: MEMBER,
+        currency: 'INR',
+        permissions: WORKSPACES.find((item) => item.id === workspaceId)?.permissions ?? [],
+        canCreateOrder: false,
+        canCreateProduct: false,
+        canAdjustStock: false,
+      });
+    }
     if (route === 'orders') {
       const row = toListRow(isAcme ? acmeDetail : globexDetail);
       return Response.json(listOrdersResponseSchema.parse({ items: [row], nextCursor: null }));
@@ -365,9 +396,13 @@ function SessionWrapper({ children }: PropsWithChildren) {
     <ThemeModeProvider storage={THEME_STORAGE}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={transport}>
-          <WorkspaceProvider storage={storage} userId={mockUserId} workspaces={WORKSPACES}>
-            {children}
-          </WorkspaceProvider>
+          <mockRoot.Wrapper>
+            <WorkspaceSelectionHostProvider sessionId={mockSessionId} client={transport}>
+              <WorkspaceProvider storage={storage} userId={mockUserId} workspaces={WORKSPACES}>
+                {children}
+              </WorkspaceProvider>
+            </WorkspaceSelectionHostProvider>
+          </mockRoot.Wrapper>
         </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
@@ -698,7 +733,9 @@ describe.each([
         workspaceId === ACME && route === `orders/${ORDER_ACME}` ? 403 : undefined;
       await render(<JourneyHost />, { wrapper: SessionWrapper });
       await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000101' }));
-      expect(await screen.findByText('You cannot view orders')).toBeOnTheScreen();
+      expect(
+        await screen.findByText('Order access changed. Reopen the workspace and try again.')
+      ).toBeOnTheScreen();
       expect(screen.queryByRole('header', { name: 'Order ORD-000101' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'View payment history' })).toBeNull();
       expect(requestsTo(ACME, `orders/${ORDER_ACME}/payment-history`)).toHaveLength(0);
@@ -712,7 +749,9 @@ describe.each([
       await render(<JourneyHost />, { wrapper: SessionWrapper });
       await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000101' }));
       await fireEvent.press(await screen.findByRole('button', { name: 'View payment history' }));
-      expect(await screen.findByText('You cannot view orders')).toBeOnTheScreen();
+      expect(
+        await screen.findByText('Order access changed. Reopen the workspace and try again.')
+      ).toBeOnTheScreen();
       expect(screen.queryByRole('header', { name: 'Order ORD-000101' })).toBeNull();
       expect(screen.queryByText(/Payment · /)).toBeNull();
       expect(screen.queryByText('TEST-ONLY Recipient')).toBeNull();
