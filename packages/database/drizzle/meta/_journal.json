@@ -176,6 +176,13 @@
       "when": 1798694781949,
       "tag": "0024_inbox_connect_attempt_actor_user",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798823362204,
+      "tag": "0025_operation_recovery_receipts",
+      "breakpoints": true
     }
   ]
 }

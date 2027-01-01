@@ -17,12 +17,12 @@ import {
   type PropsWithChildren,
   type ReactElement,
 } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { AccessibilityInfo, Dimensions, Platform } from 'react-native';
 
 import ReportsRoute from '@/app/(workspace)/reports';
 import { createRootSessionAuthority, type RootSessionProof } from '@/auth/rootSessionAuthority';
 import { RootSessionDispatchProvider } from '@/auth/rootSessionDispatch';
-import { REPORTS_COPY as COPY } from '@/reports/reportsScreen';
+import { REPORTS_COPY as COPY, ReportsUnavailable } from '@/reports/reportsScreen';
 import { visibleReportSources } from '@/reports/sources';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 import { WorkspaceShell } from '@/shell/workspaceShell';
@@ -325,6 +325,51 @@ afterEach(() => {
   if (originalPlatform) Object.defineProperty(Platform, 'OS', originalPlatform);
   if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
   else Reflect.deleteProperty(globalThis, 'navigator');
+});
+
+describe('actual Reports notice accessibility', () => {
+  it('uses one polite live region that changes from progress to alert on actual refusal', async () => {
+    let finish!: (response: Response) => void;
+    nextResponse = () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    commit();
+    await mount();
+    const pending = await screen.findByRole('progressbar', { name: new RegExp(COPY.checking) });
+    expect(pending).toHaveProp('accessibilityLiveRegion', 'polite');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish(refusal(403)));
+    const failed = await screen.findByRole('alert', { name: new RegExp(COPY.refused) });
+    expect(failed).toHaveProp('accessibilityLiveRegion', 'polite');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(COPY.checking)).toBeNull();
+    expect(row('orders')).toBeNull();
+    expect(requests).toHaveLength(1);
+  });
+
+  it('queues a changed iOS notice once, without duplicate announcements for identical renders', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation(() => undefined);
+    const checking = { title: COPY.checking, description: 'Checking access.' };
+    const failed = { title: COPY.refused, description: 'No source records shown.' };
+    const mounted = await render(<ReportsUnavailable notice={checking} />, { wrapper: Wrapper });
+    expect(announce).toHaveBeenCalledTimes(1);
+    await mounted.rerender(<ReportsUnavailable notice={{ ...checking }} />);
+    expect(announce).toHaveBeenCalledTimes(1);
+    await mounted.rerender(<ReportsUnavailable notice={failed} />);
+    expect(announce).toHaveBeenCalledTimes(2);
+    expect(announce).toHaveBeenLastCalledWith(`${failed.title}. ${failed.description}`, {
+      queue: true,
+    });
+    await mounted.rerender(<ReportsUnavailable notice={{ ...failed }} />);
+    expect(announce).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('alert', { name: new RegExp(COPY.refused) })).toBeOnTheScreen();
+  });
 });
 
 describe('actual Reports source-library route', () => {

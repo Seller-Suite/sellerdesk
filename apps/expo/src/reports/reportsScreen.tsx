@@ -1,7 +1,7 @@
 import type { Permission } from '@repo/contracts';
 import { Banner, Box, Button, Card, EmptyState, Icon, Pressable, Screen, Text } from '@repo/ui';
-import { useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { useWindowDimensions } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { AccessibilityInfo, Platform, useWindowDimensions } from 'react-native';
 
 import {
   REPORT_SOURCE_CATEGORIES,
@@ -61,9 +61,22 @@ function ReportsFrame({ children }: PropsWithChildren) {
 }
 
 export function ReportsUnavailable({ notice }: { notice: ReportsNotice }) {
+  const message = `${notice.title}. ${notice.description}`;
+  const previousMessage = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // iOS ignores live-region props; announce only a changed notice, without a second
+    // announcement on Android/web or when unrelated render state changes.
+    if (Platform.OS === 'ios' && previousMessage.current !== message)
+      AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+    previousMessage.current = message;
+  }, [message]);
   return (
     <ReportsFrame>
       <EmptyState
+        accessible
+        accessibilityLabel={message}
+        accessibilityLiveRegion="polite"
+        accessibilityRole={notice.title === REPORTS_COPY.checking ? 'progressbar' : 'alert'}
         description={notice.description}
         icon="chartColumn"
         testID="reports-unavailable"

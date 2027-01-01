@@ -21,6 +21,12 @@ let mockWorkspace: { id: string; permissions: string[] } = {
   permissions: [...PERMISSIONS],
 };
 let mockSession = 'session-1';
+// Exercise the staged flow without changing the production rollout constant.
+jest.mock('@/catalog/addProductEntry/constants', () => ({
+  ...jest.requireActual('@/catalog/addProductEntry/constants'),
+  ADD_PRODUCT_MOUNT_ENABLED: true,
+}));
+
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
 }));
