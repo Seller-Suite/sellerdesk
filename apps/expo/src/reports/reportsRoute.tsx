@@ -14,6 +14,7 @@ import { Platform } from 'react-native';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
+import { useNativeConnectionProof } from '@/providers/queryProvider';
 import { useCurrentSettingsMember } from '@/settings/settingsLanding/hooks';
 import { createSettingsLandingConnection } from '@/settings/settingsLanding/settingsLandingHost';
 import { matchingSettingsMember } from '@/settings/settingsLanding/utils';
@@ -37,8 +38,8 @@ function isRetryable(error: unknown) {
  * no-store capability reader provides current membership and the exact grants. This route reads
  * no source record or report itself; selected destinations load their own authorized records.
  *
- * Reuse the existing landing connection/member-proof utilities. On this base the authoritative
- * browser connection is supported but native proof is not yet wired into this consumer.
+ * Reuse the existing browser/focus and member-proof utilities. On native use only the
+ * root-owned positive connection proof; the global online manager alone cannot authorize a read.
  */
 export function ReportsRoute() {
   const root = useRootSessionDispatch();
@@ -119,12 +120,36 @@ export function ReportsRoute() {
     selectionMatches &&
     (selectionProof?.getSnapshot() ?? null) === selection;
 
+  const native = useNativeConnectionProof();
+  const physical = Platform.OS === 'web' ? source.connection : native;
+  const physicalGeneration = useSyncExternalStore(
+    physical?.subscribe ?? noSubscription,
+    physical?.getSnapshot ?? unavailableSnapshot,
+    unavailableSnapshot
+  );
+  // A connection belongs to this precise root, focus visit and physical generation. The old
+  // predicate remains closed after a focus/network ABA, even if React batches both events.
   const connection = useMemo(
     () => ({
-      subscribe: source.connection.subscribe,
-      getSnapshot: () => (root?.isCurrent(proof) === true ? source.connection.getSnapshot() : null),
+      subscribe(notify: () => void) {
+        const stopFocus = source.connection.subscribe(notify);
+        const stopPhysical =
+          physical === source.connection ? undefined : physical?.subscribe(notify);
+        return () => {
+          stopFocus();
+          stopPhysical?.();
+        };
+      },
+      getSnapshot: () =>
+        root?.isCurrent(proof) === true &&
+        focus !== null &&
+        source.getFocus() === focus &&
+        physicalGeneration !== null &&
+        physical?.getSnapshot() === physicalGeneration
+          ? physicalGeneration
+          : null,
     }),
-    [root, proof, source]
+    [root, proof, source, focus, physical, physicalGeneration]
   );
   const generation = useSyncExternalStore(
     connection.subscribe,
@@ -199,7 +224,7 @@ export function ReportsRoute() {
       />
     );
   }
-  if (Platform.OS !== 'web') {
+  if (Platform.OS !== 'web' && !native) {
     return (
       <ReportsUnavailable
         notice={{

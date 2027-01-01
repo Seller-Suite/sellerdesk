@@ -1,4 +1,4 @@
-import { ApiClientProvider, createApiClient } from '@repo/api-client';
+import { ApiClientProvider, createApiClient, type ApiAuthOptions } from '@repo/api-client';
 import {
   permissionsForRole,
   WorkspaceRole,
@@ -24,6 +24,8 @@ import { createRootSessionAuthority, type RootSessionProof } from '@/auth/rootSe
 import { RootSessionDispatchProvider } from '@/auth/rootSessionDispatch';
 import { REPORTS_COPY as COPY, ReportsUnavailable } from '@/reports/reportsScreen';
 import { visibleReportSources } from '@/reports/sources';
+import { createConnectivityMonitor } from '@/providers/connectivity';
+import type { ConnectivityMonitor, ConnectivityReading } from '@/providers/types';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 import { WorkspaceShell } from '@/shell/workspaceShell';
 
@@ -153,6 +155,11 @@ let mockSelection = createWorkspaceSelectionProof();
 let mockSelectionReady = true;
 let mockHasSelectionProof = true;
 let mockDelayedRoot = false;
+let mockNativeMonitor: ConnectivityMonitor | undefined;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeMonitor?.proof ?? null,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     workspaces: mockWorkspace ? [mockWorkspace] : [],
@@ -187,19 +194,52 @@ function refusal(status: number) {
     { status }
   );
 }
-const client = createApiClient('http://synthetic.test', {
-  fetch: async (input, init) => {
-    const path = new URL(String(input)).pathname;
-    const match = /^\/api\/workspaces\/([^/]+)\/write-capabilities$/.exec(path);
-    if (!match || (init?.method ?? 'GET') !== 'GET') {
-      throw new Error('Unexpected synthetic transport; Reports must not read/export records');
-    }
-    requests.push({ workspaceId: match[1]!, method: init?.method ?? 'GET', cache: init?.cache });
-    const scripted = nextResponse;
-    nextResponse = undefined;
-    return scripted ? scripted() : capability();
-  },
-});
+let cookies: (string | null)[] = [];
+function makeClient(auth?: ApiAuthOptions) {
+  return createApiClient('http://synthetic.test', {
+    ...(auth ? { auth } : {}),
+    fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const match = /^\/api\/workspaces\/([^/]+)\/write-capabilities$/.exec(path);
+      if (!match || (init?.method ?? 'GET') !== 'GET') {
+        throw new Error('Unexpected synthetic transport; Reports must not read/export records');
+      }
+      requests.push({ workspaceId: match[1]!, method: init?.method ?? 'GET', cache: init?.cache });
+      cookies.push(new Headers(init?.headers).get('Cookie'));
+      const scripted = nextResponse;
+      nextResponse = undefined;
+      return scripted ? scripted() : capability();
+    },
+  });
+}
+let client = makeClient();
+
+function nativeConnection(
+  os: 'ios' | 'android',
+  initial: ConnectivityReading = { isConnected: true, isServiceReachable: true }
+) {
+  Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
+  client = makeClient({ usesBrowserCookies: false, getCookie: () => 'synthetic=native' });
+  const listeners = new Set<(reading: ConnectivityReading) => void>();
+  const monitor = createConnectivityMonitor({
+    fetch: async () => initial,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  });
+  mockNativeMonitor = monitor;
+  monitor.start('active');
+  return {
+    publish(reading: ConnectivityReading) {
+      for (const listener of listeners) listener(reading);
+    },
+  };
+}
+const online = { isConnected: true, isServiceReachable: true };
+const offline = { isConnected: false, isServiceReachable: false };
 function commit(value = mockWorkspace!) {
   mockSelection.commit(value.id, value.permissions.slice().sort().join(','), {
     userId: mockSession.data.user.id,
@@ -305,6 +345,9 @@ beforeEach(() => {
   mockFocused = true;
   mockPathname = '/reports';
   requests = [];
+  cookies = [];
+  client = makeClient();
+  mockNativeMonitor = undefined;
   nextResponse = undefined;
   query = createTestQueryClient();
   setWidth(390);
@@ -317,6 +360,8 @@ afterEach(() => {
       .mock.calls.some(([message]) => String(message).includes('Cannot update a component'))
   ).toBe(false);
   jest.restoreAllMocks();
+  mockNativeMonitor?.stop();
+  mockNativeMonitor = undefined;
   query.clear();
   expect(
     requests.every((request) => request.method === 'GET' && request.cache === 'no-store')
@@ -558,6 +603,164 @@ describe('actual Reports source-library route', () => {
     expect(row('orders')).toBeNull();
   });
 
+  it.each(['ios', 'android'] as const)(
+    'uses actual native connection proof on %s and retires old source links across focus/network ABA',
+    async (os) => {
+      const connection = nativeConnection(os);
+      commit();
+      await mount();
+      await screen.findByTestId('report-source-open-orders');
+      expect(requests).toEqual([{ workspaceId: A, method: 'GET', cache: 'no-store' }]);
+      expect(cookies).toEqual(['synthetic=native']);
+      const first = retained('orders');
+      await act(async () => {
+        focus(false);
+        focus(true);
+        first();
+      });
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await screen.findByTestId('report-source-open-orders');
+      expect(requests).toHaveLength(2);
+      const second = retained('orders');
+      await act(async () => {
+        connection.publish(offline);
+        second();
+      });
+      await screen.findByText(COPY.offline);
+      expect(row('orders')).toBeNull();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(
+          query
+            .getQueryCache()
+            .getAll()
+            .every((entry) => entry.state.data === undefined)
+        ).toBe(true);
+      });
+      await act(async () => {
+        connection.publish(online);
+        second();
+      });
+      await screen.findByTestId('report-source-open-orders');
+      expect(requests).toHaveLength(3);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      const third = retained('orders');
+      await act(async () => {
+        connection.publish(offline);
+        connection.publish(online);
+        third();
+      });
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await screen.findByTestId('report-source-open-orders');
+      expect(requests).toHaveLength(4);
+      expect(screen.getByText(COPY.unavailableTitle)).toBeOnTheScreen();
+      expect(screen.getByText(COPY.exportTitle)).toBeOnTheScreen();
+      expect(screen.queryByRole('button', { name: /export|download|generate report/i })).toBeNull();
+      await fireEvent.press(row('orders')!);
+      expect(mockNavigate).toHaveBeenCalledWith('/orders');
+      expect(requests).toHaveLength(4);
+    }
+  );
+
+  it('requires verified native service reachability before any membership read', async () => {
+    const connection = nativeConnection('ios', { isConnected: true, isServiceReachable: null });
+    commit();
+    await mount();
+    await screen.findByText(COPY.offline);
+    expect(row('orders')).toBeNull();
+    expect(requests).toEqual([]);
+    await act(async () => connection.publish(online));
+    await screen.findByTestId('report-source-open-orders');
+    expect(requests).toEqual([{ workspaceId: A, method: 'GET', cache: 'no-store' }]);
+  });
+
+  it('retires a held native cookie before dispatch and admits only the fresh focused read', async () => {
+    nativeConnection('android');
+    let releaseOld!: (cookie: string) => void;
+    let releaseNew!: (cookie: string) => void;
+    const getCookie = jest
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            releaseOld = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            releaseNew = resolve;
+          })
+      );
+    client = makeClient({ usesBrowserCookies: false, getCookie });
+    commit();
+    await mount();
+    await waitFor(() => expect(releaseOld).toBeDefined());
+    expect(requests).toEqual([]);
+    await act(async () => {
+      focus(false);
+      focus(true);
+    });
+    await waitFor(() => expect(releaseNew).toBeDefined());
+    await act(async () => releaseOld('synthetic=retired'));
+    expect(requests).toEqual([]);
+    await act(async () => releaseNew('synthetic=current'));
+    await screen.findByTestId('report-source-open-orders');
+    expect(requests).toEqual([{ workspaceId: A, method: 'GET', cache: 'no-store' }]);
+    expect(cookies).toEqual(['synthetic=current']);
+  });
+
+  it('does not decode a retired native capability response or expose stale source permissions', async () => {
+    const connection = nativeConnection('android');
+    let held!: (res: Response) => void;
+    nextResponse = () =>
+      new Promise<Response>((resolve) => {
+        held = resolve;
+      });
+    commit();
+    await mount();
+    await waitFor(() => expect(held).toBeDefined());
+    await act(async () => {
+      connection.publish(offline);
+      connection.publish(online);
+    });
+    const oldResponse = capability();
+    const decode = jest.spyOn(oldResponse, 'json');
+    await act(async () => held(oldResponse));
+    expect(decode).not.toHaveBeenCalled();
+    await screen.findByTestId('report-source-open-orders');
+    expect(requests).toEqual([
+      { workspaceId: A, method: 'GET', cache: 'no-store' },
+      { workspaceId: A, method: 'GET', cache: 'no-store' },
+    ]);
+  });
+
+  it('latches a real late native refusal across recovery and never offers a stale source', async () => {
+    const connection = nativeConnection('ios');
+    let held!: (res: Response) => void;
+    nextResponse = () =>
+      new Promise<Response>((resolve) => {
+        held = resolve;
+      });
+    commit();
+    await mount();
+    await waitFor(() => expect(held).toBeDefined());
+    await act(async () => {
+      connection.publish(offline);
+      connection.publish(online);
+      held(refusal(403));
+    });
+    await screen.findByText(COPY.refused);
+    const count = requests.length;
+    await act(async () => {
+      connection.publish(offline);
+      connection.publish(online);
+    });
+    expect(requests).toHaveLength(count);
+    expect(row('orders')).toBeNull();
+    expect(screen.queryByRole('button', { name: COPY.accessRetry })).toBeNull();
+  });
+
   it('fails closed offline before first read, then opens only after new proof', async () => {
     browserOnline = false;
     onlineManager.setOnline(false);
@@ -749,6 +952,25 @@ describe('actual WorkspaceShell and Reports route composition', () => {
     await fireEvent.press(row('inventory')!);
     expect(mockNavigate).toHaveBeenCalledWith('/inventory');
     expect(requests).toEqual([{ workspaceId: A, method: 'GET', cache: 'no-store' }]);
+  });
+
+  it('opens the actual Reports library from the native More menu with the canonical connection proof', async () => {
+    nativeConnection('android');
+    mockPathname = '/orders';
+    commit();
+    const mounted = await render(<WorkspaceShell />, { wrapper: Wrapper });
+    await fireEvent.press(await screen.findByRole('button', { name: 'More' }));
+    await fireEvent.press(await screen.findByRole('menuitem', { name: 'Reports & Analytics' }));
+    expect(mockReplace).toHaveBeenCalledWith('/reports');
+    expect(requests).toEqual([]);
+    mockPathname = '/reports';
+    await mounted.rerender(<WorkspaceShell />);
+    await screen.findByTestId('report-source-open-orders');
+    expect(requests).toEqual([{ workspaceId: A, method: 'GET', cache: 'no-store' }]);
+    expect(screen.getByText(COPY.exportTitle)).toBeOnTheScreen();
+    await fireEvent.press(row('orders')!);
+    expect(mockNavigate).toHaveBeenCalledWith('/orders');
+    expect(requests).toHaveLength(1);
   });
 
   it('opens /reports from the native More menu, then fails closed without a proven connection', async () => {
