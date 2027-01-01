@@ -15,7 +15,7 @@ import {
 import type { SubmissionContext, SubmissionResult, SubmissionScope } from './types';
 
 /** Preserve exact wire bytes for retries, but do not let serialization silently change the normalized draft. */
-function validatedPayload(input: CreateProductInput) {
+export function validatedPayload(input: CreateProductInput) {
   try {
     const original = createProductInputSchema.safeParse(input);
     if (!original.success) return;

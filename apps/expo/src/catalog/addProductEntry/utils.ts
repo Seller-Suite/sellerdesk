@@ -1,14 +1,17 @@
-import { createIdempotencyKey } from '@repo/api-client';
-
-import { createProductSubmission } from '../createProductSubmission/createProductSubmission';
+import { createPlatformOperationRecoveryStore } from '../../operationRecovery';
+import { createRecoverableProductSubmission } from '../createProductRecovery/createRecoverableProductSubmission';
+import { createProductRecoveryPort } from '../createProductRecovery/createProductRecoveryPort';
 import type { AddProductOwner } from './types';
 
 let sharedOwner: AddProductOwner | undefined;
 let openCounter = 0;
 
-/** Return the one coordinator for this app session so a route remount cannot clear an uncertain write. */
+/** Return the one coordinator for this app session so a route remount cannot clear an unconfirmed write. */
 export function getAddProductOwner(): AddProductOwner {
-  sharedOwner ??= createProductSubmission(createIdempotencyKey);
+  sharedOwner ??= createRecoverableProductSubmission({
+    createStore: createPlatformOperationRecoveryStore,
+    createPort: createProductRecoveryPort,
+  });
   return sharedOwner;
 }
 

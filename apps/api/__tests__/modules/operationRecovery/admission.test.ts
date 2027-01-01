@@ -79,7 +79,10 @@ describe('operation-key transaction admission', () => {
     const [first, second, other] = h.execute.mock.calls.map(([q]) => dialect.sqlToQuery(q));
     expect(first!.sql).toContain('pg_advisory_xact_lock($1::integer, $2::integer)');
     expect(second!.sql).toContain('pg_try_advisory_xact_lock($1::integer, $2::integer)');
+    // Golden vectors preserve the exact original SHA-256/int32BE lock namespace.
+    expect(first!.params).toEqual([-599345836, -1846706585]);
     expect(first!.params).toEqual(second!.params);
+    expect(other!.params).toEqual([-671573266, 1340119834]);
     expect(first!.params).not.toEqual(other!.params);
     expect(first!.params.every((p) => Number.isInteger(p))).toBe(true);
     expect(dialect.sqlToQuery(h.execute.mock.calls[0]![0]).sql).toContain(
