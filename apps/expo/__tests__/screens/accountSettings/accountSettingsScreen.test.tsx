@@ -1,9 +1,15 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render as renderNative, screen } from '@testing-library/react-native';
 
 import { authClient } from '@/lib/authClient';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
+import type { ReactElement } from 'react';
 import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 import { AccountSettingsScreen } from '@/screens/accountSettings/accountSettingsScreen';
-import { clearAllUnresolvedVerifications } from '@/screens/accountSettings/unresolvedVerifications';
+import {
+  clearAllUnresolvedVerifications,
+  isVerificationUnresolved,
+  markVerificationUnresolved,
+} from '@/screens/accountSettings/unresolvedVerifications';
 
 type SessionUser = { id: string; email: string; emailVerified: boolean };
 type MockSession = {
@@ -19,6 +25,8 @@ const mockSession: { current: MockSession } = {
 };
 
 // Records every render's press handler per label so a test can fire a callback an older render retained.
+let mockActualSession: MockSession | undefined;
+const mockEmailAtomListeners = new Set<() => void>();
 const mockPressHandlers: Record<string, (() => unknown)[]> = {};
 
 jest.mock('@repo/ui', () => {
@@ -36,6 +44,19 @@ jest.mock('@repo/ui', () => {
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession.current,
+    $store: {
+      atoms: {
+        session: {
+          get: () => mockActualSession ?? mockSession.current,
+          listen: (notify: () => void) => {
+            mockEmailAtomListeners.add(notify);
+            return () => {
+              mockEmailAtomListeners.delete(notify);
+            };
+          },
+        },
+      },
+    },
     emailOtp: {
       sendVerificationOtp: jest.fn(),
       verifyEmail: jest.fn(),
@@ -45,6 +66,8 @@ jest.mock('@/lib/authClient', () => ({
   },
 }));
 
+let proofFixture: ReturnType<typeof createRootSessionProofFixture>;
+const render = (element: ReactElement) => renderNative(element, { wrapper: proofFixture.Wrapper });
 const otp = jest.mocked(authClient.emailOtp);
 const OK = { data: { success: true }, error: null } as never;
 
@@ -88,6 +111,9 @@ const press = (name: string) => fireEvent.press(screen.getByRole('button', { nam
 describe('Account Settings email verification', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    mockEmailAtomListeners.clear();
+    mockActualSession = undefined;
+    proofFixture = createRootSessionProofFixture(() => mockSession.current);
     clearAllUnresolvedVerifications();
     Object.keys(mockPressHandlers).forEach((label) => delete mockPressHandlers[label]);
     setSession({}, { refetch: jest.fn().mockResolvedValue(undefined) });
@@ -95,6 +121,101 @@ describe('Account Settings email verification', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('refuses send and verify in the event-to-render gap, including changed email under the same session', async () => {
+    otp.sendVerificationOtp.mockResolvedValue(OK);
+    await render(<AccountSettingsScreen />);
+    const oldSend = handlerOf('Send verification code');
+    setSession({ email: 'changed@example.test' });
+    await fire(oldSend);
+    expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+    expect(otp.requestEmailChange).not.toHaveBeenCalled();
+    setSession();
+    await screen.rerender(<AccountSettingsScreen />);
+    await press('Send verification code');
+    await fireEvent.changeText(screen.getByLabelText('Verification code'), '123456');
+    const retainedVerify = handlerOf('Verify email');
+    const retainedResend = handlerOf('Resend code');
+    setSession({}, { sessionId: 'replacement-session' });
+    await fire(retainedVerify);
+    await fire(retainedResend);
+    expect(otp.verifyEmail).not.toHaveBeenCalled();
+    expect(otp.confirmEmailChange).not.toHaveBeenCalled();
+    expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(1);
+  });
+
+  it('retires the same-tick A→B→A SDK proof even when the original session returns', async () => {
+    await render(<AccountSettingsScreen />);
+    const oldSend = handlerOf('Send verification code');
+    await act(async () => {
+      setSession({}, { sessionId: 'replacement-session' });
+      proofFixture.notify();
+      setSession();
+      proofFixture.notify();
+      await oldSend();
+    });
+    expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['email', { email: 'changed@example.test' }],
+    ['verified state', { emailVerified: true }],
+  ] as const)(
+    'retires same-session %s ABA through actual SDK atom events',
+    async (_label, change) => {
+      otp.sendVerificationOtp.mockResolvedValue(OK);
+      await render(<AccountSettingsScreen />);
+      const oldSend = handlerOf('Send verification code');
+      await act(async () => {
+        setSession(change);
+        mockEmailAtomListeners.forEach((notify) => notify());
+        setSession();
+        mockEmailAtomListeners.forEach((notify) => notify());
+        await oldSend();
+      });
+      expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+      await press('Send verification code');
+      await fireEvent.changeText(screen.getByLabelText('Verification code'), '123456');
+      const oldVerify = handlerOf('Verify email');
+      const oldResend = handlerOf('Resend code');
+      await act(async () => {
+        setSession(change);
+        mockEmailAtomListeners.forEach((notify) => notify());
+        setSession();
+        mockEmailAtomListeners.forEach((notify) => notify());
+        await oldVerify();
+        await oldResend();
+      });
+      expect(otp.verifyEmail).not.toHaveBeenCalled();
+      expect(otp.confirmEmailChange).not.toHaveBeenCalled();
+      expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('does not clear an unresolved verification from a stale verified hook snapshot', async () => {
+    const original = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+      email: 'current@example.com',
+      isEmailVerified: false,
+    };
+    markVerificationUnresolved(original);
+    mockActualSession = mockSession.current;
+    setSession({ emailVerified: true });
+    await render(<AccountSettingsScreen />);
+    expect(isVerificationUnresolved(original)).toBe(true);
+    expect(screen.queryByText('current@example.com · Verified')).toBeNull();
+    mockActualSession = undefined;
+    await act(async () => mockEmailAtomListeners.forEach((notify) => notify()));
+    await screen.rerender(<AccountSettingsScreen />);
+    expect(isVerificationUnresolved(original)).toBe(false);
+  });
+
+  it('declines direct OTP without the canonical root provider', async () => {
+    await renderNative(<AccountSettingsScreen />);
+    await press('Send verification code');
+    expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
   });
 
   describe('session readiness', () => {
@@ -112,7 +233,7 @@ describe('Account Settings email verification', () => {
       expect(screen.queryByLabelText('Email address')).toBeNull();
     });
 
-    it('offers a retry when the session could not be read', async () => {
+    it('defers an unreadable session to the root retry', async () => {
       const refetch = jest.fn().mockResolvedValue(undefined);
       mockSession.current = {
         data: null,
@@ -122,8 +243,8 @@ describe('Account Settings email verification', () => {
         refetch,
       };
       await render(<AccountSettingsScreen />);
-      await press('Retry');
-      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(refetch).not.toHaveBeenCalled();
       expect(screen.getByText('Could not check your session.')).toBeOnTheScreen();
     });
 
@@ -518,8 +639,8 @@ describe('Account Settings email verification', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Could not check your session.');
       expect(screen.queryByLabelText('Email address')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Send verification code' })).toBeNull();
-      await press('Retry');
-      expect(mockSession.current.refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(mockSession.current.refetch).not.toHaveBeenCalled();
     });
 
     it('fails closed when a coherent session turns incoherent mid-flow', async () => {
@@ -574,13 +695,13 @@ describe('Account Settings email verification', () => {
       }
     );
 
-    it('offers a retry instead of the form when the retained session errored', async () => {
+    it('defers retry to the root when the retained session errored', async () => {
       await render(<AccountSettingsScreen />);
       mockSession.current = { ...mockSession.current, error: new Error('offline') };
       await screen.rerender(<AccountSettingsScreen />);
       expect(screen.getByRole('alert')).toHaveTextContent('Could not check your session.');
-      await press('Retry');
-      expect(mockSession.current.refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(mockSession.current.refetch).not.toHaveBeenCalled();
     });
 
     it('does not show a retained verified status while the session is refreshing', async () => {

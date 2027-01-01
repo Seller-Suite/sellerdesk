@@ -24,11 +24,13 @@ type CreatePhase = 'idle' | 'creating' | 'created';
 export function OnboardingScreen({
   userId,
   onSignOut,
+  signOutPhase,
   onWorkspaceCreated,
 }: {
   userId?: string;
   /** Signs the seller out from the header account button; resolves true on success. */
   onSignOut: () => Promise<boolean>;
+  signOutPhase?: import('@/auth/signOutLifecycle').SignOutPhase;
   /** Called with the new workspace id once the server has created it, so the route can select it and leave setup. */
   onWorkspaceCreated?: (workspaceId: string) => void;
 }) {
@@ -91,7 +93,9 @@ export function OnboardingScreen({
           onCreateWorkspace={reviewPlan}
           submitLabel="Continue"
           progress={<OnboardingProgress step={1} />}
-          headerActions={<OnboardingHeaderActions onSignOut={onSignOut} />}
+          headerActions={
+            <OnboardingHeaderActions onSignOut={onSignOut} signOutPhase={signOutPhase} />
+          }
         />
       </Box>
       {draft ? (
@@ -101,7 +105,7 @@ export function OnboardingScreen({
               <Box className="gap-4 lg:gap-6">
                 <Box className="flex-row items-center justify-between">
                   <Wordmark />
-                  <OnboardingHeaderActions onSignOut={onSignOut} />
+                  <OnboardingHeaderActions onSignOut={onSignOut} signOutPhase={signOutPhase} />
                 </Box>
                 <OnboardingProgress step={2} />
                 <Box ref={headingRef} tabIndex={-1}>

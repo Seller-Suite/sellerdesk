@@ -9,10 +9,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { TextInput as NativeTextInput } from 'react-native';
 
 import { runAuthRequest } from '@/auth/authActions';
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import type { RootSessionProof } from '@/auth/rootSessionAuthority';
 import { authClient } from '@/lib/authClient';
 import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 
 import { ACCOUNT_EMAIL_STRINGS, FLOW_PHASE, RECONCILING_PHASES } from './constants';
+import { useAccountEmailProof, type AccountEmailProof } from './sessionProof';
 import type { FlowError, FlowPhase, FocusTarget, ResendLock } from './types';
 import {
   clearVerificationUnresolved,
@@ -35,6 +38,9 @@ type EmailVerificationFlowProps = {
   isSettled: boolean;
   hasSessionError: boolean;
   refetchSession: () => Promise<unknown>;
+  dispatchProof: RootSessionProof | undefined;
+  emailProof: AccountEmailProof;
+  isDispatchCurrent: () => boolean;
 };
 
 /** The screen heading; the field label below it is a different string so the two are never announced as the same thing. */
@@ -49,8 +55,20 @@ function EmailHeading() {
 /** Binds the email flow to one coherent, settled session; anything else fails closed before the flow renders or dispatches. */
 export function AccountSettingsScreen() {
   const session = authClient.useSession();
+  const root = useRootSessionDispatch();
+  const dispatchProof = root?.proof;
   const identity = resolveSessionIdentity(session.data);
-  const isSettled = !session.isPending && !session.isRefetching && !session.error;
+  const emailAuthority = useAccountEmailProof(identity);
+  const isSettled =
+    !session.isPending && !session.isRefetching && !session.error && emailAuthority.matches;
+  const isDispatchCurrent = () =>
+    Boolean(
+      emailAuthority.isCurrent() &&
+      dispatchProof?.authority.kind === 'signed-in' &&
+      dispatchProof.authority.userId === identity?.userId &&
+      dispatchProof.authority.sessionId === identity?.sessionId &&
+      root?.isCurrent(dispatchProof) === true
+    );
 
   if (!identity) {
     if (session.isPending && !session.data) return <LoadingScreen />;
@@ -63,7 +81,6 @@ export function AccountSettingsScreen() {
             ? ACCOUNT_EMAIL_STRINGS.sessionUnavailable
             : ACCOUNT_EMAIL_STRINGS.signedOut}
         </Text>
-        {isUnavailable ? <Button label="Retry" onPress={() => void session.refetch()} /> : null}
       </Screen>
     );
   }
@@ -76,6 +93,9 @@ export function AccountSettingsScreen() {
       isSettled={isSettled}
       hasSessionError={Boolean(session.error)}
       refetchSession={session.refetch}
+      dispatchProof={dispatchProof}
+      emailProof={emailAuthority.proof}
+      isDispatchCurrent={isDispatchCurrent}
     />
   );
 }
@@ -86,6 +106,9 @@ function EmailVerificationFlow({
   isSettled,
   hasSessionError,
   refetchSession,
+  dispatchProof,
+  emailProof,
+  isDispatchCurrent,
 }: EmailVerificationFlowProps) {
   const { userId, sessionId, email: currentEmail, isEmailVerified } = identity;
   const sessionEmail = normalizeEmail(currentEmail);
@@ -101,6 +124,11 @@ function EmailVerificationFlow({
   const [phase, setPhase] = useState<FlowPhase>(startingPhase);
   const [resendLock, setResendLock] = useState<ResendLock>();
   const generation = useRef(0);
+  const priorDispatchProof = useRef(dispatchProof);
+  const priorEmailProof = useRef(emailProof);
+  const committedRefresh = useRef<
+    { isCurrent: () => boolean; refetch: () => Promise<unknown> } | undefined
+  >(undefined);
   const addressInputRef = useRef<NativeTextInput>(null);
   const codeInputRef = useRef<NativeTextInput>(null);
   const pendingFocus = useRef<FocusTarget | undefined>(undefined);
@@ -117,8 +145,10 @@ function EmailVerificationFlow({
   // Only the latest committed render is live; a callback retained from an older render or after unmount is refused.
   useLayoutEffect(() => {
     registration.current = renderToken;
+    committedRefresh.current = { isCurrent: isDispatchCurrent, refetch: refetchSession };
     return () => {
       registration.current = undefined;
+      committedRefresh.current = undefined;
     };
   });
 
@@ -132,10 +162,10 @@ function EmailVerificationFlow({
 
   // Only a settled, coherent session can prove the outcome of an earlier verify, so the record is ended there and nowhere else.
   useLayoutEffect(() => {
-    if (isSettled) {
+    if (isSettled && isDispatchCurrent()) {
       settleVerificationFromSession({ userId, sessionId, email: currentEmail, isEmailVerified });
     }
-  }, [isSettled, userId, sessionId, currentEmail, isEmailVerified]);
+  });
 
   // Moves focus once, after the render that mounted or re-enabled the requested input; a target that is not on screen is dropped, never carried to a later step.
   useEffect(() => {
@@ -168,8 +198,13 @@ function EmailVerificationFlow({
 
   // A session that is refreshing or failed is not trusted to authorise a write, so a plain step is retired.
   useLayoutEffect(() => {
-    if (!isSettled && !RECONCILING_PHASES.includes(phaseRef.current)) retireStep();
-  }, [isSettled, retireStep]);
+    const proofChanged =
+      priorDispatchProof.current !== dispatchProof || priorEmailProof.current !== emailProof;
+    priorDispatchProof.current = dispatchProof;
+    priorEmailProof.current = emailProof;
+    if ((!isSettled || proofChanged) && !RECONCILING_PHASES.includes(phaseRef.current))
+      retireStep();
+  }, [isSettled, dispatchProof, emailProof, retireStep]);
 
   // Releases a server-imposed resend wait on time, and never after the screen is gone.
   useEffect(() => {
@@ -197,6 +232,7 @@ function EmailVerificationFlow({
   function canStartWrite() {
     return (
       isLiveRender() &&
+      isDispatchCurrent() &&
       isSettled &&
       phaseRef.current === FLOW_PHASE.IDLE &&
       !isVerificationUnresolved(identity)
@@ -213,7 +249,8 @@ function EmailVerificationFlow({
   /** Asks the session to re-read so verified status comes from the server rather than this screen. */
   async function refreshSession() {
     try {
-      await refetchSession();
+      const current = committedRefresh.current;
+      if (current?.isCurrent()) await current.refetch();
     } catch {
       // The confirmation timeout reports a refresh that never lands.
     }
@@ -231,12 +268,16 @@ function EmailVerificationFlow({
 
     const email = targetParsed.data;
     const token = beginRequest(FLOW_PHASE.SENDING);
+    if (!isDispatchCurrent()) {
+      enterPhase(FLOW_PHASE.IDLE);
+      return;
+    }
     const result = await runAuthRequest(() =>
       email === sessionEmail
         ? authClient.emailOtp.sendVerificationOtp({ email })
         : authClient.emailOtp.requestEmailChange({ email })
     );
-    if (generation.current !== token) return;
+    if (generation.current !== token || !isDispatchCurrent()) return;
 
     enterPhase(FLOW_PHASE.IDLE);
     if (result.ok) {
@@ -263,8 +304,12 @@ function EmailVerificationFlow({
     }
 
     // The record is made before the request leaves so a lost, late or orphaned outcome can never be mistaken for "nothing happened".
-    markVerificationUnresolved(identity);
     const token = beginRequest(FLOW_PHASE.VERIFYING);
+    if (!isDispatchCurrent()) {
+      enterPhase(FLOW_PHASE.IDLE);
+      return;
+    }
+    markVerificationUnresolved(identity);
     const input = { email: recipient, code: parsed.data };
     let httpStatus: number | undefined;
     const result = await runAuthRequest(async () => {
@@ -278,7 +323,7 @@ function EmailVerificationFlow({
     if (generation.current !== token) return;
 
     // Only a definitive refusal proves nothing was applied; a lost, 5xx or unknown outcome may have committed.
-    if (!result.ok && isDefinitiveRejection(result.error.code, httpStatus)) {
+    if (isDispatchCurrent() && !result.ok && isDefinitiveRejection(result.error.code, httpStatus)) {
       clearVerificationUnresolved(identity);
       enterPhase(FLOW_PHASE.IDLE);
       setError({ message: result.error.message, field: 'code' });
@@ -292,7 +337,8 @@ function EmailVerificationFlow({
 
   /** Re-reads the session after an unconfirmed update. */
   async function checkAgain() {
-    if (!isLiveRender() || phaseRef.current !== FLOW_PHASE.UNCONFIRMED) return;
+    if (!isLiveRender() || !isDispatchCurrent() || phaseRef.current !== FLOW_PHASE.UNCONFIRMED)
+      return;
     setError(undefined);
     enterPhase(FLOW_PHASE.CONFIRMING);
     await refreshSession();
@@ -336,9 +382,6 @@ function EmailVerificationFlow({
                 ? ACCOUNT_EMAIL_STRINGS.sessionUnavailable
                 : ACCOUNT_EMAIL_STRINGS.checkingSession}
           </Text>
-          {hasSessionError && phase !== FLOW_PHASE.CONFIRMING ? (
-            <Button label="Retry" onPress={() => void refetchSession()} />
-          ) : null}
         </>
       ) : phase === FLOW_PHASE.CONFIRMING ? (
         <Text

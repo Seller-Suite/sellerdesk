@@ -2,10 +2,12 @@
 // focus after a step change and reachable cancel/retry at wide and narrow widths. Better Auth is stood in for with synthetic,
 // coherent sessions; no OTP is sent and no account is written. React Native Testing Library reads the accessibility props the
 // components declare; it is not a screen reader, a browser or a device.
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render as renderNative, screen } from '@testing-library/react-native';
 import { AccessibilityInfo, Dimensions, Platform, TextInput } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
+import type { ReactElement } from 'react';
 import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 import { AccountSettingsScreen } from '@/screens/accountSettings/accountSettingsScreen';
 import { ACCOUNT_EMAIL_STRINGS } from '@/screens/accountSettings/constants';
@@ -29,6 +31,9 @@ const mockSession: { current: MockSession } = {
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession.current,
+    $store: {
+      atoms: { session: { get: () => mockSession.current, listen: () => () => undefined } },
+    },
     emailOtp: {
       sendVerificationOtp: jest.fn(),
       verifyEmail: jest.fn(),
@@ -38,6 +43,8 @@ jest.mock('@/lib/authClient', () => ({
   },
 }));
 
+let proofFixture: ReturnType<typeof createRootSessionProofFixture>;
+const render = (element: ReactElement) => renderNative(element, { wrapper: proofFixture.Wrapper });
 const otp = jest.mocked(authClient.emailOtp);
 const OK = { data: { success: true }, error: null } as never;
 const windowBefore = Dimensions.get('window');
@@ -90,6 +97,7 @@ const reachCodeStep = async () => {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  proofFixture = createRootSessionProofFixture(() => mockSession.current);
   clearAllUnresolvedVerifications();
   setSession({}, { refetch: jest.fn().mockResolvedValue(undefined) });
 });
@@ -146,7 +154,7 @@ describe.each([
   });
 
   describe('session states', () => {
-    it('announces an unreadable session as an alert with a reachable retry', async () => {
+    it('announces an unreadable session as an alert without a direct stale SDK retry', async () => {
       const refetch = jest.fn().mockResolvedValue(undefined);
       mockSession.current = {
         data: null,
@@ -158,12 +166,11 @@ describe.each([
       await render(<AccountSettingsScreen />);
 
       expect(screen.getByRole('alert')).toHaveTextContent(ACCOUNT_EMAIL_STRINGS.sessionUnavailable);
-      expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
-      await press('Retry');
-      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(refetch).not.toHaveBeenCalled();
     });
 
-    it('announces a failed refresh of a held session as an alert with a reachable retry and no form', async () => {
+    it('announces a failed refresh of a held session as an alert without a direct stale SDK retry and no form', async () => {
       const refetch = jest.fn().mockResolvedValue(undefined);
       setSession({}, { error: new Error('synthetic'), refetch });
       await render(<AccountSettingsScreen />);
@@ -172,8 +179,8 @@ describe.each([
       expect(alert).toHaveTextContent(ACCOUNT_EMAIL_STRINGS.sessionUnavailable);
       expect(alert).toHaveProp('accessibilityLiveRegion', 'polite');
       expect(screen.queryByLabelText('Email address')).toBeNull();
-      await press('Retry');
-      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(refetch).not.toHaveBeenCalled();
     });
 
     it('marks a session re-check as a busy, politely announced progress status rather than an alert', async () => {

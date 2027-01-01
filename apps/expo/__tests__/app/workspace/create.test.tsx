@@ -3,6 +3,7 @@ import type { WorkspaceListItem } from '@repo/contracts';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react-native';
 import { useContext, type ReactNode } from 'react';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 
 import CreateWorkspaceRoute from '@/app/workspace/create';
 import { authClient } from '@/lib/authClient';
@@ -27,7 +28,7 @@ jest.mock('expo-router', () => ({
 jest.mock('@/workspaces/onboardingScreen', () => ({ OnboardingScreen: jest.fn(() => null) }));
 
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: jest.fn(), signOut: jest.fn() },
+  authClient: { useSession: jest.fn(), signOut: jest.fn(), getSession: jest.fn() },
 }));
 
 const OTHER_USER_ID = 'user-other-2';
@@ -57,6 +58,7 @@ function signInAs(userId: string, options: SessionOptions = {}) {
     isPending: options.isPending ?? false,
     isRefetching: options.isRefetching ?? false,
     error: options.error ?? null,
+    refetch: jest.fn().mockResolvedValue(undefined),
   } as unknown as ReturnType<typeof authClient.useSession>);
 }
 
@@ -86,7 +88,8 @@ async function renderRoute(workspaces: readonly WorkspaceListItem[] = [ACME_WORK
   const queryClient = createTestQueryClient();
   const firstClient = createApiClient('http://api.test', { fetch: jest.fn() });
   const props: HarnessProps = { workspaces, queryClient, storage, client: firstClient };
-  const rendered = await render(<CreateRouteHarness {...props} />);
+  const proof = createRootSessionProofFixture(() => authClient.useSession());
+  const rendered = await render(<CreateRouteHarness {...props} />, { wrapper: proof.Wrapper });
   /** Re-renders the route after the session, list or client changed. */
   async function refresh(next: Partial<Pick<HarnessProps, 'workspaces' | 'client'>> = {}) {
     Object.assign(props, next);
@@ -304,4 +307,17 @@ describe('workspace/create route', () => {
     expect(storage.write).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
   });
+});
+
+it('refuses a retained onboarding sign-out when the actual actor changes before rerender', async () => {
+  jest.clearAllMocks();
+  signInAs(SELLER_USER_ID, { sessionId: 'sdk-route-retire' });
+  await renderRoute();
+  const action = jest.mocked(OnboardingScreen).mock.calls.at(-1)?.[0]?.onSignOut;
+  expect(action).toBeDefined();
+  signInAs(OTHER_USER_ID, { sessionId: 'sdk-route-replacement' });
+  await act(async () => {
+    expect(await action?.()).toBe(false);
+  });
+  expect(authClient.signOut).not.toHaveBeenCalled();
 });
