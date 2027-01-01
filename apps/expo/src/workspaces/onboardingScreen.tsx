@@ -9,11 +9,14 @@ import { Banner, Box, Button, Screen, Text } from '@repo/ui';
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, type View, Platform } from 'react-native';
 
+import type { SignOutPhase } from '@/auth/signOutLifecycle';
+
 import { CHOOSE_PLAN_HEADING } from './constants';
 import { useWorkspaceSetup } from './hooks/useWorkspaceSetup';
 import { OnboardingHeaderActions } from './onboardingHeaderActions';
 import { OnboardingProgress } from './onboardingProgress';
 import { PlanPicker } from './planPicker/planPicker';
+import type { OnboardingAccount } from './types';
 import { focusStepHeading, getDeviceCountry } from './utils';
 
 // Where the single create action stands: idle until pressed, creating while the request runs, and created once the
@@ -23,16 +26,19 @@ type CreatePhase = 'idle' | 'creating' | 'created';
 /** Keeps the business form while the plan step is open, and creates the workspace on the default plan only after review. Plan prices follow the country and currency on the current draft. */
 export function OnboardingScreen({
   userId,
+  account,
   onSignOut,
   signOutPhase,
   onWorkspaceCreated,
 }: {
   userId?: string;
+  /** Who is signed in, as proven by the route; undefined until confirmed, which holds the header's sign-out back. */
+  account: OnboardingAccount | undefined;
   /** Signs the seller out from the header account button; resolves true on success. */
   onSignOut: () => Promise<boolean>;
-  signOutPhase?: import('@/auth/signOutLifecycle').SignOutPhase;
+  signOutPhase?: SignOutPhase;
   /** Called with the new workspace id once the server has created it, so the route can select it and leave setup. */
-  onWorkspaceCreated?: (workspaceId: string) => void;
+  onWorkspaceCreated?: (workspaceId: string) => boolean | void;
 }) {
   const [initialCountry] = useState(getDeviceCountry);
   const [draft, setDraft] = useState<WorkspaceSetupInput>();
@@ -94,7 +100,11 @@ export function OnboardingScreen({
           submitLabel="Continue"
           progress={<OnboardingProgress step={1} />}
           headerActions={
-            <OnboardingHeaderActions onSignOut={onSignOut} signOutPhase={signOutPhase} />
+            <OnboardingHeaderActions
+              account={account}
+              onSignOut={onSignOut}
+              signOutPhase={signOutPhase}
+            />
           }
         />
       </Box>
@@ -105,7 +115,11 @@ export function OnboardingScreen({
               <Box className="gap-4 lg:gap-6">
                 <Box className="flex-row items-center justify-between">
                   <Wordmark />
-                  <OnboardingHeaderActions onSignOut={onSignOut} signOutPhase={signOutPhase} />
+                  <OnboardingHeaderActions
+                    account={account}
+                    onSignOut={onSignOut}
+                    signOutPhase={signOutPhase}
+                  />
                 </Box>
                 <OnboardingProgress step={2} />
                 <Box ref={headingRef} tabIndex={-1}>

@@ -27,6 +27,13 @@ export const ONBOARDING_HEADER_COPY = {
   signOutMessage: 'You can sign in again any time to finish setting up your business.',
   signOutAction: 'Sign out',
   signOutFailed: 'Could not sign out. Please try again.',
+  signedInAs: 'Signed in as',
+  accountUnconfirmed:
+    'Confirming which account is signed in. Sign out is available once that is confirmed.',
+  signOutUnknown: 'Sign-out outcome is unknown. Check sign-out status before trying again.',
+  checkStatusAction: 'Check sign-out status',
+  signingOut: 'Signing out…',
+  checkingStatus: 'Checking sign-out status…',
   cancel: 'Cancel',
 } as const;
 
