@@ -26,6 +26,12 @@ import {
 } from '../../utils/accessibilityRoutes';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
+// Exercise the staged Product capability path; the actual hard-off is covered separately.
+jest.mock('@/catalog/addProductEntry/constants', () => ({
+  ...jest.requireActual('@/catalog/addProductEntry/constants'),
+  ADD_PRODUCT_MOUNT_ENABLED: true,
+}));
+
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
