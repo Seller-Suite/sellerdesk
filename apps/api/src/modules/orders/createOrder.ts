@@ -12,6 +12,8 @@ import {
   toPublicOrder,
   type CreateManualOrderInput,
   type LineAmountInput,
+  operationRecoveryTokenSchema,
+  type OperationRecoveryToken,
 } from '@repo/contracts';
 import {
   customers,
@@ -28,6 +30,15 @@ import {
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
+import {
+  assertLegacyOperationKeyAvailable,
+  lockOperationKey,
+  OperationKeyAdmissionError,
+  recoveryOperationKey,
+  type LegacyOperationKeyMode,
+} from '../operationRecovery/admission';
+import { executeRegisteredOperation, OperationRecoveryError } from '../operationRecovery/service';
+
 import { ORDER_MESSAGES } from './constants';
 import { OrderRequestError } from './errors';
 import type { CreateOrderRequest, CreateOrderResult } from './types';
@@ -36,17 +47,22 @@ import { hashOrderRequest, normalizeOrderInput, toOrderRecord, toValidationError
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 const actorId = z.uuid();
 
-/** Revalidates the exact session actor before any order or replay is read. Locks both the active
- * workspace and its membership for the transaction, so a deletion or membership removal/demotion
- * completed first is seen, and one started later waits. Claimed permissions can only narrow access. */
-async function authorizeCreateActor(tx: Tx, request: CreateOrderRequest) {
+/** Validate the claimed actor shape without issuing SQL or revealing registry state. */
+function assertCreateActorClaim(request: CreateOrderRequest) {
   const { workspaceId, memberId, userId, permissions } = request;
   if (
     ![workspaceId, memberId, userId].every((id) => actorId.safeParse(id).success) ||
     !permissions.includes('orders.create')
   )
     throw new OrderRequestError('forbidden');
+}
 
+/** Revalidates the exact session actor before any order or replay is read. Locks both the active
+ * workspace and its membership for the transaction, so a deletion or membership removal/demotion
+ * completed first is seen, and one started later waits. Claimed permissions can only narrow access. */
+async function authorizeCreateActor(tx: Tx, request: CreateOrderRequest) {
+  const { workspaceId, memberId, userId, permissions } = request;
+  assertCreateActorClaim(request);
   const [actor] = await tx
     .select({ role: workspaceMembers.role, currency: workspaces.currency })
     .from(workspaceMembers)
@@ -363,10 +379,83 @@ function assertAddressMatchesMethod(input: CreateManualOrderInput): void {
  */
 export async function createManualOrder(
   db: Database,
-  request: CreateOrderRequest
+  request: CreateOrderRequest,
+  options: Readonly<{ recovery: LegacyOperationKeyMode }> = { recovery: 'disabled' }
 ): Promise<CreateOrderResult> {
   const input = normalizeOrderInput(request.input);
   assertAddressMatchesMethod(input);
   const requestHash = hashOrderRequest(request.workspaceId, request.memberId, input);
-  return db.transaction((tx) => createInTransaction(tx, request, input, requestHash));
+  const writeLegacy = async (tx: Tx) => {
+    try {
+      // A recovery-shaped key acquires the common transaction lock first. Validate actor
+      // shape before taking it, and authorize the real current actor before any registry read.
+      // The guard re-enters our held two-integer lock. Non-recovery and disabled paths keep
+      // their original order of actor, legacy advisory, replay and business reads.
+      const operationId =
+        options.recovery === 'recovery-aware'
+          ? recoveryOperationKey(request.idempotencyKey)
+          : undefined;
+      if (operationId) {
+        assertCreateActorClaim(request);
+        await lockOperationKey(tx, request.workspaceId, operationId, 'wait');
+        await authorizeCreateActor(tx, request);
+      }
+      await assertLegacyOperationKeyAvailable(tx, {
+        mode: options.recovery,
+        workspaceId: request.workspaceId,
+        idempotencyKey: request.idempotencyKey,
+      });
+    } catch (error) {
+      if (error instanceof OperationKeyAdmissionError)
+        throw new OrderRequestError('idempotency_conflict');
+      throw error;
+    }
+    return createInTransaction(tx, request, input, requestHash);
+  };
+  // Default disabled mode keeps the existing transaction options and adds no SQL.
+  return options.recovery === 'disabled'
+    ? db.transaction(writeLegacy)
+    : db.transaction(writeLegacy, { isolationLevel: 'read committed' });
+}
+
+/**
+ * Staged registered manual/chat order writer. The recovery service binds the exact active actor,
+ * canonical request hash and operation ID and verifies the durable legacy order row before
+ * committing its receipt in the same transaction. No mounted route is introduced here.
+ * Every concrete legacy writer must adopt common admission before activation.
+ */
+export async function createRegisteredManualOrder(
+  db: Database,
+  request: CreateOrderRequest,
+  token: OperationRecoveryToken
+): Promise<CreateOrderResult> {
+  const parsed = operationRecoveryTokenSchema.parse(token);
+  if (request.idempotencyKey !== parsed.operationId) throw new OperationRecoveryError('invalid');
+  const input = normalizeOrderInput(request.input);
+  assertAddressMatchesMethod(input);
+  const requestHash = hashOrderRequest(request.workspaceId, request.memberId, input);
+  const actor = {
+    workspaceId: request.workspaceId,
+    memberId: request.memberId,
+    userId: request.userId,
+    permissions: request.permissions,
+  };
+  return executeRegisteredOperation(
+    db,
+    actor,
+    'manual_order_create',
+    parsed,
+    requestHash,
+    async (tx, operationId) => {
+      const result = await createInTransaction(
+        tx,
+        { ...request, idempotencyKey: operationId },
+        input,
+        requestHash
+      );
+      // A registered write must be new; no existing legacy receipt is adoptable.
+      if (result.replayed) throw new OperationRecoveryError('unavailable');
+      return result;
+    }
+  );
 }
