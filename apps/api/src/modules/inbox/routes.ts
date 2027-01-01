@@ -1,6 +1,10 @@
 import { zValidator } from '@hono/zod-validator';
 import {
   API_ERROR_CODES,
+  actorBoundInboxSendRequestSchema,
+  actorBoundInboxSendResponseSchema,
+  actorBoundInboxRetryRequestSchema,
+  actorBoundInboxRetryResponseSchema,
   INBOX_SEARCH_BODY_MAX_BYTES,
   InboxTab,
   cursorSchema,
@@ -214,6 +218,62 @@ export function createInboxRoutes({
       throw new Error('workspace_not_found');
     return next();
   });
+  // The strict new path is independently recognizable by old servers; never fall back to the legacy writer.
+  const assertActor = (
+    c: Context<WorkspaceContext>,
+    expected: { expectedUserId: string; expectedMemberId: string }
+  ) => {
+    if (
+      c.get('user').id !== expected.expectedUserId ||
+      c.get('workspace').memberId !== expected.expectedMemberId
+    )
+      throw new Error('workspace_not_found');
+  };
+  const privateOutbound = createMiddleware<WorkspaceContext>(async (c, next) => {
+    c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
+    if (new URL(c.req.url).search)
+      return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
+    return next();
+  });
+  async function submitFor(
+    c: Context<WorkspaceContext>,
+    body: ReturnType<typeof sendMessageInputSchema.parse>
+  ) {
+    const { workspaceId, memberId, permissions } = c.get('workspace');
+    // The canonical existing writer revalidates session user, member and claimed permissions under locks.
+    return outbound.sendMessage(
+      workspaceId,
+      db,
+      sendInput(
+        c.req.param('conversationId')!,
+        { memberId, actorUserId: c.get('user').id, permissions },
+        body
+      )
+    );
+  }
+  async function retryFor(
+    c: Context<WorkspaceContext>,
+    body: ReturnType<typeof retryMessageInputSchema.parse>
+  ) {
+    const { workspaceId, memberId, permissions } = c.get('workspace');
+    const messageId = c.req.param('messageId');
+    if (!messageId || !z.uuid().safeParse(messageId).success) throw new Error('message_not_found');
+    const { content, acknowledgeDuplicate } = body;
+    return outbound.retryMessage(workspaceId, db, {
+      conversationId: c.req.param('conversationId')!,
+      messageId,
+      memberId,
+      actorUserId: c.get('user').id,
+      permissions,
+      acknowledgeDuplicate,
+      content:
+        content && 'template' in content
+          ? { kind: 'template', ...content.template }
+          : content
+            ? { kind: 'text', content: content.text }
+            : undefined,
+    });
+  }
   // Notify only after the transaction has committed.
   async function run(c: Context<WorkspaceContext>, action: Command, through?: string) {
     const { workspaceId, memberId, permissions } = c.get('workspace');
@@ -346,6 +406,8 @@ export function createInboxRoutes({
           return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
         return next();
       })
+      .use(`${thread}/messages/actor-bound`, privateOutbound)
+      .use(`${thread}/messages/:messageId/retry/actor-bound`, privateOutbound)
       .use('*', requireAuth(getSessionUser), requireWorkspace(findMembership))
       .use('/conversations/:conversationId/*', async (c, next) => {
         if (!z.uuid().safeParse(c.req.param('conversationId')).success)
@@ -486,18 +548,7 @@ export function createInboxRoutes({
         requireJsonBody,
         zValidator('json', sendMessageInputSchema, validate),
         async (c) => {
-          const { workspaceId, memberId, permissions } = c.get('workspace');
-          const body = c.req.valid('json');
-          // The session user, member and claimed permissions are revalidated against the database inside the transaction.
-          const result = await outbound.sendMessage(
-            workspaceId,
-            db,
-            sendInput(
-              c.req.param('conversationId'),
-              { memberId, actorUserId: c.get('user').id, permissions },
-              body
-            )
-          );
+          const result = await submitFor(c, c.req.valid('json'));
           // A replay returns 200; a new provider send is accepted for later dispatch.
           const status = result.replayed ? 200 : result.message.isPrivate ? 201 : 202;
           return c.json(sendResult(result.message, result.retryEligible), status);
@@ -509,25 +560,52 @@ export function createInboxRoutes({
         requireJsonBody,
         zValidator('json', retryMessageInputSchema, validate),
         async (c) => {
-          const { workspaceId, permissions } = c.get('workspace');
-          const messageId = c.req.param('messageId');
-          if (!z.uuid().safeParse(messageId).success) throw new Error('message_not_found');
-          const { content, acknowledgeDuplicate } = c.req.valid('json');
-          const message = await outbound.retryMessage(workspaceId, db, {
-            conversationId: c.req.param('conversationId'),
-            messageId,
-            memberId: c.get('workspace').memberId,
-            actorUserId: c.get('user').id,
-            permissions,
-            acknowledgeDuplicate,
-            content:
-              content && 'template' in content
-                ? { kind: 'template', ...content.template }
-                : content
-                  ? { kind: 'text', content: content.text }
-                  : undefined,
-          });
+          const message = await retryFor(c, c.req.valid('json'));
           return c.json(sendResult(message, false), 202);
+        }
+      )
+      .post(
+        `${thread}/messages/actor-bound`,
+        reply,
+        requireJsonBody,
+        zValidator('json', actorBoundInboxSendRequestSchema, validate),
+        async (c) => {
+          const body = c.req.valid('json');
+          assertActor(c, body);
+          const { workspaceId, memberId } = c.get('workspace');
+          const result = await submitFor(c, body.input);
+          const status = result.replayed ? 200 : result.message.isPrivate ? 201 : 202;
+          return c.json(
+            actorBoundInboxSendResponseSchema.parse({
+              workspaceId,
+              memberId,
+              userId: c.get('user').id,
+              clientMessageId: result.message.clientMessageId,
+              result: sendResult(result.message, result.retryEligible),
+            }),
+            status
+          );
+        }
+      )
+      .post(
+        `${thread}/messages/:messageId/retry/actor-bound`,
+        reply,
+        requireJsonBody,
+        zValidator('json', actorBoundInboxRetryRequestSchema, validate),
+        async (c) => {
+          const body = c.req.valid('json');
+          assertActor(c, body);
+          const { workspaceId, memberId } = c.get('workspace');
+          const message = await retryFor(c, body.input);
+          return c.json(
+            actorBoundInboxRetryResponseSchema.parse({
+              workspaceId,
+              memberId,
+              userId: c.get('user').id,
+              result: sendResult(message, false),
+            }),
+            202
+          );
         }
       )
       .post(`${thread}/unread`, reply, expectedMember, (c) => run(c, 'unread'))
