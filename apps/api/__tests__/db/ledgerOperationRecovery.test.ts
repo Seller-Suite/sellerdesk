@@ -29,6 +29,7 @@ import type { RecordLedgerEntryRequest } from '../../src/modules/orderPayments/t
 import { hashLedgerRequest } from '../../src/modules/orderPayments/utils';
 import { createOrder, orderTenant } from '../utils/orderFixtures';
 import { addCatalogMember } from '../utils/productFixtures';
+import { createRecoveryReadHarness } from '../utils/recoverySdkHarness';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
 function kindOf(input: RecordLedgerEntryInput): OperationRecoveryKind {
@@ -100,6 +101,65 @@ describe('canonical ledger writer with authoritative recovery in real PostgreSQL
   async function record(r: RecordLedgerEntryRequest, token: unknown = tokenFor(r)) {
     return recordLedgerEntry(db, r, { enabled: true, token });
   }
+
+  it('attests lost payment and refund writer results through the actual staged SDK and PG route', async () => {
+    for (const r of [request('payment', 6000), request('refund', 2000)]) {
+      const token = tokenFor(r);
+      const kind = kindOf(r.input);
+      const wire = createRecoveryReadHarness(db, actor, kind, token);
+      const expected = {
+        ...token,
+        kind,
+        workspaceId: actor.workspaceId,
+        memberId: actor.memberId,
+      };
+      expect(await wire.prepare()).toEqual({ ...expected, status: 'pending' });
+
+      // In-process writer seam only: discard the result; the receipt is the only wire proof.
+      await recordLedgerEntry(db, r, { enabled: true, token });
+      expect(await wire.status()).toEqual({ ...expected, status: 'committed' });
+      expect(await wire.fence()).toEqual({ ...expected, status: 'committed' });
+      await expect(recordLedgerEntry(db, r, { enabled: true, token })).rejects.toMatchObject({
+        kind: 'unavailable',
+      });
+      expect(wire.requests).toEqual(['prepare', 'status', 'fence']);
+    }
+    expect(await db.select().from(orderPaymentEntries)).toHaveLength(2);
+    expect(await db.select().from(operationRecoveryReceipts)).toHaveLength(2);
+  });
+
+  it('fences a delayed ledger writer through the actual SDK and refuses a removed member', async () => {
+    const r = request('payment', 6000);
+    const token = tokenFor(r);
+    const wire = createRecoveryReadHarness(db, actor, kindOf(r.input), token);
+    const expected = {
+      ...token,
+      kind: kindOf(r.input),
+      workspaceId: actor.workspaceId,
+      memberId: actor.memberId,
+    };
+    expect(await wire.prepare()).toEqual({ ...expected, status: 'pending' });
+    expect(await wire.fence()).toEqual({ ...expected, status: 'definitive_not_committed' });
+    await expect(recordLedgerEntry(db, r, { enabled: true, token })).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    expect(await wire.status()).toEqual({ ...expected, status: 'definitive_not_committed' });
+
+    const replacement = await addCatalogMember(db, actor.workspaceId, WorkspaceRole.ADMIN);
+    const wrongActor = createRecoveryReadHarness(db, actor, kindOf(r.input), token, {
+      getCookie: () => 'synthetic_recovery_session=' + replacement.userId,
+    });
+    await expect(wrongActor.status()).rejects.toMatchObject({ status: 404 });
+    expect(wrongActor.requests).toEqual(['status']);
+
+    await db
+      .update(workspaceMembers)
+      .set({ removedAt: new Date() })
+      .where(eq(workspaceMembers.id, actor.memberId));
+    await expect(wire.status()).rejects.toMatchObject({ status: 404 });
+    expect(await db.select().from(orderPaymentEntries)).toEqual([]);
+    expect(await db.select().from(operationRecoveryReceipts)).toHaveLength(1);
+  });
 
   it('preserves default legacy exact-key replay without creating recovery receipts', async () => {
     const r = request(),
