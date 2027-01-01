@@ -1,5 +1,6 @@
 import {
   READINESS_CHECK_KEYS,
+  actorBoundReceiptHealthResponseSchema,
   WorkspaceRole,
   receiptHealthSchema,
   type ReceiptHealth,
@@ -9,6 +10,7 @@ import { Hono } from 'hono';
 import { errorHandler } from '../../../../src/middleware/errorHandler';
 import type { RequestContext, SessionUser } from '../../../../src/middleware/types';
 import { ReceiptHealthRequestError } from '../../../../src/modules/inbox/readiness/errors';
+import { createActorBoundReceiptHealthRoutes } from '../../../../src/modules/inbox/readiness/actorBoundRoutes';
 import { createReceiptHealthRoutes } from '../../../../src/modules/inbox/readiness/routes';
 
 const OWN = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
@@ -286,5 +288,163 @@ describe('refusals and leaks', () => {
     }
     expect(JSON.stringify(error.mock.calls)).not.toContain('canary');
     error.mockRestore();
+  });
+});
+
+const MEMBER = '11111111-1111-4111-8111-111111111111';
+const OTHER_MEMBER = '22222222-2222-4222-8222-222222222222';
+function actorBoundBuild({
+  users = [USER],
+  members = [{ memberId: MEMBER, role: WorkspaceRole.ADMIN }],
+  read,
+}: Setup = {}) {
+  const nextUser = scripted(users);
+  const nextMember = scripted(members);
+  const readReceiptHealth = read ?? jest.fn(async () => health());
+  const events: string[] = [];
+  const getSessionUser = jest.fn(async (_headers: Headers) => {
+    events.push('session');
+    return nextUser();
+  });
+  const findMembership = jest.fn(async (id: string) => {
+    events.push('member');
+    return id === OWN ? nextMember() : null;
+  });
+  const app = new Hono<RequestContext>()
+    .onError(errorHandler)
+    .route(
+      '/',
+      createActorBoundReceiptHealthRoutes({ getSessionUser, findMembership, readReceiptHealth })
+    );
+  const post = (
+    body: unknown = { expectedMemberId: MEMBER },
+    workspaceId = OWN,
+    headers: HeadersInit = { 'content-type': 'application/json', cookie: 'test=synthetic' }
+  ) =>
+    app.request(`/api/workspaces/${workspaceId}/inbox/setup/actor-bound`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  return { app, post, readReceiptHealth, getSessionUser, findMembership, events };
+}
+
+describe('staged actor-bound private receipt read', () => {
+  it('attests the middleware member, exact workspace and final original session, not any client identity', async () => {
+    const { post, getSessionUser, readReceiptHealth, events } = actorBoundBuild();
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(actorBoundReceiptHealthResponseSchema.parse(await response.json())).toEqual({
+      memberId: MEMBER,
+      health: health(),
+    });
+    expect(readReceiptHealth).toHaveBeenCalledWith({
+      userId: USER.id,
+      memberId: MEMBER,
+      workspaceId: OWN,
+    });
+    expect(events).toEqual(['session', 'member', 'member', 'session']);
+    expect(getSessionUser.mock.calls[1]?.[0].get('cookie')).toBe('test=synthetic');
+  });
+  it.each([
+    {},
+    { expectedMemberId: 'invalid' },
+    { expectedMemberId: MEMBER, sessionId: 'forged' },
+    { expectedMemberId: MEMBER, userId: 'forged' },
+  ])('rejects malformed precondition without private reads: %j', async (body) => {
+    const { post, readReceiptHealth } = actorBoundBuild();
+    expect((await post(body)).status).toBe(400);
+    expect(readReceiptHealth).not.toHaveBeenCalled();
+  });
+  it('rejects wrong content type, invalid JSON and oversized body before reading', async () => {
+    const { post, app, readReceiptHealth } = actorBoundBuild();
+    expect((await post(undefined, OWN, { 'content-type': 'text/plain' })).status).toBe(400);
+    expect(
+      (
+        await app.request(`/api/workspaces/${OWN}/inbox/setup/actor-bound`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{',
+        })
+      ).status
+    ).toBe(400);
+    expect((await post({ expectedMemberId: 'x'.repeat(1000) })).status).toBe(413);
+    expect(readReceiptHealth).not.toHaveBeenCalled();
+  });
+  it('refuses a different expected member or tenant before reading without disclosing either', async () => {
+    const { post, readReceiptHealth } = actorBoundBuild();
+    for (const response of [
+      await post({ expectedMemberId: OTHER_MEMBER }),
+      await post(undefined, OTHER),
+    ]) {
+      expect(response.status).toBe(404);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(JSON.stringify(await response.json())).not.toContain(MEMBER);
+    }
+    expect(readReceiptHealth).not.toHaveBeenCalled();
+  });
+  it.each([
+    { users: [null], expected: 401 },
+    { members: [null], expected: 404 },
+    { members: [{ memberId: MEMBER, role: WorkspaceRole.AGENT }], expected: 403 },
+  ])('initial actor refusal blocks the read: %j', async ({ expected, ...setup }) => {
+    const { post, readReceiptHealth } = actorBoundBuild(setup);
+    expect((await post()).status).toBe(expected);
+    expect(readReceiptHealth).not.toHaveBeenCalled();
+  });
+  it.each([
+    { members: [{ memberId: MEMBER, role: WorkspaceRole.ADMIN }, null], expected: 404 },
+    {
+      members: [
+        { memberId: MEMBER, role: WorkspaceRole.ADMIN },
+        { memberId: OTHER_MEMBER, role: WorkspaceRole.ADMIN },
+      ],
+      expected: 404,
+    },
+    {
+      members: [
+        { memberId: MEMBER, role: WorkspaceRole.ADMIN },
+        { memberId: MEMBER, role: WorkspaceRole.AGENT },
+      ],
+      expected: 403,
+    },
+    { users: [USER, null], expected: 401 },
+    { users: [USER, { ...USER, id: 'other' }], expected: 401 },
+  ])(
+    'discards private snapshot when actor changes after read: %j',
+    async ({ expected, ...setup }) => {
+      const { post, readReceiptHealth } = actorBoundBuild(setup);
+      const response = await post();
+      expect(response.status).toBe(expected);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(JSON.stringify(await response.json())).not.toContain('receipts');
+      expect(readReceiptHealth).toHaveBeenCalledTimes(1);
+    }
+  );
+  it('rereads the original session after the asynchronous final membership lookup', async () => {
+    const { post, getSessionUser, findMembership } = actorBoundBuild();
+    findMembership
+      .mockImplementationOnce(async () => ({ memberId: MEMBER, role: WorkspaceRole.ADMIN }))
+      .mockImplementationOnce(async () => {
+        await Promise.resolve();
+        getSessionUser.mockResolvedValueOnce(null);
+        return { memberId: MEMBER, role: WorkspaceRole.ADMIN };
+      });
+    const response = await post();
+    expect(response.status).toBe(401);
+    expect(JSON.stringify(await response.json())).not.toContain('receipts');
+  });
+  it('refuses an RR actor rejection or a wrong-workspace projection without returning health', async () => {
+    for (const read of [
+      jest.fn(async () => {
+        throw new ReceiptHealthRequestError();
+      }),
+      jest.fn(async () => health(OTHER)),
+    ]) {
+      const response = await actorBoundBuild({ read }).post();
+      expect(response.status).toBe(403);
+      expect(JSON.stringify(await response.json())).not.toContain('receipts');
+    }
   });
 });
