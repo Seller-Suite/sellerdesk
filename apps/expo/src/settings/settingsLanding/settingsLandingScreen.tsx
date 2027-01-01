@@ -9,7 +9,7 @@ import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { SETTINGS_LANDING_STRINGS as STRINGS } from './constants';
 import { useCurrentSettingsMember } from './hooks';
 import { SettingsLandingContent } from './settingsLandingContent';
-import type { SettingsLandingActorProof } from './types';
+import type { SettingsLandingActorProof, SettingsMembershipNotice } from './types';
 import {
   buildSettingsLandingScopeKey,
   isNonBlank,
@@ -27,7 +27,16 @@ import {
  */
 export function SettingsLandingScreen({
   actorProof,
-}: { actorProof?: SettingsLandingActorProof } = {}) {
+  hostReady,
+  isNavigationCurrent,
+  membershipNotice,
+}: {
+  actorProof?: SettingsLandingActorProof;
+  /** The actual route requires a settled root proof; direct staged callers keep their existing contract. */
+  hostReady?: boolean;
+  isNavigationCurrent?: () => boolean;
+  membershipNotice?: SettingsMembershipNotice;
+} = {}) {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
   const { data, isPending, isRefetching, error } = authClient.useSession();
   const router = useRouter();
@@ -98,11 +107,12 @@ export function SettingsLandingScreen({
   );
   const isDestinationCurrent = (href: Href) =>
     getCommittedScopeKey() === scopeKey &&
+    (isNavigationCurrent?.() ?? true) &&
     (href === '/account-settings' || (member !== null && actorProof?.isCurrent(member) === true));
   /** Opens one settings destination on top of the landing, so back returns here. */
   const navigate = useCallback((href: Href) => router.push(href), [router]);
 
-  if (viewState === 'loading') return <LoadingScreen />;
+  if (hostReady === false || viewState === 'loading') return <LoadingScreen />;
   if (scopeKey === undefined) {
     return (
       <Screen contentContainerClassName="p-4 lg:p-6">
@@ -123,6 +133,7 @@ export function SettingsLandingScreen({
       workspace={member !== null ? selectedWorkspace : undefined}
       workspaceUnconfirmed={viewState === 'ready' && member === null}
       isDestinationCurrent={isDestinationCurrent}
+      membershipNotice={member === null ? membershipNotice : undefined}
     />
   );
 }

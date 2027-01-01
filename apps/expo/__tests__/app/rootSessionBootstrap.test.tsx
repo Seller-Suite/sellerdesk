@@ -3,6 +3,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import { UserRole, WorkspaceRole } from '@repo/contracts';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
+import { AppState, Platform } from 'react-native';
+import type { NativeConnectionProof } from '@/providers/types';
 
 import RootLayout from '@/app/_layout';
 import type { SessionAuthorityInput } from '@/auth/utils';
@@ -23,10 +25,42 @@ const mockGuestRefetch = jest.fn(async () => undefined);
 const mockListeners = new Set<() => void>();
 let mockSession: TestSession;
 let mockHookSnapshot: TestSession | undefined;
-type Probe = { client: ApiClient; queryClient: QueryClient; settled: boolean; localMarker: string };
+type Probe = {
+  client: ApiClient;
+  queryClient: QueryClient;
+  settled: boolean;
+  localMarker: string;
+  connection: NativeConnectionProof | null;
+};
 const mockProbes = new Map<string, Probe>();
 let mockAuthMounts = 0;
 let mockPrivateMounts = 0;
+const mockLinkListeners = new Set<(state: { isConnected: boolean }) => void>();
+const mockNetInfoRefresh = jest.fn(async () => ({ isConnected: true }));
+let healthResponse: Promise<Response> | undefined;
+
+jest.mock('@react-native-community/netinfo', () => ({
+  __esModule: true,
+  default: {
+    configure: jest.fn(),
+    refresh: () => mockNetInfoRefresh(),
+    addEventListener: (listener: (state: { isConnected: boolean }) => void) => {
+      mockLinkListeners.add(listener);
+      return () => mockLinkListeners.delete(listener);
+    },
+  },
+}));
+jest.mock('@/providers/netInfoConnectivity', () =>
+  jest.requireActual('@/providers/netInfoConnectivity.native')
+);
+function healthyResponse() {
+  const response = Response.json({ status: 'ok' });
+  Object.defineProperty(response, 'url', { value: 'https://api.example.test/health' });
+  return response;
+}
+function emitLink(isConnected: boolean) {
+  mockLinkListeners.forEach((listener) => listener({ isConnected }));
+}
 
 function signedIn(
   userId = USER_A,
@@ -102,6 +136,7 @@ jest.mock('expo-router', () => {
   const { useEffect, useState } = jest.requireActual('react');
   const { useApiClient } = jest.requireActual('@repo/api-client');
   const { useQueryClient } = jest.requireActual('@tanstack/react-query');
+  const { useNativeConnectionProof } = jest.requireActual('@/providers/queryProvider');
   const { useWorkspaceSelectionSettled } = jest.requireActual('@/shell/workspaceSelectionHost');
   function Stack({ children }: PropsWithChildren) {
     return <>{children}</>;
@@ -113,14 +148,15 @@ jest.mock('expo-router', () => {
     const client = useApiClient();
     const queryClient = useQueryClient();
     const settled = useWorkspaceSelectionSettled();
+    const connection = useNativeConnectionProof();
     const [localMarker, setLocalMarker] = useState('empty');
     useEffect(() => {
       if (name === '(auth)') mockAuthMounts += 1;
       if (name === '(workspace)') mockPrivateMounts += 1;
     }, [name]);
     useEffect(() => {
-      mockProbes.set(name, { client, queryClient, settled, localMarker });
-    }, [client, localMarker, name, queryClient, settled]);
+      mockProbes.set(name, { client, queryClient, settled, localMarker, connection });
+    }, [client, connection, localMarker, name, queryClient, settled]);
     return (
       <View>
         <Text>{`screen:${name}`}</Text>
@@ -142,6 +178,8 @@ jest.mock('expo-router', () => {
 });
 
 let fetchMock: jest.SpyInstance;
+const initialAppStateDescriptor = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+let platformProperty: ReturnType<typeof jest.replaceProperty>;
 const responses = new Map<string, Promise<Response> | Response>();
 function deferredResponse() {
   let release!: (response: Response) => void;
@@ -167,6 +205,14 @@ async function waitForWorkspace() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  Object.defineProperty(AppState, 'currentState', {
+    configurable: true,
+    writable: true,
+    value: 'active',
+  });
+  platformProperty = jest.replaceProperty(Platform, 'OS', 'ios');
+  mockLinkListeners.clear();
+  healthResponse = undefined;
   mockListeners.clear();
   mockProbes.clear();
   responses.clear();
@@ -174,7 +220,17 @@ beforeEach(() => {
   mockPrivateMounts = 0;
   mockHookSnapshot = undefined;
   mockSession = signedIn();
-  fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+  fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (String(input) === 'https://api.example.test/health') {
+      expect(init).toMatchObject({
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      expect(new Headers(init?.headers).has('cookie')).toBe(false);
+      return healthResponse ?? healthyResponse();
+    }
     const label = new Headers(init?.headers).get('X-Test-Root-Request');
     if (label) {
       const response = responses.get(label);
@@ -189,6 +245,9 @@ afterEach(async () => {
     for (const { queryClient } of mockProbes.values()) queryClient.clear();
   });
   fetchMock.mockRestore();
+  if (initialAppStateDescriptor)
+    Object.defineProperty(AppState, 'currentState', initialAppStateDescriptor);
+  platformProperty.restore();
 });
 
 describe('mounted root session bootstrap', () => {
@@ -219,6 +278,37 @@ describe('mounted root session bootstrap', () => {
     expect(screen.queryByText('screen:(workspace)')).toBeNull();
     expect(screen.queryByText('screen:(auth)')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('requires real native link and service evidence on the mounted root, retires on loss and leaves the guest accessible', async () => {
+    const pending = deferredResponse();
+    healthResponse = pending.promise;
+    await render(<RootLayout />);
+    expect(
+      await screen.findByText('Waiting for a connection. SellerSet opens once you are online.')
+    ).toBeVisible();
+    expect(screen.queryByText('screen:(workspace)')).toBeNull();
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url) === 'https://api.example.test/health')
+      ).toBe(true)
+    );
+    await act(async () => {
+      emitLink(false);
+      pending.release(healthyResponse());
+    });
+    expect(screen.queryByText('screen:(workspace)')).toBeNull();
+    healthResponse = undefined;
+    await act(async () => emitLink(true));
+    const first = await waitForWorkspace();
+    expect(first.connection?.getSnapshot()).toEqual(expect.any(Number));
+    await act(async () => emitLink(false));
+    expect(first.connection?.getSnapshot()).toBeNull();
+    expect(screen.getByText('screen:(workspace)')).toBeVisible();
+    await act(async () => publish(guest()));
+    expect(screen.getByText('screen:(auth)')).toBeVisible();
+    expect(mockProbes.get('(auth)')?.connection).toBeNull();
+    expect(first.connection?.getSnapshot()).toBeNull();
   });
 
   it('keeps same-auth state/client/query owner across pending, missing and failed refresh, hides private content and refuses event-time transport', async () => {
@@ -254,6 +344,7 @@ describe('mounted root session bootstrap', () => {
     await act(async () => publish(signedIn()));
     const recovered = await waitForWorkspace();
     expect(recovered.client).toBe(original.client);
+    expect(recovered.connection).toBe(original.connection);
     expect(recovered.queryClient).toBe(original.queryClient);
     expect(recovered.localMarker).toBe('uncertain');
     expect(mockPrivateMounts).toBe(1);
@@ -299,6 +390,9 @@ describe('mounted root session bootstrap', () => {
     });
     const current = await waitForWorkspace();
     expect(current.client).not.toBe(original.client);
+    expect(current.connection).not.toBe(original.connection);
+    expect(original.connection?.getSnapshot()).toBeNull();
+    expect(current.connection?.getSnapshot()).toEqual(expect.any(Number));
     expect(current.queryClient).not.toBe(original.queryClient);
     expect(current.queryClient.getQueryData(['old-only'])).toBeUndefined();
     await waitFor(() => expect(original.queryClient.getQueryData(['old-only'])).toBeUndefined());

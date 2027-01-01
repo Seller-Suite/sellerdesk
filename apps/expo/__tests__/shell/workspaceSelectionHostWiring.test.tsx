@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 import RootLayout from '@/app/_layout';
 import { authClient } from '@/lib/authClient';
@@ -68,8 +69,12 @@ function signedIn(sessionId: string, sessionUserId = 'user-seller-1') {
 
 describe('root layout host binding for the workspace selection', () => {
   beforeEach(() => {
+    // These selection-authority tests exercise web without a native transport; mounted native proof is covered separately.
+    jest.replaceProperty(Platform, 'OS', 'web');
     mockSeenBindings.length = 0;
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('hands the stack the coherent session id and one api client', async () => {
     jest.mocked(authClient.useSession).mockReturnValue(signedIn('session-1') as never);
