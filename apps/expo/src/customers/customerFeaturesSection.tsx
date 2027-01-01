@@ -23,7 +23,10 @@ import type { CustomerNotesOpening } from './customerNotes/types';
 import { createCustomerProfileEditSaveGate, CustomerProfileEditForm } from './customerProfileEdit';
 import { CustomerTagsEditor } from './customerTags/customerTagsEditor';
 import type { CustomerTagAction } from './customerTags/types';
-import type { CustomerFeaturesAuthority } from './customerFeaturesAuthority';
+import {
+  createCustomerFeaturesAuthority,
+  type CustomerFeaturesAuthority,
+} from './customerFeaturesAuthority';
 
 type Opening = Readonly<{
   id: string;
@@ -31,11 +34,15 @@ type Opening = Readonly<{
   tags: CustomerTagOpening;
   notes: CustomerNotesOpening;
   authority: CustomerFeaturesAuthority;
+  /** Irreversible read-only host declaration: a fresh effect may never acquire a write gate. */
+  readOnlyLifetime?: true;
   // Actual route must provide fresh permission and actor/selection/connection proof at dispatch.
   isCurrent: () => boolean;
   canWrite: () => boolean;
   onReload: () => void;
 }>;
+
+let nextReadLifetimeId = 0;
 
 type Pages = {
   profile: CustomerProfileEditSnapshot;
@@ -67,31 +74,31 @@ function OpeningSection({ opening }: { opening: Opening }) {
   const [failed, setFailed] = useState(false);
   const [busyPage, setBusyPage] = useState(false);
   const [formGate] = useState(createCustomerProfileEditSaveGate);
-  const mounted = useRef(false);
+  type Lifetime = { id: number; controller: AbortController; gate: CustomerFeaturesAuthority };
+  const activeLifetime = useRef<Lifetime | null>(null);
+  const [lifetime, setLifetime] = useState<Lifetime | null>(null);
   const paging = useRef(false);
-  const gate = opening.authority;
+  const gate = lifetime?.gate ?? opening.authority;
+  const canWrite = () => opening.readOnlyLifetime !== true && opening.canWrite();
   const status = useSyncExternalStore(gate.subscribe, gate.getSnapshot, gate.getSnapshot);
   const access = opening.notes.access;
   const accessStatus = useSyncExternalStore(access.subscribe, access.readStatus, access.readStatus);
 
-  const current = () =>
-    mounted.current &&
+  const authorityCurrent = () =>
     opening === original &&
     sameActor(opening) &&
     opening.isCurrent() &&
     access.isCurrent() &&
     access.readStatus() === 'ready';
+  const current = () =>
+    lifetime !== null &&
+    activeLifetime.current === lifetime &&
+    !lifetime.controller.signal.aborted &&
+    authorityCurrent();
   const onRefused = () => {
     gate.refuse();
     access.refuse();
   };
-  // Each request owns its actual late refusal, even if another sibling rejects Promise.all first.
-  function capture<T>(request: Promise<T>): Promise<T> {
-    return request.catch((error) => {
-      if (refused(error)) onRefused();
-      throw error;
-    });
-  }
   const authorizedNow =
     opening === original &&
     accessStatus === 'ready' &&
@@ -103,11 +110,39 @@ function OpeningSection({ opening }: { opening: Opening }) {
   }, [authorizedNow, gate]);
   useLayoutEffect(() => {
     const controller = new AbortController();
-    mounted.current = true;
-    const live = () => current() && gate.canRead() && !controller.signal.aborted;
+    // Read-only openings can be replayed by StrictMode. Each committed effect owns a fresh
+    // authority; the externally supplied write gate remains unchanged for staged write consumers.
+    const readOnly = opening.readOnlyLifetime === true;
+    const captured: Lifetime = {
+      id: ++nextReadLifetimeId,
+      controller,
+      gate: readOnly ? createCustomerFeaturesAuthority(() => lifetimeCurrent()) : opening.authority,
+    };
+    function lifetimeCurrent() {
+      return (
+        activeLifetime.current === captured && !controller.signal.aborted && authorityCurrent()
+      );
+    }
+    const live = () => lifetimeCurrent() && captured.gate.canRead();
+    const refuse = () => {
+      captured.gate.refuse();
+      access.refuse();
+    };
+    // A genuine late refusal still belongs to the original visit, even after effect retirement.
+    const capture = <T,>(request: Promise<T>): Promise<T> =>
+      request.catch((error) => {
+        if (refused(error)) refuse();
+        throw error;
+      });
+    activeLifetime.current = captured;
+    setLifetime(captured);
+    setPages(null);
+    setFailed(false);
+    setBusyPage(false);
+    paging.current = false;
     if (live()) {
       // Read-only hosts must not request the workspace's write-only suggestion roster.
-      const suggestions = opening.canWrite()
+      const suggestions = canWrite()
         ? capture(
             readWorkspaceTagPage(
               opening.tags.client,
@@ -132,7 +167,7 @@ function OpeningSection({ opening }: { opening: Opening }) {
         .then(([profile, assigned, suggestions]) => {
           if (!live()) return;
           if (profile.version !== assigned.customerVersion) {
-            gate.retire();
+            captured.gate.retire();
             setFailed(true);
             return;
           }
@@ -141,15 +176,15 @@ function OpeningSection({ opening }: { opening: Opening }) {
         .catch((error) => {
           if (refused(error)) return;
           if (live()) {
-            gate.retire();
+            captured.gate.retire();
             setFailed(true);
           }
         });
     }
     return () => {
-      mounted.current = false;
+      if (activeLifetime.current === captured) activeLifetime.current = null;
       controller.abort();
-      gate.retire();
+      captured.gate.retire();
     };
     // A new exact opening must be a new keyed component. Never refresh an old immutable visit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -164,7 +199,7 @@ function OpeningSection({ opening }: { opening: Opening }) {
   async function paginate(kind: 'assigned' | 'suggestions') {
     if (!current() || !gate.canRead() || gate.getSnapshot() !== 'ready' || !pages || paging.current)
       return;
-    if (kind === 'suggestions' && !opening.canWrite()) return;
+    if (kind === 'suggestions' && !canWrite()) return;
     const cursor = pages[kind]?.nextCursor;
     if (!cursor) return;
     paging.current = true;
@@ -204,14 +239,16 @@ function OpeningSection({ opening }: { opening: Opening }) {
         setFailed(true);
       }
     } finally {
-      paging.current = false;
-      if (current()) setBusyPage(false);
+      if (current()) {
+        paging.current = false;
+        setBusyPage(false);
+      }
     }
   }
   async function submit(action: CustomerTagAction) {
     if (
       !current() ||
-      !opening.canWrite() ||
+      !canWrite() ||
       !pages ||
       paging.current ||
       action.input.expectedCustomerVersion !== pages.profile.version
@@ -219,7 +256,7 @@ function OpeningSection({ opening }: { opening: Opening }) {
       return;
     const token = gate.claim();
     if (!token) return;
-    const live = () => current() && opening.canWrite() && gate.getSnapshot() === 'saving';
+    const live = () => current() && canWrite() && gate.getSnapshot() === 'saving';
     try {
       if (action.kind === 'add')
         await addCustomerTagLink(opening.tags.client, opening.tags, live, action.input);
@@ -250,23 +287,21 @@ function OpeningSection({ opening }: { opening: Opening }) {
         <Button label="Reload customer details" onPress={reload} />
       </View>
     );
-  if (!pages || !attempt)
+  if (!lifetime || !pages || !attempt)
     return <Text accessibilityRole="progressbar">Loading customer details…</Text>;
   return (
     <View className="gap-3">
-      {opening.canWrite() ? (
+      {canWrite() ? (
         <CustomerProfileEditForm
           profile={pages.profile}
           attempt={attempt}
           gate={formGate}
-          isCurrent={(captured) => current() && opening.canWrite() && captured === attempt}
+          isCurrent={(captured) => current() && canWrite() && captured === attempt}
           onSaved={() => undefined}
           onRefused={onRefused}
           onReload={reload}
           sharedDisabled={busyPage || status !== 'ready'}
-          claimShared={() =>
-            current() && !paging.current && opening.canWrite() ? gate.claim() : null
-          }
+          claimShared={() => (current() && !paging.current && canWrite() ? gate.claim() : null)}
           finishShared={gate.finish}
         />
       ) : (
@@ -282,16 +317,17 @@ function OpeningSection({ opening }: { opening: Opening }) {
         </View>
       )}
       <CustomerTagsEditor
+        key={`tags:${opening.readOnlyLifetime ? lifetime.id : opening.id}`}
         actor={pages.assigned.actor}
         customerId={opening.tags.customerId}
         customerVersion={pages.profile.version}
-        visitId={opening.id}
+        visitId={opening.readOnlyLifetime ? `${opening.id}:${lifetime.id}` : opening.id}
         assigned={pages.assigned.items}
         suggestions={pages.suggestions?.items ?? []}
         assignedHasMore={Boolean(pages.assigned.nextCursor)}
         suggestionsHasMore={Boolean(pages.suggestions?.nextCursor)}
         phase={status === 'saving' ? 'saving' : 'ready'}
-        canWrite={opening.canWrite() && !busyPage && status === 'ready'}
+        canWrite={canWrite() && !busyPage && status === 'ready'}
         isCurrent={current}
         onSubmit={(action) => {
           void submit(action);
@@ -304,7 +340,10 @@ function OpeningSection({ opening }: { opening: Opening }) {
           void paginate('suggestions');
         }}
       />
-      <CustomerNotesSection opening={opening.notes} />
+      <CustomerNotesSection
+        key={`notes:${opening.readOnlyLifetime ? lifetime.id : opening.id}`}
+        opening={opening.notes}
+      />
     </View>
   );
 }
