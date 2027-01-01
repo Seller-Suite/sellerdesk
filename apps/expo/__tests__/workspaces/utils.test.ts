@@ -7,6 +7,7 @@ import {
 } from '@/workspaces/constants';
 import {
   focusStepHeading,
+  formatOnboardingAccount,
   getDeviceTimezone,
   shouldRetryCreateWorkspace,
   getDeviceCountry,
@@ -218,5 +219,18 @@ describe('focusStepHeading', () => {
       .mockImplementation(() => undefined);
     focusStepHeading({ focus: jest.fn() }, 'Review your plan');
     expect(announce).toHaveBeenCalledWith('Review your plan');
+  });
+});
+
+describe('formatOnboardingAccount', () => {
+  it.each([
+    [{ name: 'Asha Rao', email: 'asha@example.test' }, 'Asha Rao (asha@example.test)'],
+    [{ name: ' Asha Rao ', email: '' }, 'Asha Rao'],
+    [{ name: '', email: 'asha@example.test' }, 'asha@example.test'],
+    [{ name: 'asha@example.test', email: 'asha@example.test' }, 'asha@example.test'],
+    [{}, undefined],
+    [undefined, undefined],
+  ])('formats %j as %j', (account, expected) => {
+    expect(formatOnboardingAccount(account)).toBe(expected);
   });
 });

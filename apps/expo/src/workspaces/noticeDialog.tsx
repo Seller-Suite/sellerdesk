@@ -13,6 +13,8 @@ type NoticeDialogProps = {
   visible: boolean;
   title: string;
   message?: string;
+  /** Extra content under the message, such as a live status line. */
+  details?: ReactNode;
   onClose: () => void;
   /** The control that opened the dialog; focus returns to it when the dialog closes. */
   finalFocusRef?: RefObject<unknown>;
@@ -20,11 +22,12 @@ type NoticeDialogProps = {
   testID?: string;
 };
 
-/** A small titled dialog with an optional message; the caller supplies the actions as children. The backdrop, Escape and Android Back close it, and its accessible name is the title. */
+/** A small titled dialog with an optional message and details; the caller supplies the actions as children. The backdrop, Escape and Android Back close it, and its accessible name is the title. */
 export function NoticeDialog({
   visible,
   title,
   message,
+  details,
   onClose,
   finalFocusRef,
   children,
@@ -39,9 +42,10 @@ export function NoticeDialog({
             {title}
           </Text>
         </AlertDialogHeader>
-        {message ? (
+        {message || details ? (
           <AlertDialogBody>
-            <Text className="text-muted-foreground">{message}</Text>
+            {message ? <Text className="text-muted-foreground">{message}</Text> : null}
+            {details}
           </AlertDialogBody>
         ) : null}
         <AlertDialogFooter>{children}</AlertDialogFooter>

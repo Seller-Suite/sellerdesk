@@ -138,6 +138,24 @@ describe('useWorkspaceSetup', () => {
     expect(onCreated).toHaveBeenCalledTimes(1);
   });
 
+  it('does not forget a successful create whose route no longer accepts its receipt', async () => {
+    const synthetic = createSyntheticFetch(created(), replayed());
+    const onCreated = jest.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const { result } = await renderSetup(
+      { userId: freshSeller(), session: null, client: synthetic.client },
+      onCreated
+    );
+
+    expect(await pressCreate(result.current.createWorkspace)).toMatchObject({ ok: false });
+    expect(await pressCreate(result.current.createWorkspace, OTHER_INPUT)).toMatchObject({
+      ok: false,
+    });
+    expect(synthetic.requests()).toHaveLength(1);
+    expect(await pressCreate(result.current.createWorkspace)).toEqual({ ok: true });
+    expect(synthetic.requests()[1]).toEqual(synthetic.requests()[0]);
+    expect(onCreated).toHaveBeenCalledTimes(2);
+  });
+
   it('creates the workspace with the device timezone and publishes it for the seller', async () => {
     const synthetic = createSyntheticFetch(created());
     const userId = freshSeller();

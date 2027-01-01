@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { AUTH_ROUTES } from '@/auth/constants';
 import { useGuardedSignOut } from '@/auth/hooks/useGuardedSignOut';
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { SetupSessionContext } from '@/workspaces/hooks/useWorkspaceSetup';
@@ -36,13 +37,24 @@ function getClientNumber(client: object) {
 export default function CreateWorkspaceRoute() {
   const { data, isPending, isRefetching, error } = authClient.useSession();
   const guard = useGuardedSignOut();
+  const root = useRootSessionDispatch();
+  const rootProof = root?.proof;
+  const isRootCurrent = root?.isCurrent;
   const client = useApiClient();
   const router = useRouter();
   const { workspaces, selectWorkspace } = useWorkspaceContext();
   const userId = data?.user?.id;
   const sessionId = data?.session?.id;
   const isCoherent = Boolean(userId) && Boolean(sessionId) && data?.session?.userId === userId;
-  const isReady = isCoherent && !isPending && !isRefetching && !error;
+  const matchesRoot =
+    rootProof?.access?.canUseWorkspace === true &&
+    rootProof.authority.kind === 'signed-in' &&
+    rootProof.authority.userId === userId &&
+    rootProof.authority.sessionId === sessionId;
+  const isReady = isCoherent && !isPending && !isRefetching && !error && matchesRoot;
+  // Only name the account once both the route and shared guard agree on the settled root.
+  const account =
+    isReady && guard.user ? { name: guard.user.name, email: guard.user.email } : undefined;
   // The seller and session only count while the session is ready; anything else is handed on as unknown.
   const readyUserId = isReady ? userId : undefined;
   const readySessionId = isReady ? sessionId : undefined;
@@ -51,7 +63,7 @@ export default function CreateWorkspaceRoute() {
   const [created, setCreated] = useState<CreatedWorkspace>();
   // One token per stretch of readiness for one identity. A created-callback is only honoured while its token is the live one,
   // so a callback from before a pending, refetching, errored or swapped session stays dead even after readiness returns.
-  const epoch = useMemo(() => ({ identity, isReady }), [identity, isReady]);
+  const epoch = useMemo(() => ({ identity, isReady, rootProof }), [identity, isReady, rootProof]);
   const liveEpochRef = useRef<typeof epoch>(undefined);
   const selectWorkspaceRef = useRef(selectWorkspace);
   const isCreatedWorkspaceListed =
@@ -72,19 +84,27 @@ export default function CreateWorkspaceRoute() {
     selectWorkspaceRef.current = selectWorkspace;
   }, [selectWorkspace]);
 
-  // Leaves setup once the new business is in the list, so the shell opens that business instead of this form.
+  // Consult the live root at the action boundary; even a same-tick A→unsettled→A retires an old opening.
+  const isEpochCurrent = useCallback(
+    () =>
+      epoch.isReady && liveEpochRef.current === epoch && isRootCurrent?.(epoch.rootProof) === true,
+    [epoch, isRootCurrent]
+  );
+
+  // Leaves setup only while the confirmed business is listed under the current, settled opening.
   useEffect(() => {
-    if (isCreatedWorkspaceListed) router.replace(AUTH_ROUTES.WORKSPACE_HOME);
-  }, [isCreatedWorkspaceListed, router]);
+    if (isCreatedWorkspaceListed && isEpochCurrent()) router.replace(AUTH_ROUTES.WORKSPACE_HOME);
+  }, [isCreatedWorkspaceListed, isEpochCurrent, router]);
 
   // Builds the created-callback for this epoch; it does nothing unless the epoch is ready, still live, and the one that built it.
   const handleWorkspaceCreated = useCallback(
     (workspaceId: string) => {
-      if (!epoch.isReady || liveEpochRef.current !== epoch) return;
+      if (!isEpochCurrent()) return false;
       selectWorkspaceRef.current(workspaceId);
       setCreated({ identity: epoch.identity, workspaceId });
+      return true;
     },
-    [epoch]
+    [epoch, isEpochCurrent]
   );
 
   /** The shared sign-out lifecycle never replays an ambiguous mutation. */
@@ -99,6 +119,7 @@ export default function CreateWorkspaceRoute() {
     <SetupSessionContext.Provider value={readySessionId}>
       <OnboardingScreen
         key={identity}
+        account={account}
         onSignOut={signOutSeller}
         signOutPhase={guard.phase}
         onWorkspaceCreated={handleWorkspaceCreated}

@@ -10,6 +10,8 @@ import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Dimensions } from 'react-native';
+import type { ComponentProps } from 'react';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 
 import CreateWorkspaceRoute from '@/app/workspace/create';
 import { authClient } from '@/lib/authClient';
@@ -18,6 +20,20 @@ import { buildSelectedWorkspaceStorageKey } from '@/shell/utils';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 const mockReplace = jest.fn();
+const mockPressHandlers = new Map<string, () => void | Promise<void>>();
+// Retain the mounted feature's actual action callback without replacing the real visible button.
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual<typeof import('@repo/ui')>('@repo/ui');
+  return {
+    ...actual,
+    Button: (props: ComponentProps<typeof actual.Button>) => {
+      if (typeof props.label === 'string' && typeof props.onPress === 'function') {
+        mockPressHandlers.set(props.label, props.onPress as () => void | Promise<void>);
+      }
+      return <actual.Button {...props} />;
+    },
+  };
+});
 jest.mock('expo-router', () => ({
   useRouter: () => ({ replace: mockReplace, push: jest.fn(), navigate: jest.fn() }),
 }));
@@ -176,8 +192,18 @@ async function renderCreateFlow(api: SyntheticApi) {
       </QueryClientProvider>
     </ThemeModeProvider>
   );
-  const rendered = await render(tree());
-  return { ...rendered, queryClient, storage, rerenderFlow: () => rendered.rerender(tree()) };
+  const proof = createRootSessionProofFixture(() => authClient.useSession());
+  const rendered = await render(tree(), { wrapper: proof.Wrapper });
+  return {
+    ...rendered,
+    queryClient,
+    storage,
+    proof,
+    rerenderFlow: async () => {
+      proof.notify();
+      await rendered.rerender(tree());
+    },
+  };
 }
 
 /** Fills the business step with the given name and continues to the plan step. */
@@ -200,6 +226,7 @@ async function pressCreate() {
 describe('workspace create flow, route to API', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPressHandlers.clear();
     jest.useFakeTimers({ advanceTimers: true });
     sellerSequence += 1;
     SELLER_ID = `seller-${sellerSequence}`;
@@ -242,6 +269,77 @@ describe('workspace create flow, route to API', () => {
       flow.queryClient.clear();
     }
   );
+
+  it('refuses a retained create button after the actual SDK proof goes unsettled and ready in the same tick', async () => {
+    const api = createSyntheticApi();
+    api.createAnswers = [createdAnswer()];
+    const flow = await renderCreateFlow(api);
+    await continueToPlan('Linen Boutique');
+    const oldPress = mockPressHandlers.get(CREATE_BUTTON_NAME);
+    expect(oldPress).toBeDefined();
+
+    await act(async () => {
+      signInAs(SELLER_ID, 'session-1', { isRefetching: true });
+      flow.proof.notify();
+      signInAs(SELLER_ID);
+      flow.proof.notify();
+      expect(mockPressHandlers.get(CREATE_BUTTON_NAME)).toBe(oldPress);
+      oldPress?.();
+      await jest.advanceTimersByTimeAsync(RETRY_WINDOW_MS);
+    });
+
+    expect(api.posts()).toHaveLength(0);
+    expect(mockReplace).not.toHaveBeenCalled();
+    await pressCreate();
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/inbox'));
+    expect(api.posts()).toHaveLength(1);
+    flow.queryClient.clear();
+  });
+
+  it('does not publish a response body from a retired root, and retries only the same explicit intent', async () => {
+    const api = createSyntheticApi();
+    const response = createdAnswer();
+    let resolveBody: ((value: unknown) => void) | undefined;
+    const readBody = jest.spyOn(response, 'json').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveBody = resolve;
+        })
+    );
+    api.createAnswers = [response, replayedAnswer()];
+    const flow = await renderCreateFlow(api);
+    await continueToPlan('Linen Boutique');
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: CREATE_BUTTON_NAME }));
+    });
+    await waitFor(() => expect(readBody).toHaveBeenCalledTimes(1));
+    expect(api.posts()).toHaveLength(1);
+
+    await act(async () => {
+      signInAs(SELLER_ID, 'session-1', { isRefetching: true });
+      flow.proof.notify();
+      signInAs(SELLER_ID);
+      flow.proof.notify();
+      resolveBody?.({ workspace: NEW_WORKSPACE });
+      await jest.advanceTimersByTimeAsync(RETRY_WINDOW_MS);
+    });
+
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(flow.storage.write).not.toHaveBeenCalledWith(
+      expect.stringContaining(SELLER_ID),
+      NEW_WORKSPACE.id
+    );
+    expect(flow.queryClient.getQueryData([...WORKSPACES_QUERY_KEY, SELLER_ID])).toEqual([]);
+    expect(api.posts()).toHaveLength(1);
+
+    await pressCreate();
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/inbox'));
+    const posts = api.posts();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toMatchObject({ key: posts[0]?.key, body: posts[0]?.body });
+    flow.queryClient.clear();
+  });
 
   it('still leaves setup when the list refresh after a confirmed create fails', async () => {
     const api = createSyntheticApi();
