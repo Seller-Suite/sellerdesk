@@ -7,11 +7,13 @@
 import { stockHistoryResponseSchema, workspaceWriteCapabilitiesSchema } from '@repo/contracts';
 import type { Permission } from '@repo/contracts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
-import type { ReactElement } from 'react';
-import { Dimensions } from 'react-native';
+import type { PropsWithChildren, ReactElement } from 'react';
+import { Dimensions, Platform } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import ProductsRoute from '@/app/(workspace)/products';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 
 import {
   ACME,
@@ -41,11 +43,20 @@ type MockSession = {
   isPending: boolean;
   isRefetching: boolean;
   error: Error | undefined;
-  data: { user: { id: string }; session: { id: string; userId: string } };
+  data: { user: { id: string; emailVerified: boolean }; session: { id: string; userId: string } };
 };
 let mockSession: MockSession;
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession },
+  authClient: {
+    useSession: () => mockSession,
+    $store: { atoms: { session: { get: () => mockSession, listen: () => () => undefined } } },
+  },
+}));
+
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual('react').useLayoutEffect(effect, [effect]),
 }));
 
 /** A coherent signed-in session: the session names the same user the guards compare it with. */
@@ -55,7 +66,7 @@ function buildCoherentSession(): MockSession {
     isRefetching: false,
     error: undefined,
     data: {
-      user: { id: 'TEST-ONLY user' },
+      user: { id: 'TEST-ONLY user', emailVerified: true },
       session: { id: 'TEST-ONLY session', userId: 'TEST-ONLY user' },
     },
   };
@@ -105,7 +116,20 @@ async function settleCapabilityRead() {
 /** Mounts a route for a member holding the given permissions and waits for its first synthetic read. */
 async function renderRoute(route: ReactElement, permissions: Permission[], waitForName: string) {
   ({ SessionWrapper, queryClient } = createSessionHarness(api, permissions));
-  await render(route, { wrapper: SessionWrapper });
+  if (route.type === ProductsRoute) {
+    const Root = createRootSessionProofFixture(() => mockSession).Wrapper;
+    const Wrapper = ({ children }: PropsWithChildren) => (
+      <Root>
+        <WorkspaceSelectionHostProvider
+          sessionId={mockSession.data.session.id}
+          client={api.transport}
+        >
+          <SessionWrapper>{children}</SessionWrapper>
+        </WorkspaceSelectionHostProvider>
+      </Root>
+    );
+    await render(route, { wrapper: Wrapper });
+  } else await render(route, { wrapper: SessionWrapper });
   return screen.findByRole('button', { name: waitForName });
 }
 
@@ -125,7 +149,19 @@ afterEach(() => {
 afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 
 describe.each(WIDTHS)('Products route write gate, %s layout (%ipx)', (_layout, width) => {
-  beforeEach(() => Dimensions.set(buildWindow(width)));
+  let platform: { restore: () => void };
+  let originalOnline: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    Dimensions.set(buildWindow(width));
+    platform = jest.replaceProperty(Platform, 'OS', 'web');
+    originalOnline = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+  });
+  afterEach(() => {
+    platform.restore();
+    if (originalOnline) Object.defineProperty(globalThis.navigator, 'onLine', originalOnline);
+    else Reflect.deleteProperty(globalThis.navigator, 'onLine');
+  });
 
   it('offers a named Add product entry only while the server reports the capability for this member and workspace', async () => {
     serveCapability(Response.json(buildCapability()));
