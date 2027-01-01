@@ -42,7 +42,7 @@
     "@repo/api-client": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/ui": "workspace:*",
-    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-query": "5.109.0",
     "react-hook-form": "7.92.0"
   }
 }
