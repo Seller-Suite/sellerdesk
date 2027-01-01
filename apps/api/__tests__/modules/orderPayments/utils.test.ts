@@ -12,6 +12,7 @@ import {
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '22222222-2222-4222-8222-222222222222';
 const ORDER = '33333333-3333-4333-8333-333333333333';
+const USER = '55555555-5555-4555-8555-555555555555';
 
 /** A database that fails the test if the service touches it. */
 const untouchedDb = new Proxy(
@@ -75,6 +76,7 @@ describe('ledger input validation', () => {
 
   it('refuses before any database work: bad key, bad ids, missing permission', async () => {
     const base = {
+      userId: USER,
       workspaceId: WORKSPACE,
       memberId: MEMBER,
       permissions: ['orders.recordPayment', 'orders.recordRefund'] as const,
@@ -82,12 +84,16 @@ describe('ledger input validation', () => {
       idempotencyKey: 'key-1',
       input: { kind: 'payment', amountMinor: 5, method: 'upi' } as const,
     };
+    const { userId: _userId, ...noUser } = base;
     const cases = [
+      [noUser, 'forbidden'],
       [{ ...base, idempotencyKey: '' }, 'validation_failed'],
       [{ ...base, idempotencyKey: 'has space' }, 'validation_failed'],
       [{ ...base, idempotencyKey: 'k'.repeat(129) }, 'validation_failed'],
       [{ ...base, workspaceId: 'nope' }, 'forbidden'],
       [{ ...base, memberId: 'nope' }, 'forbidden'],
+      [{ ...base, userId: undefined }, 'forbidden'],
+      [{ ...base, userId: 'nope' }, 'forbidden'],
       [{ ...base, orderId: 'nope' }, 'not_found'],
       [{ ...base, permissions: [] }, 'forbidden'],
       [

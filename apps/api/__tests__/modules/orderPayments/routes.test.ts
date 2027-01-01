@@ -145,13 +145,13 @@ describe('POST .../orders/:orderId/payments and /refunds', () => {
     });
     const request = recorder.mock.calls[0]![0];
     expect(request).toMatchObject({
+      userId: TEST_USER.id,
       workspaceId: WORKSPACE_ID,
       memberId: MEMBER_ID,
       orderId: ORDER_ID,
       idempotencyKey: 'key-1',
       input: { kind: 'refund', amountMinor: 5000, method: 'upi', reference: 'UPI-1' },
     });
-    expect(request).not.toHaveProperty('userId');
     expect(request.permissions).toContain('orders.recordRefund');
   });
 
@@ -179,6 +179,7 @@ describe('POST .../orders/:orderId/payments and /refunds', () => {
     ['client status', { ...BODY, paymentStatus: 'paid' }],
     ['client workspace', { ...BODY, workspaceId: WORKSPACE_ID }],
     ['client actor', { ...BODY, recordedByMemberId: MEMBER_ID }],
+    ['client user', { ...BODY, userId: 'another-account' }],
     ['client time', { ...BODY, recordedAt: '2026-01-01T00:00:00Z' }],
     ['zero amount', { ...BODY, amountMinor: 0 }],
     ['negative amount', { ...BODY, amountMinor: -5 }],

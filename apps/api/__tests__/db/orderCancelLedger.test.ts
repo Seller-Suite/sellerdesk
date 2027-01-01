@@ -66,6 +66,7 @@ describe('order cancellation beside the payment and refund ledger (real Postgres
     idempotencyKey = 'key-' + randomUUID()
   ): RecordLedgerEntryRequest {
     return {
+      userId: tenant.userId,
       workspaceId: tenant.workspaceId,
       memberId: tenant.memberId,
       permissions: ADMIN,

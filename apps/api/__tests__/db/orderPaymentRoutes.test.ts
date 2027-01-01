@@ -64,9 +64,9 @@ describe('payment and refund endpoints (real Postgres)', () => {
   }
 
   /** Builds the app with the real service; the session member is the tenant's or the other tenant's. */
-  function buildApp(writesEnabled = true) {
+  function buildApp(writesEnabled = true, userId = tenant.userId) {
     const routes = createOrderPaymentRoutes({
-      getSessionUser: async () => ({ ...TEST_USER, id: tenant.userId }),
+      getSessionUser: async () => ({ ...TEST_USER, id: userId }),
       findMembership: async (workspaceId) => {
         const memberId =
           workspaceId === tenant.workspaceId
@@ -365,6 +365,23 @@ describe('payment and refund endpoints (real Postgres)', () => {
       expect((await snapshot()).entries).toHaveLength(2);
     }
   );
+
+  it('refuses fresh writes and same-key replays when membership belongs to a different session account', async () => {
+    const body = { amountMinor: 1000, method: 'cash' };
+    const legitimate = buildApp();
+    // The fake middleware still claims the original member; the actual signed-in user is different.
+    const mismatched = buildApp(true, other.userId);
+    const initial = await send(mismatched, 'payments', body, 'session-actor');
+    expect(initial.status).toBe(403);
+    expect((await snapshot()).entries).toHaveLength(0);
+    const created = await send(legitimate, 'payments', body, 'session-actor');
+    expect(created.status).toBe(201);
+    const replay = await send(mismatched, 'payments', body, 'session-actor');
+    expect(replay.status).toBe(403);
+    expect(JSON.stringify(await replay.json())).not.toContain('session-actor');
+    expect((await send(legitimate, 'payments', body, 'session-actor')).status).toBe(200);
+    expect((await snapshot()).entries).toHaveLength(1);
+  });
 
   it('answers a replay with 200 and the original entry, and a changed request with 409', async () => {
     const app = buildApp();

@@ -567,6 +567,7 @@ describe('conditional fulfilment method and address (real Postgres)', () => {
         const created = await createManualOrder(db, request(body(method)));
         const ledger = (amountMinor: number, key: string) =>
           recordLedgerEntry(db, {
+            userId: tenant.userId,
             workspaceId: tenant.workspaceId,
             memberId: tenant.memberId,
             permissions: AGENT,
