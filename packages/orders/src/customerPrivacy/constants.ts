@@ -24,6 +24,7 @@ export const ERASURE_IMPACT_ROWS: readonly {
 export const ERASURE_IMPACT_STRINGS = {
   heading: 'Erasure impact review',
   loading: 'Checking what this customer’s order history holds…',
+  offline: 'You are offline. Reconnect to check erasure impact again.',
   refresh: 'Refresh',
   retry: 'Try again',
   noPermission: 'You do not have permission to review customer erasure impact.',
