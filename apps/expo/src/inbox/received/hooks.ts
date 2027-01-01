@@ -20,6 +20,7 @@ import {
 } from '../lifecycle/inboxRefreshBoundary';
 
 import { getInboxConversation, listInboxTimeline, markInboxConversationRead } from './api';
+import { withInboxCommandDispatchGuard, withInboxRequestSignal } from './requestSignal';
 import { INBOX_QUERY_ROOT, TIMELINE_PAGE_SIZE } from './constants';
 import type { InboxReadVisit } from '../filters/types';
 
@@ -38,9 +39,19 @@ export const inboxKeys = {
   conversations: (scope: InboxScope) => [...inboxKeys.scope(scope), 'conversations'] as const,
   channels: (scope: InboxScope) => [...inboxKeys.scope(scope), 'channels'] as const,
   conversation: (scope: InboxScope, conversationId: string) =>
-    [...inboxKeys.scope(scope), 'conversation', conversationId] as const,
+    [
+      ...inboxKeys.scope(scope),
+      'conversation',
+      conversationId,
+      ...(scope.threadOpeningId ? [scope.threadOpeningId] : []),
+    ] as const,
   timeline: (scope: InboxScope, conversationId: string) =>
-    [...inboxKeys.scope(scope), 'timeline', conversationId] as const,
+    [
+      ...inboxKeys.scope(scope),
+      'timeline',
+      conversationId,
+      ...(scope.threadOpeningId ? [scope.threadOpeningId] : []),
+    ] as const,
 };
 
 // Ties a detail or timeline reader to its exact committed visit, client and subject registration.
@@ -55,33 +66,55 @@ function useThreadRead(
   const lifecycle = useInboxRefreshCoordinator();
   const active = useInboxRefreshActive();
   const queryClient = useQueryClient();
-  const { userId, workspaceId, visitId } = scope;
+  const { userId, workspaceId, visitId, memberId } = scope;
   const key = useMemo(
     () =>
       inboxKeys[kind](
-        { userId, workspaceId, visitId, timezone: scope.timezone, canMarkRead: scope.canMarkRead },
+        {
+          userId,
+          workspaceId,
+          visitId,
+          timezone: scope.timezone,
+          canMarkRead: scope.canMarkRead,
+          memberId,
+          threadOpeningId: scope.threadOpeningId,
+        },
         conversationId ?? ''
       ),
-    [userId, workspaceId, visitId, scope.timezone, scope.canMarkRead, conversationId, kind]
+    [
+      userId,
+      workspaceId,
+      visitId,
+      memberId,
+      scope.timezone,
+      scope.canMarkRead,
+      scope.threadOpeningId,
+      conversationId,
+      kind,
+    ]
   );
   // Include the actual client and visit in the registration, even if the subject's id happens to repeat.
-  const identity = useMemo(() => ({ key, client, visit }), [key, client, visit]);
+  const identity = useMemo(
+    () => ({ key, client, visit, opening: scope.commandOpening }),
+    [key, client, visit, scope.commandOpening]
+  );
   const current = useRef<object | undefined>(undefined);
   useLayoutEffect(() => {
     current.current = identity;
     return () => {
       current.current = undefined;
-      if (lifecycle) {
-        void queryClient.cancelQueries({ queryKey: key, exact: true });
-        queryClient.removeQueries({ queryKey: key, exact: true });
-      }
+      void queryClient.cancelQueries({ queryKey: key, exact: true });
+      queryClient.removeQueries({ queryKey: key, exact: true });
     };
   }, [identity, lifecycle, queryClient, key]);
   const isCurrent = () =>
     Boolean(conversationId) &&
     current.current === identity &&
     visit.isOpen() &&
-    (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline()));
+    (scope.commandOpening?.isCurrent() ?? true) &&
+    !scope.commandOpening?.signal.aborted &&
+    onlineManager.isOnline() &&
+    (!lifecycle || lifecycle.isActive());
   return {
     client,
     visit,
@@ -103,11 +136,17 @@ export function useInboxConversation(scope: InboxScope, conversationId: string |
     queryKey,
     queryFn: ({ signal }) =>
       runInVisit(visit, async () => {
-        if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
-        const data = await getInboxConversation(client, scope.workspaceId, conversationId ?? '', {
+        if (!isCurrent() || signal.aborted) throw new InboxVisitClosedError();
+        const data = await withInboxRequestSignal(
           signal,
-        });
-        if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
+          scope.commandOpening?.signal,
+          (requestSignal) =>
+            getInboxConversation(client, scope.workspaceId, conversationId ?? '', {
+              signal: requestSignal,
+              expectedMemberId: scope.memberId,
+            })
+        );
+        if (!isCurrent() || signal.aborted) throw new InboxVisitClosedError();
         return data;
       }),
     enabled,
@@ -138,9 +177,7 @@ export function useInboxConversation(scope: InboxScope, conversationId: string |
   });
   return {
     ...query,
-    refetch: lifecycle
-      ? () => (isCurrent() ? query.refetch({ cancelRefetch: false }) : Promise.resolve(query))
-      : query.refetch,
+    refetch: () => (isCurrent() ? query.refetch({ cancelRefetch: false }) : Promise.resolve(query)),
   };
 }
 
@@ -151,15 +188,20 @@ export function useInboxTimeline(scope: InboxScope, conversationId: string | und
   // The same scoped typed transport serves initial reads, older pages and the head refresh.
   const readPage = (pageParam: string | undefined, signal: AbortSignal) =>
     runInVisit(visit, async () => {
-      if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
-      const data = await listInboxTimeline(
-        client,
-        scope.workspaceId,
-        conversationId ?? '',
-        { cursor: pageParam, limit: TIMELINE_PAGE_SIZE },
-        { signal }
+      if (!isCurrent() || signal.aborted) throw new InboxVisitClosedError();
+      const data = await withInboxRequestSignal(
+        signal,
+        scope.commandOpening?.signal,
+        (requestSignal) =>
+          listInboxTimeline(
+            client,
+            scope.workspaceId,
+            conversationId ?? '',
+            { cursor: pageParam, limit: TIMELINE_PAGE_SIZE },
+            { signal: requestSignal, expectedMemberId: scope.memberId }
+          )
       );
-      if (lifecycle && (!isCurrent() || signal.aborted)) throw new InboxVisitClosedError();
+      if (!isCurrent() || signal.aborted) throw new InboxVisitClosedError();
       return data;
     });
   const next = (page: TimelinePage) => page.cursor ?? undefined;
@@ -191,13 +233,16 @@ export function useInboxTimeline(scope: InboxScope, conversationId: string | und
   });
   return {
     ...query,
-    refetch: lifecycle ? () => refreshHead().catch(() => undefined) : query.refetch,
-    fetchNextPage: lifecycle
-      ? () =>
-          isCurrent() && queryClient.getQueryState(queryKey)?.fetchStatus === 'idle'
-            ? query.fetchNextPage({ cancelRefetch: false })
-            : Promise.resolve(query)
-      : query.fetchNextPage,
+    refetch: () =>
+      isCurrent()
+        ? lifecycle
+          ? refreshHead().catch(() => undefined)
+          : query.refetch({ cancelRefetch: false })
+        : Promise.resolve(query),
+    fetchNextPage: () =>
+      isCurrent() && queryClient.getQueryState(queryKey)?.fetchStatus === 'idle'
+        ? query.fetchNextPage({ cancelRefetch: false })
+        : Promise.resolve(query),
   };
 }
 
@@ -209,12 +254,12 @@ export function useVisitDenied(): boolean {
 
 // Hands the list reader the visit it runs in: whether it was refused, how to latch a refusal for the whole identity, and whether it
 // is open right now. The reader asks isCurrent at the moment it starts or dispatches, so a retired or refused visit reads nothing.
-export function useInboxListVisit(): InboxReadVisit {
+export function useInboxListVisit(signal?: AbortSignal): InboxReadVisit {
   const visit = useInboxVisit();
   const refused = useVisitDenied();
   return useMemo(
-    () => ({ refused, refuse: visit.latchDenied, isCurrent: visit.isOpen }),
-    [refused, visit]
+    () => ({ refused, refuse: visit.latchDenied, isCurrent: visit.isOpen, signal }),
+    [refused, visit, signal]
   );
 }
 
@@ -286,16 +331,24 @@ export function useMarkConversationRead(
     networkMode: 'always',
     mutationFn: (request: MarkReadRequest) =>
       runInVisit(visit, async () => {
-        if ((lifecycle && !lifecycle.isActive()) || !isCurrent(request))
-          throw new InboxVisitClosedError();
-        if (!hasFreshReadProof(queryClient, scope, conversationId, request.throughMessageId))
-          throw new InboxVisitClosedError();
-        await markInboxConversationRead(client, scope.workspaceId, conversationId, {
-          throughMessageId: request.throughMessageId,
-        });
+        const canDispatch = () =>
+          (!lifecycle || lifecycle.isActive()) &&
+          isCurrent(request) &&
+          scope.commandOpening?.isCurrent() === true &&
+          hasFreshReadProof(queryClient, scope, conversationId, request.throughMessageId);
+        await withInboxCommandDispatchGuard(scope.commandOpening?.signal, canDispatch, (signal) =>
+          markInboxConversationRead(
+            client,
+            scope.workspaceId,
+            conversationId,
+            { throughMessageId: request.throughMessageId },
+            { expectedMemberId: scope.memberId, signal }
+          )
+        );
+        if (!isCurrent(request)) throw new InboxVisitClosedError();
       }),
-    onSuccess: () => {
-      if (!visit.isOpen()) return;
+    onSuccess: (_value, request) => {
+      if (!visit.isOpen() || !isCurrent(request)) return;
       if (lifecycle) {
         lifecycle.requestRefresh();
         return;

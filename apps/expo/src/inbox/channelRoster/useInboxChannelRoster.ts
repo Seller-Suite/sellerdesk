@@ -1,3 +1,4 @@
+import { withInboxRequestSignal } from '../received/requestSignal';
 import { listInboxChannelRoster, type ApiClient } from '@repo/api-client';
 import { INBOX_CHANNEL_ROSTER_MAX_PAGES, type InboxChannelRosterItem } from '@repo/contracts';
 import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,6 +22,7 @@ import type {
 export type InboxChannelRosterParams = {
   client: ApiClient;
   workspaceId: string;
+  expectedMemberId?: string;
   /** Cache key prefix of the Inbox visit this reader belongs to (user, workspace, visit, channels). */
   keyPrefix: readonly unknown[];
   visit: InboxReadVisit;
@@ -38,6 +40,7 @@ export type InboxChannelRosterParams = {
 export function useInboxChannelRoster({
   client,
   workspaceId,
+  expectedMemberId,
   keyPrefix,
   visit,
   ready,
@@ -47,7 +50,7 @@ export function useInboxChannelRoster({
   const lifecycleActive = useInboxRefreshActive();
   const instance = useId();
   const prefixSignature = JSON.stringify(keyPrefix);
-  const signature = JSON.stringify([prefixSignature, workspaceId, ready]);
+  const signature = JSON.stringify([prefixSignature, workspaceId, expectedMemberId, ready]);
   // Adjusting state during render makes the new epoch visible to this very render and to nothing older.
   const [reader, setReader] = useState({ signature, epoch: 0 });
   let epoch = reader.epoch;
@@ -86,7 +89,14 @@ export function useInboxChannelRoster({
       let cursor: string | undefined;
       try {
         for (let pageNumber = 1; pageNumber <= INBOX_CHANNEL_ROSTER_MAX_PAGES; pageNumber += 1) {
-          const page = await listInboxChannelRoster(client, workspaceId, { cursor }, { signal });
+          const page = await withInboxRequestSignal(signal, visit.signal, (requestSignal) =>
+            listInboxChannelRoster(
+              client,
+              workspaceId,
+              { cursor },
+              { signal: requestSignal, expectedMemberId }
+            )
+          );
           // A late success from a retired read is dropped before it can touch the roster.
           if (!isLive()) throw new StaleInboxReadError();
           for (const channel of page.items) {

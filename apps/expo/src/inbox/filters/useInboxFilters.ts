@@ -1,15 +1,22 @@
-import { useCallback, useLayoutEffect, useReducer, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { INITIAL_INBOX_FILTER_STATE } from './constants';
+import { createInboxFilterMemory, type InboxFilterMemory } from './filterMemory';
 import type { InboxFilterValue, InboxReadVisit } from './types';
-import { countActiveInboxFilters, reduceInboxFilters } from './utils';
+import { countActiveInboxFilters } from './utils';
 
 /**
  * Holds the applied secondary filters for one authorized visit. Apply and reset close the sheet, a sheet
  * callback works only for the opening it was created in, and nothing changes once the visit is denied.
  */
-export function useInboxFilters(visit: Pick<InboxReadVisit, 'refused' | 'isCurrent'>) {
-  const [state, dispatch] = useReducer(reduceInboxFilters, INITIAL_INBOX_FILTER_STATE);
+export function useInboxFilters(
+  visit: Pick<InboxReadVisit, 'refused' | 'isCurrent'>,
+  previousApplied?: InboxFilterValue,
+  sharedMemory?: InboxFilterMemory
+) {
+  const [local] = useState(() => createInboxFilterMemory(previousApplied));
+  const memory = sharedMemory ?? local;
+  const state = useSyncExternalStore(memory.subscribe, memory.getSnapshot, memory.getSnapshot);
+  const dispatch = memory.dispatch;
   const { refused, isCurrent: isVisitCurrent } = visit;
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -22,31 +29,33 @@ export function useInboxFilters(visit: Pick<InboxReadVisit, 'refused' | 'isCurre
   const isCurrent = useCallback(() => mounted.current && isVisitCurrent(), [isVisitCurrent]);
   const open = useCallback(() => {
     if (isCurrent()) dispatch({ type: 'open' });
-  }, [isCurrent]);
+  }, [dispatch, isCurrent]);
   const close = useCallback(
     (session: number) => {
       if (isCurrent()) dispatch({ type: 'close', session });
     },
-    [isCurrent]
+    [dispatch, isCurrent]
   );
   // `stillValid` is the sheet's own check that the draft and the roster it was applied from are still the current ones.
   const apply = useCallback(
     (session: number, value: InboxFilterValue, stillValid?: () => boolean) => {
       if (isCurrent() && (stillValid?.() ?? true)) dispatch({ type: 'apply', session, value });
     },
-    [isCurrent]
+    [dispatch, isCurrent]
   );
   const reset = useCallback(
     (session: number) => {
       if (isCurrent()) dispatch({ type: 'reset', session });
     },
-    [isCurrent]
+    [dispatch, isCurrent]
   );
   return {
     applied: state.applied,
     generation: state.generation,
     sheetSession: refused ? null : state.sheetSession,
     activeCount: countActiveInboxFilters(state.applied),
+    editor: memory.getEditor(state.sheetSession),
+    isCurrent,
     open,
     close,
     apply,

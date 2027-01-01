@@ -49,9 +49,12 @@ describe('Inbox transactions', () => {
     const { db, channelId, conversationId, receipt } = await seed();
     const { workspaceId, memberId } = await inboxTenant(db);
     await expect(receive(workspaceId, db, receipt)).rejects.toThrow('not_found');
-    await expect(command(workspaceId, db, memberId, conversationId, 'resolve')).rejects.toThrow(
-      'not_found'
-    );
+    await expect(
+      command(workspaceId, db, memberId, conversationId, 'resolve', undefined, {
+        actorUserId: actingAs(memberId).actorUserId,
+        permissions: actingAs(memberId).permissions,
+      })
+    ).rejects.toThrow('not_found');
     await expect(timeline(workspaceId, db, actingAs(memberId), conversationId)).rejects.toThrow(
       'not_found'
     );
@@ -106,8 +109,11 @@ describe('Inbox transactions', () => {
   });
   it('preserves forced unread on arrival and clears it on explicit read', async () => {
     const { workspaceId, memberId, conversationId, db } = await seed();
-    await command(workspaceId, db, memberId, conversationId, 'unread');
     const { actorUserId, permissions } = actingAs(memberId);
+    await command(workspaceId, db, memberId, conversationId, 'unread', undefined, {
+      actorUserId,
+      permissions,
+    });
     await command(workspaceId, db, memberId, conversationId, 'arrival', undefined, {
       actorUserId,
       permissions,
@@ -146,7 +152,10 @@ describe('Inbox transactions', () => {
     const filtered = () =>
       list(workspaceId, db, actingAs(memberId), { tab: InboxTab.NEEDS_ACTION });
     expect((await filtered()).items).toHaveLength(1);
-    await command(workspaceId, db, memberId, conversationId, 'resolve');
+    await command(workspaceId, db, memberId, conversationId, 'resolve', undefined, {
+      actorUserId: actingAs(memberId).actorUserId,
+      permissions: actingAs(memberId).permissions,
+    });
     expect(await filtered()).toMatchObject({
       items: [],
       counts: { all: 1, needsAction: 0, resolved: 1 },

@@ -14,6 +14,18 @@ export type ApiAuthOptions = {
   captureRequestCurrent?: () => () => boolean;
 };
 
+/** A private per-request dispatch predicate. It is never sent as a header or response policy. */
+const requestDispatchGuards = new WeakMap<AbortSignal, () => boolean>();
+
+/** Register only on a unique request signal, before invoking the typed client. */
+export function registerRequestDispatchGuard(signal: AbortSignal, isCurrent: () => boolean) {
+  if (requestDispatchGuards.has(signal)) throw new Error('Request guard already registered.');
+  requestDispatchGuards.set(signal, isCurrent);
+  return () => {
+    if (requestDispatchGuards.get(signal) === isCurrent) requestDispatchGuards.delete(signal);
+  };
+}
+
 // Rejects with a timeout error when the work has not settled within timeoutMs, and always clears its timer.
 function withDeadline<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -105,12 +117,13 @@ export function createAuthenticatedFetch(
           ? input.signal
           : undefined;
     requireActiveRequest(signal);
+    const dispatchGuard = signal ? requestDispatchGuards.get(signal) : undefined;
     const capturedCurrent = options.captureRequestCurrent?.();
     const scopeCurrent = () =>
       options.captureRequestCurrent ? capturedCurrent?.() === true : true;
     const requireCurrentRequest = () => {
       requireActiveRequest(signal);
-      if (!scopeCurrent()) throw requestAborted();
+      if (!scopeCurrent() || (dispatchGuard && !dispatchGuard())) throw requestAborted();
     };
     requireCurrentRequest();
     // Capture the registration before a native credential await or the real request, never at response time.

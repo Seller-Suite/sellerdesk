@@ -20,3 +20,5 @@ export const BUDGET_BACKOFF_SECONDS = [15, 30, 60, 120, 300];
 export const GRAPH_WORKSPACE_LIMIT_PER_MINUTE = 500;
 export const GRAPH_CHANNEL_LIMIT_PER_MINUTE = 80;
 export const GRAPH_TIMEOUT_MS = 15_000;
+// Optional request header a current client sets to the member it selected; a read for any other member is refused.
+export const EXPECTED_MEMBER_HEADER = 'X-Expected-Member-Id';
