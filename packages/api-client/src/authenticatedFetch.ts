@@ -8,6 +8,10 @@ export type ApiAuthOptions = {
   getCookie?: () => Promise<string | null | undefined> | string | null | undefined;
   /** Called after a 401 so the app can re-check its session; concurrent 401s share one call, abandoned after SESSION_RECHECK_TIMEOUT_MS. */
   onUnauthorized?: () => Promise<unknown> | unknown;
+  /** Optional stable registration captured before credentials/dispatch; never fall back to a newer callback. */
+  captureUnauthorized?: () => (() => Promise<unknown> | unknown) | undefined;
+  /** Captures the exact authority opening for this request, before credentials/dispatch. */
+  captureRequestCurrent?: () => () => boolean;
 };
 
 // Rejects with a timeout error when the work has not settled within timeoutMs, and always clears its timer.
@@ -63,25 +67,32 @@ export function createAuthenticatedFetch(
   options: ApiAuthOptions,
   baseFetch: typeof fetch = fetch
 ): typeof fetch {
-  let pendingSessionCheck: Promise<void> | null = null;
+  const pendingSessionChecks = new Map<() => Promise<unknown> | unknown, Promise<void>>();
 
   // Runs the session re-check hook once, bounded by a deadline, while other 401 responses wait on the same call.
-  const checkSessionOnce = (): Promise<void> => {
-    if (!pendingSessionCheck) {
-      pendingSessionCheck = withDeadline(
-        Promise.resolve().then(() => options.onUnauthorized?.()),
-        SESSION_RECHECK_TIMEOUT_MS
+  const checkSessionOnce = (
+    onUnauthorized: (() => Promise<unknown> | unknown) | undefined,
+    scopeCurrent: () => boolean
+  ): Promise<void> => {
+    if (!onUnauthorized) return Promise.resolve();
+    const existing = pendingSessionChecks.get(onUnauthorized);
+    if (existing) return existing;
+    const pending = withDeadline(
+      Promise.resolve().then(() => {
+        return scopeCurrent() ? onUnauthorized() : undefined;
+      }),
+      SESSION_RECHECK_TIMEOUT_MS
+    )
+      .then(
+        () => undefined,
+        () => undefined
       )
-        .then(
-          () => undefined,
-          () => undefined
-        )
-        .finally(() => {
-          pendingSessionCheck = null;
-        });
-    }
-
-    return pendingSessionCheck;
+      .finally(() => {
+        if (pendingSessionChecks.get(onUnauthorized) === pending)
+          pendingSessionChecks.delete(onUnauthorized);
+      });
+    pendingSessionChecks.set(onUnauthorized, pending);
+    return pending;
   };
 
   // Sends only current session credentials, bypasses caches and reacts to a current 401 without replaying it.
@@ -94,17 +105,35 @@ export function createAuthenticatedFetch(
           ? input.signal
           : undefined;
     requireActiveRequest(signal);
+    const capturedCurrent = options.captureRequestCurrent?.();
+    const scopeCurrent = () =>
+      options.captureRequestCurrent ? capturedCurrent?.() === true : true;
+    const requireCurrentRequest = () => {
+      requireActiveRequest(signal);
+      if (!scopeCurrent()) throw requestAborted();
+    };
+    requireCurrentRequest();
+    // Capture the registration before a native credential await or the real request, never at response time.
+    const onUnauthorized = options.captureUnauthorized
+      ? options.captureUnauthorized()
+      : options.onUnauthorized;
     const headers = mergeRequestHeaders(input, init);
     // A reused Request or caller-supplied init must not carry an earlier account's Cookie.
     // Web uses the browser cookie jar; native attaches only the current value from the host.
     headers.delete('Cookie');
     if (!options.usesBrowserCookies) {
-      const cookie = await waitForRequest(Promise.resolve(options.getCookie?.()), signal);
-      requireActiveRequest(signal);
+      let cookie: string | null | undefined;
+      try {
+        cookie = await waitForRequest(Promise.resolve(options.getCookie?.()), signal);
+      } catch (error) {
+        requireCurrentRequest();
+        throw error;
+      }
+      requireCurrentRequest();
       if (cookie) headers.set('Cookie', cookie);
     }
 
-    requireActiveRequest(signal);
+    requireCurrentRequest();
     let response: Response;
     try {
       // Do not race the dispatched transport against abort: a real late access refusal
@@ -120,7 +149,7 @@ export function createAuthenticatedFetch(
       // Preserve an actual transport cancellation. An unrelated late error does not
       // become a new error in a retired caller.
       if (
-        signal?.aborted &&
+        (signal?.aborted || !scopeCurrent()) &&
         !(
           typeof error === 'object' &&
           error !== null &&
@@ -132,7 +161,7 @@ export function createAuthenticatedFetch(
       throw error;
     }
     const refusal = response.status === 401 || response.status === 403 || response.status === 404;
-    if (signal?.aborted) {
+    if (signal?.aborted || !scopeCurrent()) {
       if (refusal) return retiredRefusal(response);
       throw requestAborted();
     }
@@ -140,12 +169,12 @@ export function createAuthenticatedFetch(
     // only this wait, without erasing the concrete 401 or starting a fresh recheck.
     if (response.status === 401) {
       try {
-        await waitForRequest(checkSessionOnce(), signal);
+        await waitForRequest(checkSessionOnce(onUnauthorized, scopeCurrent), signal);
       } catch (error) {
         if (!signal?.aborted) throw error;
       }
     }
-    return signal?.aborted ? retiredRefusal(response) : response;
+    return signal?.aborted || !scopeCurrent() ? retiredRefusal(response) : response;
   };
 
   return authenticatedFetch as typeof fetch;

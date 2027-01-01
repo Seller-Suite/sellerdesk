@@ -1,9 +1,10 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 
 import { authClient } from '@/lib/authClient';
 
-import { createAuthActions } from '../authActions';
+import { createAuthActionOwner } from '../authActions';
+import { useRootSessionDispatch } from '../rootSessionDispatch';
 import type { AuthActions, SocialCallbackUrls } from '../types';
 import { resolveSocialCallbackUrls } from '../utils';
 
@@ -15,10 +16,13 @@ function readSocialCallbacks(): SocialCallbackUrls {
 
 /** Returns the auth actions bound to the app's Better Auth client, created once per mounted component. */
 export function useAuthActions(): AuthActions {
+  const root = useRootSessionDispatch();
+  const proof = root?.proof;
+  const isRootCurrent = root?.isCurrent;
   const [owner] = useState(() => {
     let mounted = false;
     return {
-      actions: createAuthActions({
+      actions: createAuthActionOwner({
         client: authClient,
         resolveSocialCallbacks: readSocialCallbacks,
         isCurrent: () => mounted,
@@ -35,5 +39,13 @@ export function useAuthActions(): AuthActions {
     owner.activate();
     return owner.retire;
   }, [owner]);
-  return owner.actions;
+  // Retained controls bind to the proof which rendered them; a newly settled guest opening
+  // can offer new controls but shares the existing in-flight SDK action.
+  return useMemo(
+    () =>
+      owner.actions.bind(
+        () => proof?.authority.kind === 'signed-out' && isRootCurrent?.(proof) === true
+      ),
+    [owner, proof, isRootCurrent]
+  );
 }

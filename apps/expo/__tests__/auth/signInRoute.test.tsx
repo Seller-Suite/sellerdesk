@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
+import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
 import SignInRoute from '@/app/(auth)/sign-in';
 
 const mockReplace = jest.fn();
@@ -9,6 +10,9 @@ const mockSend = jest.fn();
 const mockVerify = jest.fn();
 const mockSocial = jest.fn();
 const SUCCESS = { error: null };
+const guest = { data: null, isPending: false, isRefetching: false, error: null };
+let sdkSnapshot: unknown = guest;
+let fixture: ReturnType<typeof createRootSessionProofFixture>;
 const mockPressHandlers = new Map<string, () => void | Promise<void>>();
 
 // Record the actual feature control callbacks before the native host strips them; still render the real UI.
@@ -49,6 +53,8 @@ jest.mock('@/auth/clipboard', () => ({ pasteFromClipboard: async () => undefined
 beforeEach(() => {
   jest.clearAllMocks();
   mockPressHandlers.clear();
+  sdkSnapshot = guest;
+  fixture = createRootSessionProofFixture(() => sdkSnapshot);
   mockSend.mockReset().mockResolvedValue(SUCCESS);
   mockVerify.mockReset().mockResolvedValue(SUCCESS);
   mockSocial.mockReset().mockResolvedValue(SUCCESS);
@@ -69,7 +75,7 @@ function pressHandler(name: string) {
 }
 
 it('binds one current code to its normalized address and navigates once on verification', async () => {
-  await render(<SignInRoute />);
+  await render(<SignInRoute />, { wrapper: fixture.Wrapper });
   await openCode('A@example.test');
   expect(mockSend).toHaveBeenCalledWith({ email: 'a@example.test' });
   await fireEvent.changeText(await screen.findByLabelText('Digit 1 of 6'), '123456');
@@ -86,7 +92,7 @@ it('binds one current code to its normalized address and navigates once on verif
 });
 
 it('does not send from a retained email control after an A to B to A edit, or from an old code opening', async () => {
-  await render(<SignInRoute />);
+  await render(<SignInRoute />, { wrapper: fixture.Wrapper });
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'a@example.test');
   const oldSend = pressHandler('Send sign-in code');
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'b@example.test');
@@ -113,7 +119,7 @@ it('never overlaps social and email requests, or opens a challenge on uncertain 
         reject = fail;
       })
   );
-  await render(<SignInRoute />);
+  await render(<SignInRoute />, { wrapper: fixture.Wrapper });
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'a@example.test');
   const send = pressHandler('Send sign-in code');
   const social = pressHandler('Continue with Google');
@@ -142,7 +148,7 @@ it('does not navigate when an accepted verify result arrives after the owning ro
         resolve = settle;
       })
   );
-  const old = await render(<SignInRoute />);
+  const old = await render(<SignInRoute />, { wrapper: fixture.Wrapper });
   await openCode('a@example.test');
   await fireEvent.changeText(await screen.findByLabelText('Digit 1 of 6'), '123456');
   const verify = pressHandler('Verify and sign in');
@@ -152,11 +158,62 @@ it('does not navigate when an accepted verify result arrives after the owning ro
   });
   await waitFor(() => expect(mockVerify).toHaveBeenCalledTimes(1));
   await old.unmount();
-  await render(<SignInRoute />);
+  await render(<SignInRoute />, { wrapper: fixture.Wrapper });
   await act(async () => {
     resolve(SUCCESS);
     await pending;
   });
   expect(mockReplace).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Email address')).toBeOnTheScreen();
+});
+
+it('rejects retained guest controls after direct SDK atom replacement before the React commit', async () => {
+  await render(<SignInRoute />, { wrapper: fixture.Wrapper });
+  await fireEvent.changeText(screen.getByLabelText('Email address'), 'a@example.test');
+  const send = pressHandler('Send sign-in code');
+  const social = pressHandler('Continue with Google');
+  await act(async () => {
+    sdkSnapshot = {
+      ...guest,
+      data: { user: { id: 'new-user' }, session: { id: 'new-session', userId: 'new-user' } },
+    };
+    fixture.notify();
+    await send();
+    await social();
+    sdkSnapshot = guest;
+    fixture.notify();
+    await send();
+    await social();
+  });
+  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockSocial).not.toHaveBeenCalled();
+});
+
+it('keeps the already-dispatched verify result through its expected guest refresh', async () => {
+  let resolve: (value: typeof SUCCESS) => void = () => undefined;
+  mockVerify.mockImplementationOnce(
+    () =>
+      new Promise((settle) => {
+        resolve = settle;
+      })
+  );
+  await render(<SignInRoute />, { wrapper: fixture.Wrapper });
+  await openCode('a@example.test');
+  await fireEvent.changeText(await screen.findByLabelText('Digit 1 of 6'), '123456');
+  const verify = pressHandler('Verify and sign in');
+  let pending: Promise<void> | void = undefined;
+  await act(async () => {
+    pending = verify();
+  });
+  await waitFor(() => expect(mockVerify).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    sdkSnapshot = { ...guest, isRefetching: true };
+    fixture.notify();
+  });
+  await act(async () => {
+    resolve(SUCCESS);
+    await pending;
+  });
+  expect(mockVerify).toHaveBeenCalledTimes(1);
+  expect(mockReplace).toHaveBeenCalledTimes(1);
 });

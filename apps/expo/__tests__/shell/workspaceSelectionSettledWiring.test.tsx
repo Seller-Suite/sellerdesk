@@ -1,12 +1,21 @@
-import { render } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import RootLayout from '@/app/_layout';
 import { authClient } from '@/lib/authClient';
 import { isSessionSettled } from '@/shell/utils';
 
-jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: jest.fn(), getCookie: jest.fn() },
-}));
+jest.mock('@/lib/authClient', () => {
+  const readSession = jest.fn();
+  return {
+    authClient: {
+      useSession: readSession,
+      getCookie: jest.fn(),
+      // The real root requires direct SDK atom authority in addition to the rendered hook.
+      // Tests change both together, then rerender to observe the resulting host binding.
+      $store: { atoms: { session: { get: () => readSession(), listen: () => () => undefined } } },
+    },
+  };
+});
 jest.mock('@expo-google-fonts/inter', () => ({
   Inter_400Regular: 1,
   Inter_600SemiBold: 2,
@@ -21,9 +30,8 @@ jest.mock('expo-splash-screen', () => ({
   hideAsync: jest.fn(),
 }));
 
-type Seen = { isSettled: boolean; sessionId: string | undefined; isSessionFailed?: boolean };
+type Seen = { isSettled: boolean; sessionId: string | undefined };
 const mockSeen: Seen[] = [];
-let mockLastRetry: (() => void) | undefined;
 
 jest.mock('@/workspaces/workspaceStack', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
@@ -32,20 +40,15 @@ jest.mock('@/workspaces/workspaceStack', () => {
   >('@/shell/workspaceSelectionHost');
   return {
     // Stands in for the stack and records what the root layout supplies to it and to the host.
-    WorkspaceStack: function WorkspaceStackStandIn(props: {
-      isSessionFailed?: boolean;
-      onRetrySession?: () => void;
-    }) {
+    WorkspaceStack: function WorkspaceStackStandIn() {
       const host = useWorkspaceSelectionHost();
       const isSettled = useWorkspaceSelectionSettled();
-      mockLastRetry = props.onRetrySession;
       useEffect(() => {
         mockSeen.push({
           isSettled,
           sessionId: host?.sessionId,
-          isSessionFailed: props.isSessionFailed,
         });
-      }, [host, isSettled, props.isSessionFailed]);
+      }, [host, isSettled]);
       return null;
     },
   };
@@ -82,7 +85,6 @@ describe('isSessionSettled', () => {
 describe('root layout settled channel for the workspace list and selection', () => {
   beforeEach(() => {
     mockSeen.length = 0;
-    mockLastRetry = undefined;
     refetch.mockClear();
   });
 
@@ -108,7 +110,7 @@ describe('root layout settled channel for the workspace list and selection', () 
     expect(mockSeen.at(-1)).toMatchObject({ isSettled: true, sessionId: 'session-1' });
   });
 
-  it('marks the host unsettled and tells the stack the session failed when a later refresh errors, and wires the retry to a session re-read', async () => {
+  it('marks the host unsettled, hides private routes and moves session retry into the root cover', async () => {
     const useSession = jest.mocked(authClient.useSession);
     useSession.mockReturnValue(session() as never);
     const view = await render(<RootLayout />);
@@ -120,9 +122,14 @@ describe('root layout settled channel for the workspace list and selection', () 
     expect(mockSeen.at(-1)).toMatchObject({
       isSettled: false,
       sessionId: 'session-1',
-      isSessionFailed: true,
     });
-    mockLastRetry?.();
+    const boundary = screen.getByTestId('root-session-route-boundary', {
+      includeHiddenElements: true,
+    });
+    expect(boundary.props.accessibilityElementsHidden).toBe(true);
+    expect(boundary.props.pointerEvents).toBe('none');
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not check your session.');
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
