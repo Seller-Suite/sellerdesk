@@ -168,3 +168,88 @@ describe('customer erasure impact route', () => {
     expect(readErasureImpact).not.toHaveBeenCalled();
   });
 });
+
+describe('actor-bound read-only erasure counts and final original session', () => {
+  const bound = `${url()}/actor-bound`;
+  const post = (app: ReturnType<typeof setup>['app'], body: unknown) =>
+    app.request(bound, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: 'synthetic=1' },
+      body: JSON.stringify(body),
+    });
+  it('reads only after comparing the expected actual member, without new personal fields', async () => {
+    const { app, readErasureImpact } = setup();
+    expect(
+      (await post(app, { expectedMemberId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })).status
+    ).toBe(404);
+    expect((await post(app, { expectedMemberId: MEMBER_ID, userId: user.id })).status).toBe(422);
+    expect(readErasureImpact).not.toHaveBeenCalled();
+    const response = await post(app, { expectedMemberId: MEMBER_ID });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual(PREVIEW);
+    expect(readErasureImpact).toHaveBeenCalledTimes(1);
+  });
+  it.each(['GET', 'POST'])(
+    'checks final original session after final member lookup for %s',
+    async (method) => {
+      const events: string[] = [];
+      let current = true;
+      let reads = 0;
+      const app = new Hono<RequestContext>().onError(errorHandler).route(
+        '/',
+        createCustomerPrivacyRoutes({
+          getSessionUser: async (headers) => {
+            events.push('session');
+            expect(headers.get('cookie')).toBe('synthetic=1');
+            return current ? user : null;
+          },
+          findMembership: async () => {
+            events.push('membership');
+            if (reads) current = false;
+            return { memberId: MEMBER_ID, role: WorkspaceRole.ADMIN };
+          },
+          readErasureImpact: async () => {
+            reads++;
+            events.push('read');
+            return PREVIEW;
+          },
+        })
+      );
+      const response =
+        method === 'POST'
+          ? await app.request(bound, {
+              method,
+              headers: { 'content-type': 'application/json', cookie: 'synthetic=1' },
+              body: JSON.stringify({ expectedMemberId: MEMBER_ID }),
+            })
+          : await app.request(url(), { headers: { cookie: 'synthetic=1' } });
+      expect(response.status).toBe(401);
+      expect(events).toEqual(['session', 'membership', 'read', 'membership', 'session']);
+      expect(JSON.stringify(await response.json())).not.toContain('counts');
+    }
+  );
+  it.each([
+    { memberId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', role: WorkspaceRole.ADMIN },
+    { memberId: MEMBER_ID, role: WorkspaceRole.AGENT },
+    null,
+  ])('rejects a replaced, removed or demoted actor after counts: %j', async (fresh) => {
+    let count = 0;
+    const app = new Hono<RequestContext>().onError(errorHandler).route(
+      '/',
+      createCustomerPrivacyRoutes({
+        getSessionUser: async () => user,
+        findMembership: async () =>
+          count++ ? fresh : { memberId: MEMBER_ID, role: WorkspaceRole.ADMIN },
+        readErasureImpact: async () => PREVIEW,
+      })
+    );
+    const response = await app.request(bound, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedMemberId: MEMBER_ID }),
+    });
+    expect(response.status).toBe(fresh?.memberId === MEMBER_ID ? 403 : 404);
+    expect(JSON.stringify(await response.json())).not.toContain('counts');
+  });
+});

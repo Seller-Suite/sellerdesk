@@ -1,7 +1,7 @@
 import { ApiClientProvider } from '@repo/api-client';
 import { permissionsForRole, WorkspaceRole } from '@repo/contracts';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Pressable, Text } from 'react-native';
 
 import { ERASURE_IMPACT_STRINGS } from '../../src/customerPrivacy/constants';
@@ -669,5 +669,38 @@ describe('CustomerErasureImpactReview', () => {
       expect(onAccessLost).not.toHaveBeenCalled();
       await waitFor(() => expect(cachedReviews(queryClient)).toBe(0));
     });
+  });
+});
+
+describe('staged exact erasure reader proof', () => {
+  it('uses the expected member POST and hides/removes on authority retirement before any rerender', async () => {
+    let live = true;
+    const listeners = new Set<() => void>();
+    const actorProof = {
+      memberId: '11111111-1111-4111-8111-111111111111',
+      epoch: 1,
+      isCurrent: () => live,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+    const api = createFakeApi(() => jsonResponse(preview()));
+    const view = await mount({ api, current: target({ actorProof }) });
+    await waitFor(() => expect(screen.getByTestId('erasure-impact-review')).toBeOnTheScreen());
+    expect(api.requests).toEqual([
+      expect.objectContaining({ method: 'POST', path: `${PATH}/actor-bound` }),
+    ]);
+    const stale = mockRefreshHandlers.at(-1)!;
+    await act(async () => {
+      live = false;
+      listeners.forEach((listener) => listener());
+      stale();
+    });
+    expect(screen.queryByTestId('erasure-impact-review')).toBeNull();
+    await waitFor(() => expect(cachedReviews(view.queryClient)).toBe(0));
+    expect(api.requests).toHaveLength(1);
   });
 });

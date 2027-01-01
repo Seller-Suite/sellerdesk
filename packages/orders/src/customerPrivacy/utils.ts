@@ -19,11 +19,17 @@ export function isPrivacyTargetComplete({
   sessionUserId,
   workspaceId,
   customerId,
+  actorProof,
 }: CustomerPrivacyTarget): boolean {
   return (
     [userId, sessionId, sessionUserId, workspaceId, customerId].every(
       (value) => value.trim().length > 0
-    ) && sessionUserId === userId
+    ) &&
+    sessionUserId === userId &&
+    (!actorProof ||
+      (actorProof.memberId.trim().length > 0 &&
+        Number.isSafeInteger(actorProof.epoch) &&
+        actorProof.epoch > 0))
   );
 }
 
@@ -32,7 +38,7 @@ export function isPrivacyTargetComplete({
  * permission set and customer. Any change starts a fresh visit that shares nothing with the last.
  */
 export function buildErasureScopeKey(
-  { userId, sessionId, workspaceId, permissions, customerId }: CustomerPrivacyTarget,
+  { userId, sessionId, workspaceId, permissions, customerId, actorProof }: CustomerPrivacyTarget,
   clientRevision: number
 ): string {
   return JSON.stringify([
@@ -42,6 +48,7 @@ export function buildErasureScopeKey(
     workspaceId,
     [...permissions].sort(),
     customerId,
+    ...(actorProof ? [actorProof.memberId, actorProof.epoch] : []),
   ]);
 }
 

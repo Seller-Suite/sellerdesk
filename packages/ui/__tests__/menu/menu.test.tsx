@@ -1,10 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
-import { Platform } from 'react-native';
+import { Modal as NativeModal, Platform } from 'react-native';
 
 import { Icon } from '../../src/icon';
 import { Menu, type MenuItem } from '../../src/menu';
 import { installFakeDocument, removeFakeDocument, type FakeDocument } from '../utils/fakeDocument';
 import { nativeModalPropsAround } from '../utils/nativeModal';
+
+// The unanchored menu opens the real BottomSheet/NativeModal. Resolve RN’s lazy host
+// import during suite evaluation, not inside the first timed behavioral assertion.
+void NativeModal;
 
 // Replaces Icon with a mock so the test can read the colour each action icon was given.
 jest.mock('../../src/icon', () => {

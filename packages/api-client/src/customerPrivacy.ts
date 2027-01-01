@@ -4,22 +4,62 @@ import {
 } from '@repo/contracts';
 
 import type { ApiClient } from './client';
-import { toApiError } from './errors';
+import { ApiError, toApiError } from './errors';
 
 /** The workspace and customer whose erasure impact is read; both come from the caller's verified screen scope. */
 export type CustomerPrivacyScope = { workspaceId: string; customerId: string };
+type ErasureReadOptions = { signal?: AbortSignal } & (
+  | { expectedMemberId?: never; isCurrent?: never }
+  | { expectedMemberId: string; isCurrent: () => boolean }
+);
 
 /** Reads the counts-only erasure impact preview of one customer, uncached, and validates the answer strictly. */
 export async function getCustomerErasureImpact(
   client: ApiClient,
   { workspaceId, customerId }: CustomerPrivacyScope,
-  { signal }: { signal?: AbortSignal } = {}
+  options: ErasureReadOptions = {}
 ): Promise<CustomerErasureImpactResponse> {
-  const response = await client.api.workspaces[':workspaceId']['customer-privacy'][':customerId'][
-    'erasure-impact'
-  ].$get({ param: { workspaceId, customerId } }, { init: { signal, cache: 'no-store' } });
+  const { signal, expectedMemberId, isCurrent } = options;
+  const live = () => !signal?.aborted && (expectedMemberId === undefined || isCurrent?.() === true);
+  const retired = () => new Error('Customer erasure read retired.');
+  if (!live()) throw retired();
+  const endpoint =
+    client.api.workspaces[':workspaceId']['customer-privacy'][':customerId']['erasure-impact'];
+  const response =
+    expectedMemberId === undefined
+      ? await endpoint.$get(
+          { param: { workspaceId, customerId } },
+          { init: { signal, cache: 'no-store' } }
+        )
+      : await endpoint['actor-bound'].$post(
+          { param: { workspaceId, customerId }, json: { expectedMemberId } },
+          { init: { signal, cache: 'no-store' } }
+        );
+  const rejectRetired = (): never => {
+    if ([401, 403, 404].includes(response.status))
+      throw new ApiError(response.status, 'unknown_error', 'Request failed');
+    throw retired();
+  };
+  if (!live()) rejectRetired();
   if (!response.ok) {
-    throw await toApiError(response);
+    try {
+      const error = await toApiError(response);
+      if (!live()) rejectRetired();
+      throw error;
+    } catch (error) {
+      if (!live()) rejectRetired();
+      throw error;
+    }
   }
-  return customerErasureImpactResponseSchema.parse(await response.json());
+  if (response.status !== 200)
+    throw new ApiError(502, 'response_status_mismatch', 'Request failed');
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    if (!live()) rejectRetired();
+    throw error;
+  }
+  if (!live()) rejectRetired();
+  return customerErasureImpactResponseSchema.parse(body);
 }
