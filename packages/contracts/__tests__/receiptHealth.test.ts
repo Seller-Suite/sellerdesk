@@ -1,5 +1,7 @@
 import {
   READINESS_CHECK_KEYS,
+  actorBoundReceiptHealthRequestSchema,
+  actorBoundReceiptHealthResponseSchema,
   RECEIPT_ERROR_CODES,
   RECEIPT_HEALTH_RECENT_DEAD_LIMIT,
   receiptHealthSchema,
@@ -223,5 +225,32 @@ describe('receiptHealthSchema', () => {
     expect(receiptHealthSchema.safeParse(full).success).toBe(true);
     expect(receiptHealthSchema.safeParse(over).success).toBe(false);
     expect(receiptHealthSchema.safeParse(missing).success).toBe(false);
+  });
+});
+
+describe('actor-bound receipt health contract', () => {
+  const memberId = '11111111-1111-4111-8111-111111111111';
+  it('permits exactly one UUID precondition and minimal attestation', () => {
+    expect(
+      actorBoundReceiptHealthRequestSchema.safeParse({ expectedMemberId: memberId }).success
+    ).toBe(true);
+    expect(
+      actorBoundReceiptHealthResponseSchema.safeParse({ memberId, health: snapshot() }).success
+    ).toBe(true);
+    for (const input of [
+      {},
+      { expectedMemberId: 'x' },
+      { expectedMemberId: memberId, userId: 'forged' },
+      { expectedMemberId: memberId, sessionId: 'x' },
+    ]) {
+      expect(actorBoundReceiptHealthRequestSchema.safeParse(input).success).toBe(false);
+    }
+    for (const input of [
+      { memberId, health: snapshot(), sessionId: 'forged' },
+      { memberId: 'x', health: snapshot() },
+      { memberId, health: { ...snapshot(), rawPayload: 'canary' } },
+    ]) {
+      expect(actorBoundReceiptHealthResponseSchema.safeParse(input).success).toBe(false);
+    }
   });
 });

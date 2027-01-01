@@ -124,5 +124,6 @@ export {
   type InboxAttachmentsClient,
 } from './inboxAttachments';
 export { listInboxChannelRoster } from './inboxChannelRoster';
+export * from './actorBoundReceiptHealth';
 
 export * from './actorBoundInvoiceDraft';

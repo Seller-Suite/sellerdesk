@@ -1,5 +1,6 @@
 import {
   WorkspaceRole,
+  actorBoundReceiptHealthResponseSchema,
   WorkspaceStatus,
   isWorkspaceRole,
   receiptHealthSchema,
@@ -22,6 +23,8 @@ import {
   readReceiptHealth,
   type ReadinessConfig,
 } from '../../src/modules/inbox/readiness';
+import { createActorBoundReceiptHealthRoutes } from '../../src/modules/inbox/readiness/actorBoundRoutes';
+import { createWorkspacesDependencies } from '../../src/modules/workspaces/utils';
 import { ReceiptHealthRequestError } from '../../src/modules/inbox/readiness/errors';
 import { metaWebhook } from '../../src/webhooks/metaWebhook';
 import { inboxTenant } from '../utils/inboxFixtures';
@@ -388,5 +391,63 @@ describe('receipt health on real Postgres', () => {
     const response = await app.request(`/api/workspaces/${workspaceId}/inbox/setup`);
     expect(response.status).toBe(403);
     expect(JSON.stringify(await response.json())).not.toContain('receipts');
+  });
+});
+
+describe('staged actor-bound readiness actual membership and read-only snapshot', () => {
+  it('attests only the exact member and scoped health, denies mismatched tenant, and discards revoked actor', async () => {
+    const { db } = test;
+    const first = await tenant(db);
+    const other = await tenant(db);
+    await first.post(EARLY_STATUS);
+    await drainOne(db);
+    const before = await db.select().from(receipts);
+    let revoke = false;
+    const getSessionUser = async (headers: Headers) => {
+      const id = headers.get('x-test-user');
+      return id ? { id, name: 'Tester', role: 'user' } : null;
+    };
+    const { findMembership } = createWorkspacesDependencies(db, getSessionUser);
+    const reader = jest.fn(async (actor: typeof first.actor) => {
+      const snapshot = await readReceiptHealth(db, actor, READY);
+      if (revoke)
+        await db
+          .update(workspaceMembers)
+          .set({ role: WorkspaceRole.AGENT })
+          .where(eq(workspaceMembers.id, first.memberId));
+      return snapshot;
+    });
+    const app = new Hono<RequestContext>().onError(errorHandler).route(
+      '/',
+      createActorBoundReceiptHealthRoutes({
+        getSessionUser,
+        findMembership,
+        readReceiptHealth: reader,
+      })
+    );
+    const post = (workspaceId: string, expectedMemberId: string) =>
+      app.request(`/api/workspaces/${workspaceId}/inbox/setup/actor-bound`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-test-user': first.userId },
+        body: JSON.stringify({ expectedMemberId }),
+      });
+    expect((await post(first.workspaceId, other.memberId)).status).toBe(404);
+    expect((await post(other.workspaceId, other.memberId)).status).toBe(404);
+    expect(reader).not.toHaveBeenCalled();
+    const allowed = await post(first.workspaceId, first.memberId);
+    expect(allowed.status).toBe(200);
+    expect(actorBoundReceiptHealthResponseSchema.parse(await allowed.json())).toMatchObject({
+      memberId: first.memberId,
+      health: {
+        workspaceId: first.workspaceId,
+        receipts: { byStatus: { failed: 1 } },
+        providerVerification: 'unverified',
+      },
+    });
+    revoke = true;
+    const retired = await post(first.workspaceId, first.memberId);
+    expect(retired.status).toBe(403);
+    expect(JSON.stringify(await retired.json())).not.toContain('receipts');
+    expect(await db.select().from(receipts)).toEqual(before);
   });
 });

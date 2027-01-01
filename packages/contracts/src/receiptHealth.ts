@@ -167,3 +167,13 @@ export type ReadinessCheckState = (typeof READINESS_CHECK_STATES)[number];
 export type ReadinessOverall = (typeof READINESS_OVERALL_STATES)[number];
 export type ProviderVerification = (typeof PROVIDER_VERIFICATION_STATES)[number];
 export type ReceiptHealth = z.infer<typeof receiptHealthSchema>;
+
+/** Private read precondition, not an identity supplied by the client. */
+export const actorBoundReceiptHealthRequestSchema = z.strictObject({ expectedMemberId: z.uuid() });
+/** The actual server-validated member; the health projection already identifies the workspace. */
+export const actorBoundReceiptHealthResponseSchema = z.strictObject({
+  memberId: z.uuid(),
+  health: receiptHealthSchema,
+});
+export type ActorBoundReceiptHealthRequest = z.infer<typeof actorBoundReceiptHealthRequestSchema>;
+export type ActorBoundReceiptHealthResponse = z.infer<typeof actorBoundReceiptHealthResponseSchema>;
