@@ -19,7 +19,7 @@ type Dependencies = {
   writesEnabled?: boolean;
 };
 
-/** Staged composition; deliberately not injected into createApp or the production entry point. */
+/** Actor-bound customer reads; profile and tag changes remain default-off. */
 export function createCustomerFeaturesRoutes({
   db,
   getSessionUser,

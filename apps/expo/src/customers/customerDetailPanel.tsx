@@ -30,6 +30,8 @@ type Props = {
   pending: boolean;
   failure: CustomerFailureKind | null;
   customer: CustomerDetail | undefined;
+  /** The integrated read-only tag page replaces the legacy summary on verified web surfaces. */
+  showTags?: boolean;
   /** True when this profile replaced the list, so focus must move here instead of being lost with the list. */
   focusOnOpen: boolean;
   onRetry: () => void;
@@ -47,6 +49,7 @@ export function CustomerDetailPanel({
   pending,
   failure,
   customer,
+  showTags = true,
   focusOnOpen,
   onRetry,
   onBack,
@@ -105,7 +108,9 @@ export function CustomerDetailPanel({
             }
           />
           <Field label="Customer since" value={formatCustomerDate(customer.customerSince)} />
-          <Field label="Tags" value={customer.tags.length ? customer.tags.join(', ') : null} />
+          {showTags ? (
+            <Field label="Tags" value={customer.tags.length ? customer.tags.join(', ') : null} />
+          ) : null}
           {customer.orders === null ? (
             <Text className="text-muted-foreground">{CUSTOMER_MESSAGES.ordersHidden}</Text>
           ) : (

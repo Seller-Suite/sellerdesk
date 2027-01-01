@@ -1,0 +1,367 @@
+import {
+  createCustomerNotesClient,
+  createCustomerProfileEditClient,
+  createCustomerTagsClient,
+  readCustomerNotes,
+  useApiClient,
+} from '@repo/api-client';
+import { Button, Text } from '@repo/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+} from 'react';
+import { Platform, View } from 'react-native';
+
+import { asRootSessionAtom } from '@/auth/rootSessionAuthority';
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { createStockAdjustmentConnectionProof } from '@/inventory/stockAdjustmentMount/utils';
+import { authClient } from '@/lib/authClient';
+import { resolveApiUrl } from '@/lib/apiUrl';
+import { captureRegisteredSessionRecheck } from '@/lib/sessionRecheck';
+import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import { useWorkspaceContext } from '@/shell/workspaceContext';
+import {
+  useWorkspaceWriteCapabilities,
+  type CapabilityConnectionProof,
+} from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+
+import { createCustomerFeaturesAuthority } from './customerFeaturesAuthority';
+import { CustomerFeaturesSection } from './customerFeaturesSection';
+import type { CustomerNotesReader } from './customerNotes/types';
+import type { CustomerDirectoryScope } from './types';
+import type { CustomerDirectoryFeatureActor } from './utils';
+
+const unavailable = () => null;
+const inactive = () => false;
+const noSubscription = () => () => undefined;
+
+let nextRegistrationId = 0;
+
+/** One lifecycle registration per exact proof and profile opening, including reload of identical data. */
+class Registration {
+  readonly id = ++nextRegistrationId;
+  private active = false;
+  private denied = false;
+  private readonly listeners = new Set<() => void>();
+  readonly controller = new AbortController();
+
+  get isActive() {
+    return this.active && !this.controller.signal.aborted && !this.denied;
+  }
+  get refused() {
+    return this.denied;
+  }
+  activate() {
+    this.active = true;
+    this.listeners.forEach((listener) => listener());
+  }
+  getSnapshot = () => this.isActive;
+  retire() {
+    if (!this.active) return;
+    this.active = false;
+    this.controller.abort();
+    this.listeners.forEach((listener) => listener());
+  }
+  refuse() {
+    if (this.denied) return;
+    this.denied = true;
+    if (this.active) this.retire();
+    else this.listeners.forEach((listener) => listener());
+  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+}
+
+type Props = {
+  scope: CustomerDirectoryScope;
+  customerId: string;
+  /** From the directory's actual current profile, not a persisted or reconstructed row. */
+  isProfileCurrent: () => boolean;
+  visit: PrivateReadVisit;
+  actorBinding: CustomerDirectoryFeatureActor;
+  /** Only synthetic tests/future verified native connectivity may provide a separate proof. */
+  connectionOverride?: CapabilityConnectionProof;
+};
+
+/**
+ * The actual directory's selected profile uses the existing controlled feature section, with a
+ * root-owned actor and exact browser connection. No write is enabled here, even if the role permits it.
+ */
+export function CustomerDirectoryFeaturesHost({
+  scope,
+  customerId,
+  isProfileCurrent,
+  visit,
+  actorBinding,
+  connectionOverride,
+}: Props) {
+  const root = useRootSessionDispatch();
+  const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
+  const client = useApiClient();
+  const cache = useQueryClient();
+  const profileVisit = useId();
+  const [browserConnection] = useState(createStockAdjustmentConnectionProof);
+  const connection = connectionOverride ?? browserConnection;
+  const generation = useSyncExternalStore(
+    connection.subscribe,
+    connection.getSnapshot,
+    unavailable
+  );
+  const receipt = useSyncExternalStore(
+    selectionProof?.subscribe ?? noSubscription,
+    selectionProof?.getSnapshot ?? unavailable,
+    unavailable
+  );
+  const original = root?.proof;
+  const authority = original?.authority;
+  const fingerprint = [...scope.permissions].sort().join(',');
+  const mayRead =
+    scope.permissions.includes('inbox.read') && scope.permissions.includes('customers.write');
+
+  /** Re-check the exact root, selection receipt and actual session's client, never an old workspace row. */
+  function selectionCurrent() {
+    return Boolean(
+      original &&
+      root?.isCurrent(original) &&
+      original.access?.canUseWorkspace &&
+      authority?.kind === 'signed-in' &&
+      authority.userId === scope.userId &&
+      authority.sessionId === scope.sessionId &&
+      scope.sessionUserId === scope.userId &&
+      isSelectionReady &&
+      selectedWorkspace?.id === scope.workspaceId &&
+      selectedWorkspace.permissions.slice().sort().join(',') === fingerprint &&
+      receipt &&
+      selectionProof?.getSnapshot() === receipt &&
+      receipt.workspaceId === scope.workspaceId &&
+      receipt.permissionFingerprint === fingerprint &&
+      receipt.authority?.client === client &&
+      receipt.authority?.userId === scope.userId &&
+      receipt.authority?.sessionId === scope.sessionId
+    );
+  }
+  const eligible = mayRead && selectionCurrent() && generation !== null && !visit.refused;
+  const [, recheckRoot] = useReducer((value: number) => value + 1, 0);
+  useLayoutEffect(() => {
+    if (!original || eligible) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active && mayRead && selectionCurrent() && connection.getSnapshot() !== null)
+        recheckRoot();
+    });
+    return () => {
+      active = false;
+    };
+    // The root may commit its actual dispatch registration after this child's first layout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [original, receipt, eligible, generation]);
+
+  const capabilities = useWorkspaceWriteCapabilities({
+    enabled: eligible,
+    visitId: profileVisit,
+    connection,
+    onAccessRefused: visit.refuse,
+  });
+  const { capability, error } = capabilities;
+  const registration = useMemo(() => {
+    if (
+      !eligible ||
+      !capability ||
+      error ||
+      capability.workspaceId !== scope.workspaceId ||
+      capability.permissions.slice().sort().join(',') !== fingerprint
+    )
+      return null;
+    return new Registration();
+    // Every exact proof or profile replacement retires the previous registration.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    eligible,
+    capability,
+    error,
+    scope.workspaceId,
+    fingerprint,
+    original,
+    receipt,
+    generation,
+    customerId,
+    isProfileCurrent,
+    connection,
+    actorBinding,
+  ]);
+  const committed = useSyncExternalStore(
+    registration?.subscribe ?? noSubscription,
+    registration?.getSnapshot ?? inactive,
+    inactive
+  );
+  const retryToken = {};
+  const retryRegistration = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    retryRegistration.current = retryToken;
+    return () => {
+      if (retryRegistration.current === retryToken) retryRegistration.current = null;
+    };
+  });
+
+  /** Every dispatch and accepted response belongs to this exact committed profile and capability. */
+  function current() {
+    return Boolean(
+      registration?.isActive &&
+      visit.isCurrent() &&
+      isProfileCurrent() &&
+      selectionCurrent() &&
+      generation !== null &&
+      connection.getSnapshot() === generation &&
+      capability &&
+      actorBinding.isBound(capability.memberId) &&
+      capabilities.isCurrent(capability)
+    );
+  }
+
+  useLayoutEffect(() => {
+    if (!registration || !capability) return;
+    if (!actorBinding.bind(capability.memberId)) {
+      visit.refuse();
+      return;
+    }
+    registration.activate();
+    const check = () => {
+      if (!current()) registration.retire();
+    };
+    const atom = asRootSessionAtom(authClient.$store?.atoms?.session);
+    const stopRoot = atom?.listen(check);
+    const stopSelection = selectionProof?.subscribe(check);
+    const stopConnection = connection.subscribe(check);
+    // Query construction and observer registration can happen during render, so only settled cache mutations invalidate an opening here.
+    const stopCapability = cache.getQueryCache().subscribe((event) => {
+      if (event.type === 'updated' || event.type === 'removed') check();
+    });
+    check();
+    return () => {
+      registration.retire();
+      stopRoot?.();
+      stopSelection?.();
+      stopConnection();
+      stopCapability();
+    };
+    // Exactly the registration's captured actor, selection, connection and profile inputs own this check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registration, capability, actorBinding, selectionProof, connection, cache]);
+
+  const opening = useMemo<ComponentProps<typeof CustomerFeaturesSection>['opening'] | null>(() => {
+    if (!registration || !capability || !original) return null;
+    // These contract-backed SDK clients share the root's real credential and session-recheck transport.
+    // They capture the exact current root proof, and their guarded fetch additionally checks the profile.
+    const options = {
+      auth: {
+        usesBrowserCookies: Platform.OS === 'web',
+        getCookie: () => authClient.getCookie(),
+        captureRequestCurrent: () => () => current(),
+        captureUnauthorized: () => (current() ? captureRegisteredSessionRecheck() : undefined),
+      },
+    };
+    const baseUrl = resolveApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__);
+    const profileClient = createCustomerProfileEditClient(baseUrl, options);
+    const tagsClient = createCustomerTagsClient(baseUrl, options);
+    const notesClient = createCustomerNotesClient(baseUrl, options);
+    const actor = Object.freeze({
+      workspaceId: scope.workspaceId,
+      userId: scope.userId,
+      sessionId: scope.sessionId,
+      memberId: capability.memberId,
+      customerId,
+    });
+    const id = `${profileVisit}:${registration.id}`;
+    const access = {
+      isCurrent: current,
+      readStatus: () =>
+        registration.refused
+          ? ('denied' as const)
+          : current()
+            ? ('ready' as const)
+            : ('unavailable' as const),
+      subscribe: registration.subscribe,
+      refuse: () => {
+        registration.refuse();
+        // The directory visit owns the sticky real-denial latch even after this profile retires.
+        visit.refuse();
+      },
+    };
+    const noteAttempt = Object.freeze({ ...actor, client: notesClient });
+    const read: CustomerNotesReader = (requested, control) => {
+      if (requested !== actor) throw new Error('Customer notes opening changed.');
+      return readCustomerNotes(notesClient, noteAttempt, () => current() && control.isCurrent(), {
+        cursor: control.cursor,
+        signal: control.signal,
+      });
+    };
+    return Object.freeze({
+      id,
+      profile: Object.freeze({ ...actor, client: profileClient }),
+      tags: Object.freeze({ ...actor, client: tagsClient }),
+      notes: Object.freeze({
+        scope: actor,
+        openingId: id,
+        access,
+        read,
+      }),
+      authority: createCustomerFeaturesAuthority(current),
+      isCurrent: current,
+      canWrite: () => false,
+      onReload: () => {
+        if (!current()) return;
+        registration.retire();
+        void capabilities.refresh();
+      },
+    });
+    // Every new registration creates new immutable clients/openings; never retarget a retained one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registration, capability, original, profileVisit, customerId, receipt, generation]);
+
+  if (!mayRead) return null;
+  if (opening && committed && registration) {
+    return (
+      <View
+        testID="customer-directory-features"
+        className="mt-3 gap-3 rounded-lg border border-border bg-card p-4"
+      >
+        <CustomerFeaturesSection opening={opening} />
+      </View>
+    );
+  }
+  if (generation === null)
+    return <Text>Additional customer details require a verified connection.</Text>;
+  if (error || visit.refused)
+    return (
+      <View className="gap-2">
+        <Text>Additional customer details unavailable.</Text>
+        {!visit.refused ? (
+          <Button
+            label="Retry customer details"
+            onPress={() => {
+              if (
+                retryRegistration.current === retryToken &&
+                visit.isCurrent() &&
+                isProfileCurrent() &&
+                selectionCurrent() &&
+                connection.getSnapshot() === generation
+              )
+                void capabilities.refresh();
+            }}
+          />
+        ) : null}
+      </View>
+    );
+  return <Text accessibilityRole="progressbar">Checking customer details access…</Text>;
+}

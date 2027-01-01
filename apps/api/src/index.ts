@@ -17,6 +17,7 @@ import {
   shipOrder,
   unpackOrder,
 } from './modules/orders/fulfilOrder';
+import { createActorBoundInvoiceDraftRoutes } from './modules/orders/invoiceDraftRoutes';
 import { getOrder, listOrders } from './modules/orders/readOrders';
 import { restockReturn } from './modules/orders/restockReturn';
 import {
@@ -27,6 +28,7 @@ import {
   requestReturn,
 } from './modules/orders/returnOrder';
 import { getCustomerDirectoryDetail, listCustomerDirectory } from './modules/customers/directory';
+import { createCustomerFeaturesRoutes } from './modules/customers/customerFeaturesRoutes';
 import { createCustomerDirectoryRoutes } from './modules/customers/routes';
 import { createOrderCustomerRoutes } from './modules/orderCustomers/routes';
 import { searchOrderCustomers } from './modules/orderCustomers/searchCustomers';
@@ -192,6 +194,13 @@ const customerDirectoryRoutes = createCustomerDirectoryRoutes({
   listCustomers: (request) => listCustomerDirectory(db, request),
   readCustomer: (request) => getCustomerDirectoryDetail(db, request),
 });
+// Profile, assigned tags and notes use the real actor-bound read routes; all changes stay disabled.
+const customerFeaturesRoutes = createCustomerFeaturesRoutes({
+  db,
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  writesEnabled: false,
+});
 const orderRoutes = createOrderRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
@@ -214,6 +223,12 @@ const orderRoutes = createOrderRoutes({
   receiveReturn: (request) => receiveReturn(db, request),
   closeReturn: (request) => closeReturn(db, request),
   restockReturn: (request) => restockReturn(db, request),
+});
+// Internal unissued invoice draft only: the route uses orders.read and revalidates the exact original actor.
+const invoiceDraftRoutes = createActorBoundInvoiceDraftRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readOrder: (request) => getOrder(db, request),
 });
 const productRoutes = createProductRoutes({
   db,
@@ -288,8 +303,10 @@ const app = createApp({
   workspaceRoutes,
   businessSettingsRoutes,
   orderRoutes,
+  invoiceDraftRoutes,
   orderCustomerRoutes,
   customerDirectoryRoutes,
+  customerFeaturesRoutes,
   orderPaymentRoutes,
   customerPrivacyRoutes,
   workspaceMemberRoutes,
