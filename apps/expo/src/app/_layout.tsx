@@ -36,6 +36,7 @@ import { authClient } from '@/lib/authClient';
 import { captureRegisteredSessionRecheck, registerSessionRefetch } from '@/lib/sessionRecheck';
 import { reportError } from '@/observability/errorReporter';
 import { resolveApiUrl } from '@/lib/apiUrl';
+import { createNetInfoConnectivityPort } from '@/providers/netInfoConnectivity';
 import { QueryProvider } from '@/providers/queryProvider';
 import { RootErrorScreen } from '@/screens/rootError';
 import { getNavigationTheme } from '@/theme/navigationTheme';
@@ -228,7 +229,8 @@ function RootSessionRoutes({
       store.getSnapshot() === opening &&
       opening.identityEpoch === confirmed.identityEpoch &&
       sameSessionAuthority(opening.authority, confirmed.authority);
-    const client = createApiClient(resolveApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__), {
+    const apiUrl = resolveApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__);
+    const client = createApiClient(apiUrl, {
       auth: {
         usesBrowserCookies: Platform.OS === 'web',
         getCookie: () => authClient.getCookie(),
@@ -240,8 +242,15 @@ function RootSessionRoutes({
           isProofCurrent(store.getSnapshot()) ? captureRegisteredSessionRecheck() : undefined,
       },
     });
+    // Native connection evidence belongs to this settled identity/provider lifetime.
+    // Guests keep the existing auth flow, including an offline sign-out transition.
+    const connectivity =
+      signedIn && Platform.OS !== 'web'
+        ? createNetInfoConnectivityPort(apiUrl, { allowLoopbackHttp: __DEV__ })
+        : undefined;
     return {
       client,
+      connectivity,
       isProofCurrent,
       activate: () => {
         mounted = true;
@@ -274,7 +283,7 @@ function RootSessionRoutes({
   // private route authority. A previous signed-in route is strictly hidden while unsettled.
   const privateCovered = signedIn !== undefined && !activeProof;
   return (
-    <QueryProvider userId={signedIn?.userId}>
+    <QueryProvider userId={signedIn?.userId} connectivity={binding.connectivity}>
       <RetireSessionCache />
       <ApiClientProvider client={binding.client}>
         <ThemeProvider value={getNavigationTheme(mode)}>

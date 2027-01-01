@@ -7,6 +7,7 @@ import type {
   ConnectivityPort,
   ConnectivityReading,
   ConnectivityStatus,
+  NativeConnectionProof,
 } from './types';
 
 // Turns a port reading into a status; anything missing, malformed or undecided is unknown so the gate stays closed.
@@ -21,17 +22,48 @@ export function toConnectivityStatus(reading: unknown): ConnectivityStatus {
 
 // Running monitors, oldest first. The newest one owns the app-wide onlineManager, so overlapping mounts cannot undo each other.
 const runningMonitors: ConnectivityMonitor[] = [];
+const changeMonitorOwnership = new WeakMap<ConnectivityMonitor, (owns: boolean) => void>();
+let lastOwner: ConnectivityMonitor | undefined;
+
+function currentOwner() {
+  return runningMonitors[runningMonitors.length - 1];
+}
 
 // Writes the owning monitor's status to onlineManager; with no monitor running it restores TanStack's default of online.
 function syncOnlineManager() {
-  const owner = runningMonitors[runningMonitors.length - 1];
-  onlineManager.setOnline(owner ? owner.getStatus() === 'online' : true);
+  const owner = currentOwner();
+  if (owner !== lastOwner) {
+    const previous = lastOwner;
+    lastOwner = owner;
+    if (previous) changeMonitorOwnership.get(previous)?.(false);
+    if (owner && currentOwner() === owner) changeMonitorOwnership.get(owner)?.(true);
+  }
+  const active = currentOwner();
+  onlineManager.setOnline(active ? active.getStatus() === 'online' : true);
 }
 
 // Tracks connectivity for the native app. Every status is applied only when it is the newest information: a read is dropped
 // if another read, an event, a background transition or a stop happened after it began.
 export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityMonitor {
   const listeners = new Set<() => void>();
+  const proofListeners = new Set<() => void>();
+  let proofGeneration = 0;
+  let proofSnapshot: number | null = null;
+  const proof: NativeConnectionProof = Object.freeze({
+    getSnapshot: () => proofSnapshot,
+    subscribe: (listener) => {
+      proofListeners.add(listener);
+      return () => {
+        proofListeners.delete(listener);
+      };
+    },
+  });
+  function publishProof(next: number | null) {
+    if (next === proofSnapshot) return;
+    proofSnapshot = next;
+    proofListeners.forEach((listener) => listener());
+  }
+  const retireProof = () => publishProof(null);
   let status: ConnectivityStatus = 'unknown';
   let generation = 0;
   let runId = 0;
@@ -45,13 +77,18 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
   function applyStatus(next: ConnectivityStatus) {
     const changed = next !== status;
     status = next;
+    // No previously positive generation survives a new reading, loss or a different owner.
+    // Publish retirement before broadcasting the app-wide online state.
+    if (next === 'online' && isRunning && isForeground && currentOwner() === monitor)
+      publishProof(++proofGeneration);
+    else retireProof();
     syncOnlineManager();
     if (changed) listeners.forEach((listener) => listener());
   }
 
   // Reads the network once and applies the answer only if nothing newer happened meanwhile; a failed read means unknown.
   function refresh() {
-    if (!isRunning || !isForeground) return;
+    if (!isRunning || !isForeground || currentOwner() !== monitor) return;
     // The explicit retry can recreate a temporarily failed subscription. beginForeground()
     // calls refresh only after the new feed has subscribed successfully.
     if (!feedReady) {
@@ -59,8 +96,11 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
       return;
     }
     const readGeneration = ++generation;
+    // A new check cannot use an earlier successful service proof while its answer is outstanding.
+    applyStatus('unknown');
     const readRun = runId;
-    const isCurrent = () => readRun === runId && readGeneration === generation;
+    const isCurrent = () =>
+      currentOwner() === monitor && readRun === runId && readGeneration === generation;
     new Promise<ConnectivityReading>((resolve) => resolve(port.fetch())).then(
       (reading) => {
         if (isCurrent()) applyStatus(toConnectivityStatus(reading));
@@ -85,11 +125,19 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
   }
 
   function beginForeground() {
+    if (!isRunning || !isForeground || currentOwner() !== monitor) return;
     const run = runId;
     const feed = ++feedGeneration;
     try {
       unsubscribePort = port.subscribe((reading) => {
-        if (!isRunning || run !== runId || feed !== feedGeneration || !isForeground) return;
+        if (
+          !isRunning ||
+          run !== runId ||
+          feed !== feedGeneration ||
+          !isForeground ||
+          currentOwner() !== monitor
+        )
+          return;
         generation += 1;
         applyStatus(toConnectivityStatus(reading));
       });
@@ -110,14 +158,14 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
     runId += 1;
     generation += 1;
     runningMonitors.push(monitor);
-    applyStatus('unknown');
-    if (isForeground) beginForeground();
+    syncOnlineManager();
   }
 
   // Stops tracking: invalidates pending reads and events and releases the port.
   function stop() {
     if (!isRunning) return;
     isRunning = false;
+    retireProof();
     runId += 1;
     generation += 1;
     releaseFeed();
@@ -148,6 +196,7 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
     handleAppState,
     getStatus: () => status,
     getGeneration: () => generation,
+    proof,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -156,6 +205,14 @@ export function createConnectivityMonitor(port: ConnectivityPort): ConnectivityM
     },
   };
 
+  changeMonitorOwnership.set(monitor, (owns) => {
+    // Reacquisition is a new observation lifetime. Even a queued old feed event or a
+    // deferred read from a previous ownership cannot authenticate connectivity.
+    generation += 1;
+    releaseFeed();
+    applyStatus('unknown');
+    if (owns) beginForeground();
+  });
   return monitor;
 }
 
@@ -173,6 +230,7 @@ type ConnectivityGate = {
   isOpen: boolean;
   status: ConnectivityStatus;
   retry: () => void;
+  proof: NativeConnectionProof | null;
 };
 
 // Runs a monitor for the port while mounted. The gate opens at the first online reading and then stays open, so only startup
@@ -200,6 +258,7 @@ export function useConnectivityGate(port: ConnectivityPort | undefined): Connect
   return {
     isOpen: !monitor || openedMonitor === monitor,
     status,
+    proof: monitor?.proof ?? null,
     retry: () => monitor?.refresh(),
   };
 }

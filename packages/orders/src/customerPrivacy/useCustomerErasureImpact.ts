@@ -30,21 +30,24 @@ export class RetiredVisitError extends Error {
   }
 }
 
-/** One stable, monotonic connection snapshot per mounted review, observing even batched ABA events. */
-function createErasureConnectionStore() {
+/** One stable, monotonic attempt snapshot per review, including connection ABA and explicit refresh. */
+function createErasureAttemptStore() {
   let snapshot = { online: onlineManager.isOnline(), epoch: 0 };
   const serverSnapshot = { online: false, epoch: 0 };
   const listeners = new Set<() => void>();
   const retirements = new Set<() => void>();
   let stop: (() => void) | undefined;
 
-  const update = () => {
-    const online = onlineManager.isOnline();
-    if (snapshot.online === online) return;
+  /** Retire the previous key before React can observe a replacement read attempt. */
+  const advance = (online: boolean) => {
     snapshot = { online, epoch: snapshot.epoch + 1 };
     // Retire the old query before React observes the new snapshot.
     for (const retire of [...retirements]) retire();
     for (const notify of [...listeners]) notify();
+  };
+  const update = () => {
+    const online = onlineManager.isOnline();
+    if (snapshot.online !== online) advance(online);
   };
 
   /** Shares one manager subscription across cache retirement and React consumers. */
@@ -66,6 +69,10 @@ function createErasureConnectionStore() {
     getServerSnapshot: () => serverSnapshot,
     subscribe: (notify: () => void) => subscribeTo(listeners, notify),
     subscribeRetirement: (notify: () => void) => subscribeTo(retirements, notify),
+    /** Refresh is a new key, never a background refetch that could retain the previous counts. */
+    refresh() {
+      if (snapshot.online && onlineManager.isOnline()) advance(true);
+    },
   };
 }
 
@@ -111,7 +118,7 @@ export function useCustomerErasureImpact({
     listener.current = onAccessLost;
   }, [onAccessLost]);
   const mount = useId();
-  const [connectionStore] = useState(createErasureConnectionStore);
+  const [connectionStore] = useState(createErasureAttemptStore);
   const connection = useSyncExternalStore(
     connectionStore.subscribe,
     connectionStore.getSnapshot,
@@ -171,6 +178,7 @@ export function useCustomerErasureImpact({
     staleTime: 0,
     retry: false,
     structuralSharing: false,
+    placeholderData: undefined,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -179,8 +187,8 @@ export function useCustomerErasureImpact({
     const state = gate.current;
     state.mounted = true;
     void removeErasureImpactOutsideVisit(queryClient, queryKey);
-    // Observe every real online-manager transition, including offline/online in the same tick.
-    // An old handler is retired synchronously, before React commits its replacement.
+    // Observe every online-manager transition and explicit refresh, including same-tick ABA.
+    // An old handler and cache are retired synchronously before React commits the new attempt.
     const unsubscribe = connectionStore.subscribeRetirement(() => {
       state.generation += 1;
       void removeErasureImpactVisit(queryClient, queryKey);
@@ -231,7 +239,9 @@ export function useCustomerErasureImpact({
       state.error !== query.error
     )
       return;
-    void query.refetch();
+    // Move the key synchronously. The next query cannot dispatch until its new observer renders
+    // with no earlier answer; TanStack's deferred refetch notifications cannot show old counts.
+    connectionStore.refresh();
   }, [token, query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usable =
