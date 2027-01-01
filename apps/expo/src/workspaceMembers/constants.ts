@@ -26,6 +26,7 @@ export const MEMBERS_COPY = {
   title: 'Team members',
   subtitle: 'Who can work in this workspace, and what they can do.',
   loadingLabel: 'Loading team members',
+  readUnavailable: 'Team access is unavailable while this connection or screen is not active.',
   emptyTitle: 'No team members to show',
   emptyDescription: 'There are no members to show for this workspace.',
   you: 'You',

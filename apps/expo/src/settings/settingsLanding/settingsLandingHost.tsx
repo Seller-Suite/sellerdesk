@@ -1,22 +1,14 @@
 import { ApiError, useApiClient } from '@repo/api-client';
 import { onlineManager } from '@tanstack/react-query';
-import { useFocusEffect } from 'expo-router';
-import {
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useReducer,
-  useState,
-  useSyncExternalStore,
-} from 'react';
 import { Platform } from 'react-native';
+import { useId, useLayoutEffect, useMemo, useRef, useReducer, useSyncExternalStore } from 'react';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+
+import { useSettingsReadConnection } from '../readAuthority';
 
 import { SettingsLandingScreen } from './settingsLandingScreen';
 import type { SettingsMembershipNotice } from './types';
@@ -103,14 +95,7 @@ export function SettingsLandingHost() {
     selectionProof?.getSnapshot ?? unavailable,
     unavailable
   );
-  const [source] = useState(createSettingsLandingConnection);
-  const focus = useSyncExternalStore(source.connection.subscribe, source.getFocus, unavailable);
-  useFocusEffect(
-    useCallback(() => {
-      source.setFocused(true);
-      return () => source.setFocused(false);
-    }, [source])
-  );
+  const { source, focus } = useSettingsReadConnection();
 
   const userId = session.data?.user?.id;
   const sessionId = session.data?.session?.id;
@@ -204,7 +189,7 @@ export function SettingsLandingHost() {
     };
   });
   let membershipNotice: SettingsMembershipNotice | undefined;
-  if (Platform.OS !== 'web') membershipNotice = { kind: 'unsupported' };
+  if (!source.nativeSupported) membershipNotice = { kind: 'unsupported' };
   else if (generation === null) membershipNotice = { kind: 'offline' };
   else if (access.isPending) membershipNotice = { kind: 'checking' };
   else if (isPrivateCurrent() && isRetryableMembershipError(access.error)) {
