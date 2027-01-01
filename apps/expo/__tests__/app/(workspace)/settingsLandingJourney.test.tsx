@@ -15,23 +15,23 @@ import {
   type WorkspaceListItem,
 } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { useLayoutEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions, Pressable, Text } from 'react-native';
+import { Dimensions, Platform, Pressable, Text } from 'react-native';
 
 import AccountSettingsRoute from '@/app/(workspace)/account-settings';
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
 import MembersRoute from '@/app/(workspace)/members';
 import SettingsRoute from '@/app/(workspace)/settings';
 import { BUSINESS_SETTINGS_STRINGS as SETTINGS_COPY } from '@/settings/constants';
-import type { SettingsLandingActorProof } from '@/settings/settingsLanding/types';
-import { SETTINGS_LANDING_STRINGS as LANDING_COPY } from '@/settings/settingsLanding/constants';
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
+import { SETTINGS_LANDING_STRINGS as LANDING_COPY } from '@/settings/settingsLanding/constants';
 import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext';
 import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 
+import { installFakeBrowser } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
@@ -151,7 +151,7 @@ function buildSession(
 /** The synthetic server: one Acme settings row, a roster per workspace, and a log of every request. Writes are refused and logged. */
 function createServer() {
   const unexpected: string[] = [];
-  let workspaceList: readonly WorkspaceListItem[] = [];
+  let workspaces: readonly WorkspaceListItem[] = [];
   const settings = {
     workspaceId: ACME,
     name: 'TEST-ONLY Business',
@@ -185,8 +185,7 @@ function createServer() {
           {
             id: selfId,
             displayName: `TEST-ONLY ${isAcme ? 'Acme' : 'Globex'} owner`,
-            role:
-              workspaceList.find((item) => item.id === workspaceId)?.role ?? WorkspaceRole.AGENT,
+            role: workspaces.find((item) => item.id === workspaceId)?.role ?? WorkspaceRole.AGENT,
             joinedAt: '2026-11-01T10:00:00.000Z',
             version: '10',
             isCurrent: true,
@@ -200,10 +199,10 @@ function createServer() {
 
   /** Answers one synthetic request from the typed client. */
   function serve(url: URL, init?: RequestInit): Response {
-    const [, api, workspaces, workspaceId = '', ...rest] = url.pathname.split('/');
+    const [, api, workspaceSegment, workspaceId = '', ...rest] = url.pathname.split('/');
     const route = rest.join('/');
     const method = init?.method ?? 'GET';
-    if (api === 'api' && workspaces === 'workspaces' && method === 'GET') {
+    if (api === 'api' && workspaceSegment === 'workspaces' && method === 'GET') {
       if (workspaceId === ACME && route === 'business-settings') {
         return Response.json(
           businessSettingsResponseSchema.parse({
@@ -213,7 +212,7 @@ function createServer() {
         );
       }
       if (route === 'write-capabilities') {
-        const workspace = workspaceList.find((item) => item.id === workspaceId);
+        const workspace = workspaces.find((item) => item.id === workspaceId);
         if (!workspace) return refusal(404, 'workspace_not_found');
         return Response.json(
           workspaceWriteCapabilitiesSchema.parse({
@@ -260,7 +259,7 @@ function createServer() {
     requests,
     requestsTo,
     setWorkspaces: (next: readonly WorkspaceListItem[]) => {
-      workspaceList = next;
+      workspaces = next;
     },
   };
 }
@@ -275,36 +274,10 @@ const ROUTES = {
 } as const;
 
 /** Stands in for the Expo Router navigator and the shell's business switcher: it only picks which real route is mounted and which workspace is selected. */
-function JourneyHost({
-  initial,
-  navigated,
-  withActorProof,
-}: {
-  initial: RoutePath;
-  navigated: string[];
-  withActorProof: boolean;
-}) {
+function JourneyHost({ initial, navigated }: { initial: RoutePath; navigated: string[] }) {
   const [path, setPath] = useState<RoutePath>(initial);
   const [, setRefreshCount] = useState(0);
-  const { workspaces, selectedWorkspace, isSelectionReady, selectWorkspace } =
-    useWorkspaceContext();
-  // The central host supplies a synthetic canonical snapshot in these acceptance tests; Settings itself makes no request.
-  const capability =
-    withActorProof && isSelectionReady && selectedWorkspace
-      ? workspaceWriteCapabilitiesSchema.parse({
-          workspaceId: selectedWorkspace.id,
-          memberId: uuid(selectedWorkspace.id === ACME ? 41 : 42),
-          currency: 'INR',
-          permissions: selectedWorkspace.permissions,
-          canCreateOrder: false,
-          canCreateProduct: false,
-          canAdjustStock: false,
-        })
-      : null;
-  const actorProof: SettingsLandingActorProof = {
-    capability,
-    isCurrent: (proof) => proof !== null && proof === capability,
-  };
+  const { workspaces, selectWorkspace } = useWorkspaceContext();
   useLayoutEffect(() => {
     mockNavigate = (href) => {
       navigated.push(href);
@@ -338,7 +311,7 @@ function JourneyHost({
       >
         <Text>refresh</Text>
       </Pressable>
-      {path === '/settings' ? <SettingsRoute actorProof={actorProof} /> : <Route />}
+      <Route />
     </>
   );
 }
@@ -372,7 +345,7 @@ function SessionWrapper({ children }: PropsWithChildren) {
   );
 }
 
-/** The actual Team route needs the canonical root/session/client selection receipt. */
+/** The real selection host commits current root/session/client identity before private reads. */
 function JourneySelectionHost({ children }: PropsWithChildren) {
   const root = useRootSessionDispatch();
   const authority = root?.proof?.authority;
@@ -387,7 +360,6 @@ function JourneySelectionHost({ children }: PropsWithChildren) {
     </WorkspaceSelectionHostProvider>
   );
 }
-
 let rootSession: ReturnType<typeof createRootSessionProofFixture>;
 
 /** Adds the synthetic root session authority, read from the same session the SDK stand-in serves, around the workspace providers. */
@@ -403,17 +375,19 @@ function RootedSessionWrapper({ children }: PropsWithChildren) {
 async function openJourney(
   initial: RoutePath,
   role: WorkspaceRole = WorkspaceRole.OWNER,
-  withActorProof = true
+  withWebMembership = true
 ) {
   initialWorkspaces = buildWorkspaces(role);
   server.setWorkspaces(initialWorkspaces);
   rootSession = createRootSessionProofFixture(() => mockSession);
-  return await render(
-    <JourneyHost initial={initial} navigated={navigated} withActorProof={withActorProof} />,
-    {
-      wrapper: RootedSessionWrapper,
-    }
-  );
+  if (!withWebMembership) platformOverride = jest.replaceProperty(Platform, 'OS', 'android');
+  else browser = installFakeBrowser();
+  const mounted = await render(<JourneyHost initial={initial} navigated={navigated} />, {
+    wrapper: RootedSessionWrapper,
+  });
+  if (initial === '/settings' && withWebMembership)
+    await screen.findByText(LANDING_COPY.subtitleFor('Acme'));
+  return mounted;
 }
 
 /** Presses a test-host button. */
@@ -441,6 +415,19 @@ const cachedPrivateKeys = () =>
     .map((query) => String(query.queryKey[0]))
     .filter((root) => root === 'business-settings' || root === 'workspace-member-management');
 
+/** Landing may request only canonical no-store membership proof, never business or roster data. */
+function expectOnlyMembershipReads() {
+  expect(server.requests().length).toBeGreaterThan(0);
+  expect(
+    server
+      .requests()
+      .every(({ url, method }) => method === 'GET' && url.pathname.endsWith('/write-capabilities'))
+  ).toBe(true);
+  for (const [, init] of server.fetchMock.mock.calls) expect(init?.cache).toBe('no-store');
+}
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+let browser: ReturnType<typeof installFakeBrowser> | undefined;
+let platformOverride: { restore(): void } | undefined;
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 beforeEach(() => {
@@ -450,11 +437,20 @@ beforeEach(() => {
   queryClient = createTestQueryClient();
   mockSession = buildSession();
   mockAtomListeners.clear();
+  browser = undefined;
+  platformOverride = undefined;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  onlineManager.setOnline(true);
   navigated = [];
   mockNavigate = () => undefined;
   setWorkspaces = () => undefined;
 });
 afterEach(() => {
+  browser?.restore();
+  platformOverride?.restore();
+  if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+  else Reflect.deleteProperty(globalThis, 'navigator');
+  onlineManager.setOnline(true);
   // Nothing outside the synthetic server was reached, no write of any kind was sent, and no email was requested.
   expect(server.unexpected).toEqual([]);
   expect(server.requests().filter(({ method }) => method !== 'GET')).toEqual([]);
@@ -482,7 +478,7 @@ describe.each([
 ])('Settings landing journey, %s layout (%ipx)', (_layout, width) => {
   beforeEach(() => Dimensions.set(buildWindow(width)));
 
-  it('the dedicated route without integrator proof shows just Account, no business name, links, plan or request', async () => {
+  it('the dedicated native route without current connection proof shows just Account, no business name, links, plan or request', async () => {
     await openJourney('/settings', WorkspaceRole.OWNER, false);
     expect(await screen.findByText(LANDING_COPY.workspaceUnconfirmedTitle)).toBeOnTheScreen();
     expect(rowTitles()).toEqual(['Account']);
@@ -494,14 +490,14 @@ describe.each([
     expect(server.fetchMock).not.toHaveBeenCalled();
   });
 
-  it('lands without reading anything, then walks into Business settings, Team and Account and back, leaving no private data behind', async () => {
+  it('reads only canonical membership on landing, then walks into Business settings, Team and Account and back', async () => {
     await openJourney('/settings');
 
-    // The landing uses the injected canonical member fixture; names, links and illustrative plan comparison make no request.
+    // The actual landing obtains one canonical no-store membership proof; the destinations do not load until opened.
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
     expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
     expect(screen.getByTestId('plan-comparison')).toBeOnTheScreen();
-    expect(server.fetchMock).not.toHaveBeenCalled();
+    expectOnlyMembershipReads();
 
     // Business settings: the real route, one authorised read of this workspace, then back to a clean landing.
     await fireEvent.press(row('Business settings')!);
@@ -512,12 +508,13 @@ describe.each([
     expect(screen.queryByDisplayValue('TEST-ONLY Business')).toBeNull();
     expect(cachedPrivateKeys()).toEqual([]);
 
-    // Team: independently prove the current actor before reading this workspace's read-only roster.
+    // Team obtains its own fresh proof for this read-only roster.
+    const priorMembershipProofs = server.requestsTo(ACME, 'write-capabilities').length;
     await fireEvent.press(row('Team')!);
     expect(await screen.findByText(/TEST-ONLY Acme owner/)).toBeOnTheScreen();
     expect(screen.getByText(MEMBERS_COPY.writesDisabledHint)).toBeOnTheScreen();
-    expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(1);
     expect(server.requestsTo(ACME, 'members/management')).toHaveLength(1);
+    expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(priorMembershipProofs + 1);
     await hostPress('back to settings');
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
     expect(cachedPrivateKeys()).toEqual([]);
@@ -530,11 +527,13 @@ describe.each([
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
 
     expect(navigated).toEqual(['/business-settings', '/members', '/account-settings']);
-    expect(server.requests()).toHaveLength(3);
+    expect(
+      server.requests().filter(({ url }) => !url.pathname.endsWith('/write-capabilities'))
+    ).toHaveLength(2);
     expect(cachedPrivateKeys()).toEqual([]);
   });
 
-  it('shows the plan comparison as information with no control, and sends nothing for it', async () => {
+  it('shows the plan comparison as information with no control, and sends only membership proof', async () => {
     await openJourney('/settings');
     const plans = await screen.findByTestId('plan-comparison');
     expect(within(plans).getAllByRole('header').length).toBeGreaterThanOrEqual(4);
@@ -545,10 +544,10 @@ describe.each([
       within(plans).queryByText(/upgrade|buy|subscribe|checkout|purchase|pay now|choose (a )?plan/i)
     ).toBeNull();
     expect(navigated).toEqual([]);
-    expect(server.fetchMock).not.toHaveBeenCalled();
+    expectOnlyMembershipReads();
   });
 
-  it('follows the business: switching from an owner business to an agent business drops Business settings and reads nothing', async () => {
+  it('follows the business: switching owner to agent drops Business settings and reads only membership proof', async () => {
     await openJourney('/settings');
     expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
 
@@ -562,7 +561,9 @@ describe.each([
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
     expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
     expect(screen.queryByText(LANDING_COPY.hiddenNotice)).toBeNull();
-    expect(server.fetchMock).not.toHaveBeenCalled();
+    expectOnlyMembershipReads();
+    expect(server.requestsTo(GLOBEX, 'write-capabilities')).toHaveLength(1);
+    expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(2);
   });
 
   it('follows a changed permission set, and the destination refuses a revoked permission without reading', async () => {
@@ -585,11 +586,12 @@ describe.each([
 
     // Plan view revoked too: the comparison goes, the rest stays.
     await setWorkspacesInAct(buildWorkspaces(WorkspaceRole.OWNER, ['members.view']));
+    await waitFor(() => expect(rowTitles()).toEqual(['Team', 'Account']));
     expect(screen.queryByTestId('plan-comparison')).toBeNull();
-    expect(rowTitles()).toEqual(['Team', 'Account']);
 
     // Restored: the settings are read again from the server, not remembered.
     await setWorkspacesInAct(buildWorkspaces(WorkspaceRole.OWNER));
+    await waitFor(() => expect(row('Business settings')).toBeOnTheScreen());
     await fireEvent.press(row('Business settings')!);
     expect(await screen.findByDisplayValue('TEST-ONLY Business')).toBeOnTheScreen();
     expect(server.requestsTo(ACME, 'business-settings')).toHaveLength(2);
@@ -615,15 +617,15 @@ describe.each([
 
       mockSession = buildSession();
       await hostPress('refresh');
-      expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
-      expect(server.fetchMock).not.toHaveBeenCalled();
+      await waitFor(() => expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']));
+      expectOnlyMembershipReads();
     }
   );
 
   describe('retained press callbacks from a closed visit of the landing', () => {
-    /** The first handler a landing row was ever given, kept like a stale press that fires after the screen changed. */
+    /** The handler from the currently proved initial opening, retained after the screen changes. */
     const firstHandler = (entry: string) => {
-      const handler = mockHandlers[`settings-entry-${entry}`]?.[0];
+      const handler = mockHandlers[`settings-entry-${entry}`]?.at(-1);
       if (!handler) throw new Error(`No handler was rendered for ${entry}`);
       return handler;
     };
@@ -665,10 +667,10 @@ describe.each([
 
       mockSession = buildSession();
       await hostPress('refresh');
-      expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
+      await waitFor(() => expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']));
       staleTeam();
       expect(navigated).toEqual([]);
-      expect(server.fetchMock).not.toHaveBeenCalled();
+      expectOnlyMembershipReads();
     });
 
     it('refuses them after sign-out and after a different signed-in user', async () => {
@@ -694,7 +696,7 @@ describe.each([
       const staleTeam = firstHandler('team');
 
       await setWorkspacesInAct(buildWorkspaces(WorkspaceRole.OWNER, ['members.view', 'plan.view']));
-      expect(rowTitles()).toEqual(['Team', 'Account']);
+      await waitFor(() => expect(rowTitles()).toEqual(['Team', 'Account']));
       staleBusiness();
       staleTeam();
       expect(navigated).toEqual([]);
@@ -709,12 +711,13 @@ describe.each([
       await openJourney('/settings');
       const staleAccount = firstHandler('account');
       const staleTeam = firstHandler('team');
+      const priorMembershipProofs = server.requestsTo(ACME, 'write-capabilities').length;
 
       await act(async () => {
         latestHandler('team')();
       });
       expect(await screen.findByText(/TEST-ONLY Acme owner/)).toBeOnTheScreen();
-      expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(1);
+      expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(priorMembershipProofs + 1);
       expect(server.requestsTo(ACME, 'members/management')).toHaveLength(1);
       staleAccount();
       expect(navigated).toEqual(['/members']);
@@ -733,12 +736,12 @@ describe.each([
     [WorkspaceRole.MODERATOR, ['Team', 'Account'], false],
     [WorkspaceRole.AGENT, ['Team', 'Account'], false],
   ])('as %s', (role, titles, mayOpenBusinessSettings) => {
-    it('offers exactly the sections the role may use, with the plan comparison, and nothing is read', async () => {
+    it('offers exactly the proved sections the role may use, with the plan comparison and no private destination read', async () => {
       await openJourney('/settings', role);
       expect(rowTitles()).toEqual(titles);
       expect(screen.getByTestId('plan-comparison')).toBeOnTheScreen();
       expect(Boolean(screen.queryByText(LANDING_COPY.hiddenNotice))).toBe(!mayOpenBusinessSettings);
-      expect(server.fetchMock).not.toHaveBeenCalled();
+      expectOnlyMembershipReads();
     });
 
     it('meets the same decision when the Business settings route is opened directly', async () => {

@@ -18,7 +18,25 @@ export function useCurrentSettingsMember(
 ) {
   const queryClient = useQueryClient();
   const subscribe = useCallback(
-    (notify: () => void) => queryClient.getQueryCache().subscribe(() => notify()),
+    (notify: () => void) => {
+      // An actual parent capability observer may register a new cache entry during render.
+      // Defer UI notification until after that render; destination handlers still inspect the
+      // authoritative proof synchronously and never rely on this notification for authorization.
+      let active = true;
+      let scheduled = false;
+      const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+        if (scheduled) return;
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          if (active) notify();
+        });
+      });
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    },
     [queryClient]
   );
   const read = () => candidate !== null && actorProof?.isCurrent(candidate) === true;

@@ -56,6 +56,15 @@ export const SETTINGS_LANDING_STRINGS = {
     'Paid prices are not confirmed. Both billing currencies are listed. Limits are catalogue illustrations, not your current entitlements or usage.',
   planLimitsHeading: 'Illustrative catalogue limit',
   proposedBadge: 'Proposed',
+  membershipNotice: {
+    checking: 'Checking current business membership. Your account is still available below.',
+    offline:
+      'Connect to the internet to check business membership. Your account is still available below.',
+    unsupported:
+      'Business membership cannot be confirmed on this device yet. Your account is still available below.',
+    unavailable:
+      'We could not load current business membership. Check again or open your account below.',
+  },
   workspaceUnconfirmedTitle: 'Business settings are unavailable',
   workspaceUnconfirmedDescription:
     'We could not confirm current business membership. Your account is still available below.',

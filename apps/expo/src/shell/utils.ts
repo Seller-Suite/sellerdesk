@@ -211,6 +211,7 @@ export function buildMobileNavItems(
 // Workspace screens that sit outside their module's own route but belong to it, by path and owning module key.
 // Keys, not routes, so the module's route can change without this list following.
 const SCREEN_MODULE_KEYS: Readonly<Record<string, string>> = {
+  '/account-settings': 'settings',
   '/members': 'settings',
   '/business-settings': 'settings',
 };

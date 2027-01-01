@@ -128,10 +128,10 @@ describe('ShellSidebar', () => {
 
     expect(screen.getByRole('link', { name: 'Overview' })).toHaveProp('href', '/home');
     expect(screen.getByRole('link', { name: 'Unified Inbox' })).toHaveProp('href', '/inbox');
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveProp('href', '/account-settings');
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveProp('href', '/settings');
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/home', replace: true });
     expect(mockLinkProps).toHaveBeenCalledWith({ href: '/inbox', replace: true });
-    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/account-settings', replace: true });
+    expect(mockLinkProps).toHaveBeenCalledWith({ href: '/settings', replace: true });
   });
 
   it('gives each planned module a button rather than a link, because it has no screen yet', async () => {

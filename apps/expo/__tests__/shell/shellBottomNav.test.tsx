@@ -83,7 +83,7 @@ describe('ShellBottomNav', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'More' }));
     await fireEvent.press(await screen.findByRole('menuitem', { name: 'Settings' }));
 
-    expect(onNavigate).toHaveBeenCalledWith('/account-settings');
+    expect(onNavigate).toHaveBeenCalledWith('/settings');
     await fireEvent.press(screen.getByRole('button', { name: 'More' }));
     await fireEvent.press(await screen.findByRole('menuitem', { name: 'Inventory' }));
     expect(onNavigate).toHaveBeenCalledWith('/inventory');
