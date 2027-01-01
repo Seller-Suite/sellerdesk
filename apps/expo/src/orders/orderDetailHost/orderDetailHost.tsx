@@ -1,6 +1,7 @@
+import { ApiClientProvider } from '@repo/api-client';
 import { OrderDetailScreen } from '@repo/orders';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 import { Text, View } from 'react-native';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
@@ -30,15 +31,14 @@ export function GuardedOrderDetail({
   scope,
   orderId,
   isLive,
+  invoiceAuthority,
   onBack,
   onAccessLost,
 }: GuardedOrderDetailProps) {
   const isDetailMounted = useMountedGate();
   const root = useRootSessionDispatch();
   /** Live only while this detail instance and its owner are both still mounted. */
-  function isDetailLive() {
-    return isDetailMounted() && isLive();
-  }
+  const isDetailLive = useCallback(() => isDetailMounted() && isLive(), [isDetailMounted, isLive]);
   /** Goes back only for a live detail. */
   function goBack() {
     if (isDetailLive()) onBack();
@@ -51,15 +51,28 @@ export function GuardedOrderDetail({
     <OrderDetailScreen
       invoiceDraft={
         INVOICE_DRAFT_PREVIEW_MOUNT_ENABLED && root?.proof?.access?.canUseWorkspace
-          ? (detailProof, refuse) => (
-              <OrderInvoiceDraftEntry
-                scope={scope}
-                orderId={orderId}
-                detailProof={detailProof}
-                isLive={isDetailLive}
-                onAccessRefused={refuse}
-              />
-            )
+          ? (detailProof, refuse) => {
+              const entry = (
+                <OrderInvoiceDraftEntry
+                  scope={scope}
+                  orderId={orderId}
+                  detailProof={detailProof}
+                  isLive={isDetailLive}
+                  {...(invoiceAuthority
+                    ? {
+                        expectedDirectoryMemberId: invoiceAuthority.memberId,
+                        sameDirectoryVisit: invoiceAuthority.sameVisit,
+                      }
+                    : {})}
+                  onAccessRefused={refuse}
+                />
+              );
+              return invoiceAuthority ? (
+                <ApiClientProvider client={invoiceAuthority.client}>{entry}</ApiClientProvider>
+              ) : (
+                entry
+              );
+            }
           : undefined
       }
       onAccessLost={reportAccessLost}

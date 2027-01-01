@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import { ApiError } from '@repo/api-client';
+import { ApiError, createApiClient } from '@repo/api-client';
 import { Dimensions, Platform } from 'react-native';
 import { ThemeModeProvider, type MenuItem, type MenuProps } from '@repo/ui';
 import { useState, type PropsWithChildren } from 'react';
 
 import OrdersRoute from '@/app/(workspace)/orders';
 import { buildWindow } from '../utils/quickEditFixtures';
+import { createOrderDirectoryAuthorityFixture } from '../utils/orderDirectoryAuthorityFixture';
 
 const mockStatusMenus: MenuItem[][] = [];
 // Keep the real menu and rendering; record the plain item callback so tests can deliberately
@@ -37,7 +38,11 @@ const mockProcess = jest.fn();
 const mockCancel = jest.fn();
 let mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ selectedWorkspace: mockWorkspace, isSelectionReady: true }),
+  useWorkspaceContext: () => ({
+    selectedWorkspace: mockWorkspace,
+    isSelectionReady: true,
+    selectionProof: mockAuthority.selection,
+  }),
 }));
 type MockSession = {
   data: { user: { id: string }; session: { id: string; userId: string } } | null;
@@ -53,13 +58,51 @@ const readySession = (sessionId = 'test-session'): MockSession => ({
   error: null,
 });
 let mockSession: MockSession = readySession();
-let mockTransport = {};
+const mockClient = () =>
+  createApiClient('https://orders.test', {
+    fetch: () => Promise.reject(new Error('Unexpected test transport request')),
+  });
+let mockTransport = mockClient();
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  () => mockSession,
+  () => mockWorkspace,
+  () => mockTransport
+);
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+jest.mock('@/orders/createOrderEntry/connection', () => ({
+  ...jest.requireActual('@/orders/createOrderEntry/connection'),
+  createOrderConnectionProof: jest.requireActual('../utils/connectionFixture').routeConnection
+    .proof,
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../utils/connectionFixture').routeConnection.proof,
+}));
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession },
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
 }));
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockTransport,
+  getWorkspaceWriteCapabilities: async () => ({
+    workspaceId: mockWorkspace.id,
+    memberId: '22222222-2222-4222-8222-222222222222',
+    currency: 'INR',
+    permissions: mockWorkspace.permissions,
+    canCreateOrder: false,
+    canCreateProduct: false,
+    canAdjustStock: false,
+  }),
   listOrders: (...args: unknown[]) => mockList(...args),
   searchOrders: (...args: unknown[]) => mockSearch(...args),
   getOrderDetail: (...args: unknown[]) => mockDetail(...args),
@@ -116,7 +159,7 @@ const detail = {
 };
 
 /** Uses the real route and React Query with a fake authenticated transport. */
-function Wrapper({ children }: PropsWithChildren) {
+function TransportWrapper({ children }: PropsWithChildren) {
   const [client] = useState(
     () =>
       new QueryClient({
@@ -130,13 +173,15 @@ function Wrapper({ children }: PropsWithChildren) {
   );
 }
 
+const Wrapper = mockAuthority.wrap(TransportWrapper);
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockStatusMenus.length = 0;
   Dimensions.set(buildWindow(390));
   mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
   mockSession = readySession();
-  mockTransport = {};
+  mockTransport = mockClient();
   mockList.mockResolvedValue({ items: [row], nextCursor: null });
   mockSearch.mockResolvedValue({ items: [], nextCursor: null });
   mockDetail.mockResolvedValue(detail);
@@ -544,7 +589,7 @@ it('ignores an ordinary transient failure from a retired filter', async () => {
 
 it.each([
   ['session', () => (mockSession = readySession('test-session-2'))],
-  ['transport', () => (mockTransport = {})],
+  ['transport', () => (mockTransport = mockClient())],
   ['workspace', () => (mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] })],
   [
     'permissions',
@@ -662,7 +707,7 @@ function renderWithRetainingCache() {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </ThemeModeProvider>
   );
-  return { client, wrapper };
+  return { client, wrapper: mockAuthority.wrap(wrapper) };
 }
 
 const privateOrderQueries = (client: QueryClient, kind: string) =>
@@ -671,7 +716,7 @@ const privateOrderQueries = (client: QueryClient, kind: string) =>
 it.each([
   ['a session outage', () => (mockSession = { ...readySession(), isPending: true })],
   ['a session change', () => (mockSession = readySession('test-session-2'))],
-  ['a transport change', () => (mockTransport = {})],
+  ['a transport change', () => (mockTransport = mockClient())],
 ])('removes cached order details and payment history on %s', async (_label, change) => {
   const { client, wrapper } = renderWithRetainingCache();
   try {

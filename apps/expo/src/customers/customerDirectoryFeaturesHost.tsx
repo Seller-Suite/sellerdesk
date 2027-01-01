@@ -174,7 +174,7 @@ export function CustomerDirectoryFeaturesHost({
     onAccessRefused: visit.refuse,
   });
   const { capability, error } = capabilities;
-  const registration = useMemo(() => {
+  const proposal = useMemo(() => {
     if (
       !eligible ||
       !capability ||
@@ -183,7 +183,7 @@ export function CustomerDirectoryFeaturesHost({
       capability.permissions.slice().sort().join(',') !== fingerprint
     )
       return null;
-    return new Registration();
+    return {};
     // Every exact proof or profile replacement retires the previous registration.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -200,6 +200,14 @@ export function CustomerDirectoryFeaturesHost({
     connection,
     actorBinding,
   ]);
+  const [committedRegistration, setCommittedRegistration] = useState<{
+    proposal: object;
+    registration: Registration;
+  } | null>(null);
+  const registration =
+    proposal && committedRegistration?.proposal === proposal
+      ? committedRegistration.registration
+      : null;
   const committed = useSyncExternalStore(
     registration?.subscribe ?? noSubscription,
     registration?.getSnapshot ?? inactive,
@@ -215,9 +223,9 @@ export function CustomerDirectoryFeaturesHost({
   });
 
   /** Every dispatch and accepted response belongs to this exact committed profile and capability. */
-  function current() {
+  function currentFor(candidate: Registration | null) {
     return Boolean(
-      registration?.isActive &&
+      candidate?.isActive &&
       visit.isCurrent() &&
       isProfileCurrent() &&
       selectionCurrent() &&
@@ -229,15 +237,19 @@ export function CustomerDirectoryFeaturesHost({
     );
   }
 
+  const current = () => currentFor(registration);
+
   useLayoutEffect(() => {
-    if (!registration || !capability) return;
+    if (!proposal || !capability) return;
+    // A committed effect owns a fresh registration, even when StrictMode replays the same proposal.
+    const candidate = new Registration();
     if (!actorBinding.bind(capability.memberId)) {
       visit.refuse();
       return;
     }
-    registration.activate();
+    candidate.activate();
     const check = () => {
-      if (!current()) registration.retire();
+      if (!currentFor(candidate)) candidate.retire();
     };
     const atom = asRootSessionAtom(authClient.$store?.atoms?.session);
     const stopRoot = atom?.listen(check);
@@ -248,8 +260,11 @@ export function CustomerDirectoryFeaturesHost({
       if (event.type === 'updated' || event.type === 'removed') check();
     });
     check();
+    // Commit-phase gate: never render an opening until its fresh external registration is installed.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCommittedRegistration({ proposal, registration: candidate });
     return () => {
-      registration.retire();
+      candidate.retire();
       stopRoot?.();
       stopSelection?.();
       stopConnection();
@@ -257,7 +272,7 @@ export function CustomerDirectoryFeaturesHost({
     };
     // Exactly the registration's captured actor, selection, connection and profile inputs own this check.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registration, capability, actorBinding, selectionProof, connection, cache]);
+  }, [proposal, capability, actorBinding, selectionProof, connection, cache]);
 
   const opening = useMemo<ComponentProps<typeof CustomerFeaturesSection>['opening'] | null>(() => {
     if (!registration || !capability || !original) return null;
@@ -318,6 +333,7 @@ export function CustomerDirectoryFeaturesHost({
       }),
       authority: createCustomerFeaturesAuthority(current),
       isCurrent: current,
+      readOnlyLifetime: true as const,
       canWrite: () => false,
       onReload: () => {
         if (!current()) return;

@@ -1,4 +1,9 @@
-export { createApiClient, type ApiClient, type ApiClientOptions } from './client';
+export {
+  createApiClient,
+  createScopedApiClient,
+  type ApiClient,
+  type ApiClientOptions,
+} from './client';
 export {
   createAuthenticatedFetch,
   registerRequestDispatchGuard,

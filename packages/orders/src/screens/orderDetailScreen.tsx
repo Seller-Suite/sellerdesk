@@ -14,6 +14,7 @@ import { PaymentCard } from '../components/paymentCard';
 import { ReturnCard } from '../components/returnCard';
 import { ORDER_DETAIL_STRINGS } from '../constants';
 import { useOrderDetail, type OrderDetailReadProof } from '../hooks/useOrderDetail';
+import { useOrderDirectoryOpening } from '../hooks/ledgerRecovery';
 import type { OrderWorkspaceScope, OrderErrorView } from '../types';
 import { buildOrderScopeKey, toOrderErrorView } from '../utils';
 
@@ -75,6 +76,7 @@ function OrderDetailContent({
     permissions: workspace.permissions,
   };
   const [historyRefusal, setHistoryRefusal] = useState<ApiError>();
+  const directoryOpening = useOrderDirectoryOpening();
   const detail = useOrderDetail(target, historyRefusal);
   const isAccessLost = detail.isAccessLost;
 
@@ -134,7 +136,10 @@ function OrderDetailContent({
   const invoice =
     invoiceDraft && detail.settledProof && detail.settledProof.isCurrent() && !readError ? (
       <Fragment key={JSON.stringify([order.id, order.version, order.payment])}>
-        {invoiceDraft(detail.settledProof, setHistoryRefusal)}
+        {invoiceDraft(detail.settledProof, (error) => {
+          if (directoryOpening) directoryOpening.reportRefusal(target, error);
+          else setHistoryRefusal(error);
+        })}
       </Fragment>
     ) : null;
   const items = <OrderItemsCard items={order.items} />;

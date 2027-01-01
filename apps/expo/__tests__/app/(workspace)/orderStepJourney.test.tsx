@@ -18,6 +18,7 @@ import { Dimensions } from 'react-native';
 import OrdersRoute from '@/app/(workspace)/orders';
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
 
+import { createOrderDirectoryAuthorityFixture } from '../../utils/orderDirectoryAuthorityFixture';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
 type MockSession = {
@@ -32,17 +33,44 @@ type MockSelection = {
 };
 let mockSession: MockSession;
 let mockSelection: MockSelection;
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  () => mockSession,
+  () => (mockSelection.isSelectionReady ? mockSelection.selectedWorkspace : null),
+  () => apiClient
+);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
 // The one canonical detail host is mounted by the deep link route and by the Orders landing embed.
 let surface: 'deepLink' | 'landing' = 'deepLink';
 
 jest.mock('expo-router', () => ({
+  ...jest.requireActual('../../utils/customerRouterMock').expoRouterModule,
   router: { back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
   useLocalSearchParams: () => ({ orderId: '00000000-0000-4000-8000-000000000011' }),
 }));
 jest.mock('@/shell/workspaceContext', () => ({
-  useWorkspaceContext: () => ({ ...mockSelection, workspaces: [], selectWorkspace: jest.fn() }),
+  useWorkspaceContext: () => ({
+    ...mockSelection,
+    workspaces: [],
+    selectWorkspace: jest.fn(),
+    selectionProof: mockAuthority.selection,
+  }),
 }));
-jest.mock('@/lib/authClient', () => ({ authClient: { useSession: () => mockSession } }));
+jest.mock('@/lib/authClient', () => ({
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
+}));
 
 /** Builds a contract-valid v4 UUID from a small number so fixtures stay readable. */
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -67,6 +95,7 @@ type StepOutcome = Response | Promise<Response | undefined> | undefined;
 let order: WorldOrder;
 // What the server answers a step with; undefined applies the transition and answers the real order.
 let stepOutcome: (suffix: string) => StepOutcome;
+let heldSearch: Promise<Response> | undefined;
 let calls: { method: string; path: string; body: string | undefined }[];
 let queryClient: QueryClient;
 let apiClient: ApiClient;
@@ -143,6 +172,25 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     path: url.pathname,
     body: typeof init?.body === 'string' ? init.body : undefined,
   });
+  if (method === 'GET' && url.pathname.endsWith('/write-capabilities')) {
+    const workspaceId = url.pathname.split('/')[3];
+    return Response.json({
+      workspaceId,
+      memberId: uuid(41),
+      currency: 'INR',
+      permissions: mockSelection.selectedWorkspace.permissions,
+      canCreateOrder: false,
+      canCreateProduct: false,
+      canAdjustStock: false,
+    });
+  }
+  if (
+    method === 'POST' &&
+    url.pathname === `/api/workspaces/${WORKSPACE_A}/orders/search` &&
+    heldSearch
+  ) {
+    return heldSearch;
+  }
   if (method === 'GET' && url.pathname === `/api/workspaces/${WORKSPACE_A}/orders`) {
     const { payment, ...rest } = orderBody();
     const listRow = {
@@ -207,15 +255,24 @@ const writes = () => calls.filter((call) => call.method !== 'GET');
 const writePaths = () => writes().map((call) => call.path.split(`/orders/${ORDER_ID}/`)[1]);
 
 /** The tree the route sits in; it reads the client through a holder so a test can replace the transport. */
-function Tree() {
+function TransportTree({ children }: React.PropsWithChildren) {
   return (
     <QueryClientProvider client={queryClient}>
       <ApiClientProvider client={apiClient}>
         <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-          {surface === 'landing' ? <OrdersRoute /> : <OrderDetailRoute />}
+          {children}
         </ThemeModeProvider>
       </ApiClientProvider>
     </QueryClientProvider>
+  );
+}
+
+const AuthorizedTree = mockAuthority.wrap(TransportTree);
+function Tree() {
+  return (
+    <AuthorizedTree>
+      {surface === 'landing' ? <OrdersRoute /> : <OrderDetailRoute />}
+    </AuthorizedTree>
   );
 }
 
@@ -271,6 +328,7 @@ beforeEach(() => {
   };
   surface = 'deepLink';
   stepOutcome = () => undefined;
+  heldSearch = undefined;
   calls = [];
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
@@ -530,8 +588,10 @@ describe.each([
 
     mockSession.isRefetching = false;
     await view.rerender(<Tree />);
-    await showFreshOrder();
-    await reopenIfLanding();
+    // Revalidation of the same stable visit can reopen the selected detail (unlike a changed actor).
+    // Its new opening must independently read the server; the retired write response cannot publish.
+    await screen.findByTestId('order-actions');
+    expect(await screen.findByLabelText('Fulfilment: Packed')).toBeOnTheScreen();
     await settle();
 
     expect(writePaths()).toEqual(['pack']);
@@ -551,4 +611,44 @@ describe.each([
     expect(orderReads()).toHaveLength(1);
     expect(cachedTextMatching(/orders/)).toEqual([]);
   });
+});
+
+it('retains no private submitted search cache metadata or late request during session revalidation', async () => {
+  surface = 'landing';
+  Dimensions.set(buildWindow(1280));
+  mockSelection.selectedWorkspace.permissions = [...WRITE_PERMISSIONS, 'inbox.read'];
+  const privateSearch = 'TEST-ONLY private customer';
+  let releaseSearch: (response: Response) => void = () => undefined;
+  heldSearch = new Promise<Response>((resolve) => {
+    releaseSearch = resolve;
+  });
+  const view = await render(<Tree />);
+  await screen.findByRole('button', { name: 'Open order ORD-000301' });
+  await fireEvent.changeText(screen.getByLabelText('Search orders'), privateSearch);
+  await fireEvent.press(screen.getByRole('button', { name: 'Find order' }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.path.endsWith('/orders/search'))).toHaveLength(1)
+  );
+  expect(cachedTextMatching(new RegExp(privateSearch))).not.toEqual([]);
+  expect(calls.find((call) => call.path.endsWith('/orders/search'))?.body).toContain(privateSearch);
+  const orderRequestsBeforeRetirement = calls.filter((call) => /\/orders(?:\/|$)/.test(call.path));
+
+  mockSession.isRefetching = true;
+  await view.rerender(<Tree />);
+  expect(screen.getByText('Loading orders…')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Search orders')).toBeNull();
+  expect(screen.queryByText('ORD-000301')).toBeNull();
+  const retiredResponse = Response.json({ items: [], nextCursor: null });
+  const decode = jest.spyOn(retiredResponse, 'json');
+  await act(async () => {
+    releaseSearch(retiredResponse);
+  });
+  await settle();
+
+  expect(decode).not.toHaveBeenCalled();
+  expect(cachedTextMatching(/orders/)).toEqual([]);
+  expect(cachedTextMatching(new RegExp(privateSearch))).toEqual([]);
+  expect(calls.filter((call) => /\/orders(?:\/|$)/.test(call.path))).toEqual(
+    orderRequestsBeforeRetirement
+  );
 });

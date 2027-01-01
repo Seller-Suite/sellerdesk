@@ -8,11 +8,16 @@ import { RETURN_STOCK_ENABLED } from '@/orders/orderDetailHost/constants';
 
 import {
   LISTED_ORDER_ID,
+  WORKSPACE_ID,
+  PERMISSIONS,
+  capabilityFor,
+  getActiveClient,
   createTransport,
   createWrapper,
   createdOrderBody,
   listedOrder,
 } from '../../utils/ordersRouteHarness';
+import { createOrderDirectoryAuthorityFixture } from '../../utils/orderDirectoryAuthorityFixture';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
 type MockSession = {
@@ -22,8 +27,19 @@ type MockSession = {
   error: Error | null;
 };
 let mockSession: MockSession;
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  () => mockSession,
+  () => ({ id: WORKSPACE_ID, permissions: PERMISSIONS }),
+  getActiveClient
+);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
 // The real detail screen runs here; only routing, session and workspace are synthetic.
 jest.mock('expo-router', () => ({
+  ...jest.requireActual('../../utils/customerRouterMock').expoRouterModule,
   router: { back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
   useLocalSearchParams: jest.fn(),
 }));
@@ -34,9 +50,21 @@ jest.mock('@/shell/workspaceContext', () => ({
       permissions: ['orders.read', 'orders.create', 'inbox.read', 'products.read'],
     },
     isSelectionReady: true,
+    selectionProof: mockAuthority.selection,
   }),
 }));
-jest.mock('@/lib/authClient', () => ({ authClient: { useSession: () => mockSession } }));
+jest.mock('@/lib/authClient', () => ({
+  authClient: {
+    useSession: () => mockSession,
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
+}));
 
 const WIDTHS = [
   ['desktop', 1280],
@@ -58,7 +86,7 @@ function receivedReturnDetail() {
 /** Transport that serves the listed order and a received-return detail, recording every call. */
 function buildTransport() {
   return createTransport({
-    capability: () => Response.json({}, { status: 404 }),
+    capability: () => capabilityFor(),
     list: () => [listedOrder()],
     create: async () => Response.json({}, { status: 500 }),
     detail: receivedReturnDetail,
@@ -106,7 +134,7 @@ describe.each(WIDTHS)('return read and restock fail closed on %s', (_label, widt
     Dimensions.set(buildWindow(width));
     const transport = buildTransport();
     const { Wrapper } = createWrapper(transport.fetchMock);
-    await render(<OrdersRoute />, { wrapper: Wrapper });
+    await render(<OrdersRoute />, { wrapper: mockAuthority.wrap(Wrapper) });
     await fireEvent.press(await screen.findByRole('button', { name: 'Open order ORD-000001' }));
     await waitFor(() => expect(screen.getByTestId('order-return')).toBeOnTheScreen());
     await waitFor(() => expect(screen.getByTestId('return-stock-not-available')).toBeOnTheScreen());

@@ -31,10 +31,35 @@ import {
   type SyntheticApi,
 } from '../../utils/accessibilityRoutes';
 import { installFakeBrowser, modalPropsAround } from '../../utils/fakeBrowser';
+import { createMirroredSessionAtom } from '../../utils/selectionAuthority';
 import { buildWindow } from '../../utils/quickEditFixtures';
 
 const mockUserId = 'TEST-ONLY user';
 let mockSessionId: string | undefined = 'TEST-ONLY session';
+const mockSession = () => ({
+  isPending: false,
+  isRefetching: false,
+  error: undefined,
+  data: {
+    user: { id: mockUserId },
+    session: mockSessionId ? { id: mockSessionId, userId: mockUserId } : undefined,
+  },
+});
+const mockAtom = createMirroredSessionAtom(mockSession);
+jest.mock(
+  'expo-router',
+  () => jest.requireActual('../../utils/customerRouterMock').expoRouterModule
+);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
+jest.mock('@/orders/createOrderEntry/connection', () => ({
+  ...jest.requireActual('@/orders/createOrderEntry/connection'),
+  createOrderConnectionProof: jest.requireActual('../../utils/connectionFixture').routeConnection
+    .proof,
+}));
 
 jest.mock(
   'react-native-safe-area-context',
@@ -42,16 +67,14 @@ jest.mock(
 );
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: false,
-      isRefetching: false,
-      error: undefined,
-      // The session names the signed-in user, as the guards require; an absent session stays absent on purpose.
-      data: {
-        user: { id: mockUserId },
-        session: mockSessionId ? { id: mockSessionId, userId: mockUserId } : undefined,
+    useSession: () => mockSession(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockAtom.atom;
+        },
       },
-    }),
+    },
   },
 }));
 
@@ -78,7 +101,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSessionId = 'TEST-ONLY session';
   api = createSyntheticApi();
-  ({ SessionWrapper, queryClient, controls } = createSessionHarness(api, READ_ONLY_PERMISSIONS));
+  ({ SessionWrapper, queryClient, controls } = createSessionHarness(api, READ_ONLY_PERMISSIONS, {
+    read: mockSession,
+    sessionId: () => mockSessionId,
+  }));
 });
 afterEach(() => {
   // Every journey is read-only and every request was one a typed fixture serves.
