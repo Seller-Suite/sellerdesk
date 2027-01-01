@@ -138,3 +138,68 @@ it('encodes only scoped position and rejects malformed/noncanonical or cross-cus
   expect(decodeCustomerNotesCursor(cursor + '=', value)).toBeNull();
   expect(decodeCustomerNotesCursor('not-valid-json', value)).toBeNull();
 });
+
+it('rejects non-JSON input, an oversized request, and an invalid customer path before reading', async () => {
+  const m = mount();
+  const wrongType = await m.app.request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify(body),
+  });
+  const oversized = await m.post({ ...body, cursor: 'x'.repeat(700) });
+  const wrongPath = await m.post(body, path.replace(customerId, 'not-a-customer'));
+  for (const [result, expected] of [
+    [wrongType, 400],
+    [oversized, 413],
+    [wrongPath, 404],
+  ] as const) {
+    expect(result.status).toBe(expected);
+    expect(result.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await result.text()).not.toContain(page.items[0]!.body);
+  }
+  expect(m.readNotes).not.toHaveBeenCalled();
+  expect(m.verifyScope).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['workspace', 404],
+  ['forbidden', 403],
+  ['invalid', 422],
+  ['not_found', 404],
+] as const)('preserves the %s service refusal without private data', async (kind, status) => {
+  const m = mount();
+  m.readNotes.mockRejectedValueOnce(new CustomerNotesError(kind));
+  const result = await m.post();
+  expect(result.status).toBe(status);
+  expect(result.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(await result.text()).not.toContain(page.items[0]!.body);
+  expect(m.verifyScope).not.toHaveBeenCalled();
+});
+
+it('withholds a page when the final membership read returns a different member', async () => {
+  const m = mount();
+  m.findMembership
+    .mockResolvedValueOnce({ memberId, role: WorkspaceRole.ADMIN, currency: 'INR' })
+    .mockResolvedValueOnce({
+      memberId: randomUUID(),
+      role: WorkspaceRole.ADMIN,
+      currency: 'INR',
+    });
+  const result = await m.post();
+  expect(result.status).toBe(404);
+  expect(result.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(await result.text()).not.toContain(page.items[0]!.body);
+  expect(m.readNotes).toHaveBeenCalledTimes(1);
+  expect(m.verifyScope).toHaveBeenCalledTimes(1);
+  expect(m.getSessionUser).toHaveBeenCalledTimes(1);
+});
+
+it('does not accept a structurally valid cursor for another workspace or a noncanonical encoding', () => {
+  const value = { workspaceId, customerId, id: itemId, createdAt: stamp };
+  const cursor = encodeCustomerNotesCursor(value);
+  expect(decodeCustomerNotesCursor(cursor, { workspaceId: randomUUID(), customerId })).toBeNull();
+  expect(decodeCustomerNotesCursor('x'.repeat(257), value)).toBeNull();
+  expect(decodeCustomerNotesCursor('A', value)).toBeNull();
+  const noncanonical = Buffer.from(JSON.stringify(value, null, 2), 'utf8').toString('base64url');
+  expect(decodeCustomerNotesCursor(noncanonical, value)).toBeNull();
+});
