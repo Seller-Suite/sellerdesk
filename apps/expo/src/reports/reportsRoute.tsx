@@ -236,7 +236,8 @@ export function ReportsRoute() {
         <ReportsUnavailable
           notice={{
             title: REPORTS_COPY.unavailable,
-            description: 'No source link is available until the access check succeeds.',
+            description:
+              'No source link is available until the access check succeeds. Use Check membership again to retry.',
             retry: () => {
               if (retryRegistration.current !== retryRender || !isAccessCurrent()) return;
               retryRegistration.current = null;

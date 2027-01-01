@@ -350,6 +350,26 @@ describe('actual Reports notice accessibility', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('announces the retry action when a pending membership check returns 503', async () => {
+    let finish!: (response: Response) => void;
+    nextResponse = () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    commit();
+    await mount();
+    const pending = await screen.findByRole('progressbar', { name: new RegExp(COPY.checking) });
+    expect(pending).toHaveProp('accessibilityLiveRegion', 'polite');
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish(refusal(503)));
+    const failed = await screen.findByRole('alert', { name: new RegExp(COPY.accessRetry) });
+    expect(failed).toHaveProp('accessibilityLiveRegion', 'polite');
+    expect(screen.getByRole('button', { name: COPY.accessRetry })).toBeOnTheScreen();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(row('orders')).toBeNull();
+    expect(requests).toHaveLength(1);
+  });
+
   it('queues a changed iOS notice once, without duplicate announcements for identical renders', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     const announce = jest
