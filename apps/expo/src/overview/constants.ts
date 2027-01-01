@@ -9,12 +9,17 @@ export const OVERVIEW_QUERY_KEY = 'workspace-overview';
 export const OVERVIEW_READINESS_PERMISSION: Permission = 'channels.manage';
 
 /**
- * Whether native connectivity has been proven for the private Overview panels. Nothing in this app feeds the query
- * client's online state on a device yet (the native connectivity provider, W27, is not active), so on iOS and
- * Android the panels would be asserting readiness they cannot prove. Keep this false until the provider is active
- * and its device behaviour and owner approval are recorded; the browser's own events make web provable.
+ * Overview's private panels use a browser-specific authority and connection proof. The root has a native
+ * connectivity provider, but Overview does not yet bind its device lifecycle to that proof. Keep native
+ * false until the module's exact native integration is validated; web uses its own observed events.
  */
 export const OVERVIEW_NATIVE_CONNECTIVITY_PROVEN = false;
+
+/** The paired actor-bound read-only route is mounted with the verified aggregate reader. Never fall back to the workspace-only GET. */
+export const OVERVIEW_ACTOR_BOUND_READINESS_MOUNTED = true;
+export function overviewActorBoundReadinessMounted(): boolean {
+  return OVERVIEW_ACTOR_BOUND_READINESS_MOUNTED;
+}
 
 /** Window width, in points, from which the Overview shows two columns instead of one stack. */
 export const OVERVIEW_TWO_COLUMN_MIN_WIDTH = 768;
@@ -113,6 +118,8 @@ export const OVERVIEW_STRINGS = {
   available: 'Available',
   unavailable: 'Not available',
   readinessHeading: 'Channel setup readiness',
+  readinessUnverified:
+    'Current channel setup checks are unavailable until a member-bound read can be verified.',
   readinessNotPermitted: 'Setup readiness is shown to members who can manage channels.',
   readinessReadAt: 'Checked',
   readinessChannels: 'Channels',
@@ -120,6 +127,19 @@ export const OVERVIEW_STRINGS = {
   readinessLocalPassed:
     'SellerSet checks passed. Meta permissions and app review are not verified from here.',
   readinessReady: 'All checks passed, including Meta.',
+  attentionHeading: 'Needs attention',
+  attentionScope:
+    'Current channel setup checks only. Business-wide activity and date-based totals are not available yet.',
+  attentionMissingPermission: 'Channel setup checks are not available to your role.',
+  attentionLoading: 'Checking current attention items',
+  attentionOffline: 'Connect to refresh current attention items.',
+  attentionCheckedAt: 'Attention checked',
+  attentionUnavailable:
+    'Current attention items could not be checked. See channel setup readiness below.',
+  attentionEmpty: 'No attention flags in the current channel setup snapshot.',
+  attentionUnchecked: 'Unchecked provider checks are not confirmed as passed.',
+  attentionSource: 'Channel setup readiness',
+  shortcutsQueueNotice: 'Open the relevant screen to review its current records and workflows.',
   shortcutsHeading: 'Go to',
   shortcutsEmpty: 'No screens are available to your role in this business yet.',
   open: 'Open',
@@ -133,7 +153,7 @@ export const OVERVIEW_STRINGS = {
   retry: 'Try again',
   nativeUnavailableTitle: 'Business overview is not available on this device yet',
   nativeUnavailableDescription:
-    'It needs a connection check this device cannot prove yet, so nothing from your business is requested or shown here. Your account stays available below.',
+    'The private business overview is currently supported on the web app. Nothing from your business is requested or shown here. Your account stays available below.',
   offline: 'You are offline. Nothing is shown here until you are back online.',
   refusedTitle: 'Your access to this business changed',
   refusedDescription:

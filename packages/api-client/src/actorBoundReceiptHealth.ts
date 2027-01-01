@@ -12,8 +12,9 @@ import { ApiError, toApiError } from './errors';
 
 /** Staged transport identity; each request uses a new exact dispatch guard, including after the
  * authenticated transport's asynchronous native-cookie acquisition. No actual app binding exists. */
+type ReceiptHealthRpc = ReturnType<typeof hc<ActorBoundReceiptHealthAppType>>;
 export type ActorBoundReceiptHealthClient = Readonly<{
-  request: (assertCurrent: () => void) => ReturnType<typeof hc<ActorBoundReceiptHealthAppType>>;
+  request: (assertCurrent: () => void) => { rpc: ReceiptHealthRpc; isCurrent: () => boolean };
 }>;
 export function createActorBoundReceiptHealthClient(
   baseUrl: string,
@@ -22,27 +23,61 @@ export function createActorBoundReceiptHealthClient(
   const underlying = options.fetch ?? fetch;
   const auth = options.auth ? { ...options.auth } : undefined;
   return Object.freeze({
-    request(assertCurrent: () => void) {
+    request(assertCallerCurrent: () => void) {
+      assertCallerCurrent();
+      let rootCurrent: (() => boolean) | undefined;
+      try {
+        rootCurrent = auth?.captureRequestCurrent?.();
+      } catch {
+        throw new ReceiptHealthAttemptRetiredError();
+      }
+      const isCurrent = () => {
+        try {
+          assertCallerCurrent();
+          return !auth?.captureRequestCurrent || rootCurrent?.() === true;
+        } catch {
+          return false;
+        }
+      };
+      const assertCurrent = () => {
+        if (!isCurrent()) throw new ReceiptHealthAttemptRetiredError();
+      };
+      assertCurrent();
       const guardedFetch: typeof fetch = (input, init) => {
         assertCurrent();
         return underlying(input, init);
       };
-      return hc<ActorBoundReceiptHealthAppType>(baseUrl, {
-        // A request-local wrapper is deliberately not a global 401 coalescer. The future
-        // host must bind its real original-dispatch auth recheck (F) before activation.
-        fetch: auth
-          ? createAuthenticatedFetch(
-              {
-                ...auth,
-                onUnauthorized: () => {
-                  assertCurrent();
-                  return auth.onUnauthorized?.();
-                },
+      const transport = auth
+        ? createAuthenticatedFetch(
+            {
+              ...auth,
+              captureRequestCurrent: () => isCurrent,
+              captureUnauthorized() {
+                const captured = auth.captureUnauthorized
+                  ? auth.captureUnauthorized()
+                  : auth.onUnauthorized;
+                return captured
+                  ? () => {
+                      assertCurrent();
+                      return captured();
+                    }
+                  : undefined;
               },
-              guardedFetch
-            )
-          : guardedFetch,
+            },
+            guardedFetch
+          )
+        : guardedFetch;
+      const rpc = hc<ActorBoundReceiptHealthAppType>(baseUrl, {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          try {
+            return await transport(input, init);
+          } catch (error) {
+            assertCurrent();
+            throw error;
+          }
+        },
       });
+      return { rpc, isCurrent };
     },
   });
 }
@@ -73,7 +108,7 @@ export async function readActorBoundReceiptHealth(
 ): Promise<ActorBoundReceiptHealthResponse> {
   // Snapshot exact attempt fields before dispatch, then check this captured attempt on both sides.
   const { workspaceId, memberId, userId, sessionId } = attempt;
-  const live = () =>
+  const callerCurrent = () =>
     !signal?.aborted &&
     attempt.client === client &&
     Boolean(userId && sessionId) &&
@@ -82,17 +117,19 @@ export async function readActorBoundReceiptHealth(
     attempt.userId === userId &&
     attempt.sessionId === sessionId &&
     isCurrent(attempt);
+  const assertCallerCurrent = () => {
+    if (!callerCurrent()) throw new ReceiptHealthAttemptRetiredError();
+  };
+  const input = actorBoundReceiptHealthRequestSchema.parse({ expectedMemberId: memberId });
+  assertCallerCurrent();
+  const transport = client.request(assertCallerCurrent);
+  const live = transport.isCurrent;
   const assertCurrent = () => {
     if (!live()) throw new ReceiptHealthAttemptRetiredError();
   };
-  const input = actorBoundReceiptHealthRequestSchema.parse({ expectedMemberId: memberId });
-  assertCurrent();
-  const response = await client
-    .request(assertCurrent)
-    .api.workspaces[':workspaceId'].inbox.setup['actor-bound'].$post(
-      { param: { workspaceId }, json: input },
-      { init: { signal, cache: 'no-store' } }
-    );
+  const response = await transport.rpc.api.workspaces[':workspaceId'].inbox.setup[
+    'actor-bound'
+  ].$post({ param: { workspaceId }, json: input }, { init: { signal, cache: 'no-store' } });
   // A retired private response must not be decoded. Preserve only the concrete refusal status
   // for the outer same-auth latch; the retired body/code/message/fields remain unread.
   const throwRetired = (): never => {

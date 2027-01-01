@@ -30,7 +30,7 @@ type Dependencies = {
   readReceiptHealth: ReceiptHealthReader;
 };
 
-/** Staged private read only. Not mounted by createApp or the existing GET router. */
+/** Private read-only route: actor-bound aggregate snapshot, separately mounted from the existing GET. */
 export function createActorBoundReceiptHealthRoutes({
   getSessionUser,
   findMembership,
