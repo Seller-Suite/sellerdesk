@@ -26,13 +26,15 @@ import AccountSettingsRoute from '@/app/(workspace)/account-settings';
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
 import MembersRoute from '@/app/(workspace)/members';
 import { BUSINESS_SETTINGS_STRINGS as SETTINGS_COPY } from '@/settings/constants';
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext';
 import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
+import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { installFakeBrowser } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
-import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
 
 jest.mock('expo-router', () => ({
@@ -50,12 +52,24 @@ type TestSession = {
   refetch: jest.Mock;
 };
 let mockSession: TestSession;
+const mockAtomListeners = new Set<() => void>();
+let rootFixture: ReturnType<typeof createRootSessionProofFixture>;
 
 // The auth client wraps the ESM-only Better Auth SDK, which Jest does not transform; every call on it is a recorded stand-in.
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession,
-    $store: { atoms: { session: { get: () => mockSession, listen: () => () => undefined } } },
+    $store: {
+      atoms: {
+        session: {
+          get: () => mockSession,
+          listen: (notify: () => void) => {
+            mockAtomListeners.add(notify);
+            return () => mockAtomListeners.delete(notify);
+          },
+        },
+      },
+    },
     signOut: jest.fn(),
     emailOtp: {
       sendVerificationOtp: jest.fn(),
@@ -142,6 +156,7 @@ function createServer() {
     held: undefined as { resolve: () => void } | undefined,
     refusals: {} as Record<string, { status: number; code: string }>,
     unexpected: [] as string[],
+    workspaces: buildWorkspaces(OWNER_PERMISSIONS),
   };
 
   /** A refusal in the API's error envelope. */
@@ -218,20 +233,30 @@ function createServer() {
           });
         }
       }
-      if (route === 'members/management' && method === 'GET') return roster(workspaceId);
-      // The current-member proof a save asks for; it names this member and the permissions they hold now.
-      if (workspaceId === ACME && route === 'write-capabilities' && method === 'GET') {
+      // The current-member proof names this member and the permissions they hold now.
+      if (route === 'write-capabilities' && method === 'GET') {
+        const workspace = state.workspaces.find((item) => item.id === workspaceId);
+        if (!workspace) return refusal(404, 'workspace_not_found');
         return Response.json(
           workspaceWriteCapabilitiesSchema.parse({
-            workspaceId: ACME,
-            memberId: uuid(41),
+            workspaceId,
+            memberId: uuid(workspaceId === ACME ? 41 : 42),
             currency: 'INR',
-            permissions: OWNER_PERMISSIONS,
+            permissions: workspace.permissions,
             canCreateOrder: false,
             canCreateProduct: false,
             canAdjustStock: false,
           })
         );
+      }
+      if (route === 'members/management' && method === 'GET') {
+        if (
+          new Headers(init?.headers).get('X-Expected-Member-Id') !==
+          uuid(workspaceId === ACME ? 41 : 42)
+        ) {
+          return refusal(404, 'workspace_not_found');
+        }
+        return roster(workspaceId);
       }
     }
     state.unexpected.push(`${method} ${url.pathname}`);
@@ -321,43 +346,68 @@ function SessionWrapper({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     setWorkspaces = setList;
   }, []);
+  useLayoutEffect(() => {
+    server.state.workspaces = workspaces;
+  }, [workspaces]);
   const [storage] = useState(() => createMemoryStorage().storage);
   const [themeStorage] = useState(() => ({ read: () => 'light' as const, write: jest.fn() }));
   return (
     <ThemeModeProvider storage={themeStorage}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={server.transport}>
-          <WorkspaceProvider storage={storage} userId="user-1" workspaces={workspaces}>
-            {children}
-          </WorkspaceProvider>
+          <TeamSelectionHost>
+            <WorkspaceProvider storage={storage} userId="user-1" workspaces={workspaces}>
+              {children}
+            </WorkspaceProvider>
+          </TeamSelectionHost>
         </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
   );
 }
 
-let rootSession: ReturnType<typeof createRootSessionProofFixture>;
+/** The real W30 selection host consumes the same exact synthetic F session proof and API client. */
+function TeamSelectionHost({ children }: PropsWithChildren) {
+  const root = useRootSessionDispatch();
+  const session = root?.proof?.authority;
+  const sessionId = session?.kind === 'signed-in' ? session.sessionId : undefined;
+  return (
+    <WorkspaceSelectionHostProvider
+      sessionId={sessionId}
+      client={server.transport}
+      isSettled={Boolean(sessionId && root?.proof?.access?.canUseWorkspace)}
+    >
+      {children}
+    </WorkspaceSelectionHostProvider>
+  );
+}
 
 /** Adds the synthetic root session authority, read from the same session the SDK stand-in serves, around the workspace providers. */
 function RootedSessionWrapper({ children }: PropsWithChildren) {
   return (
-    <rootSession.Wrapper>
+    <rootFixture.Wrapper>
       <SessionWrapper>{children}</SessionWrapper>
-    </rootSession.Wrapper>
+    </rootFixture.Wrapper>
   );
 }
 
 /** Mounts the host on one route inside the session providers. */
 async function openJourney(initial: RouteName) {
-  rootSession = createRootSessionProofFixture(() => mockSession);
+  rootFixture = createRootSessionProofFixture(() => mockSession);
   return render(<JourneyHost initial={initial} />, { wrapper: RootedSessionWrapper });
 }
 
 /** Finds a settings field by its visible label; a required field's label carries a trailing asterisk. */
 const field = (label: string) => screen.getByLabelText(new RegExp(`^${label}`));
 /** Presses a test-host button. */
-const goTo = (label: string) =>
-  fireEvent.press(screen.getByRole('button', { name: `Test host: ${label}` }));
+const goTo = async (label: string) => {
+  if (label === 'refresh')
+    await act(async () => {
+      rootFixture.notify();
+      mockAtomListeners.forEach((notify) => notify());
+    });
+  return fireEvent.press(screen.getByRole('button', { name: `Test host: ${label}` }));
+};
 /** The query keys still cached whose root is one of the private reads, to prove none outlives its screen. */
 const cachedPrivateKeys = () =>
   queryClient
@@ -389,6 +439,7 @@ beforeEach(() => {
   server = createServer();
   queryClient = createTestQueryClient();
   mockSession = buildSession();
+  mockAtomListeners.clear();
   setWorkspaces = () => undefined;
 });
 afterEach(() => {
@@ -443,12 +494,18 @@ describe.each([
     expect(screen.getByRole('alert', { name: message })).toBeOnTheScreen();
     expect(server.requestsTo(ACME, 'business-settings', 'PATCH')).toHaveLength(0);
 
+    // Team must obtain its own proof after the Business edit proof.
+    const businessProofCount = server.requestsTo(ACME, 'write-capabilities', 'GET').length;
+    expect(businessProofCount).toBe(1);
     // Team: this workspace's roster only, read-only, and nothing of the settings form remains.
     await goTo('go to team');
     expect(await screen.findByText(/TEST-ONLY Acme owner/)).toBeOnTheScreen();
     expect(screen.getByText(MEMBERS_COPY.writesDisabledHint)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: /Remove|Leave workspace|^Make / })).toBeNull();
     expect(screen.queryByLabelText(/^Business name/)).toBeNull();
+    expect(server.requestsTo(ACME, 'write-capabilities', 'GET')).toHaveLength(
+      businessProofCount + 1
+    );
     expect(server.requestsTo(ACME, 'members/management', 'GET')).toHaveLength(1);
     expect(cachedPrivateKeys()).toEqual(['workspace-member-management']);
 
@@ -458,6 +515,14 @@ describe.each([
     expect(screen.queryByLabelText('Email address')).toBeNull();
     expect(screen.queryByText(/TEST-ONLY Acme owner/)).toBeNull();
     expect(cachedPrivateKeys()).toEqual([]);
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey: ['workspace-write-capabilities'] })
+          .some((query) => query.state.data !== undefined)
+      ).toBe(false)
+    );
 
     // Back in Business settings: the abandoned draft is gone and the server is asked again.
     await goTo('go to business settings');
@@ -622,7 +687,11 @@ describe.each([
             ? await screen.findByText(/TEST-ONLY Acme owner/)
             : await screen.findByDisplayValue('TEST-ONLY Business')
         ).toBeOnTheScreen();
-        expect(server.requests()).toHaveLength(1);
+        expect(server.requests()).toHaveLength(route === 'members' ? 2 : 1);
+        if (route === 'members') {
+          expect(server.requestsTo(ACME, 'write-capabilities', 'GET')).toHaveLength(1);
+          expect(server.requestsTo(ACME, 'members/management', 'GET')).toHaveLength(1);
+        }
       }
     );
 
