@@ -293,4 +293,73 @@ describe('staged native link and first-party reachability adapter', () => {
       }
     }
   );
+  it('publishes only fresh native service generations and retires them synchronously through refresh and ABA', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    const third = deferred<Response>();
+    const fetcher = jest
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    jest.mocked(NetInfo.refresh).mockResolvedValue(connected);
+    let send: (state: NetInfoState) => void = () => undefined;
+    const release = jest.fn();
+    jest.mocked(NetInfo.addEventListener).mockImplementation((listener) => {
+      send = listener;
+      listener(connected);
+      return release;
+    });
+    const monitor = createConnectivityMonitor(createNetInfoConnectivityPort(base, { fetcher }));
+    const proof = monitor.proof;
+    const observed: (number | null)[] = [];
+    const unsubscribe = proof.subscribe(() => observed.push(proof.getSnapshot()));
+    try {
+      monitor.start('active');
+      expect(proof.getSnapshot()).toBeNull();
+      await flush();
+      expect(proof.getSnapshot()).toBeNull();
+      first.resolve(healthResponse());
+      await flush();
+      const initial = proof.getSnapshot();
+      expect(initial).not.toBeNull();
+      expect(proof.getSnapshot()).toBe(initial);
+
+      monitor.refresh();
+      expect(proof.getSnapshot()).toBeNull();
+      expect(onlineManager.isOnline()).toBe(false);
+      await flush();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      send(offline);
+      send(connected);
+      expect(proof.getSnapshot()).toBeNull();
+      second.resolve(healthResponse());
+      await flush();
+      expect(proof.getSnapshot()).toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      third.resolve(healthResponse());
+      await flush();
+      const recovered = proof.getSnapshot();
+      expect(recovered).not.toBeNull();
+      expect(recovered!).toBeGreaterThan(initial!);
+      expect(observed).toEqual([initial, null, recovered]);
+
+      monitor.stop();
+      expect(proof.getSnapshot()).toBeNull();
+      expect(release).toHaveBeenCalledTimes(1);
+      send(connected);
+      await flush();
+      expect(proof.getSnapshot()).toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      unsubscribe();
+      expect(observed).toEqual([initial, null, recovered, null]);
+    } finally {
+      monitor.stop();
+      unsubscribe();
+      first.resolve(healthResponse());
+      second.resolve(healthResponse());
+      third.resolve(healthResponse());
+      await flush();
+    }
+  });
 });

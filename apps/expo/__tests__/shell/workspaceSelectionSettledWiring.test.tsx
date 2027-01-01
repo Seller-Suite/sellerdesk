@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 import RootLayout from '@/app/_layout';
 import { authClient } from '@/lib/authClient';
@@ -84,9 +85,13 @@ describe('isSessionSettled', () => {
 
 describe('root layout settled channel for the workspace list and selection', () => {
   beforeEach(() => {
+    // These selection-authority tests exercise web without a native transport; mounted native proof is covered separately.
+    jest.replaceProperty(Platform, 'OS', 'web');
     mockSeen.length = 0;
     refetch.mockClear();
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('marks the host settled for an answered session', async () => {
     jest.mocked(authClient.useSession).mockReturnValue(session() as never);
