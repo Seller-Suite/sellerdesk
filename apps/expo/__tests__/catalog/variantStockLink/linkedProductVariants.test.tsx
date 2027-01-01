@@ -1,6 +1,6 @@
 import { ApiClientProvider, createApiClient, useApiClient } from '@repo/api-client';
 import type { Permission, StockHistoryItem, StockHistoryResponse } from '@repo/contracts';
-import { ThemeModeProvider } from '@repo/ui';
+import { Button, ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useState, type PropsWithChildren } from 'react';
@@ -76,6 +76,11 @@ jest.mock('@/lib/authClient', () => ({
     $store: { atoms: { session: { get: () => mockSnapshot(), listen: () => () => undefined } } },
   },
 }));
+// Record the real button props so a retry handler retained from an earlier commit can be replayed.
+jest.mock('@repo/ui', () => {
+  const ui = jest.requireActual('@repo/ui');
+  return { ...ui, Button: jest.fn(ui.Button) };
+});
 // Record the real search props so a handler retained from an earlier commit can be replayed.
 jest.mock('@/catalog/catalogResults', () => {
   const results = jest.requireActual('@/catalog/catalogResults');
@@ -301,6 +306,9 @@ function StagedHost({
 }) {
   const clientId = useCatalogClientId()!;
   const visit = usePrivateReadVisit();
+  useEffect(() => {
+    visitRef = visit;
+  }, [visit]);
   if (visit.refused) return <Text>Catalog access denied</Text>;
   return (
     <StagedVariantStockEntry
@@ -384,6 +392,141 @@ it('does not expose any private catalog rows when authoritative membership is re
   expect(await screen.findByText('Catalog access denied')).toBeOnTheScreen();
   expect(variantCalls()).toHaveLength(0);
   expect(historyCalls()).toHaveLength(0);
+});
+
+const CAPABILITY_ERROR_TEXT = 'Could not verify access to stock history.';
+const serverFailure = () =>
+  Response.json({ error: { code: 'internal', message: 'Boom' } }, { status: 500 });
+
+describe('settled capability server failure', () => {
+  it('shows an honest error, keeps a retry pending, and recovers in place to variants and history', async () => {
+    serveCapability = async () => serverFailure();
+    await render(<StagedHost />, { wrapper: Wrapper });
+    expect(await screen.findByText(CAPABILITY_ERROR_TEXT)).toBeOnTheScreen();
+    expect(screen.queryByText('Loading catalog…')).toBeNull();
+    expect(capabilityCalls()).toHaveLength(1);
+    expect(variantCalls()).toHaveLength(0);
+
+    let settle: () => void = () => undefined;
+    serveCapability = () =>
+      new Promise((resolve) => {
+        settle = () =>
+          resolve(
+            Response.json({
+              workspaceId: WORKSPACE,
+              memberId: MEMBER,
+              currency: 'INR',
+              permissions: READ,
+              canCreateOrder: false,
+              canCreateProduct: false,
+              canAdjustStock: false,
+            })
+          );
+      });
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Loading catalog…')).toBeOnTheScreen();
+    expect(screen.queryByText(CAPABILITY_ERROR_TEXT)).toBeNull();
+    expect(variantCalls()).toHaveLength(0);
+    await act(async () => settle());
+    await fireEvent.press(await screen.findByLabelText(linkName('TEST-ONLY Blue')));
+    expect(await screen.findByText(MOVEMENT_TEXT)).toBeOnTheScreen();
+    expect(screen.queryByText(CAPABILITY_ERROR_TEXT)).toBeNull();
+    expect(capabilityCalls()).toHaveLength(2);
+    expect(fetchMock.mock.calls.every(([, request]) => request?.method === 'GET')).toBe(true);
+  });
+
+  it('returns to the error when the explicit retry fails again, without reading private rows', async () => {
+    serveCapability = async () => serverFailure();
+    await render(<StagedHost />, { wrapper: Wrapper });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(capabilityCalls()).toHaveLength(2));
+    expect(await screen.findByText(CAPABILITY_ERROR_TEXT)).toBeOnTheScreen();
+    expect(variantCalls()).toHaveLength(0);
+    expect(historyCalls()).toHaveLength(0);
+  });
+
+  it('latches a refusal returned by the retry and reads nothing further', async () => {
+    serveCapability = async () => serverFailure();
+    await render(<StagedHost />, { wrapper: Wrapper });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    serveCapability = async () =>
+      Response.json({ error: { code: 'forbidden', message: 'Denied' } }, { status: 403 });
+    await fireEvent.press(retry);
+    expect(await screen.findByText('Catalog access denied')).toBeOnTheScreen();
+    expect(screen.queryByText(CAPABILITY_ERROR_TEXT)).toBeNull();
+    expect(capabilityCalls()).toHaveLength(2);
+    expect(variantCalls()).toHaveLength(0);
+    expect(historyCalls()).toHaveLength(0);
+  });
+
+  it('shows the error without a retry when the server capability contradicts the selection, and reads nothing', async () => {
+    serveCapability = async () =>
+      Response.json({
+        workspaceId: WORKSPACE,
+        memberId: MEMBER,
+        currency: 'INR',
+        permissions: [],
+        canCreateOrder: false,
+        canCreateProduct: false,
+        canAdjustStock: false,
+      });
+    await render(<StagedHost />, { wrapper: Wrapper });
+    expect(await screen.findByText(CAPABILITY_ERROR_TEXT)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.queryByText('Loading catalog…')).toBeNull();
+    expect(capabilityCalls()).toHaveLength(1);
+    expect(variantCalls()).toHaveLength(0);
+    expect(historyCalls()).toHaveLength(0);
+  });
+
+  it('ignores a retained retry after the outer visit latches a late refusal in the same act', async () => {
+    serveCapability = async () => serverFailure();
+    await render(<StagedHost />, { wrapper: Wrapper });
+    await screen.findByRole('button', { name: 'Try again' });
+    const retained = jest
+      .mocked(Button)
+      .mock.calls.map(([props]) => props)
+      .findLast((props) => props.label === 'Try again')!.onPress!;
+    await act(async () => {
+      // A late real denial from another reader latches the outer visit before any render shows it.
+      visitRef!.refuse();
+      retained({} as never);
+    });
+    expect(capabilityCalls()).toHaveLength(1);
+    expect(await screen.findByText('Catalog access denied')).toBeOnTheScreen();
+    expect(variantCalls()).toHaveLength(0);
+    expect(historyCalls()).toHaveLength(0);
+    await act(async () => retained({} as never));
+    expect(capabilityCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    [400, false],
+    [422, false],
+    [429, true],
+    [503, true],
+  ])('offers retry for a %i capability failure only when transient (%s)', async (status, retry) => {
+    serveCapability = async () =>
+      Response.json({ error: { code: 'failure', message: 'Failure' } }, { status });
+    await render(<StagedHost />, { wrapper: Wrapper });
+    expect(await screen.findByText(CAPABILITY_ERROR_TEXT)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Try again' }) !== null).toBe(retry);
+    expect(variantCalls()).toHaveLength(0);
+  });
+
+  it('ignores a retry pressed after the selection proof went stale, and does not show the error while unready', async () => {
+    serveCapability = async () => serverFailure();
+    const view = await render(<StagedHost />, { wrapper: Wrapper });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    mockProofCurrent = false;
+    await fireEvent.press(retry);
+    expect(capabilityCalls()).toHaveLength(1);
+    await view.rerender(<StagedHost />);
+    expect(screen.queryByText(CAPABILITY_ERROR_TEXT)).toBeNull();
+    expect(screen.getByText('Loading catalog…')).toBeOnTheScreen();
+    expect(capabilityCalls()).toHaveLength(1);
+    expect(variantCalls()).toHaveLength(0);
+  });
 });
 
 describe.each([
