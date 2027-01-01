@@ -1,13 +1,17 @@
+import { useApiClient } from '@repo/api-client';
 import { Button, Text } from '@repo/ui';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { View } from 'react-native';
 
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { useInboxActionOpening, type InboxActionOpening } from '@/inbox/received/actionOpening';
 import { type PrivateReadVisit, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 
 import { CatalogResults, CatalogSearch } from './catalogResults';
 import { CatalogProductRow, CatalogVariantRow, type Product } from './catalogRows';
+import { catalogOpeningId, useCatalogSelectionVisit } from './readAuthority';
 import { useCatalogClientId, useCatalogProducts, useCatalogVariants } from './hooks';
 import {
   catalogReadScope,
@@ -40,17 +44,28 @@ function Products({
   visit: PrivateReadVisit;
   isReadCurrent?: () => boolean;
 }) {
-  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState({ search: '', epoch: 0 });
+  const currentFilter = useRef(filter);
+  const search = filter.search;
+  const pageCurrent = () =>
+    currentFilter.current === filter && visit.isCurrent() && (isReadCurrent?.() ?? true);
   return (
     <>
       <CatalogSearch
         label="Search products or SKU"
         search={search}
         onSearch={(value) => {
-          if (visit.isCurrent() && (isReadCurrent?.() ?? true)) setSearch(value);
+          if (!pageCurrent() || value === search) return;
+          const next = { search: value, epoch: filter.epoch + 1 };
+          currentFilter.current = next;
+          setFilter(next);
         }}
       />
-      <ProductPage key={search} {...{ scope, workspaceId, onOpen, visit, search, isReadCurrent }} />
+      <ProductPage
+        key={filter.epoch}
+        {...{ scope, workspaceId, onOpen, visit, search }}
+        isReadCurrent={pageCurrent}
+      />
     </>
   );
 }
@@ -114,26 +129,39 @@ function ProductVariants({
   workspaceId,
   product,
   visit,
+  isReadCurrent,
 }: {
   scope: string;
   workspaceId: string;
   product: Product;
   visit: PrivateReadVisit;
+  isReadCurrent?: () => boolean;
 }) {
-  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState({ search: '', epoch: 0 });
+  const currentFilter = useRef(filter);
+  const search = filter.search;
+  const pageCurrent = () =>
+    currentFilter.current === filter && visit.isCurrent() && (isReadCurrent?.() ?? true);
   return (
     <>
       <CatalogSearch
         label="Search variants or SKU"
         search={search}
         onSearch={(value) => {
-          if (visit.isCurrent()) setSearch(value);
+          if (!pageCurrent() || value === search) return;
+          const next = { search: value, epoch: filter.epoch + 1 };
+          currentFilter.current = next;
+          setFilter(next);
         }}
       />
       <Text className="mb-2 text-muted-foreground">
         Stock reflects the latest loaded inventory snapshot.
       </Text>
-      <VariantPage key={search} {...{ scope, workspaceId, product, visit, search }} />
+      <VariantPage
+        key={filter.epoch}
+        {...{ scope, workspaceId, product, visit, search }}
+        isReadCurrent={pageCurrent}
+      />
     </>
   );
 }
@@ -145,14 +173,17 @@ function VariantPage({
   product,
   visit,
   search,
+  isReadCurrent,
 }: React.ComponentProps<typeof ProductVariants> & { search: string }) {
   const { query, current, variants } = useCatalogVariants(
     scope,
     workspaceId,
     search,
     product.id,
-    visit
+    visit,
+    isReadCurrent
   );
+  if (isReadCurrent && !isReadCurrent()) return null;
   return (
     <>
       <CatalogResults
@@ -186,30 +217,38 @@ function WorkspaceCatalog({
   scope,
   ready,
   linkAdmission,
+  readOpening,
 }: {
   workspaceId: string;
   scope: string;
   ready: boolean;
   linkAdmission?: LinkAdmission;
+  readOpening?: InboxActionOpening;
 }) {
   const [product, setProduct] = useState<Product>();
-  const [lastOpening, setLastOpening] = useState(linkAdmission?.opening);
+  const liveProduct = useRef<Product | undefined>(undefined);
+  function chooseProduct(next?: Product) {
+    liveProduct.current = next;
+    setProduct(next);
+  }
+  const openingId = readOpening ? catalogOpeningId(readOpening) : linkAdmission?.opening;
+  const [lastOpening, setLastOpening] = useState(openingId);
   // Retire the selected product and its reads on a new authorization stretch, even if React
   // never rendered the intermediate disconnected or unsettled state. Retain the visit's denial.
-  if (lastOpening !== linkAdmission?.opening) {
-    setLastOpening(linkAdmission?.opening);
+  if (lastOpening !== openingId) {
+    setLastOpening(openingId);
     if (product) setProduct(undefined);
   }
-  const visit = usePrivateReadVisit(() => setProduct(undefined));
+  const visit = usePrivateReadVisit(() => chooseProduct(undefined));
   const renderToken = {};
   const committed = useRef<object | null>(null);
   useLayoutEffect(() => {
+    liveProduct.current = product;
     committed.current = renderToken;
     return () => {
       committed.current = null;
     };
   });
-  // Only the staged path adds a current connection/ownership check; ordinary existing views are unchanged.
   const staged = VARIANT_STOCK_LINK_ENABLED && linkAdmission !== undefined;
   function stagedReadCurrent() {
     return (
@@ -219,14 +258,17 @@ function WorkspaceCatalog({
       linkAdmission?.connectionOverride?.isCurrent() === true
     );
   }
-  /** Refuses retained navigation callbacks even within the same authorization visit. */
-  function canNavigate() {
+  function readCurrent() {
     return (
-      committed.current === renderToken &&
       ready &&
       visit.isCurrent() &&
-      (!staged || stagedReadCurrent())
+      liveProduct.current === product &&
+      (staged ? stagedReadCurrent() : readOpening?.isCurrent() === true)
     );
+  }
+  /** Refuses retained navigation callbacks even within the same authorization visit. */
+  function canNavigate() {
+    return committed.current === renderToken && readCurrent();
   }
   // Keep only the authorization visit while a retained session is being revalidated.
   // Unmount all query views and forget their selected product.
@@ -243,8 +285,7 @@ function WorkspaceCatalog({
             label="Back to products"
             variant="secondary"
             onPress={() => {
-              if (canNavigate())
-                setProduct((current) => (current === product ? undefined : current));
+              if (canNavigate()) chooseProduct(undefined);
             }}
           />
           <Text accessibilityRole="header" variant="title" className="my-3" numberOfLines={2}>
@@ -269,6 +310,7 @@ function WorkspaceCatalog({
               workspaceId={workspaceId}
               product={product}
               visit={visit}
+              isReadCurrent={readCurrent}
             />
           )}
         </>
@@ -278,13 +320,13 @@ function WorkspaceCatalog({
             Products
           </Text>
           <Products
-            key={linkAdmission?.opening}
+            key={openingId}
             scope={scope}
             visit={visit}
             workspaceId={workspaceId}
-            isReadCurrent={staged ? stagedReadCurrent : undefined}
+            isReadCurrent={readCurrent}
             onOpen={(next) => {
-              if (canNavigate()) setProduct(next);
+              if (canNavigate()) chooseProduct(next);
             }}
           />
         </>
@@ -295,6 +337,69 @@ function WorkspaceCatalog({
 
 /** Reads only with authenticated active workspace selection and catalog read permission. */
 export function CatalogScreen() {
+  return VARIANT_STOCK_LINK_ENABLED ? <StagedCatalogScreen /> : <OrdinaryCatalogScreen />;
+}
+
+/** The existing default-off stock-link route still needs actual private read authority. */
+function OrdinaryCatalogScreen() {
+  const client = useApiClient();
+  const clientId = useCatalogClientId();
+  const root = useRootSessionDispatch();
+  const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
+  const session = authClient.useSession();
+  const userId = session.data?.user?.id ?? '';
+  const sessionId = session.data?.session?.id ?? '';
+  const workspaceId = selectedWorkspace?.id ?? '';
+  const fingerprint = selectedWorkspace?.permissions.slice().sort().join(',') ?? '';
+  const { opening } = useInboxActionOpening(client, {
+    userId,
+    sessionId,
+    workspaceId,
+    permissionFingerprint: fingerprint,
+  });
+  const semanticSelection = useCatalogSelectionVisit(selectionProof);
+  const settled = isCatalogReadSettled(session, isSelectionReady);
+  const ready = settled && opening.isCurrent();
+  const [, recheck] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    // Root commit may happen in the parent layout effect after this child rendered.
+    let mounted = true;
+    if (settled && !ready)
+      queueMicrotask(() => {
+        if (mounted && opening.isCurrent()) recheck();
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [opening, settled, ready]);
+  const nextScope =
+    ready && selectedWorkspace && clientId !== undefined
+      ? JSON.stringify([
+          catalogReadScope(sessionId, userId, workspaceId, selectedWorkspace.permissions, clientId),
+          root?.proof?.identityEpoch,
+          semanticSelection,
+        ])
+      : null;
+  // A transient loss keeps only the original visit's refusal latch. No rows are mounted.
+  const [prior, setPrior] = useState<{ scope: string; workspaceId: string } | null>(null);
+  if (nextScope && prior?.scope !== nextScope) {
+    setPrior({ scope: nextScope, workspaceId });
+  }
+  if (ready && !selectedWorkspace?.permissions.includes('products.read')) return <AccessDenied />;
+  const route = nextScope ? { scope: nextScope, workspaceId } : prior;
+  if (!route) return <LoadingCatalog />;
+  return (
+    <WorkspaceCatalog
+      key={route.scope}
+      scope={route.scope}
+      workspaceId={route.workspaceId}
+      ready={ready && nextScope === route.scope}
+      readOpening={opening}
+    />
+  );
+}
+
+function StagedCatalogScreen() {
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
   const session = authClient.useSession();
   const { data, isPending, error } = session;

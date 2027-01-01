@@ -16,6 +16,7 @@ import type { NativeConnectionProof } from '@/providers/types';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import ProductsRoute from '@/app/(workspace)/products';
+import { catalogFixtureNavigation as mockFixtureNavigation } from '../../utils/catalogReadAuthorityFixture';
 
 import {
   READ_ONLY_PERMISSIONS,
@@ -45,6 +46,7 @@ jest.mock('@/providers/queryProvider', () => ({
 }));
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
+  useNavigation: () => mockFixtureNavigation,
   useFocusEffect: (effect: () => void | (() => void)) =>
     jest.requireActual('react').useLayoutEffect(effect, [effect]),
 }));

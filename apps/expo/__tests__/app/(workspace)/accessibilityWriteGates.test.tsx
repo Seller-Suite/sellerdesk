@@ -6,12 +6,24 @@
 // widths only drive the same breakpoint hook the app uses. Every request is synthetic and read-only.
 import { stockHistoryResponseSchema, workspaceWriteCapabilitiesSchema } from '@repo/contracts';
 import type { Permission } from '@repo/contracts';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react-native';
 import type { PropsWithChildren, ReactElement } from 'react';
 import { AppState, Dimensions, Platform } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import ProductsRoute from '@/app/(workspace)/products';
+import {
+  catalogFixtureNavigation as mockFixtureNavigation,
+  installCatalogBrowserProof,
+} from '../../utils/catalogReadAuthorityFixture';
 import type { NativeConnectionProof } from '@/providers/types';
 import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
@@ -64,6 +76,7 @@ jest.mock('@/providers/queryProvider', () => ({
 
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
+  useNavigation: () => mockFixtureNavigation,
   useFocusEffect: (effect: () => void | (() => void)) =>
     jest.requireActual('react').useLayoutEffect(effect, [effect]),
 }));
@@ -174,17 +187,16 @@ afterAll(() => Dimensions.set({ window: windowBefore, screen: screenBefore }));
 
 describe.each(WIDTHS)('Products route write gate, %s layout (%ipx)', (_layout, width) => {
   let platform: { restore: () => void };
-  let originalOnline: PropertyDescriptor | undefined;
+  let restoreBrowser: () => void;
   beforeEach(() => {
     Dimensions.set(buildWindow(width));
     platform = jest.replaceProperty(Platform, 'OS', 'web');
-    originalOnline = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
-    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+    restoreBrowser = installCatalogBrowserProof();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => cleanup());
+    restoreBrowser();
     platform.restore();
-    if (originalOnline) Object.defineProperty(globalThis.navigator, 'onLine', originalOnline);
-    else Reflect.deleteProperty(globalThis.navigator, 'onLine');
   });
 
   it('offers a named Add product entry only while the server reports the capability for this member and workspace', async () => {

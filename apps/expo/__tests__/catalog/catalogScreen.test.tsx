@@ -3,9 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { ThemeModeProvider } from '@repo/ui';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions } from 'react-native';
 
 import CatalogRoute from '@/app/(workspace)/products';
+import {
+  createCatalogReadAuthorityFixture,
+  catalogFixtureNavigation as mockFixtureNavigation,
+  catalogFixtureNativeProof as mockFixtureNativeProof,
+} from '../utils/catalogReadAuthorityFixture';
 
 import { CatalogProductRow } from '@/catalog/catalogRows';
 import { CatalogResults } from '@/catalog/catalogResults';
@@ -42,23 +47,50 @@ let mockWorkspace: { id: string; permissions: string[] } | undefined = {
 };
 let mockSelectionReady = true;
 let mockUserId: string | undefined = 'test-user';
+const mockReadSession = () => ({
+  isPending: mockPending,
+  isRefetching: false,
+  error: mockSessionError,
+  data: mockUserId
+    ? {
+        session: { id: mockSession, userId: mockUserId },
+        user: { id: mockUserId, emailVerified: true },
+      }
+    : undefined,
+});
+const mockAuthority = createCatalogReadAuthorityFixture(
+  mockReadSession,
+  () => mockWorkspace,
+  () => mockClient,
+  () => mockSelectionReady
+);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockAuthority.selection.proof,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: mockPending,
-      error: mockSessionError,
-      data: mockUserId ? { session: { id: mockSession }, user: { id: mockUserId } } : undefined,
-    }),
+    useSession: () => mockReadSession(),
   },
 }));
+jest.mock('expo-router', () => ({ useNavigation: () => mockFixtureNavigation }));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockFixtureNativeProof,
+}));
+const originalAppState = AppState.currentState;
+beforeEach(() => {
+  AppState.currentState = 'active';
+});
+afterEach(() => {
+  AppState.currentState = originalAppState;
+});
 jest.mock('@repo/api-client', () => ({
   ApiError: jest.requireActual('@repo/api-client').ApiError,
+  createScopedApiClient: (client: object, current: () => boolean) => (current() ? client : null),
   useApiClient: () => mockClient,
   listCatalogProducts: (...args: unknown[]) => mockProducts(...args),
   listCatalogVariants: (...args: unknown[]) => mockVariants(...args),
@@ -96,7 +128,9 @@ function Wrapper({ children }: PropsWithChildren) {
   }, [client]);
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        <mockAuthority.Wrapper>{children}</mockAuthority.Wrapper>
+      </QueryClientProvider>
     </ThemeModeProvider>
   );
 }

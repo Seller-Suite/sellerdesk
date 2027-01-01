@@ -24,6 +24,7 @@ import InventoryRoute from '@/app/(workspace)/inventory';
 import OrdersRoute from '@/app/(workspace)/orders';
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
 import ProductsRoute from '@/app/(workspace)/products';
+import { catalogFixtureNavigation as mockFixtureNavigation } from '../../utils/catalogReadAuthorityFixture';
 import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
@@ -58,6 +59,7 @@ jest.mock('@/providers/queryProvider', () => ({
 
 // Only the Expo Router navigator calls the order detail route makes are stood in for; the screens under test are real.
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockFixtureNavigation,
   ...jest.requireActual('../../utils/customerRouterMock').expoRouterModule,
   router: {
     canGoBack: () => mockCanGoBack(),
