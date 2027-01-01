@@ -15,7 +15,7 @@ import {
   useInboxRefreshCoordinator,
   useInboxRefreshTarget,
 } from '../lifecycle/inboxRefreshBoundary';
-import { withInboxRequestSignal } from '../received/requestSignal';
+import { withInboxCommandDispatchGuard, withInboxRequestSignal } from '../received/requestSignal';
 import { searchInboxConversations } from '../received/api';
 import { isRefusalError } from '../received/visit';
 
@@ -43,6 +43,8 @@ export type InboxConversationListParams = {
   generation: number;
   /** The member this session was proved to be in the workspace; every read names it and an answer for another member is refused. */
   expectedMemberId?: string;
+  /** Actual input generation, updated synchronously at accepted search/filter/tab events. */
+  isInputCurrent?: () => boolean;
 };
 
 /** What the query cache holds for one key right now, read at the moment a callback runs. */
@@ -85,6 +87,7 @@ export function useInboxConversationList({
   filters,
   generation,
   expectedMemberId,
+  isInputCurrent = () => true,
 }: InboxConversationListParams) {
   const queryClient = useQueryClient();
   const lifecycle = useInboxRefreshCoordinator();
@@ -149,6 +152,7 @@ export function useInboxConversationList({
     const isLive = () =>
       !signal.aborted &&
       ready &&
+      isInputCurrent() &&
       (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline())) &&
       live.current.mounted &&
       live.current.epoch === epoch &&
@@ -157,27 +161,29 @@ export function useInboxConversationList({
     try {
       // A search goes only through the POST body helper; the GET list never carries a term.
       const page = await withInboxRequestSignal(signal, visit.signal, (requestSignal) =>
-        search === undefined
-          ? listInboxConversations(
-              client,
-              workspaceId,
-              { limit: INBOX_LIST_PAGE_SIZE, cursor: pageParam, tab, channelId, from, to },
-              { signal: requestSignal, expectedMemberId }
-            )
-          : searchInboxConversations(
-              client,
-              workspaceId,
-              {
-                q: search,
-                limit: INBOX_LIST_PAGE_SIZE,
-                cursor: pageParam,
-                tab,
-                channelId,
-                from,
-                to,
-              },
-              { signal: requestSignal, expectedMemberId }
-            )
+        withInboxCommandDispatchGuard(requestSignal, isLive, (guardedSignal) =>
+          search === undefined
+            ? listInboxConversations(
+                client,
+                workspaceId,
+                { limit: INBOX_LIST_PAGE_SIZE, cursor: pageParam, tab, channelId, from, to },
+                { signal: guardedSignal, expectedMemberId, isCurrent: isLive }
+              )
+            : searchInboxConversations(
+                client,
+                workspaceId,
+                {
+                  q: search,
+                  limit: INBOX_LIST_PAGE_SIZE,
+                  cursor: pageParam,
+                  tab,
+                  channelId,
+                  from,
+                  to,
+                },
+                { signal: guardedSignal, expectedMemberId, isCurrent: isLive }
+              )
+        )
       );
       // A late success from a retired read is dropped before it can touch rows or the member binding.
       if (!isLive()) throw new StaleInboxReadError();
@@ -236,6 +242,7 @@ export function useInboxConversationList({
   // A callback from an earlier epoch, an unmounted reader, a lost readiness or a closed visit does nothing.
   const isCurrent = () =>
     ready &&
+    isInputCurrent() &&
     (!lifecycle || (lifecycle.isActive() && onlineManager.isOnline())) &&
     live.current.mounted &&
     live.current.epoch === epoch &&
