@@ -1,2 +1,2 @@
-// Staged dedicated Settings entry, account-only without the integration owner’s current canonical member proof.
-export { SettingsLandingScreen as default } from '@/settings/settingsLanding/settingsLandingScreen';
+// The actual Settings landing binds existing destinations to current root/member proof.
+export { SettingsLandingHost as default } from '@/settings/settingsLanding/settingsLandingHost';

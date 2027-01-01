@@ -10,6 +10,10 @@ export type SettingsLandingActorProof = Pick<
   'capability' | 'isCurrent'
 >;
 
+/** A notice for a selected workspace whose current membership is not confirmed. */
+export type SettingsMembershipNotice =
+  { kind: 'checking' | 'offline' | 'unsupported' } | { kind: 'unavailable'; retry: () => void };
+
 /** One link on the settings landing: where it goes and the permission the destination needs (none for the personal account). */
 export type SettingsLandingEntry = {
   key: 'business' | 'team' | 'account';
