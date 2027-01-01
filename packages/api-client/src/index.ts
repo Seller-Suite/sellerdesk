@@ -134,3 +134,7 @@ export * from './actorBoundReceiptHealth';
 export * from './actorBoundInvoiceDraft';
 
 export * from './editProductMetadata';
+
+export * from './customerTags';
+export * from './customerProfileEdit';
+export * from './customerNotes';

@@ -244,3 +244,7 @@ export * from './inboxChannelRoster';
 export * from './orders/invoiceDraftRead';
 
 export * from './orders/catalogEdit';
+
+export * from './customerTags';
+export * from './customerProfileEdit';
+export * from './customerNotes';
