@@ -27,6 +27,8 @@ import SettingsRoute from '@/app/(workspace)/settings';
 import { BUSINESS_SETTINGS_STRINGS as SETTINGS_COPY } from '@/settings/constants';
 import type { SettingsLandingActorProof } from '@/settings/settingsLanding/types';
 import { SETTINGS_LANDING_STRINGS as LANDING_COPY } from '@/settings/settingsLanding/constants';
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext';
 import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 
@@ -71,12 +73,23 @@ type TestSession = {
   refetch: jest.Mock;
 };
 let mockSession: TestSession;
+const mockAtomListeners = new Set<() => void>();
 
 // The auth client wraps the ESM-only Better Auth SDK, which Jest does not transform; every call on it is a recorded stand-in.
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession,
-    $store: { atoms: { session: { get: () => mockSession, listen: () => () => undefined } } },
+    $store: {
+      atoms: {
+        session: {
+          get: () => mockSession,
+          listen: (notify: () => void) => {
+            mockAtomListeners.add(notify);
+            return () => mockAtomListeners.delete(notify);
+          },
+        },
+      },
+    },
     signOut: jest.fn(),
     emailOtp: {
       sendVerificationOtp: jest.fn(),
@@ -138,6 +151,7 @@ function buildSession(
 /** The synthetic server: one Acme settings row, a roster per workspace, and a log of every request. Writes are refused and logged. */
 function createServer() {
   const unexpected: string[] = [];
+  let workspaceList: readonly WorkspaceListItem[] = [];
   const settings = {
     workspaceId: ACME,
     name: 'TEST-ONLY Business',
@@ -171,7 +185,8 @@ function createServer() {
           {
             id: selfId,
             displayName: `TEST-ONLY ${isAcme ? 'Acme' : 'Globex'} owner`,
-            role: isAcme ? WorkspaceRole.OWNER : WorkspaceRole.AGENT,
+            role:
+              workspaceList.find((item) => item.id === workspaceId)?.role ?? WorkspaceRole.AGENT,
             joinedAt: '2026-11-01T10:00:00.000Z',
             version: '10',
             isCurrent: true,
@@ -197,7 +212,29 @@ function createServer() {
           })
         );
       }
-      if (route === 'members/management') return roster(workspaceId);
+      if (route === 'write-capabilities') {
+        const workspace = workspaceList.find((item) => item.id === workspaceId);
+        if (!workspace) return refusal(404, 'workspace_not_found');
+        return Response.json(
+          workspaceWriteCapabilitiesSchema.parse({
+            workspaceId,
+            memberId: uuid(workspaceId === ACME ? 41 : 42),
+            currency: 'INR',
+            permissions: workspace.permissions,
+            canCreateOrder: false,
+            canCreateProduct: false,
+            canAdjustStock: false,
+          })
+        );
+      }
+      if (route === 'members/management') {
+        if (
+          new Headers(init?.headers).get('X-Expected-Member-Id') !==
+          uuid(workspaceId === ACME ? 41 : 42)
+        )
+          return refusal(404, 'workspace_not_found');
+        return roster(workspaceId);
+      }
     }
     unexpected.push(`${method} ${url.pathname}`);
     return refusal(404, 'not_found');
@@ -216,7 +253,16 @@ function createServer() {
   /** The requests sent to one workspace route, such as `business-settings`. */
   const requestsTo = (workspaceId: string, route: string) =>
     requests().filter(({ url }) => url.pathname === `/api/workspaces/${workspaceId}/${route}`);
-  return { unexpected, fetchMock, transport, requests, requestsTo };
+  return {
+    unexpected,
+    fetchMock,
+    transport,
+    requests,
+    requestsTo,
+    setWorkspaces: (next: readonly WorkspaceListItem[]) => {
+      workspaceList = next;
+    },
+  };
 }
 
 type Server = ReturnType<typeof createServer>;
@@ -315,12 +361,30 @@ function SessionWrapper({ children }: PropsWithChildren) {
     <ThemeModeProvider storage={themeStorage}>
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={server.transport}>
-          <WorkspaceProvider storage={storage} userId="user-1" workspaces={workspaces}>
-            {children}
-          </WorkspaceProvider>
+          <JourneySelectionHost>
+            <WorkspaceProvider storage={storage} userId="user-1" workspaces={workspaces}>
+              {children}
+            </WorkspaceProvider>
+          </JourneySelectionHost>
         </ApiClientProvider>
       </QueryClientProvider>
     </ThemeModeProvider>
+  );
+}
+
+/** The actual Team route needs the canonical root/session/client selection receipt. */
+function JourneySelectionHost({ children }: PropsWithChildren) {
+  const root = useRootSessionDispatch();
+  const authority = root?.proof?.authority;
+  const sessionId = authority?.kind === 'signed-in' ? authority.sessionId : undefined;
+  return (
+    <WorkspaceSelectionHostProvider
+      sessionId={sessionId}
+      client={server.transport}
+      isSettled={Boolean(sessionId && root?.proof?.access?.canUseWorkspace)}
+    >
+      {children}
+    </WorkspaceSelectionHostProvider>
   );
 }
 
@@ -342,6 +406,7 @@ async function openJourney(
   withActorProof = true
 ) {
   initialWorkspaces = buildWorkspaces(role);
+  server.setWorkspaces(initialWorkspaces);
   rootSession = createRootSessionProofFixture(() => mockSession);
   return await render(
     <JourneyHost initial={initial} navigated={navigated} withActorProof={withActorProof} />,
@@ -352,8 +417,14 @@ async function openJourney(
 }
 
 /** Presses a test-host button. */
-const hostPress = (label: string) =>
-  fireEvent.press(screen.getByRole('button', { name: `Test host: ${label}` }));
+const hostPress = async (label: string) => {
+  if (label === 'refresh')
+    await act(async () => {
+      rootSession.notify();
+      mockAtomListeners.forEach((notify) => notify());
+    });
+  return fireEvent.press(screen.getByRole('button', { name: `Test host: ${label}` }));
+};
 /** Finds a landing row by its title; its accessible name is "title, description". */
 const row = (title: string) => screen.queryByRole('button', { name: new RegExp(`^${title},`) });
 /** The landing rows currently on screen, by title. */
@@ -378,6 +449,7 @@ beforeEach(() => {
   server = createServer();
   queryClient = createTestQueryClient();
   mockSession = buildSession();
+  mockAtomListeners.clear();
   navigated = [];
   mockNavigate = () => undefined;
   setWorkspaces = () => undefined;
@@ -386,10 +458,18 @@ afterEach(() => {
   // Nothing outside the synthetic server was reached, no write of any kind was sent, and no email was requested.
   expect(server.unexpected).toEqual([]);
   expect(server.requests().filter(({ method }) => method !== 'GET')).toEqual([]);
+  for (const [input, init] of server.fetchMock.mock.calls) {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/write-capabilities') || path.endsWith('/members/management'))
+      expect(init?.cache).toBe('no-store');
+  }
   expect(
     server
       .requests()
-      .filter(({ url }) => !/\/(business-settings|members\/management)$/.test(url.pathname))
+      .filter(
+        ({ url }) =>
+          !/\/(business-settings|members\/management|write-capabilities)$/.test(url.pathname)
+      )
   ).toEqual([]);
   for (const call of Object.values(authClient.emailOtp)) expect(call).not.toHaveBeenCalled();
   queryClient.clear();
@@ -432,10 +512,11 @@ describe.each([
     expect(screen.queryByDisplayValue('TEST-ONLY Business')).toBeNull();
     expect(cachedPrivateKeys()).toEqual([]);
 
-    // Team: this workspace's roster, read-only.
+    // Team: independently prove the current actor before reading this workspace's read-only roster.
     await fireEvent.press(row('Team')!);
     expect(await screen.findByText(/TEST-ONLY Acme owner/)).toBeOnTheScreen();
     expect(screen.getByText(MEMBERS_COPY.writesDisabledHint)).toBeOnTheScreen();
+    expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(1);
     expect(server.requestsTo(ACME, 'members/management')).toHaveLength(1);
     await hostPress('back to settings');
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
@@ -449,7 +530,7 @@ describe.each([
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
 
     expect(navigated).toEqual(['/business-settings', '/members', '/account-settings']);
-    expect(server.requests()).toHaveLength(2);
+    expect(server.requests()).toHaveLength(3);
     expect(cachedPrivateKeys()).toEqual([]);
   });
 
@@ -633,6 +714,8 @@ describe.each([
         latestHandler('team')();
       });
       expect(await screen.findByText(/TEST-ONLY Acme owner/)).toBeOnTheScreen();
+      expect(server.requestsTo(ACME, 'write-capabilities')).toHaveLength(1);
+      expect(server.requestsTo(ACME, 'members/management')).toHaveLength(1);
       staleAccount();
       expect(navigated).toEqual(['/members']);
 
@@ -674,6 +757,7 @@ describe.each([
 /** Replaces the workspace list the real provider holds, the way a refreshed workspaces query would. */
 async function setWorkspacesInAct(next: readonly WorkspaceListItem[]) {
   await act(async () => {
+    server.setWorkspaces(next);
     setWorkspaces(next);
   });
 }
