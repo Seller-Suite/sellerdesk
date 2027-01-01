@@ -4,9 +4,11 @@ import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { StrictMode, useLayoutEffect, type ComponentProps, type PropsWithChildren } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { AppState, Dimensions, Platform, type AppStateStatus } from 'react-native';
 
 import CustomersRoute from '@/app/(workspace)/customers';
+import { createConnectivityMonitor } from '@/providers/connectivity';
+import type { ConnectivityMonitor, ConnectivityReading } from '@/providers/types';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 
 import {
@@ -21,6 +23,12 @@ import { buildWindow } from '../utils/quickEditFixtures';
 import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
 import { createMirroredSessionAtom } from '../utils/selectionAuthority';
 
+let mockMonitor: ConnectivityMonitor | undefined;
+let mockGetCookie: () => Promise<string> | string;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockMonitor?.proof ?? null,
+}));
 let mockRetainedMore: (() => void) | undefined;
 jest.mock('@repo/ui', () => {
   const actual = jest.requireActual<typeof import('@repo/ui')>('@repo/ui');
@@ -50,7 +58,7 @@ jest.mock('@/shell/workspaceContext', () => ({
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession,
-    getCookie: async () => 'session=TEST-ONLY',
+    getCookie: () => mockGetCookie(),
     get $store() {
       return { atoms: { session: mockAtom.atom } };
     },
@@ -210,11 +218,27 @@ function Providers({ children }: PropsWithChildren) {
   );
 }
 
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+const physicalAppListeners = new Set<(status: AppStateStatus) => void>();
+let publishNetwork: (reading: ConnectivityReading) => void;
 const originalOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine');
 const oldWindow = Dimensions.get('window');
 const oldScreen = Dimensions.get('screen');
 beforeEach(() => {
   resetRouterMock();
+  mockMonitor = undefined;
+  mockGetCookie = async () => 'session=TEST-ONLY';
+  physicalAppListeners.clear();
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    const callback = listener as (status: AppStateStatus) => void;
+    physicalAppListeners.add(callback);
+    return { remove: () => physicalAppListeners.delete(callback) };
+  });
   calls = [];
   mockSession = {
     data: { user: { id: USER }, session: { id: SESSION, userId: USER } },
@@ -241,6 +265,10 @@ beforeEach(() => {
   jest.spyOn(globalThis, 'fetch').mockImplementation(serve);
 });
 afterEach(() => {
+  mockMonitor?.stop();
+  mockMonitor = undefined;
+  physicalAppListeners.clear();
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
   jest.restoreAllMocks();
   if (originalOnline) Object.defineProperty(navigator, 'onLine', originalOnline);
   else Reflect.deleteProperty(navigator, 'onLine');
@@ -373,6 +401,146 @@ it('preserves the native directory and recent orders without inferring a feature
   expect(screen.getByRole('link', { name: /^Open order ORD-001001/ })).toBeOnTheScreen();
   expect(featureCalls()).toHaveLength(0);
   expect(calls.some((call) => call.path.endsWith('/write-capabilities'))).toBe(false);
+});
+
+async function native(os: 'ios' | 'android') {
+  platformReplacement.replaceValue(os);
+  mockMonitor = createConnectivityMonitor({
+    fetch: () => Promise.resolve({ isConnected: true, isServiceReachable: true }),
+    subscribe(listener) {
+      publishNetwork = listener;
+      return () => undefined;
+    },
+  });
+  mockMonitor.start('active');
+  await waitFor(() => expect(mockMonitor?.proof.getSnapshot()).not.toBeNull());
+}
+function appState(status: AppStateStatus) {
+  AppState.currentState = status;
+  physicalAppListeners.forEach((listener) => listener(status));
+}
+
+it.each(['ios', 'android'] as const)(
+  'admits only actor-bound native customer feature reads with a real positive monitor on %s',
+  async (os) => {
+    await native(os);
+    await open();
+    expect(await screen.findByLabelText('Location: TEST-ONLY Asha location')).toBeOnTheScreen();
+    expect(screen.getByText('TEST-ONLY assigned tag')).toBeOnTheScreen();
+    expect(await screen.findByText('TEST-ONLY note')).toBeOnTheScreen();
+    expect(screen.queryByText('TEST-VIP')).toBeNull();
+    expect(screen.queryByLabelText('Display name')).toBeNull();
+    expect(featureCalls()).toHaveLength(3);
+    expect(calls.filter((call) => call.path.endsWith('/write-capabilities'))).toHaveLength(1);
+    expect(calls.some((call) => call.path.endsWith('/customer-tags'))).toBe(false);
+    for (const call of featureCalls()) {
+      expect(call.headers.get('Cookie')).toBe('session=TEST-ONLY');
+      expect(call.cache).toBe('no-store');
+      if (call.path.endsWith('/tags')) {
+        expect(call.method).toBe('GET');
+        expect(call.headers.get('X-Expected-Member-Id')).toBe(MEMBER);
+        expect(call.headers.get('X-Expected-User-Id')).toBe(USER);
+      } else {
+        expect(call.method).toBe('POST');
+        expect(call.body).toEqual(
+          expect.objectContaining({ expectedMemberId: MEMBER, expectedUserId: USER })
+        );
+      }
+    }
+    expect(
+      calls.every(
+        (call) =>
+          call.method === 'GET' ||
+          call.path.endsWith('/actor-bound') ||
+          call.path.endsWith('/customers/search')
+      )
+    ).toBe(true);
+  }
+);
+
+it('does not infer a foreground opening from a positive native monitor while the actual app state is inactive', async () => {
+  await native('ios');
+  appState('inactive');
+  await open();
+  expect(
+    await screen.findByText('Additional customer details require a verified connection.')
+  ).toBeOnTheScreen();
+  expect(screen.getByText('TEST-VIP')).toBeOnTheScreen();
+  expect(featureCalls()).toHaveLength(0);
+  expect(calls.some((call) => call.path.endsWith('/write-capabilities'))).toBe(false);
+});
+
+it('retires held native page credentials and old feature callbacks on physical connection loss and recovers exact reads', async () => {
+  await native('android');
+  assignedCursor = 'next-page';
+  await open();
+  await screen.findByText('TEST-ONLY note');
+  const old = mockRetainedMore;
+  expect(old).toBeDefined();
+  let release!: (cookie: string) => void;
+  mockGetCookie = () =>
+    new Promise<string>((resolve) => {
+      release = resolve;
+    });
+  await act(async () => {
+    old!();
+  });
+  await waitFor(() => expect(release).toBeDefined());
+  const before = featureCalls().length;
+  await act(async () => {
+    publishNetwork({ isConnected: false, isServiceReachable: false });
+    release('session=retired');
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(featureCalls()).toHaveLength(before);
+  expect(screen.queryByText('TEST-ONLY note')).toBeNull();
+  expect(screen.queryByText('TEST-ONLY assigned tag')).toBeNull();
+  expect(screen.getByText('TEST-VIP')).toBeOnTheScreen();
+  mockGetCookie = async () => 'session=fresh';
+  await act(async () => publishNetwork({ isConnected: true, isServiceReachable: true }));
+  await screen.findByText('TEST-ONLY note');
+  expect(featureCalls()).toHaveLength(before + 3);
+  await act(async () => old!());
+  expect(featureCalls()).toHaveLength(before + 3);
+  expect(featureCalls().every((call) => call.headers.get('Cookie') !== 'session=retired')).toBe(
+    true
+  );
+});
+
+it('rejects a held native callback on background/foreground ABA even before the network monitor observes the event', async () => {
+  await native('ios');
+  assignedCursor = 'next-page';
+  await open();
+  await screen.findByText('TEST-ONLY note');
+  const old = mockRetainedMore;
+  expect(old).toBeDefined();
+  let release!: (cookie: string) => void;
+  mockGetCookie = () =>
+    new Promise<string>((resolve) => {
+      release = resolve;
+    });
+  await act(async () => {
+    old!();
+  });
+  await waitFor(() => expect(release).toBeDefined());
+  const before = featureCalls().length;
+  await act(async () => {
+    appState('background');
+    appState('active');
+    mockGetCookie = async () => 'session=fresh';
+    release('session=retired');
+    old!();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await screen.findByText('TEST-ONLY note');
+  expect(featureCalls()).toHaveLength(before + 3);
+  expect(featureCalls().every((call) => call.headers.get('Cookie') !== 'session=retired')).toBe(
+    true
+  );
+  await act(async () => old!());
+  expect(featureCalls()).toHaveLength(before + 3);
 });
 
 it('refuses feature transport before the selected workspace actor matches the current root', async () => {
