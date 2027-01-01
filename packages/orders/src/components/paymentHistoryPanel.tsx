@@ -10,6 +10,7 @@ import {
   PAYMENT_HISTORY_STRINGS,
 } from '../constants';
 import { paymentHistoryQueryKey } from '../hooks/orderQueryKeys';
+import { useDirectoryOrderRefusal, useOrderDirectoryOpening } from '../hooks/ledgerRecovery';
 import {
   canReadOrders,
   formatMinorAmount,
@@ -28,37 +29,48 @@ type Props = {
 /** Lazily reads actual recorded payments/refunds with scoped, short-lived pagination; never infers entries from totals. */
 export function PaymentHistoryPanel({ target, onAccessLost }: Props) {
   const client = useApiClient();
+  const opening = useOrderDirectoryOpening();
+  const isCurrent = () => opening?.isCurrent() ?? true;
   const mayRead = canReadOrders(target.permissions) && isOrderTargetComplete(target);
+  const scopedRefusal = useDirectoryOrderRefusal(target, opening);
   const query = useInfiniteQuery({
     queryKey: paymentHistoryQueryKey(target),
-    queryFn: ({ pageParam, signal }) =>
-      getPaymentHistory(
-        client,
-        { workspaceId: target.workspaceId, orderId: target.orderId },
-        {
-          limit: PAYMENT_HISTORY_PAGE_SIZE,
-          cursor: pageParam ?? undefined,
-        },
-        { signal }
-      ),
+    queryFn: async ({ pageParam, signal }) => {
+      if (!isCurrent()) throw new Error('Payment history opening retired.');
+      try {
+        const page = await getPaymentHistory(
+          client,
+          { workspaceId: target.workspaceId, orderId: target.orderId },
+          { limit: PAYMENT_HISTORY_PAGE_SIZE, cursor: pageParam ?? undefined },
+          { signal }
+        );
+        if (!isCurrent()) throw new Error('Payment history opening retired.');
+        return page;
+      } catch (error) {
+        if (opening && isAccessLostError(error)) opening.reportRefusal(target, error);
+        throw error;
+      }
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    enabled: mayRead,
+    enabled: mayRead && isCurrent() && !scopedRefusal,
     gcTime: 0,
     staleTime: 0,
     retry: false,
   });
-  const accessLoss = isAccessLostError(query.error) ? query.error : null;
+  const accessLoss = scopedRefusal ?? (isAccessLostError(query.error) ? query.error : null);
   useEffect(() => {
     if (accessLoss) onAccessLost?.(accessLoss);
   }, [accessLoss, onAccessLost]);
 
-  if (!mayRead || accessLoss) return null;
+  if (!mayRead || !isCurrent() || accessLoss) return null;
   if (query.isError) {
     return (
       <OrderNotice
         error={toOrderErrorView(query.error)}
-        onRetry={() => void query.refetch()}
+        onRetry={() => {
+          if (isCurrent()) void query.refetch();
+        }}
         testID="payment-history-error"
       />
     );
@@ -105,7 +117,9 @@ export function PaymentHistoryPanel({ target, onAccessLost }: Props) {
               : PAYMENT_HISTORY_STRINGS.loadMore
           }
           disabled={query.isFetching}
-          onPress={() => void query.fetchNextPage({ cancelRefetch: false })}
+          onPress={() => {
+            if (isCurrent()) void query.fetchNextPage({ cancelRefetch: false });
+          }}
           size="sm"
           variant="secondary"
         />

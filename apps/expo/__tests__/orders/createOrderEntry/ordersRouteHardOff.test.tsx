@@ -7,6 +7,8 @@ import { MANUAL_ORDER_CREATE_MOUNT_ENABLED } from '@/orders/createOrderEntry/con
 
 import {
   CUSTOMER_ID,
+  WORKSPACE_ID,
+  getActiveClient,
   PERMISSIONS,
   VARIANT_ID,
   capabilityFor,
@@ -14,7 +16,32 @@ import {
   createWrapper,
   listedOrder,
 } from '../../utils/ordersRouteHarness';
+import { createOrderDirectoryAuthorityFixture } from '../../utils/orderDirectoryAuthorityFixture';
 import { buildWindow } from '../../utils/quickEditFixtures';
+
+const mockSession = () => ({
+  data: {
+    user: { id: 'hard-off-user' },
+    session: { id: 'hard-off-session', userId: 'hard-off-user' },
+  },
+  isPending: false,
+  isRefetching: false,
+  error: null,
+});
+const mockAuthority = createOrderDirectoryAuthorityFixture(
+  mockSession,
+  () => ({ id: WORKSPACE_ID, permissions: PERMISSIONS }),
+  getActiveClient
+);
+jest.mock(
+  'expo-router',
+  () => jest.requireActual('../../utils/customerRouterMock').expoRouterModule
+);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
 
 // This suite deliberately does NOT mock the mount constant: it proves what actually ships.
 jest.mock('@/shell/workspaceContext', () => ({
@@ -24,19 +51,19 @@ jest.mock('@/shell/workspaceContext', () => ({
       permissions: ['orders.read', 'orders.create', 'inbox.read', 'products.read'],
     },
     isSelectionReady: true,
+    selectionProof: mockAuthority.selection,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      data: {
-        user: { id: 'hard-off-user' },
-        session: { id: 'hard-off-session', userId: 'hard-off-user' },
+    useSession: () => mockSession(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
       },
-      isPending: false,
-      isRefetching: false,
-      error: null,
-    }),
+    },
   },
 }));
 
@@ -58,12 +85,13 @@ describe.each(WIDTHS)('actual Orders route on %s', (_label, width) => {
       create: async () => Response.json({}, { status: 201 }),
     });
     const { Wrapper } = createWrapper(transport.fetchMock);
-    await render(<OrdersRoute />, { wrapper: Wrapper });
+    await render(<OrdersRoute />, { wrapper: mockAuthority.wrap(Wrapper) });
     expect(await screen.findByRole('button', { name: 'Open order ORD-000001' })).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Create order' })).toBeNull();
     expect(screen.queryByTestId('manual-order-draft')).toBeNull();
     expect(screen.queryByTestId('customer-picker-input')).toBeNull();
-    expect(transport.count('GET', '/write-capabilities')).toBe(0);
+    // The directory performs one read-only authoritative membership check; no write capability is used.
+    expect(transport.count('GET', '/write-capabilities')).toBe(1);
     expect(transport.count('POST', '/orders')).toBe(0);
     expect(transport.count('POST', '/order-customers/search')).toBe(0);
     await waitFor(() => expect(transport.count('GET', '/orders')).toBe(1));

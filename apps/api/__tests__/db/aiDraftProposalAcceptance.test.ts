@@ -222,6 +222,14 @@ describe('draft-only proposal acceptance over real Postgres and a synthetic prov
     };
   }
 
+  function strict(actor: OrderTenant) {
+    return {
+      expectedMemberId: actor.memberId,
+      expectedUserId: actor.userId,
+      isCurrent: () => true,
+    };
+  }
+
   function draft(variantId = seller.variantId, quantity = 2): unknown {
     return {
       outcome: 'proposal',
@@ -278,9 +286,7 @@ describe('draft-only proposal acceptance over real Postgres and a synthetic prov
       afterIntentionalChange = await snapshot();
       return draft();
     });
-    const result = await requestAiProposal(mounted.clientFor(seller), scope, {
-      expectedMemberId: seller.memberId,
-    });
+    const result = await requestAiProposal(mounted.clientFor(seller), scope, strict(seller));
     expect(result).toEqual({
       draftOnly: true,
       generatedAt: STAMP.toISOString(),
@@ -336,27 +342,25 @@ describe('draft-only proposal acceptance over real Postgres and a synthetic prov
     const before = await snapshot();
     const mounted = mount(async () => draft());
     const client = mounted.clientFor(seller);
-    await refusal(requestAiProposal(client, scope, { expectedMemberId: other.memberId }), 404);
+    await refusal(requestAiProposal(client, scope, strict(other)), 404);
+    await refusal(
+      requestAiProposal(client, scope, { ...strict(seller), expectedUserId: other.userId }),
+      404
+    );
     await refusal(
       requestAiProposal(
         client,
         { ...scope, conversationId: foreignConversationId },
-        { expectedMemberId: seller.memberId }
+        strict(seller)
       ),
       404
     );
-    await refusal(
-      requestAiProposal(mounted.clientFor(other), scope, { expectedMemberId: other.memberId }),
-      404
-    );
-    await refusal(
-      requestAiProposal(mounted.clientFor(null), scope, { expectedMemberId: seller.memberId }),
-      401
-    );
+    await refusal(requestAiProposal(mounted.clientFor(other), scope, strict(other)), 404);
+    await refusal(requestAiProposal(mounted.clientFor(null), scope, strict(seller)), 401);
     expect(mounted.history).not.toHaveBeenCalled();
     expect(mounted.catalog).not.toHaveBeenCalled();
     expect(mounted.providerSend).not.toHaveBeenCalled();
-    expect(mounted.exchanges).toHaveLength(4);
+    expect(mounted.exchanges).toHaveLength(5);
     for (const exchange of mounted.exchanges) {
       expect(exchange).toMatchObject({ cache: 'no-store', cacheControl: 'private, no-store' });
     }
@@ -364,10 +368,7 @@ describe('draft-only proposal acceptance over real Postgres and a synthetic prov
 
     // Production has no approved provider; even a valid actor cannot read the history.
     const disabled = mount(null);
-    await refusal(
-      requestAiProposal(disabled.clientFor(seller), scope, { expectedMemberId: seller.memberId }),
-      503
-    );
+    await refusal(requestAiProposal(disabled.clientFor(seller), scope, strict(seller)), 503);
     expect(disabled.access).not.toHaveBeenCalled();
     expect(disabled.history).not.toHaveBeenCalled();
     expect(await snapshot()).toEqual(before);
@@ -405,10 +406,7 @@ describe('draft-only proposal acceptance over real Postgres and a synthetic prov
         afterIntentionalChange = await snapshot();
         return draft();
       });
-      await refusal(
-        requestAiProposal(mounted.clientFor(seller), scope, { expectedMemberId: seller.memberId }),
-        status
-      );
+      await refusal(requestAiProposal(mounted.clientFor(seller), scope, strict(seller)), status);
       expect(mounted.providerSend).toHaveBeenCalledTimes(1);
       expect(mounted.catalog).not.toHaveBeenCalled();
       expect(atProviderEntry).toEqual(before);
@@ -436,7 +434,7 @@ describe('draft-only proposal acceptance over real Postgres and a synthetic prov
     const client = mounted.clientFor(seller);
     const results = [];
     for (let index = 0; index < 4; index += 1) {
-      results.push(await requestAiProposal(client, scope, { expectedMemberId: seller.memberId }));
+      results.push(await requestAiProposal(client, scope, strict(seller)));
     }
     expect(results.map(({ proposal }) => proposal)).toEqual([
       expect.objectContaining({ kind: 'handoff', cause: 'item_unavailable', scope }),

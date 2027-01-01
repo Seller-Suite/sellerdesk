@@ -2,6 +2,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { OrderTarget } from '../api/orderRequests';
+import { useOrderDirectoryOpening } from './ledgerRecovery';
 import {
   buildAccessScopeKey,
   canReadOrders,
@@ -45,6 +46,7 @@ export type OrderMutationGuard = {
  */
 export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
   const queryClient = useQueryClient();
+  const opening = useOrderDirectoryOpening();
   const accessScope = buildAccessScopeKey(target);
   const canSend = isOrderTargetComplete(target) && canReadOrders(target.permissions);
   const detailQueryKey = orderDetailQueryKey(target);
@@ -65,6 +67,7 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
   const begin = useCallback((): OrderMutationStart => {
     if (
       !canSend ||
+      (opening && (!opening.isCurrent() || opening.recovery.refusal(target) !== null)) ||
       mountedRegistration.current !== registration ||
       activeAccessScopeByClient.get(queryClient) !== accessScope
     ) {
@@ -79,6 +82,8 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
     };
   }, [
     canSend,
+    opening,
+    target,
     queryClient,
     accessScope,
     detailQueryKey,
@@ -91,6 +96,7 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
     (start: OrderMutationStart | undefined, refreshHistory = false) => {
       if (
         !start ||
+        (opening && (!opening.isCurrent() || opening.recovery.refusal(target) !== null)) ||
         mountedRegistration.current !== start.registration ||
         activeAccessScopeByClient.get(queryClient) !== start.accessScope
       ) {
@@ -107,7 +113,7 @@ export function useOrderMutationGuard(target: OrderTarget): OrderMutationGuard {
         queryClient.invalidateQueries({ queryKey: start.historyQueryKey }),
       ]).then(() => undefined);
     },
-    [queryClient]
+    [queryClient, opening, target]
   );
 
   return { begin, finish };

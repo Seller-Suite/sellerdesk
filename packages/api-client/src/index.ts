@@ -1,4 +1,9 @@
-export { createApiClient, type ApiClient, type ApiClientOptions } from './client';
+export {
+  createApiClient,
+  createScopedApiClient,
+  type ApiClient,
+  type ApiClientOptions,
+} from './client';
 export {
   createAuthenticatedFetch,
   registerRequestDispatchGuard,
@@ -142,5 +147,7 @@ export * from './editProductMetadata';
 export * from './customerTags';
 export * from './customerProfileEdit';
 export * from './customerNotes';
+
+export * from './inboxOutbound';
 
 export * from './quickReplies';

@@ -84,7 +84,13 @@ export function useAiCopilotIdentity(
   // React checks the snapshot again after the parent registration commits. Cache subscription
   // observes refetch/refusal without creating any new query or network request.
   const subscribeProof = useCallback(
-    (notify: () => void) => queryClient.getQueryCache().subscribe(() => notify()),
+    (notify: () => void) =>
+      queryClient.getQueryCache().subscribe((event) => {
+        // Building an unrelated/private query during another component's render
+        // can emit 'added' synchronously. It is not a completed read or a refusal.
+        // Imperative proof checks still read the actual registration at action time.
+        if (event.type === 'updated' || event.type === 'removed') notify();
+      }),
     [queryClient]
   );
   const readProof = () =>

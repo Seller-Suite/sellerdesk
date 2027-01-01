@@ -1,4 +1,5 @@
 import { Banner, Button, Text } from '@repo/ui';
+import type { ApiError } from '@repo/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { setStringAsync } from 'expo-clipboard';
 import {
@@ -23,6 +24,7 @@ import type {
   AiCopilotActorProof,
   AiCopilotConnectionProof,
   AiCopilotVisitScope,
+  AiCopilotThreadAuthority,
   CopyText,
 } from './types';
 import { useAiCopilotIdentity } from './useAiCopilotIdentity';
@@ -41,7 +43,8 @@ export type AiCopilotPanelProps = {
   /** Clipboard writer; defaults to the device clipboard. Tests inject their own. */
   copyText?: CopyText;
   /** Told, with the identity the request ran under, when the server refused it; the host latches it across openings. */
-  onAccessDenied?: (scopeKey: string) => void;
+  onAccessDenied?: (scopeKey: string, error: ApiError) => void;
+  authority?: AiCopilotThreadAuthority;
   /** The exact owning host opening is still current; absent only in standalone synthetic reviews. */
   isHostCurrent?: () => boolean;
 };
@@ -69,7 +72,8 @@ type ScopedPanelProps = AiCopilotVisitScope & {
   /** The scope key the app is live in right now, or null while it is not ready or not coherent. */
   liveScope: MutableRefObject<string | null>;
   copyText: CopyText;
-  onAccessDenied?: (scopeKey: string) => void;
+  onAccessDenied?: (scopeKey: string, error: ApiError) => void;
+  authority?: AiCopilotThreadAuthority;
   isHostCurrent?: () => boolean;
 };
 
@@ -89,6 +93,7 @@ function ScopedAiCopilotPanel({
   liveScope,
   copyText,
   onAccessDenied,
+  authority,
   isHostCurrent,
 }: ScopedPanelProps) {
   const queryClient = useQueryClient();
@@ -108,13 +113,17 @@ function ScopedAiCopilotPanel({
   const visit = usePrivateReadVisit(() => {
     retire();
     cancelRef.current();
-    void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    if (!authority) void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
   const { refused, refuse, isCurrent } = visit;
   /** Fresh read at call time: this visit is current and its scope is still the actual one. */
   const isLive = useCallback(
-    () => isCurrent() && liveScope.current === scopeKey && (isHostCurrent?.() ?? true),
-    [isCurrent, liveScope, scopeKey, isHostCurrent]
+    () =>
+      isCurrent() &&
+      liveScope.current === scopeKey &&
+      (isHostCurrent?.() ?? true) &&
+      (!authority || (!authority.signal.aborted && authority.isCurrent())),
+    [isCurrent, liveScope, scopeKey, isHostCurrent, authority]
   );
   const isAttemptCurrent = useCallback((attempt: number) => liveGeneration.current === attempt, []);
   const proposal = useAiProposal({
@@ -126,6 +135,7 @@ function ScopedAiCopilotPanel({
     isAttemptCurrent,
     onRefusal: refuse,
     onDenied: onAccessDenied,
+    authority,
   });
   const { mutate, cancel, reset, data, error, isPending, isError, submittedAt } = proposal;
   const [notice, setNotice] = useState<NoticeKind | null>(null);
@@ -309,6 +319,7 @@ export function AiCopilotPanel({
   connection,
   copyText = copyToDeviceClipboard,
   onAccessDenied,
+  authority,
   isHostCurrent,
 }: AiCopilotPanelProps) {
   const {
@@ -353,6 +364,7 @@ export function AiCopilotPanel({
       liveScope={liveScope}
       copyText={copyText}
       onAccessDenied={onAccessDenied}
+      authority={authority}
       isHostCurrent={() => isProofCurrent() && (isHostCurrent?.() ?? true)}
     />
   );
