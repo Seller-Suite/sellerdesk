@@ -85,8 +85,9 @@ const authority = [
 const noLegacy = [select(), select(), select(), select()];
 
 /** Real Drizzle expressions with scripted response rows; actual locks/concurrency covered by the PG suite. */
-function harness(steps: Step[]) {
+function harness(steps: Step[], acquired = true) {
   const pending = [...steps];
+  const order: string[] = [];
   const calls: {
     op: Op;
     table?: unknown;
@@ -96,6 +97,7 @@ function harness(steps: Step[]) {
     locks: unknown[][];
   }[] = [];
   function execute(op: Op, table?: unknown) {
+    order.push(op);
     const next = pending.shift();
     if (!next || next.op !== op) throw new Error(`Unexpected ${op}`);
     const call: (typeof calls)[number] = { op, table, locks: [] };
@@ -131,6 +133,10 @@ function harness(steps: Step[]) {
     return query;
   }
   const tx = {
+    execute: jest.fn(async (_sql: SQL) => {
+      order.push('admission');
+      return [{ acquired, isolation: 'read committed' }];
+    }),
     select: jest.fn(() => execute('select')),
     insert: jest.fn((table: unknown) => execute('insert', table)),
     update: jest.fn((table: unknown) => execute('update', table)),
@@ -140,6 +146,7 @@ function harness(steps: Step[]) {
     db: { transaction } as unknown as Database,
     tx,
     calls,
+    order,
     transaction,
     consumed: () => expect(pending).toEqual([]),
   };
@@ -183,6 +190,7 @@ describe('operation recovery service admission and exact receipt states', () => 
       orderPaymentEntries,
       operationRecoveryReceipts,
     ]);
+    expect(h.order.slice(0, 3)).toEqual(['admission', 'select', 'select']);
     expect(h.calls[0]?.locks).toEqual([['share']]);
     expect(h.calls[1]?.locks).toEqual([['share']]);
     expect(params(h.calls[1]?.where)).toEqual([actor.workspaceId, actor.memberId, actor.userId]);
@@ -232,6 +240,7 @@ describe('operation recovery service admission and exact receipt states', () => 
     const h = harness([...authority, select()]);
     expect(await readOperationStatus(h.db, actor, token)).toEqual(unknown);
     expect(h.calls[2]?.locks).toEqual([]);
+    expect(h.tx.execute).not.toHaveBeenCalled();
     expect(h.tx.update).not.toHaveBeenCalled();
     const absent = harness([...authority, select()]);
     expect(await fenceOperation(absent.db, actor, token)).toEqual(unknown);
@@ -239,6 +248,19 @@ describe('operation recovery service admission and exact receipt states', () => 
     expect(absent.tx.update).not.toHaveBeenCalled();
     h.consumed();
     absent.consumed();
+  });
+
+  it('returns unknown on a contended common key before reading receipt, but still checks actor', async () => {
+    const waiting = harness(authority, false);
+    expect(await fenceOperation(waiting.db, actor, token)).toEqual(unknown);
+    expect(waiting.order).toEqual(['admission', 'select', 'select']);
+    expect(waiting.tx.update).not.toHaveBeenCalled();
+    waiting.consumed();
+    const denied = harness([select()], false);
+    await expect(fenceOperation(denied.db, actor, token)).rejects.toMatchObject({
+      kind: 'forbidden',
+    });
+    denied.consumed();
   });
 
   it('returns known status only for current permitted actor and leaves receipt unchanged', async () => {

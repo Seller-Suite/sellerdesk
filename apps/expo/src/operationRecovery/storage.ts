@@ -134,7 +134,10 @@ export function createDeviceRecoveryStore(
       }
     },
 
-    async reconcileAndClear(opening: RecoveryOpening): Promise<
+    async reconcileAndClear(
+      opening: RecoveryOpening,
+      expectedToken?: OperationRecoveryToken
+    ): Promise<
       | Blocked
       | { status: 'empty' }
       | { status: 'pending' | 'unknown' }
@@ -146,10 +149,17 @@ export function createDeviceRecoveryStore(
     > {
       if (!current(opening)) return blocked();
       try {
+        const expected =
+          expectedToken === undefined
+            ? undefined
+            : operationRecoveryTokenSchema.parse(expectedToken);
         const record = await backend.read();
         if (!current(opening)) return blocked();
-        if (!record) return { status: 'empty' };
+        if (!record) return expected ? blocked() : { status: 'empty' };
         const token = parseRecord(record);
+        // A caller acting on a previous slot must never query or clear its successor, even
+        // if that successor belongs to the same actor and has already committed.
+        if (expected && !sameToken(token, expected)) return blocked();
         const receipt = operationRecoveryResponseSchema.parse(await readReceipt(opening, token));
         if (!current(opening) || !sameToken(receipt, token)) return blocked();
         if (receipt.status === 'unknown') return { status: 'unknown' };
