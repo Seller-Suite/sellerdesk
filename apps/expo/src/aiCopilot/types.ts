@@ -1,4 +1,5 @@
 import type { Permission } from '@repo/contracts';
+import type { ApiError } from '@repo/api-client';
 
 import type {
   CapabilityConnectionProof,
@@ -7,6 +8,15 @@ import type {
 
 /** Authoritative host connectivity: null while unavailable, and a never-reused number for each recovery. */
 export type AiCopilotConnectionProof = CapabilityConnectionProof;
+
+/** Exact actual Inbox child opening. A mounted adapter must supply this together with connection proof. */
+export type AiCopilotThreadAuthority = Readonly<{
+  userId: string;
+  sessionId: string;
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+  onRefusal: (error: ApiError) => void;
+}>;
 
 /** Current canonical server membership snapshot and its live visit check, not a guessed workspace-list member. */
 export type AiCopilotActorProof = Pick<

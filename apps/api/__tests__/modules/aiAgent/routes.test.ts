@@ -1,6 +1,8 @@
 import { WorkspaceRole, type Permission } from '@repo/contracts';
 import { Hono } from 'hono';
 
+import { createApiClient } from '../../../../../packages/api-client/src/client';
+import { requestAiProposal } from '../../../../../packages/api-client/src/aiCopilot';
 import { createApp } from '../../../src/app';
 import { createAiAgentRoutes } from '../../../src/modules/aiAgent/routes';
 import type {
@@ -556,5 +558,75 @@ describe('POST .../proposals/actor-bound', () => {
     const { app, order } = setup({ configured: false });
     expect((await postBound(app, { expectedMemberId: MEMBER_ID })).status).toBe(503);
     expect(order).toEqual([]);
+  });
+});
+
+describe('strict mounted actor proof, backward-compatible with member-only clients', () => {
+  const userId = 'e0000000-1111-4111-8111-111111111111';
+  const replacementUserId = 'e0000000-2222-4222-8222-222222222222';
+  const scope = { workspaceId: WORKSPACE_ID, conversationId: CONVERSATION_ID };
+
+  it('attests actual user and member through the real typed SDK and mounted Hono app, no legacy fallback', async () => {
+    const { app, order, live, conversationAccess } = setup();
+    live.user = { ...TEST_USER, id: userId };
+    const base = 'https://synthetic-ai.invalid';
+    const transport = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(
+      async (input, init) => {
+        const req = new Request(input, init);
+        expect(new URL(req.url).origin).toBe(base);
+        expect(new URL(req.url).pathname).toBe(PATH + '/actor-bound');
+        expect(await req.clone().json()).toEqual({
+          expectedMemberId: MEMBER_ID,
+          expectedUserId: userId,
+        });
+        const response = await app.fetch(req);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        return response;
+      }
+    );
+    const client = createApiClient(base, {
+      fetch: transport,
+      auth: { usesBrowserCookies: true },
+    });
+    const strict = { expectedMemberId: MEMBER_ID, expectedUserId: userId, isCurrent: () => true };
+    const result = await requestAiProposal(client, scope, strict);
+    expect(result).toMatchObject({
+      draftOnly: true,
+      proposal: { kind: 'suggest_reply', scope },
+    });
+    expect(order).toEqual(['history', 'provider']);
+    const priorReads = conversationAccess.mock.calls.length;
+    // A new authenticated account could resolve the same membership id. The expected
+    // user is not a source of authority, it must match the real request session.
+    live.user = { ...TEST_USER, id: replacementUserId };
+    await expect(requestAiProposal(client, scope, strict)).rejects.toMatchObject({
+      status: 404,
+      code: 'workspace_not_found',
+    });
+    expect(conversationAccess).toHaveBeenCalledTimes(priorReads);
+    expect(order).toEqual(['history', 'provider']);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps legacy response shape and agent-null strict path fail-closed before any reads', async () => {
+    const configured = setup();
+    configured.live.user = { ...TEST_USER, id: userId };
+    const legacy = await configured.app.request(PATH + '/actor-bound', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedMemberId: MEMBER_ID }),
+    });
+    expect(legacy.status).toBe(200);
+    expect(await legacy.json()).not.toHaveProperty('userId');
+    const disabled = setup({ configured: false });
+    disabled.live.user = { ...TEST_USER, id: userId };
+    const response = await disabled.app.request(PATH + '/actor-bound', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedMemberId: MEMBER_ID, expectedUserId: userId }),
+    });
+    expect(response.status).toBe(503);
+    expect(disabled.conversationAccess).not.toHaveBeenCalled();
+    expect(disabled.order).toEqual([]);
   });
 });

@@ -64,11 +64,15 @@ export const aiCopilotProposalResponseSchema = z.strictObject({
 /** A stale canonical visit may only narrow server authority, never supply it. */
 export const aiCopilotActorRequestSchema = z.strictObject({
   expectedMemberId: z.uuid(),
+  /** The strict mounted client additionally names its exact current user; old member-only clients still work. */
+  expectedUserId: z.uuid().optional(),
 });
 
 /** The member is attested from server authority and must match the requesting canonical visit. */
 export const aiCopilotActorResponseSchema = aiCopilotProposalResponseSchema.extend({
   memberId: z.uuid(),
+  /** Attested only when a strict client requests exact user binding. */
+  userId: z.uuid().optional(),
 });
 
 export type AiCopilotScope = z.infer<typeof aiCopilotScopeSchema>;
