@@ -1,19 +1,27 @@
 import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
+import { createApiClient, type ApiClient } from '@repo/api-client';
 import { InboxHome } from '@/inbox/inboxHome';
 import { INBOX_LIST_MAX_PAGES } from '@/inbox/filters/constants';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 
-import { buildConversation, createFakeInbox, setAppState, uuid } from '../../utils/fakeInboxServer';
+import {
+  buildConversation,
+  buildMessage,
+  createFakeInbox,
+  setAppState,
+  uuid,
+} from '../../utils/fakeInboxServer';
 
 const WORKSPACE_A = uuid(7001);
 const WIDE = { width: 1280, height: 900, scale: 1, fontScale: 1 };
 const NARROW = { width: 393, height: 852, scale: 1, fontScale: 1 };
 
 let mockFake = createFakeInbox();
+let mockTransport: ApiClient | undefined;
 let mockWorkspace: { id: string; timezone: string; permissions: string[] } | undefined;
 let mockUserId = 'user-seller-1';
 let mockSessionId = 'session-1';
@@ -71,7 +79,7 @@ jest.mock('@/inbox/received/conversationList', () => {
 });
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
-  useApiClient: () => mockFake.client,
+  useApiClient: () => mockTransport ?? mockFake.client,
 }));
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -156,6 +164,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockListProps.length = 0;
   mockFake = createFakeInbox();
+  mockTransport = undefined;
   mockUserId = 'user-seller-1';
   mockSessionId = 'session-1';
   mockWorkspace = {
@@ -693,3 +702,150 @@ describe.each([
     }
   );
 });
+
+/** Real authenticated native client; only the isolated fake routes may receive requests. */
+function nativeTransport({
+  getCookie = () => 'session=synthetic',
+  foreign = undefined,
+}: {
+  getCookie?: () => string | Promise<string>;
+  foreign?: 'detail' | 'timeline';
+} = {}) {
+  expect(Platform.OS).not.toBe('web');
+  const api = mockFake.client.api.workspaces[':workspaceId'];
+  const baseFetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const parts = url.pathname.split('/').filter(Boolean);
+    const workspaceId = parts[2]!;
+    const options = {
+      headers: {
+        'X-Expected-Member-Id': new Headers(init?.headers).get('X-Expected-Member-Id') ?? '',
+      },
+    };
+    const query = Object.fromEntries(url.searchParams);
+    const param = { workspaceId };
+    if (parts[3] === 'write-capabilities') {
+      const result = await api['write-capabilities'].$get({ param });
+      return Response.json(await result.json(), { status: result.status });
+    }
+    if (parts[3] !== 'inbox') throw new Error('Unexpected synthetic request');
+    if (parts[4] === 'channels') return Response.json({ workspaceId, items: [], cursor: null });
+    if (parts[4] === 'search') {
+      const result = await api.inbox.search.$post(
+        { param, json: JSON.parse(String(init?.body)) },
+        options
+      );
+      return Response.json(await result.json(), { status: result.status });
+    }
+    if (parts[4] !== 'conversations' || init?.method !== 'GET')
+      throw new Error('Unexpected synthetic request');
+    if (!parts[5]) {
+      const result = await api.inbox.conversations.$get({ param, query }, options);
+      return Response.json(await result.json(), { status: result.status });
+    }
+    const conversationId = parts[5];
+    const thread = api.inbox.conversations[':conversationId'];
+    const selected = { workspaceId, conversationId };
+    const result =
+      parts[6] === 'timeline'
+        ? await thread.timeline.$get(
+            {
+              param: foreign === 'timeline' ? { workspaceId, conversationId: uuid(2) } : selected,
+              query,
+            },
+            options
+          )
+        : await thread.$get(
+            { param: foreign === 'detail' ? { workspaceId, conversationId: uuid(2) } : selected },
+            options
+          );
+    return Response.json(await result.json(), { status: result.status });
+  });
+  mockTransport = createApiClient('https://api.invalid', {
+    fetch: baseFetch,
+    auth: { usesBrowserCookies: false, getCookie },
+  });
+  return baseFetch;
+}
+
+it('retires a native private search at an accepted replacement before held credentials can dispatch', async () => {
+  seedThreeDays();
+  let holdNext = false;
+  let release: ((cookie: string) => void) | undefined;
+  nativeTransport({
+    getCookie: () => {
+      if (!holdNext) return 'session=synthetic';
+      holdNext = false;
+      return new Promise<string>((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  await render(<InboxHome />, { wrapper: Wrapper });
+  await screen.findByText('Chitra Nair');
+  holdNext = true;
+  await findText('blue');
+  await waitFor(() => expect(release).toBeDefined());
+  expect(mockFake.callsOf('search')).toHaveLength(0);
+  await typeSearch('saree');
+  const { onSearchSubmit } = mockListProps.at(-1)!;
+  await act(async () => {
+    onSearchSubmit();
+    release!('session=synthetic');
+    // Keep this accepted event in one mounted batch while the native cookie await resolves.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mockFake.callsOf('search').some((call) => call.q === 'blue')).toBe(false);
+  });
+  await screen.findByText('Bela Shah');
+  expect(mockFake.callsOf('search')).toHaveLength(1);
+  expect(mockFake.callsOf('search')[0]).toMatchObject({ q: 'saree' });
+});
+
+it('refuses a retained row callback immediately when an explicit search is accepted in the same event batch', async () => {
+  seedThreeDays();
+  await render(<InboxHome />, { wrapper: Wrapper });
+  await screen.findByText('Chitra Nair');
+  await typeSearch('saree');
+  const { onOpen, onSearchSubmit } = mockListProps.at(-1)!;
+  await act(async () => {
+    onSearchSubmit();
+    onOpen(uuid(1));
+  });
+  await screen.findByText('Bela Shah');
+  expect(mockFake.callsOf('detail')).toHaveLength(0);
+  expect(mockFake.callsOf('timeline')).toHaveLength(0);
+});
+
+it.each(['detail', 'timeline'] as const)(
+  'keeps foreign %s content absent from the real selected native thread',
+  async (foreign) => {
+    mockWorkspace = { ...mockWorkspace!, permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
+    mockFake.addConversation(WORKSPACE_A, {
+      item: buildConversation(1, {
+        unreadCount: 0,
+        customer: { id: uuid(301), displayName: 'Selected customer' },
+      }),
+      messages: [buildMessage(1, uuid(1), { content: 'Selected private message' })],
+    });
+    mockFake.addConversation(WORKSPACE_A, {
+      item: buildConversation(2, {
+        unreadCount: 0,
+        customer: { id: uuid(302), displayName: 'Foreign customer' },
+      }),
+      messages: [buildMessage(2, uuid(2), { content: 'Foreign private message' })],
+    });
+    setWindow(NARROW);
+    nativeTransport({ foreign });
+    await render(<InboxHome />, { wrapper: Wrapper });
+    await fireEvent.press(await screen.findByText('Selected customer'));
+    expect(
+      await screen.findByText(
+        foreign === 'detail' ? 'Could not load this conversation.' : 'Could not load messages.'
+      )
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Foreign private message')).toBeNull();
+    expect(screen.queryByText('Selected private message')).toBeNull();
+    expect(mockFake.callsOf('read')).toHaveLength(0);
+  }
+);

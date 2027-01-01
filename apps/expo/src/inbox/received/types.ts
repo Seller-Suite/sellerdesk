@@ -5,7 +5,11 @@ import type { InboxFilterMemory } from '../filters/filterMemory';
 
 // Cancels an in-flight read when the screen or the query that owns it goes away. expectedMemberId is the member the seller's
 // session selected; the request names it and an answer for any other member is refused.
-export type RequestOptions = { signal?: AbortSignal; expectedMemberId?: string };
+export type RequestOptions = {
+  signal?: AbortSignal;
+  expectedMemberId?: string;
+  isCurrent?: () => boolean;
+};
 
 // One newest-first page of a conversation's timeline.
 export type TimelinePage = { items: TimelineItem[]; cursor: string | null };

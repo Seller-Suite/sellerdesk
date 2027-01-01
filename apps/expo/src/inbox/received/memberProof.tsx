@@ -51,6 +51,7 @@ export function MemberProofGate({
           (requestSignal) =>
             getWorkspaceWriteCapabilities(client, workspaceId, { signal: requestSignal })
         );
+        if (signal.aborted || !visit.isOpen()) throw new InboxVisitClosedError();
         if (
           !isMemberProofCurrent(capability, workspaceId) ||
           (scope.permissionFingerprint !== undefined &&
@@ -59,7 +60,6 @@ export function MemberProofGate({
           visit.latchDenied();
           throw new Error('Workspace capability scope changed.');
         }
-        if (signal.aborted || !visit.isOpen()) throw new InboxVisitClosedError();
         if (visit.bindMember && !visit.bindMember(capability.memberId)) {
           visit.latchDenied();
           throw new InboxVisitClosedError();

@@ -148,6 +148,48 @@ describe('listInboxConversations', () => {
     await expect(listInboxConversations(client, WORKSPACE_ID)).rejects.toBeInstanceOf(Error);
   });
 
+  it('does not decode a retired successful private answer', async () => {
+    let release!: (value: Response) => void;
+    const response = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetchMock = jest.fn(() => response);
+    const client = createApiClient('http://api.test', { fetch: fetchMock });
+    let current = true;
+    const pending = listInboxConversations(client, WORKSPACE_ID, {}, { isCurrent: () => current });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    current = false;
+    const answer = Response.json(page);
+    const decode = jest.spyOn(answer, 'json');
+    release(answer);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('retires a successful answer during decode without keeping data', async () => {
+    let release!: (value: unknown) => void;
+    const body = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const response = new Response(null);
+    let started!: () => void;
+    const decoding = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const decode = jest.spyOn(response, 'json').mockImplementation(() => {
+      started();
+      return body;
+    });
+    const { client } = createClient(response);
+    let current = true;
+    const pending = listInboxConversations(client, WORKSPACE_ID, {}, { isCurrent: () => current });
+    await decoding;
+    expect(decode).toHaveBeenCalledTimes(1);
+    current = false;
+    release(page);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   it('passes the abort through to the transport', async () => {
     const fetchMock = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => {
       return new Promise<Response>((_resolve, reject) => {
