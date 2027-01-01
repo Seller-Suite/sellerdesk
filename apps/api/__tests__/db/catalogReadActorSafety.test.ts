@@ -87,9 +87,29 @@ describe('catalog reads re-check the exact session actor over real Postgres', ()
           'version',
         ].sort()
       );
-      expect(item.available).toBe(8);
+      // Compare every allowed value to the seeded public projection. Random UUIDs may contain
+      // the digits of COST_MINOR, so searching the serialized JSON for a substring is invalid.
+      const index = seed.variantIds.indexOf(item.id);
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(item).toEqual({
+        id: seed.variantIds[index],
+        productId: seed.productIds[index],
+        productName: `Own product ${index}`,
+        sku: `Own-SKU-${index}`,
+        label: null,
+        currency: 'INR',
+        salePriceMinor: 1000 + index,
+        taxBasisPoints: 0,
+        onHand: 10,
+        reserved: 2,
+        available: 8,
+        version: 1,
+      });
+      expect(Object.values(item)).not.toContain(COST_MINOR);
+      expect(Object.values(item)).not.toContain(String(COST_MINOR));
     }
-    expect(JSON.stringify(variantBody)).not.toContain(String(COST_MINOR));
+    expect(Object.keys(variantBody).sort()).toEqual(['cursor', 'items']);
+    expect(variantBody.cursor).toBeNull();
     expect(JSON.stringify(variantBody)).not.toContain(t.workspaceId);
 
     const names = await (await get('/options')).json();
