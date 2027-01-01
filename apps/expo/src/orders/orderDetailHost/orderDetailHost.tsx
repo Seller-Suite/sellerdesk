@@ -1,8 +1,10 @@
+import { ApiClientProvider } from '@repo/api-client';
 import { OrderDetailScreen } from '@repo/orders';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 import { Text, View } from 'react-native';
 
+import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
@@ -10,10 +12,12 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { useMountedGate, useOrderClientId } from '../hooks';
 
 import {
+  INVOICE_DRAFT_PREVIEW_MOUNT_ENABLED,
   ORDER_DETAIL_HOST_STRINGS,
   ORDERS_READ_PERMISSION,
   RETURN_STOCK_ENABLED,
 } from './constants';
+import { OrderInvoiceDraftEntry } from './invoiceDraftEntry';
 import type { GuardedOrderDetailProps, OrderDetailHostProps } from './types';
 import { buildOrderDetailHostKey, removePrivateOrderDetailCaches } from './utils';
 
@@ -27,14 +31,14 @@ export function GuardedOrderDetail({
   scope,
   orderId,
   isLive,
+  invoiceAuthority,
   onBack,
   onAccessLost,
 }: GuardedOrderDetailProps) {
   const isDetailMounted = useMountedGate();
+  const root = useRootSessionDispatch();
   /** Live only while this detail instance and its owner are both still mounted. */
-  function isDetailLive() {
-    return isDetailMounted() && isLive();
-  }
+  const isDetailLive = useCallback(() => isDetailMounted() && isLive(), [isDetailMounted, isLive]);
   /** Goes back only for a live detail. */
   function goBack() {
     if (isDetailLive()) onBack();
@@ -45,6 +49,32 @@ export function GuardedOrderDetail({
   }
   return (
     <OrderDetailScreen
+      invoiceDraft={
+        INVOICE_DRAFT_PREVIEW_MOUNT_ENABLED && root?.proof?.access?.canUseWorkspace
+          ? (detailProof, refuse) => {
+              const entry = (
+                <OrderInvoiceDraftEntry
+                  scope={scope}
+                  orderId={orderId}
+                  detailProof={detailProof}
+                  isLive={isDetailLive}
+                  {...(invoiceAuthority
+                    ? {
+                        expectedDirectoryMemberId: invoiceAuthority.memberId,
+                        sameDirectoryVisit: invoiceAuthority.sameVisit,
+                      }
+                    : {})}
+                  onAccessRefused={refuse}
+                />
+              );
+              return invoiceAuthority ? (
+                <ApiClientProvider client={invoiceAuthority.client}>{entry}</ApiClientProvider>
+              ) : (
+                entry
+              );
+            }
+          : undefined
+      }
       onAccessLost={reportAccessLost}
       onBack={goBack}
       orderId={orderId}

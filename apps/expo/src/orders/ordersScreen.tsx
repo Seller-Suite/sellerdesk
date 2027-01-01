@@ -4,13 +4,19 @@ import {
   orderSearchTextSchema,
   type OrderStatus,
 } from '@repo/contracts';
-import { ApiError, useApiClient } from '@repo/api-client';
+import {
+  ApiClientProvider,
+  ApiError,
+  createScopedApiClient,
+  useApiClient,
+  type ApiClient,
+} from '@repo/api-client';
+import { createOrderLedgerRecovery, OrderDirectoryOpeningProvider } from '@repo/orders';
 import { Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, ScrollView, View } from 'react-native';
 
-import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
@@ -31,6 +37,7 @@ import {
 function ScopedOrders({
   scope,
   scopeKey,
+  memberId,
   ready,
   opening,
   isAuthorityCurrent,
@@ -41,6 +48,7 @@ function ScopedOrders({
 }: {
   scope: QuickEditScope;
   scopeKey: string;
+  memberId: string;
   ready: boolean;
   opening: string | null;
   isAuthorityCurrent: () => boolean;
@@ -50,45 +58,77 @@ function ScopedOrders({
   headerAction?: ReactNode;
 }) {
   const queryClient = useQueryClient();
+  const client = useApiClient();
   const { workspaceId, userId } = scope;
-  const cacheScope = JSON.stringify([scopeKey, opening]);
-  // Removes every private row, detail and payment history this visit could still show; leaves the visit latch alone.
+  const cacheScope = scopeKey;
+  // This registry contains only volatile form/pending-key state for the confirmed visit.
+  // The private detail/rows are unrendered on any admission gap.
+  const [recovery] = useState(createOrderLedgerRecovery);
   const retirePrivateCaches = useCallback(() => {
-    queryClient.removeQueries({ queryKey: ['orders', 'list', workspaceId, cacheScope] });
-    for (const kind of ['detail', 'payment-history']) {
-      queryClient.removeQueries({ queryKey: ['orders', kind, workspaceId, userId] });
+    const listKey = ['orders', 'list', workspaceId, cacheScope];
+    void queryClient.cancelQueries({ queryKey: listKey });
+    queryClient.removeQueries({ queryKey: listKey });
+    for (const kind of ['detail', 'payment-history', 'return-position']) {
+      const key = ['orders', kind, workspaceId, userId];
+      void queryClient.cancelQueries({ queryKey: key });
+      queryClient.removeQueries({ queryKey: key });
     }
   }, [queryClient, workspaceId, userId, cacheScope]);
   const visit = useOrderAccessVisit(() => {
     retirePrivateCaches();
     void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
-  // Nothing private outlives a readiness outage or this visit itself.
+  // A new request generation cannot reuse the prior private query cache. Commit the
+  // purge first, including a batched focus/connection ABA, before showing detail again.
+  const [committedOpening, setCommittedOpening] = useState<string | null>(null);
   useLayoutEffect(() => {
-    if (!ready) retirePrivateCaches();
-  }, [ready, retirePrivateCaches]);
-  useLayoutEffect(() => retirePrivateCaches, [retirePrivateCaches]);
-  // The latch outlives a readiness outage, but rows, search text, menus and detail never do.
-  if (!ready) return <LoadingOrders />;
-  if (visit.refused || isOrderReadRefusal(authorityError)) return <OrdersAccessRefusal />;
-  if (ready && authorityError && !opening) {
-    return (
-      <View className="gap-3 p-4">
-        <Text accessibilityRole="alert">Could not verify order access.</Text>
-        {authorityError instanceof TypeError ||
-        (authorityError instanceof ApiError &&
-          (authorityError.status === 429 || authorityError.status >= 500)) ? (
-          <Button label="Try again" onPress={retryAuthority} />
-        ) : null}
-      </View>
-    );
-  }
-  if (!opening) return <LoadingOrders connectionUnavailable={connectionUnavailable} />;
+    retirePrivateCaches();
+    // The external private cache is purged before the replacement opening can render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCommittedOpening(opening);
+    return retirePrivateCaches;
+  }, [opening, retirePrivateCaches]);
+  const scopedClient = useMemo(
+    () =>
+      opening
+        ? createScopedApiClient(client, () => visit.isCurrent() && isAuthorityCurrent())
+        : null,
+    // The exact opening owns the transport predicate captured in this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, opening, visit.isCurrent]
+  );
+  const refused = visit.refused || isOrderReadRefusal(authorityError);
+  const active = Boolean(
+    ready &&
+    !refused &&
+    opening &&
+    committedOpening === opening &&
+    scopedClient &&
+    isAuthorityCurrent()
+  );
+  const fallback = !ready ? (
+    <LoadingOrders />
+  ) : refused ? (
+    <OrdersAccessRefusal />
+  ) : (
+    <OrdersAdmissionUnavailable
+      ready={ready}
+      error={authorityError}
+      connectionUnavailable={connectionUnavailable}
+      retry={retryAuthority}
+    />
+  );
+  // Do not remount the visit's stateful owner on a focus/network opening. It renders
+  // no private children while unavailable, and its list transport is closed synchronously.
   return (
     <WorkspaceOrdersContent
       {...scope}
-      key={opening}
       scopeKey={cacheScope}
+      memberId={memberId}
+      opening={active ? opening : null}
+      scopedClient={active ? scopedClient : null}
+      fallback={fallback}
+      recovery={recovery}
       isAuthorityCurrent={isAuthorityCurrent}
       visit={visit}
       headerAction={headerAction}
@@ -107,17 +147,47 @@ function OrdersAccessRefusal() {
   );
 }
 
-/** One live list scope; never renders cached rows when an actual read is refused. */
+/** Back retires the exact detail lease before a render, including its settled invoice snapshot. */
+function createDetailLease() {
+  let value: number | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => value,
+    set(next: number | null) {
+      if (value === next) return;
+      value = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** One stable confirmed visit; private children exist only inside an admitted read opening. */
 function WorkspaceOrdersContent({
   userId,
   workspaceId,
   permissions,
   scopeKey,
+  memberId,
+  opening,
+  scopedClient,
+  fallback,
+  recovery,
   visit,
   isAuthorityCurrent,
   headerAction,
 }: QuickEditScope & {
   scopeKey: string;
+  memberId: string;
+  opening: string | null;
+  scopedClient: ApiClient | null;
+  fallback: ReactNode;
+  recovery: ReturnType<typeof createOrderLedgerRecovery>;
   visit: OrderAccessVisit;
   isAuthorityCurrent: () => boolean;
   headerAction?: ReactNode;
@@ -129,7 +199,15 @@ function WorkspaceOrdersContent({
   const [queue, setQueue] = useState<OrderQueue>();
   const [draft, setDraft] = useState('');
   const [submitted, setSubmitted] = useState<string>();
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<{ orderId: string; lease: number }>();
+  const nextDetailLease = useRef(0);
+  const [detailLease] = useState(createDetailLease);
+  const latestListLease = useRef(0);
+  const [listLease, setListLease] = useState(0);
+  function retireListLease() {
+    latestListLease.current++;
+    setListLease(latestListLease.current);
+  }
   // Monotonic applied-filter generation: written synchronously at every actual filter change, never reused, so
   // a callback or read bound to an earlier filter can never become current again, even if the filter returns.
   const latestFilterGeneration = useRef(0);
@@ -150,6 +228,8 @@ function WorkspaceOrdersContent({
   /** True while this instance and visit are live and the given generation is still the newest applied filter. */
   function isLiveFor(generation: number) {
     return (
+      opening !== null &&
+      scopedClient !== null &&
       isMounted() &&
       visit.isCurrent() &&
       isAuthorityCurrent() &&
@@ -157,8 +237,15 @@ function WorkspaceOrdersContent({
     );
   }
   /** A callback retained by a retired instance, visit or filter must not act or dispatch a read. */
+  function isListLiveFor(generation: number) {
+    return (
+      isLiveFor(generation) &&
+      detailLease.getSnapshot() === null &&
+      latestListLease.current === listLease
+    );
+  }
   function isLive() {
-    return isLiveFor(filterGeneration);
+    return isListLiveFor(filterGeneration);
   }
   /** Moves the filter generation on at once, retiring every callback and read of an earlier filter. */
   function advanceFilter() {
@@ -178,11 +265,12 @@ function WorkspaceOrdersContent({
     scopeKey,
     workspaceId,
     { limit: 25, status, ...queue?.filters, orderNumber: exactNumber },
-    !selected,
+    opening !== null && !selected,
     visit,
-    isLiveFor,
+    isListLiveFor,
     filterGeneration,
-    search
+    search,
+    { opening: opening ? JSON.stringify([opening, listLease]) : null, client: scopedClient }
   );
   /** Records a typed draft at once, before any rerender, and retires handlers that captured the old one. */
   function changeDraft(text: string) {
@@ -213,33 +301,53 @@ function WorkspaceOrdersContent({
   }
   /** The detail reports no status, so it only refreshes permissions; its own screen already fails closed. */
   function refreshWorkspaces() {
-    if (isLive()) void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    if (isLiveFor(filterGeneration) && detailLease.getSnapshot() === selected?.lease)
+      void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   }
   /** Opens a detail only while this instance and its authorization visit are live. */
   function openOrder(orderId: string) {
-    if (isLive()) setSelected(orderId);
+    if (!isLive()) return;
+    const lease = ++nextDetailLease.current;
+    detailLease.set(lease);
+    retireListLease();
+    setSelected({ orderId, lease });
   }
   /** Refetches only for a live instance; a retained callback dispatches no GET. */
   function refetchOrders() {
     if (isLive()) void query.refetch();
   }
-  // Fail closed in the render that sees a real refusal, before the visit latch has re-rendered.
+  // No private DOM is retained while authority is unavailable. State and the volatile
+  // payment recovery store survive only within this exact stable visit.
+  if (!opening || !scopedClient || !isAuthorityCurrent()) return fallback;
   if (visit.refused || isOrderReadRefusal(query.error)) return <OrdersAccessRefusal />;
   const orders = query.data?.pages.flatMap((page) => page.items) ?? [];
-  if (selected)
+  if (selected) {
+    const exactDetail = () =>
+      isLiveFor(filterGeneration) && detailLease.getSnapshot() === selected.lease;
     return (
-      <GuardedOrderDetail
+      <DirectoryOrderDetail
+        key={JSON.stringify([opening, selected.lease])}
+        client={scopedClient}
         scope={{ userId, workspaceId, permissions }}
-        orderId={selected}
-        isLive={isLive}
+        memberId={memberId}
+        recovery={recovery}
+        orderId={selected.orderId}
+        isCurrent={exactDetail}
+        subscribe={detailLease.subscribe}
+        sameVisit={() => isMounted() && visit.isCurrent()}
+        onReadRefusal={(status) => {
+          if (status === 401 || status === 403) visit.refuse();
+        }}
         onAccessLost={refreshWorkspaces}
         onBack={() => {
-          if (!isLive()) return;
+          if (!exactDetail()) return;
+          detailLease.set(null);
+          retireListLease();
           setSelected(undefined);
-          void query.refetch();
         }}
       />
     );
+  }
   return (
     <View className="min-h-0 flex-1 bg-background px-4 pt-4 lg:px-6">
       <Text accessibilityRole="header" variant="title">
@@ -351,6 +459,64 @@ function WorkspaceOrdersContent({
   );
 }
 
+/** A detail lease retires before Back commits, including while native credentials are pending. */
+function DirectoryOrderDetail({
+  client,
+  scope,
+  memberId,
+  recovery,
+  orderId,
+  isCurrent,
+  subscribe,
+  sameVisit,
+  onReadRefusal,
+  onAccessLost,
+  onBack,
+}: {
+  client: ApiClient;
+  scope: QuickEditScope;
+  memberId: string;
+  recovery: ReturnType<typeof createOrderLedgerRecovery>;
+  orderId: string;
+  isCurrent: () => boolean;
+  subscribe: (notify: () => void) => () => void;
+  sameVisit: () => boolean;
+  onReadRefusal: (status: number) => void;
+  onAccessLost: () => void;
+  onBack: () => void;
+}) {
+  const rootClient = useApiClient();
+  const target = { ...scope, orderId };
+  // This lease component is keyed by the exact opening; the first predicate is immutable.
+  const [directoryCurrent] = useState(() => isCurrent);
+  const [stableSameVisit] = useState(() => sameVisit);
+  const [privateCurrent] = useState(
+    () => () => directoryCurrent() && recovery.refusal(target) === null
+  );
+  const [detailClient] = useState(() => createScopedApiClient(client, privateCurrent));
+  if (!detailClient) return <LoadingOrders />;
+  return (
+    <ApiClientProvider client={detailClient}>
+      <OrderDirectoryOpeningProvider
+        recovery={recovery}
+        memberId={memberId}
+        isCurrent={privateCurrent}
+        subscribe={subscribe}
+        onReadRefusal={onReadRefusal}
+      >
+        <GuardedOrderDetail
+          scope={scope}
+          orderId={orderId}
+          isLive={directoryCurrent}
+          invoiceAuthority={{ client: rootClient, memberId, sameVisit: stableSameVisit }}
+          onAccessLost={onAccessLost}
+          onBack={onBack}
+        />
+      </OrderDirectoryOpeningProvider>
+    </ApiClientProvider>
+  );
+}
+
 /** Placeholder while the session, workspace selection or transport is not yet ready. */
 function LoadingOrders({
   connectionUnavailable = false,
@@ -367,54 +533,72 @@ function LoadingOrders({
   );
 }
 
-/** Uses a session-, client-, workspace- and permission-bound visit; no private read starts or survives without them. */
+/** The waiting/refusal presentation is neutral and never contains a retained order. */
+function OrdersAdmissionUnavailable({
+  ready,
+  error,
+  connectionUnavailable,
+  retry,
+}: {
+  ready: boolean;
+  error: unknown;
+  connectionUnavailable: boolean;
+  retry: () => void;
+}) {
+  if (ready && error) {
+    if (isOrderReadRefusal(error)) return <OrdersAccessRefusal />;
+    return (
+      <View className="gap-3 p-4">
+        <Text accessibilityRole="alert">Could not verify order access.</Text>
+        {error instanceof TypeError ||
+        (error instanceof ApiError && (error.status === 429 || error.status >= 500)) ? (
+          <Button label="Try again" onPress={retry} />
+        ) : null}
+      </View>
+    );
+  }
+  return <LoadingOrders connectionUnavailable={connectionUnavailable} />;
+}
+
+/** A stable session/workspace/member visit owns local nonpersistent form state;
+ * an independent short-lived opening gates every private render and request. */
 export function OrdersScreen({ headerAction }: { headerAction?: ReactNode } = {}) {
-  const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
-  const { data, isPending, isRefetching, error } = authClient.useSession();
-  const client = useApiClient();
+  const { selectedWorkspace } = useWorkspaceContext();
   const admission = useOrderDirectoryAdmission();
-  const [binding, setBinding] = useState({ client, revision: 0 });
-  const revision = binding.client === client ? binding.revision : binding.revision + 1;
-  if (binding.client !== client) setBinding({ client, revision });
-  // Rows are shown only for a settled, coherent session: no revalidation in flight and one user on both records.
-  const ready =
+  if (admission.scope && admission.scopeKey && admission.memberId) {
+    return (
+      <ScopedOrders
+        key={admission.scopeKey}
+        scope={admission.scope}
+        scopeKey={admission.scopeKey}
+        memberId={admission.memberId}
+        ready={admission.ready}
+        opening={admission.opening}
+        isAuthorityCurrent={admission.isCurrent}
+        authorityError={admission.error}
+        connectionUnavailable={admission.connectionUnavailable}
+        retryAuthority={admission.retry}
+        headerAction={headerAction}
+      />
+    );
+  }
+  if (
     admission.ready &&
-    !isPending &&
-    !isRefetching &&
-    !error &&
-    isSelectionReady &&
-    Boolean(data?.user?.id) &&
-    data?.session?.userId === data?.user?.id;
-  if (!data?.user.id || !data.session?.id || !selectedWorkspace) return <LoadingOrders />;
-  const { id: workspaceId, permissions } = selectedWorkspace;
-  if (!permissions.includes('orders.read')) {
-    return ready ? (
+    selectedWorkspace &&
+    !selectedWorkspace.permissions.includes('orders.read')
+  ) {
+    return (
       <View className="p-4">
         <Text accessibilityRole="alert">You do not have access to orders in this workspace.</Text>
       </View>
-    ) : (
-      <LoadingOrders />
     );
   }
-  const scopeKey = JSON.stringify([
-    data.user.id,
-    data.session.id,
-    revision,
-    workspaceId,
-    [...permissions].sort(),
-  ]);
   return (
-    <ScopedOrders
-      key={scopeKey}
-      scope={{ userId: data.user.id, workspaceId, permissions }}
-      scopeKey={scopeKey}
-      ready={ready}
-      opening={admission.opening}
-      isAuthorityCurrent={admission.isCurrent}
-      authorityError={admission.error}
+    <OrdersAdmissionUnavailable
+      ready={admission.ready}
+      error={admission.error}
       connectionUnavailable={admission.connectionUnavailable}
-      retryAuthority={admission.retry}
-      headerAction={headerAction}
+      retry={admission.retry}
     />
   );
 }

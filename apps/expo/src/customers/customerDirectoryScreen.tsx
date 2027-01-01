@@ -1,10 +1,11 @@
 import { Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { isPrivateReadRefusal, usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import type { PrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import type { CapabilityConnectionProof } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import {
   CUSTOMER_DIRECTORY_QUERY_KEY,
@@ -13,12 +14,14 @@ import {
 } from './constants';
 import { CustomerDetailPanel } from './customerDetailPanel';
 import { CustomerErasureReview } from './customerErasureReview';
+import type { CustomerDirectoryFeaturesHost } from './customerDirectoryFeaturesHost';
 import { CustomerInfoNotice } from './customerNotice';
 import { CustomerResults } from './customerResults';
 import { CustomerSearchForm } from './customerSearchForm';
 import { useCurrentRenderCheck, useCustomerDetail, useCustomerList } from './hooks';
 import { canOpenRecentOrders, resolveRecentOrderHref } from './recentOrderOpen';
 import type {
+  CustomerDetail,
   CustomerDirectoryReader,
   CustomerDirectoryScope,
   CustomerOrderNavigator,
@@ -27,6 +30,8 @@ import {
   canReadCustomerDirectory,
   classifyCustomerFailure,
   customerScopeKey,
+  createCustomerDirectoryFeatureActor,
+  type CustomerDirectoryFeatureActor,
   focusCustomerTarget,
   mergeCustomerPages,
 } from './utils';
@@ -47,6 +52,8 @@ type Props = {
   screenFocusGeneration?: number;
   /** Answers at dispatch whether the captured focus generation is still live. */
   isScreenFocused?: (generation: number | undefined) => boolean;
+  FeatureHost?: typeof CustomerDirectoryFeaturesHost;
+  featureConnection?: CapabilityConnectionProof;
 };
 
 /** The loading card shown while the session or the workspace selection cannot yet be trusted. */
@@ -103,6 +110,9 @@ function CustomerDirectoryReads({
   screenFocused,
   screenFocusGeneration,
   isScreenFocused,
+  FeatureHost,
+  featureConnection,
+  featureActor,
 }: {
   scope: CustomerDirectoryScope;
   ready: boolean;
@@ -112,12 +122,21 @@ function CustomerDirectoryReads({
   screenFocused: boolean;
   screenFocusGeneration?: number;
   isScreenFocused?: (generation: number | undefined) => boolean;
+  FeatureHost?: typeof CustomerDirectoryFeaturesHost;
+  featureConnection?: CapabilityConnectionProof;
+  featureActor: CustomerDirectoryFeatureActor;
 }) {
   const [search, setSearch] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Counts each time a profile is opened, so every opening gets its own erasure impact review and reads.
   const [opening, setOpening] = useState(0);
+  const profileSerial = useRef(0);
+  /** Retire the previous profile synchronously, before a held callback can use its feature proof. */
+  function advanceProfile() {
+    profileSerial.current += 1;
+    setOpening(profileSerial.current);
+  }
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null);
   const [returnOrder, setReturnOrder] = useState<{
     orderId: string;
@@ -141,6 +160,35 @@ function CustomerDirectoryReads({
   const accessLost =
     visit.refused || isPrivateReadRefusal(list.error) || isPrivateReadRefusal(detail.error);
   const isCurrent = useCurrentRenderCheck(visit, accessLost);
+  const isVisitCurrent = visit.isCurrent;
+  const featureProfileCurrent = useCallback(() => {
+    if (
+      selectedId === null ||
+      !isVisitCurrent() ||
+      profileSerial.current !== opening ||
+      openedOrder.current !== null ||
+      !screenFocused ||
+      !(isScreenFocused?.(screenFocusGeneration) ?? true)
+    )
+      return false;
+    const state = queryClient.getQueryState<CustomerDetail>([...visitKey, 'detail', selectedId]);
+    return (
+      state?.status === 'success' &&
+      state.fetchStatus === 'idle' &&
+      state.data === detail.data &&
+      state.data?.customerId === selectedId
+    );
+  }, [
+    selectedId,
+    isVisitCurrent,
+    opening,
+    screenFocused,
+    isScreenFocused,
+    screenFocusGeneration,
+    queryClient,
+    visitKey,
+    detail.data,
+  ]);
 
   // The route's epoch records even a batched blur/refocus that never commits an unfocused render.
   // Standalone callers without a navigator epoch retain their committed boolean transition behavior.
@@ -174,6 +222,7 @@ function CustomerDirectoryReads({
     if (!isCurrent()) return;
     openedOrder.current = null;
     setReturnOrder(null);
+    advanceProfile();
     setSelectedId(null);
     setReturnFocusId(null);
     setSearch(nextSearch);
@@ -257,7 +306,7 @@ function CustomerDirectoryReads({
               }}
               onSelect={(customerId) => {
                 if (!isCurrent()) return;
-                setOpening((current) => current + 1);
+                advanceProfile();
                 openedOrder.current = null;
                 setReturnOrder(null);
                 setReturnFocusId(null);
@@ -272,6 +321,13 @@ function CustomerDirectoryReads({
               pending={detail.isPending}
               failure={detailFailure}
               customer={detail.data}
+              showTags={
+                !(
+                  FeatureHost &&
+                  scope.permissions.includes('customers.write') &&
+                  (Platform.OS === 'web' || featureConnection !== undefined)
+                )
+              }
               focusOnOpen={!twoPane}
               onRetry={() => {
                 if (isCurrent()) void detail.refetch();
@@ -281,6 +337,7 @@ function CustomerDirectoryReads({
                 openedOrder.current = null;
                 setReturnOrder(null);
                 setReturnFocusId(selectedId);
+                advanceProfile();
                 setSelectedId(null);
               }}
               onOpenOrder={
@@ -303,13 +360,26 @@ function CustomerDirectoryReads({
             detail.isSuccess &&
             !detail.isFetching &&
             detail.data.customerId === selectedId ? (
-              <CustomerErasureReview
-                key={opening}
-                scope={scope}
-                customerId={selectedId}
-                ready={ready}
-                visit={visit}
-              />
+              <>
+                <CustomerErasureReview
+                  key={opening}
+                  scope={scope}
+                  customerId={selectedId}
+                  ready={ready}
+                  visit={visit}
+                />
+                {FeatureHost && screenFocused ? (
+                  <FeatureHost
+                    key={JSON.stringify([opening, screenFocusGeneration])}
+                    scope={scope}
+                    customerId={selectedId}
+                    isProfileCurrent={featureProfileCurrent}
+                    visit={visit}
+                    actorBinding={featureActor}
+                    connectionOverride={featureConnection}
+                  />
+                ) : null}
+              </>
             ) : null}
           </ScrollView>
         ) : null}
@@ -332,8 +402,11 @@ function ScopedCustomerDirectory({
   screenFocused,
   screenFocusGeneration,
   isScreenFocused,
+  FeatureHost,
+  featureConnection,
 }: Props & { scope: CustomerDirectoryScope; screenFocused: boolean }) {
   const visit = usePrivateReadVisit(onAccessLost);
+  const [featureActor] = useState(createCustomerDirectoryFeatureActor);
   if (!ready) return <CustomerLoading />;
   if (visit.refused) return <CustomerAccessRefused />;
   return (
@@ -346,6 +419,9 @@ function ScopedCustomerDirectory({
       screenFocused={screenFocused}
       screenFocusGeneration={screenFocusGeneration}
       isScreenFocused={isScreenFocused}
+      FeatureHost={FeatureHost}
+      featureConnection={featureConnection}
+      featureActor={featureActor}
     />
   );
 }
@@ -360,6 +436,8 @@ export function CustomerDirectoryScreen({
   screenFocused = true,
   screenFocusGeneration,
   isScreenFocused,
+  FeatureHost,
+  featureConnection,
 }: Props) {
   if (!scope) return ready ? <CustomerSignedOut /> : <CustomerLoading />;
   if (!canReadCustomerDirectory(scope.permissions))
@@ -375,6 +453,8 @@ export function CustomerDirectoryScreen({
       screenFocused={screenFocused}
       screenFocusGeneration={screenFocusGeneration}
       isScreenFocused={isScreenFocused}
+      FeatureHost={FeatureHost}
+      featureConnection={featureConnection}
     />
   );
 }

@@ -19,3 +19,6 @@ export const RETURN_STOCK_ENABLED: boolean = false;
 
 // Cached order reads that hold private detail and payment history, removed when a visit retires them.
 export const ORDER_PRIVATE_CACHE_KINDS = ['detail', 'payment-history'] as const;
+
+/** Paired with the mounted actor-bound draft read. Independent of every order or invoice write gate. */
+export const INVOICE_DRAFT_PREVIEW_MOUNT_ENABLED: boolean = true;

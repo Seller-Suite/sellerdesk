@@ -24,8 +24,10 @@ import {
   workspaces,
   type Database,
 } from '@repo/database';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
+
+import { lockOperationKey } from './admission';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Receipt = typeof operationRecoveryReceipts.$inferSelect;
@@ -56,10 +58,14 @@ export class OperationRecoveryError extends Error {
   }
 }
 
-/** Revalidates original live actor in the same transaction before any receipt access. */
-async function authorize(tx: Tx, actor: RecoveryActor) {
+function assertActorIdentifiers(actor: RecoveryActor) {
   if (![actor.workspaceId, actor.memberId, actor.userId].every((id) => uuid.safeParse(id).success))
     throw new OperationRecoveryError('forbidden');
+}
+
+/** Revalidates original live actor in the same transaction before any receipt access. */
+async function authorize(tx: Tx, actor: RecoveryActor) {
+  assertActorIdentifiers(actor);
   const [workspace] = await tx
     .select({ status: workspaces.status })
     .from(workspaces)
@@ -129,12 +135,19 @@ function exactReceipt(actor: RecoveryActor, token: OperationRecoveryToken) {
   );
 }
 
-/** Detects legacy keys without adopting an old receipt, particularly product rows without actor ids. */
+/** Detects every historical spelling of a recovery UUID without adopting old receipts.
+ * Case-insensitive collision detection is deliberately conservative; the actual commit proof
+ * below still requires the exact canonical text key, actor, kind and hash. */
 async function legacyKeyExists(tx: Tx, workspaceId: string, operationId: string) {
   const [order] = await tx
     .select({ id: orders.id })
     .from(orders)
-    .where(and(eq(orders.workspaceId, workspaceId), eq(orders.idempotencyKey, operationId)));
+    .where(
+      and(
+        eq(orders.workspaceId, workspaceId),
+        sql`lower(${orders.idempotencyKey}) = ${operationId}`
+      )
+    );
   if (order) return true;
   const [product] = await tx
     .select({ id: productCreateRequests.productId })
@@ -142,7 +155,7 @@ async function legacyKeyExists(tx: Tx, workspaceId: string, operationId: string)
     .where(
       and(
         eq(productCreateRequests.workspaceId, workspaceId),
-        eq(productCreateRequests.idempotencyKey, operationId)
+        sql`lower(${productCreateRequests.idempotencyKey}) = ${operationId}`
       )
     );
   if (product) return true;
@@ -152,7 +165,7 @@ async function legacyKeyExists(tx: Tx, workspaceId: string, operationId: string)
     .where(
       and(
         eq(stockAdjustmentRequests.workspaceId, workspaceId),
-        eq(stockAdjustmentRequests.idempotencyKey, operationId)
+        sql`lower(${stockAdjustmentRequests.idempotencyKey}) = ${operationId}`
       )
     );
   if (stock) return true;
@@ -162,7 +175,7 @@ async function legacyKeyExists(tx: Tx, workspaceId: string, operationId: string)
     .where(
       and(
         eq(orderPaymentEntries.workspaceId, workspaceId),
-        eq(orderPaymentEntries.idempotencyKey, operationId)
+        sql`lower(${orderPaymentEntries.idempotencyKey}) = ${operationId}`
       )
     );
   return Boolean(ledger);
@@ -253,6 +266,8 @@ export async function prepareOperation(
   const parsed = operationRecoveryTokenSchema.parse(token);
   const validKind = operationRecoveryKindSchema.parse(kind);
   return db.transaction(async (tx) => {
+    assertActorIdentifiers(actor);
+    await lockOperationKey(tx, actor.workspaceId, parsed.operationId, 'wait');
     const requirePermission = await authorize(tx, actor);
     requirePermission(validKind);
     const [existing] = await tx
@@ -309,7 +324,8 @@ export async function readOperationStatus(
 /**
  * An explicit fence on a registered operation. A writer holding the same row lock wins first;
  * contention is unknown, not permission to retry. An untracked legacy receipt is never adopted.
- * Only use with all operation writers integrated with the same guard; this route remains unmounted.
+ * The common key try-lock precedes actor/receipt locks. Only use with all operation writers
+ * integrated with the same guard; this route remains unmounted.
  */
 export async function fenceOperation(
   db: Database,
@@ -318,7 +334,10 @@ export async function fenceOperation(
 ): Promise<OperationRecoveryResponse> {
   const parsed = operationRecoveryTokenSchema.parse(token);
   return db.transaction(async (tx) => {
+    assertActorIdentifiers(actor);
+    const acquired = await lockOperationKey(tx, actor.workspaceId, parsed.operationId, 'try');
     const requirePermission = await authorize(tx, actor);
+    if (!acquired) return unknown(parsed);
     const [row] = await tx
       .select()
       .from(operationRecoveryReceipts)
@@ -359,6 +378,8 @@ export async function executeRegisteredOperation<T>(
     .digest('hex');
   if (parsed.fingerprint !== fingerprint) throw new OperationRecoveryError('invalid');
   return db.transaction(async (tx) => {
+    assertActorIdentifiers(actor);
+    await lockOperationKey(tx, actor.workspaceId, parsed.operationId, 'wait');
     const requirePermission = await authorize(tx, actor);
     requirePermission(validKind);
     const [row] = await tx

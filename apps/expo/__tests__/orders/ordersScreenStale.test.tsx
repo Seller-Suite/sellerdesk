@@ -170,6 +170,10 @@ describe('callbacks retained across a readiness outage dispatch no read', () => 
     mockSession = readySession();
     mockSelectionReady = true;
     await rerender();
+    await screen.findByRole('button', { name: 'Back to orders' });
+    await act(async () => retainedBack?.());
+    expect(count('GET', '/orders')).toBe(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to orders' }));
     expect(await screen.findByRole('button', LIST_ROW)).toBeOnTheScreen();
     expect(count('GET', '/orders')).toBe(2);
   });

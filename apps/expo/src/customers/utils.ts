@@ -52,6 +52,7 @@ export function customerScopeKey(scope: CustomerDirectoryScope) {
     scope.clientRevision,
     scope.workspaceId,
     [...scope.permissions].sort().join(','),
+    ...(scope.rootIdentityEpoch === undefined ? [] : [scope.rootIdentityEpoch]),
   ] as const;
 }
 
@@ -126,3 +127,17 @@ export function focusCustomerTarget(target: unknown, announcement: string) {
   }
   if (hasFocusMethod(target)) target.focus();
 }
+
+/** A directory visit cannot silently replace an already-attested member. Reopen the whole visit. */
+export function createCustomerDirectoryFeatureActor() {
+  let memberId: string | undefined;
+  return {
+    bind(next: string) {
+      if (memberId !== undefined && memberId !== next) return false;
+      memberId = next;
+      return true;
+    },
+    isBound: (next: string) => memberId === next,
+  };
+}
+export type CustomerDirectoryFeatureActor = ReturnType<typeof createCustomerDirectoryFeatureActor>;

@@ -1,4 +1,10 @@
-import { listOrders, searchOrders, useApiClient } from '@repo/api-client';
+import {
+  createScopedApiClient,
+  listOrders,
+  searchOrders,
+  useApiClient,
+  type ApiClient,
+} from '@repo/api-client';
 import type { ListOrdersQuery } from '@repo/contracts';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -70,26 +76,45 @@ export function useOrderList(
   visit: OrderAccessVisit,
   isLive: (generation: number) => boolean,
   generation: number,
-  search?: string
+  search?: string,
+  scoped?: { opening: string | null; client: ApiClient | null }
 ) {
-  const client = useApiClient();
+  const rootClient = useApiClient();
+  const client = scoped ? scoped.client : rootClient;
   return useInfiniteQuery({
     // Search text stays in this in-memory, zero-GC cache; it is never part of a request URL.
-    queryKey: ['orders', 'list', workspaceId, scopeKey, query, search],
-    enabled: enabled && !visit.refused,
+    queryKey: [
+      'orders',
+      'list',
+      workspaceId,
+      scopeKey,
+      query,
+      search,
+      ...(scoped ? [scoped.opening] : []),
+    ],
+    enabled: enabled && client !== null && (!scoped || scoped.opening !== null) && !visit.refused,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       // Dispatch only for the current instance and authorization visit; a retained query sends nothing.
-      if (!isLive(generation)) throw new StaleOrdersReadError();
+      if (!client || !isLive(generation)) throw new StaleOrdersReadError();
+      const requestClient = scoped
+        ? createScopedApiClient(client, () => !signal.aborted && isLive(generation))
+        : client;
+      if (!requestClient) throw new StaleOrdersReadError();
       try {
         const page = search
           ? await searchOrders(
-              client,
+              requestClient,
               workspaceId,
               { ...query, search, cursor: pageParam },
               { signal }
             )
-          : await listOrders(client, workspaceId, { ...query, cursor: pageParam }, { signal });
+          : await listOrders(
+              requestClient,
+              workspaceId,
+              { ...query, cursor: pageParam },
+              { signal }
+            );
         // A result that returns after its instance or visit was retired is dropped, never delivered.
         if (!isLive(generation)) throw new StaleOrdersReadError();
         return page;

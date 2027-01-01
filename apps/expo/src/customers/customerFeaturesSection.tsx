@@ -40,7 +40,7 @@ type Opening = Readonly<{
 type Pages = {
   profile: CustomerProfileEditSnapshot;
   assigned: CustomerTagPage;
-  suggestions: WorkspaceTagPage;
+  suggestions: WorkspaceTagPage | null;
 };
 
 function sameActor(opening: Opening) {
@@ -106,6 +106,18 @@ function OpeningSection({ opening }: { opening: Opening }) {
     mounted.current = true;
     const live = () => current() && gate.canRead() && !controller.signal.aborted;
     if (live()) {
+      // Read-only hosts must not request the workspace's write-only suggestion roster.
+      const suggestions = opening.canWrite()
+        ? capture(
+            readWorkspaceTagPage(
+              opening.tags.client,
+              opening.tags,
+              live,
+              undefined,
+              controller.signal
+            )
+          )
+        : Promise.resolve(null);
       void Promise.all([
         capture(
           readCustomerProfileOpening(opening.profile.client, opening.profile, live, {
@@ -115,15 +127,7 @@ function OpeningSection({ opening }: { opening: Opening }) {
         capture(
           readCustomerTagPage(opening.tags.client, opening.tags, live, undefined, controller.signal)
         ),
-        capture(
-          readWorkspaceTagPage(
-            opening.tags.client,
-            opening.tags,
-            live,
-            undefined,
-            controller.signal
-          )
-        ),
+        suggestions,
       ])
         .then(([profile, assigned, suggestions]) => {
           if (!live()) return;
@@ -160,7 +164,8 @@ function OpeningSection({ opening }: { opening: Opening }) {
   async function paginate(kind: 'assigned' | 'suggestions') {
     if (!current() || !gate.canRead() || gate.getSnapshot() !== 'ready' || !pages || paging.current)
       return;
-    const cursor = pages[kind].nextCursor;
+    if (kind === 'suggestions' && !opening.canWrite()) return;
+    const cursor = pages[kind]?.nextCursor;
     if (!cursor) return;
     paging.current = true;
     setBusyPage(true);
@@ -186,6 +191,7 @@ function OpeningSection({ opening }: { opening: Opening }) {
           setFailed(true);
           return;
         }
+        if (!pages.suggestions) return;
         setPages({
           ...pages,
           suggestions: { ...next, items: [...pages.suggestions.items, ...next.items] },
@@ -263,16 +269,27 @@ function OpeningSection({ opening }: { opening: Opening }) {
           }
           finishShared={gate.finish}
         />
-      ) : null}
+      ) : (
+        <View
+          className="gap-1"
+          accessible
+          accessibilityLabel={`Location: ${pages.profile.locationLabel ?? 'Not provided'}`}
+        >
+          <Text variant="caption" className="text-muted-foreground">
+            Location
+          </Text>
+          <Text>{pages.profile.locationLabel ?? 'Not provided'}</Text>
+        </View>
+      )}
       <CustomerTagsEditor
         actor={pages.assigned.actor}
         customerId={opening.tags.customerId}
         customerVersion={pages.profile.version}
         visitId={opening.id}
         assigned={pages.assigned.items}
-        suggestions={pages.suggestions.items}
+        suggestions={pages.suggestions?.items ?? []}
         assignedHasMore={Boolean(pages.assigned.nextCursor)}
-        suggestionsHasMore={Boolean(pages.suggestions.nextCursor)}
+        suggestionsHasMore={Boolean(pages.suggestions?.nextCursor)}
         phase={status === 'saving' ? 'saving' : 'ready'}
         canWrite={opening.canWrite() && !busyPage && status === 'ready'}
         isCurrent={current}

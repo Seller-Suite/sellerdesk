@@ -424,3 +424,54 @@ describe('actual IndexedDB transaction adapter with synthetic request events', (
     expect(fake.records().has('pending')).toBe(true);
   });
 });
+
+describe('exact expected operation token boundary', () => {
+  it('does not read a successor receipt or clear the successor when the requested slot was replaced before the call', async () => {
+    const f = nativeFixture();
+    await f.device.reserve(opening, token);
+    expect(await f.device.reconcileAndClear(opening, token)).toMatchObject({ status: 'resolved' });
+    await f.device.reserve(opening, other);
+    f.readReceipt.mockClear();
+    f.storage.deleteItemAsync.mockClear();
+    f.readReceipt.mockResolvedValue({ ...receipt, ...other });
+    expect(await f.device.reconcileAndClear(opening, token)).toEqual({ status: 'blocked' });
+    expect(f.readReceipt).not.toHaveBeenCalled();
+    expect(f.storage.deleteItemAsync).not.toHaveBeenCalled();
+    expect(JSON.parse(f.backup()!)).toEqual(other);
+    // The fresh global recovery flow can still reconcile the currently reserved token.
+    expect(await f.device.reconcileAndClear(opening)).toMatchObject({ status: 'resolved' });
+  });
+
+  it('refuses a successor reserved while the predecessor receipt read is held', async () => {
+    const f = nativeFixture();
+    await f.device.reserve(opening, token);
+    const started = deferred<void>();
+    const hold = deferred<unknown>();
+    f.readReceipt.mockImplementationOnce(async () => {
+      started.resolve();
+      return hold.promise;
+    });
+    const earlier = f.device.reconcileAndClear(opening, token);
+    await started.promise;
+    f.readReceipt.mockResolvedValue(receipt);
+    expect(await f.device.reconcileAndClear(opening, token)).toMatchObject({ status: 'resolved' });
+    await f.device.reserve(opening, other);
+    hold.resolve(receipt);
+    expect(await earlier).toEqual({ status: 'blocked' });
+    expect(JSON.parse(f.backup()!)).toEqual(other);
+    expect(f.storage.deleteItemAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a malformed or same-ID different-fingerprint expected token without transport', async () => {
+    const f = nativeFixture();
+    await f.device.reserve(opening, token);
+    expect(
+      await f.device.reconcileAndClear(opening, { ...token, fingerprint: 'not-a-hash' })
+    ).toEqual({ status: 'blocked' });
+    expect(
+      await f.device.reconcileAndClear(opening, { ...token, fingerprint: other.fingerprint })
+    ).toEqual({ status: 'blocked' });
+    expect(f.readReceipt).not.toHaveBeenCalled();
+    expect(f.storage.deleteItemAsync).not.toHaveBeenCalled();
+  });
+});

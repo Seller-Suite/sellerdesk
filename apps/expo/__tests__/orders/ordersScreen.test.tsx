@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import { ApiError } from '@repo/api-client';
+import { ApiError, createApiClient } from '@repo/api-client';
 import { Dimensions, Platform } from 'react-native';
 import { ThemeModeProvider, type MenuItem, type MenuProps } from '@repo/ui';
 import { useState, type PropsWithChildren } from 'react';
@@ -58,7 +58,11 @@ const readySession = (sessionId = 'test-session'): MockSession => ({
   error: null,
 });
 let mockSession: MockSession = readySession();
-let mockTransport = {};
+const mockClient = () =>
+  createApiClient('https://orders.test', {
+    fetch: () => Promise.reject(new Error('Unexpected test transport request')),
+  });
+let mockTransport = mockClient();
 const mockAuthority = createOrderDirectoryAuthorityFixture(
   () => mockSession,
   () => mockWorkspace,
@@ -177,7 +181,7 @@ beforeEach(() => {
   Dimensions.set(buildWindow(390));
   mockWorkspace = { id: 'workspace-test-1', permissions: ['orders.read'] };
   mockSession = readySession();
-  mockTransport = {};
+  mockTransport = mockClient();
   mockList.mockResolvedValue({ items: [row], nextCursor: null });
   mockSearch.mockResolvedValue({ items: [], nextCursor: null });
   mockDetail.mockResolvedValue(detail);
@@ -585,7 +589,7 @@ it('ignores an ordinary transient failure from a retired filter', async () => {
 
 it.each([
   ['session', () => (mockSession = readySession('test-session-2'))],
-  ['transport', () => (mockTransport = {})],
+  ['transport', () => (mockTransport = mockClient())],
   ['workspace', () => (mockWorkspace = { id: 'workspace-test-2', permissions: ['orders.read'] })],
   [
     'permissions',
@@ -712,7 +716,7 @@ const privateOrderQueries = (client: QueryClient, kind: string) =>
 it.each([
   ['a session outage', () => (mockSession = { ...readySession(), isPending: true })],
   ['a session change', () => (mockSession = readySession('test-session-2'))],
-  ['a transport change', () => (mockTransport = {})],
+  ['a transport change', () => (mockTransport = mockClient())],
 ])('removes cached order details and payment history on %s', async (_label, change) => {
   const { client, wrapper } = renderWithRetainingCache();
   try {

@@ -5,6 +5,8 @@ import { useMutation } from '@tanstack/react-query';
 import { runOrderStep, type OrderStepRequest, type OrderTarget } from '../api/orderRequests';
 
 import { useOrderMutationGuard, type OrderMutationStart } from './orderScope';
+import { useOrderDirectoryOpening } from './ledgerRecovery';
+import { isAccessLostError } from '../utils';
 
 /**
  * Runs an order step with no automatic retry. The order is refetched once the server has answered,
@@ -14,11 +16,17 @@ import { useOrderMutationGuard, type OrderMutationStart } from './orderScope';
 export function useOrderStep(target: OrderTarget) {
   const client = useApiClient();
   const guard = useOrderMutationGuard(target);
+  const opening = useOrderDirectoryOpening();
 
   return useMutation<PublicOrder, unknown, OrderStepRequest, OrderMutationStart>({
-    mutationFn: (request) => {
+    mutationFn: async (request) => {
       guard.begin();
-      return runOrderStep(client, target, request);
+      try {
+        return await runOrderStep(client, target, request);
+      } catch (error) {
+        if (opening && isAccessLostError(error)) opening.reportRefusal(target, error);
+        throw error;
+      }
     },
     retry: false,
     networkMode: 'always',

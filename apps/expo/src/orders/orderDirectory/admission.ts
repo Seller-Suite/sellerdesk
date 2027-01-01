@@ -15,9 +15,11 @@ import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
 import { useNativeConnectionProof } from '@/providers/queryProvider';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
+import type { WorkspaceSelectionReceipt } from '@/shell/selectionProof';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import { createOrderConnectionProof } from '../createOrderEntry/connection';
+import type { QuickEditScope } from '../quickEdit/types';
 
 const unavailable = () => null;
 const noSubscribe = () => () => undefined;
@@ -47,6 +49,56 @@ function createFocusProof() {
   };
 }
 
+/** Observe every committed identity transition, even when React batches a B→A round trip.
+ * A null readiness gap or a reissued receipt for the same identity does not reset the visit. */
+function createSelectionVisitTracker() {
+  let previous: WorkspaceSelectionReceipt | null = null;
+  let serial = 0;
+  return {
+    observe(next: WorkspaceSelectionReceipt | null) {
+      if (!next?.authority) return;
+      if (
+        !previous ||
+        previous.workspaceId !== next.workspaceId ||
+        previous.permissionFingerprint !== next.permissionFingerprint ||
+        previous.authority?.userId !== next.authority.userId ||
+        previous.authority?.sessionId !== next.authority.sessionId ||
+        previous.authority?.client !== next.authority.client
+      )
+        serial++;
+      previous = next;
+    },
+    serial: () => serial,
+  };
+}
+
+type DirectoryVisitIdentity = {
+  client: ReturnType<typeof useApiClient>;
+  identityEpoch: number;
+  selectionVisit: number;
+  userId: string;
+  sessionId: string;
+  workspaceId: string;
+  fingerprint: string;
+};
+
+function sameVisit(a: DirectoryVisitIdentity | null, b: DirectoryVisitIdentity | null) {
+  return (
+    a === b ||
+    Boolean(
+      a &&
+      b &&
+      a.client === b.client &&
+      a.identityEpoch === b.identityEpoch &&
+      a.selectionVisit === b.selectionVisit &&
+      a.userId === b.userId &&
+      a.sessionId === b.sessionId &&
+      a.workspaceId === b.workspaceId &&
+      a.fingerprint === b.fingerprint
+    )
+  );
+}
+
 /** Orders remains read-only. A canonical member receipt authorizes the directory read,
  * never a write: no gate flags are used. All authority is rechecked at event/response time. */
 export function useOrderDirectoryAdmission() {
@@ -56,11 +108,21 @@ export function useOrderDirectoryAdmission() {
   const session = authClient.useSession();
   const client = useApiClient();
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
-  const selection = useSyncExternalStore(
-    selectionProof?.subscribe ?? noSubscribe,
-    selectionProof?.getSnapshot ?? unavailable,
-    unavailable
+  const [selectionVisits] = useState(createSelectionVisitTracker);
+  const readSelection = useCallback(() => {
+    const current = selectionProof?.getSnapshot() ?? null;
+    selectionVisits.observe(current);
+    return current;
+  }, [selectionProof, selectionVisits]);
+  const listenSelection = useCallback(
+    (notify: () => void) =>
+      selectionProof?.subscribe(() => {
+        readSelection();
+        notify();
+      }) ?? noSubscribe(),
+    [selectionProof, readSelection]
   );
+  const selection = useSyncExternalStore(listenSelection, readSelection, unavailable);
   const [focusSource] = useState(createFocusProof);
   const focus = useSyncExternalStore(focusSource.subscribe, focusSource.getSnapshot, unavailable);
   useFocusEffect(
@@ -143,7 +205,36 @@ export function useOrderDirectoryAdmission() {
     selectionProof?.getSnapshot() === selection &&
     connection.getSnapshot() !== null;
 
-  const visitId = useId();
+  const mountId = useId();
+  // A genuinely committed different workspace/account/client/grant set starts a new visit,
+  // even when returning to a previous one. A focus/network/root/selection gap is not a new visit.
+  const candidate: DirectoryVisitIdentity | null =
+    rootCurrent && proof && userId && sessionId && workspaceId && fingerprint !== undefined
+      ? {
+          client,
+          identityEpoch: proof.identityEpoch,
+          selectionVisit: selectionVisits.serial(),
+          userId,
+          sessionId,
+          workspaceId,
+          fingerprint,
+        }
+      : null;
+  const [storedVisit, setStoredVisit] = useState<{
+    identity: DirectoryVisitIdentity | null;
+    serial: number;
+  }>({ identity: null, serial: 0 });
+  const identityRetired = Boolean(
+    storedVisit.identity &&
+    ((proof?.authority.kind === 'signed-in' &&
+      proof.identityEpoch !== storedVisit.identity.identityEpoch) ||
+      proof?.authority.kind === 'signed-out' ||
+      (root?.isCurrent(proof) && isSelectionReady && !workspaceId))
+  );
+  const changed = candidate ? !sameVisit(candidate, storedVisit.identity) : identityRetired;
+  const visit = changed ? { identity: candidate, serial: storedVisit.serial + 1 } : storedVisit;
+  if (changed) setStoredVisit(visit);
+  const visitId = mountId + ':' + visit.serial;
   const access = useWorkspaceWriteCapabilities({
     enabled: baseCurrent() && permissions?.includes('orders.read') === true,
     visitId,
@@ -155,7 +246,7 @@ export function useOrderDirectoryAdmission() {
     member.workspaceId === workspaceId &&
     member.permissions.slice().sort().join(',') === fingerprint;
   const opening =
-    memberMatches && baseCurrent()
+    memberMatches && baseCurrent() && access.isCurrent(member)
       ? JSON.stringify([
           proof?.epoch,
           selection?.generation,
@@ -165,8 +256,34 @@ export function useOrderDirectoryAdmission() {
           memberProofId(member),
         ])
       : null;
+  // Only an authoritative member may establish a private visit. Retain that identity through
+  // temporary authority loss, but never expose its content until a new exact opening is admitted.
+  const [accepted, setAccepted] = useState<{
+    visitId: string;
+    memberId: string;
+    scope: QuickEditScope;
+  } | null>(null);
+  const next =
+    opening && visit.identity && member && permissions
+      ? {
+          visitId,
+          memberId: member.memberId,
+          scope: {
+            userId: visit.identity.userId,
+            workspaceId: visit.identity.workspaceId,
+            permissions,
+          },
+        }
+      : null;
+  if (next && (accepted?.visitId !== next.visitId || accepted.memberId !== next.memberId))
+    setAccepted(next);
+  else if (!next && accepted && accepted.visitId !== visitId) setAccepted(null);
+  const confirmed = next ?? (accepted?.visitId === visitId ? accepted : null);
   return {
     opening,
+    scope: confirmed?.scope ?? null,
+    memberId: confirmed?.memberId ?? null,
+    scopeKey: confirmed ? JSON.stringify([confirmed.visitId, confirmed.memberId]) : null,
     ready: rootCurrent,
     connectionUnavailable: rootCurrent && focus !== null && connectionGeneration === null,
     error: access.error,

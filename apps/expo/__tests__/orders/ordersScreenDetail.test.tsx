@@ -1,5 +1,5 @@
 import { OrderDetailScreen } from '@repo/orders';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Dimensions } from 'react-native';
 
 import OrdersRoute from '@/app/(workspace)/orders';
@@ -121,7 +121,7 @@ describe.each(WIDTHS)('landing-embedded order detail on %s', (_label, width) => 
     expect(lists()).toBe(2);
   });
 
-  it('drops the detail during a readiness outage and ignores its retained handlers', async () => {
+  it('hides the detail during a readiness outage, restores the same selection and ignores retired handlers', async () => {
     const { lists, rerender } = await setup(width);
     await fireEvent.press(await screen.findByRole('button', LIST_ROW));
     const retained = detailProps();
@@ -135,6 +135,10 @@ describe.each(WIDTHS)('landing-embedded order detail on %s', (_label, width) => 
     expect(lists()).toBe(1);
     mockSession = readySession();
     await rerender();
+    await waitFor(() => expect(detailProps().onBack).not.toBe(retained.onBack));
+    await act(async () => retained.onBack?.());
+    expect(lists()).toBe(1);
+    await act(async () => detailProps().onBack?.());
     expect(await screen.findByRole('button', LIST_ROW)).toBeOnTheScreen();
     expect(lists()).toBe(2);
   });
