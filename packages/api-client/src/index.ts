@@ -127,3 +127,5 @@ export { listInboxChannelRoster } from './inboxChannelRoster';
 export * from './actorBoundReceiptHealth';
 
 export * from './actorBoundInvoiceDraft';
+
+export * from './editProductMetadata';
