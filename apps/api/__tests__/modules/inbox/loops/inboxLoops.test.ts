@@ -1,3 +1,4 @@
+import { createShutdown } from '../../../../src/shutdown';
 import { parseEnv } from '../../../../src/env';
 import { isOutboundSenderEnabled } from '../../../../src/env/utils';
 import { createInboxLoops } from '../../../../src/modules/inbox/loops/inboxLoops';
@@ -58,6 +59,46 @@ describe('createInboxLoops', () => {
     expect(loops.start()).toBeUndefined();
     expect(loops.startSender).not.toHaveBeenCalled();
   });
+
+  it.each(['sync', 'async'] as const)(
+    'holds process shutdown until the sender settles despite drain failure (%s)',
+    async (failure) => {
+      let finish!: () => void;
+      const drain = jest.fn(() => {
+        const error = new Error('synthetic private failure');
+        if (failure === 'sync') throw error;
+        return Promise.reject(error);
+      });
+      const sender = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const loops = createInboxLoops({
+        loopsEnabled: true,
+        senderDeps,
+        startDrain: () => drain,
+        startSender: () => sender,
+      });
+      const stop = loops.start()!;
+      const closeClients = jest.fn(async () => undefined);
+      const shutdown = createShutdown(async () => undefined, stop, closeClients);
+      const stopping = shutdown();
+      const observed = jest.fn();
+      void stopping.catch(observed);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(drain).toHaveBeenCalledTimes(1);
+      expect(sender).toHaveBeenCalledTimes(1);
+      expect(stop()).toBe(stop());
+      expect(observed).not.toHaveBeenCalled();
+      expect(closeClients).not.toHaveBeenCalled();
+      finish();
+      await expect(stopping).rejects.toThrow('shutdown_stop_failed');
+      expect(closeClients).not.toHaveBeenCalled();
+      expect(shutdown()).toBe(stopping);
+    }
+  );
 
   it('waits for every loop before shutdown completes', async () => {
     let finished = false;
