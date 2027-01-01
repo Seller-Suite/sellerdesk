@@ -3,6 +3,7 @@ import { Stack, usePathname, useRouter, type Href } from 'expo-router';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { channelConnectionStrings } from '@/channelConnection/strings';
 import { BUSINESS_SETTINGS_STRINGS } from '@/settings/constants';
 import { MEMBERS_COPY } from '@/workspaceMembers/constants';
 
@@ -76,6 +77,7 @@ export function WorkspaceShell() {
                 options={{ title: shellStrings.accountSettingsScreenTitle }}
               />
               <Stack.Screen name="members" options={{ title: MEMBERS_COPY.title }} />
+              <Stack.Screen name="channels" options={{ title: channelConnectionStrings.title }} />
               <Stack.Screen
                 name="business-settings"
                 options={{ title: BUSINESS_SETTINGS_STRINGS.title }}

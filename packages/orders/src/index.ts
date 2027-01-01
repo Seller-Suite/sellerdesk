@@ -10,6 +10,12 @@ export { CreateOrderDraftScreen, type VerifyOrderWrite } from './createOrderDraf
 export { createOrderSubmission } from './createOrderSubmission';
 
 export {
+  createOrderLedgerRecovery,
+  OrderDirectoryOpeningProvider,
+  type OrderLedgerRecovery,
+} from './hooks/ledgerRecovery';
+
+export {
   InvoiceDraftHost,
   type DraftHostProof,
   type InvoiceDraftHostBinding,

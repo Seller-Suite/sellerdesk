@@ -21,23 +21,28 @@ export function ShortcutsPanel({ destinations, onNavigate }: ShortcutsPanelProps
           {OVERVIEW_STRINGS.shortcutsEmpty}
         </Text>
       ) : (
-        destinations.map((destination) => (
-          <Box className="flex-row items-center justify-between gap-3" key={destination.key}>
-            <Box className="min-w-0 flex-1">
-              <Text variant="label">{destination.label}</Text>
-              <Text className="text-muted-foreground" variant="caption">
-                {destination.description}
-              </Text>
+        <>
+          <Text className="text-muted-foreground" variant="bodyCompact">
+            {OVERVIEW_STRINGS.shortcutsQueueNotice}
+          </Text>
+          {destinations.map((destination) => (
+            <Box className="flex-row items-center justify-between gap-3" key={destination.key}>
+              <Box className="min-w-0 flex-1">
+                <Text variant="label">{destination.label}</Text>
+                <Text className="text-muted-foreground" variant="caption">
+                  {destination.description}
+                </Text>
+              </Box>
+              <Button
+                accessibilityLabel={`${OVERVIEW_STRINGS.open} ${destination.label}`}
+                label={OVERVIEW_STRINGS.open}
+                onPress={() => onNavigate(destination.href)}
+                size="sm"
+                variant="secondary"
+              />
             </Box>
-            <Button
-              accessibilityLabel={`${OVERVIEW_STRINGS.open} ${destination.label}`}
-              label={OVERVIEW_STRINGS.open}
-              onPress={() => onNavigate(destination.href)}
-              size="sm"
-              variant="secondary"
-            />
-          </Box>
-        ))
+          ))}
+        </>
       )}
     </Card>
   );

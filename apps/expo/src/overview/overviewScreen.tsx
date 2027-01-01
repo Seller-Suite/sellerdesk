@@ -1,32 +1,32 @@
 import type { Href } from 'expo-router';
 import { useRouter } from 'expo-router';
+import type { ReceiptHealth, WorkspaceWriteCapabilities } from '@repo/contracts';
 import { Box, EmptyState, Screen, Skeleton, Text } from '@repo/ui';
 import { useCallback } from 'react';
 import { useWindowDimensions } from 'react-native';
 
-import { usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
-
 import { AccountPanel } from './components/accountPanel';
+import { AttentionPanel } from './components/attentionPanel';
 import { CapabilitiesPanel } from './components/capabilitiesPanel';
 import { ReadinessPanel } from './components/readinessPanel';
 import { ShortcutsPanel } from './components/shortcutsPanel';
 import { WorkspacePanel } from './components/workspacePanel';
 import { OVERVIEW_STRINGS, OVERVIEW_TWO_COLUMN_MIN_WIDTH } from './constants';
-import { useOverviewReads } from './hooks/useOverviewReads';
-import type { OverviewAccount, OverviewWorkspace } from './types';
+import type { OverviewAccount, OverviewReadState, OverviewWorkspace } from './types';
 import { permittedDestinations } from './utils';
 
 export type OverviewScreenProps = {
   workspace: OverviewWorkspace;
   account: OverviewAccount;
-  scopeKey: string;
-  /** Whether the session and the workspace selection have settled; nothing private is read or shown before. */
   ready: boolean;
-  /** Called once when the server refuses a read or reports different permissions, so the app can refresh its access. */
-  onAccessLost: () => void;
+  refused: boolean;
+  actorCurrent: boolean;
+  capabilities: OverviewReadState<WorkspaceWriteCapabilities>;
+  readiness: OverviewReadState<ReceiptHealth>;
+  readinessAllowed: boolean;
+  isNavigationCurrent: () => boolean;
 };
 
-/** The page frame: a title above the panels, which the caller arranges into one or two columns. */
 function OverviewFrame({ children }: { children: React.ReactNode }) {
   return (
     <Screen testID="overview-screen">
@@ -38,34 +38,29 @@ function OverviewFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * The Overview of one business: its name, timezone and the caller's role from the authorized selection, what the
- * server reports as available now, channel setup readiness for members who may manage channels, and links to the
- * existing screens the caller may open. It shows no sales or performance figures. Until the session and selection
- * settle, and once the visit is refused, no business data is shown. Two columns at tablet width and above.
- */
+/** Presentation only. The actual route supplies the current root/member/read proof. */
 export function OverviewScreen({
   workspace,
   account,
-  scopeKey,
   ready,
-  onAccessLost,
+  refused,
+  actorCurrent,
+  capabilities,
+  readiness,
+  readinessAllowed,
+  isNavigationCurrent,
 }: OverviewScreenProps) {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isWide = width >= OVERVIEW_TWO_COLUMN_MIN_WIDTH;
-  const visit = usePrivateReadVisit(onAccessLost);
-  const { capabilities, readiness, readinessAllowed, accessChanged } = useOverviewReads({
-    scopeKey,
-    workspaceId: workspace.id,
-    permissions: workspace.permissions,
-    ready,
-    visit,
-  });
-  // Opens one of the existing screens the Overview listed.
-  const navigate = useCallback((href: Href) => router.push(href), [router]);
+  const navigate = useCallback(
+    (href: Href) => {
+      if (isNavigationCurrent()) router.push(href);
+    },
+    [router, isNavigationCurrent]
+  );
 
-  if (!ready) {
+  if (!ready)
     return (
       <OverviewFrame>
         <Box
@@ -81,9 +76,8 @@ export function OverviewScreen({
         </Box>
       </OverviewFrame>
     );
-  }
 
-  if (visit.refused || accessChanged) {
+  if (refused)
     return (
       <OverviewFrame>
         <EmptyState
@@ -94,27 +88,29 @@ export function OverviewScreen({
         <AccountPanel account={account} />
       </OverviewFrame>
     );
-  }
 
-  const workspacePanel = <WorkspacePanel workspace={workspace} />;
-  const shortcutsPanel = (
+  const workspacePanel = actorCurrent ? <WorkspacePanel workspace={workspace} /> : null;
+  const shortcutsPanel = actorCurrent ? (
     <ShortcutsPanel
       destinations={permittedDestinations(workspace.permissions)}
       onNavigate={navigate}
     />
-  );
+  ) : null;
   const capabilitiesPanel = <CapabilitiesPanel state={capabilities} />;
   const readinessPanel = (
     <ReadinessPanel allowed={readinessAllowed} state={readiness} timezone={workspace.timezone} />
   );
+  const attentionPanel = (
+    <AttentionPanel allowed={readinessAllowed} state={readiness} timezone={workspace.timezone} />
+  );
   const accountPanel = <AccountPanel account={account} />;
-
-  if (isWide) {
-    return (
-      <OverviewFrame>
+  return (
+    <OverviewFrame>
+      {isWide ? (
         <Box className="flex-row items-start gap-6" testID="overview-layout-wide">
           <Box className="min-w-0 flex-1 gap-6">
             {workspacePanel}
+            {attentionPanel}
             {capabilitiesPanel}
             {readinessPanel}
           </Box>
@@ -123,19 +119,16 @@ export function OverviewScreen({
             {accountPanel}
           </Box>
         </Box>
-      </OverviewFrame>
-    );
-  }
-
-  return (
-    <OverviewFrame>
-      <Box className="gap-6" testID="overview-layout-narrow">
-        {workspacePanel}
-        {shortcutsPanel}
-        {capabilitiesPanel}
-        {readinessPanel}
-        {accountPanel}
-      </Box>
+      ) : (
+        <Box className="gap-6" testID="overview-layout-narrow">
+          {workspacePanel}
+          {attentionPanel}
+          {shortcutsPanel}
+          {capabilitiesPanel}
+          {readinessPanel}
+          {accountPanel}
+        </Box>
+      )}
     </OverviewFrame>
   );
 }

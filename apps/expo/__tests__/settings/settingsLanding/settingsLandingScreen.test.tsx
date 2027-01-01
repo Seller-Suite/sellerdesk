@@ -205,7 +205,7 @@ describe('SettingsLandingScreen states', () => {
 
   it('removes every link at once when the session starts refetching', async () => {
     const view = await renderLanding();
-    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(screen.getAllByRole('button')).toHaveLength(4);
     mockSession = settledSession({ isRefetching: true });
     await view.rerender(landing());
     expect(screen.queryByRole('button')).toBeNull();
@@ -236,6 +236,7 @@ describe('SettingsLandingScreen entries', () => {
     const expectations: [RegExp, string][] = [
       [/^Business settings,/, '/business-settings'],
       [/^Team,/, '/members'],
+      [/^Channels,/, '/channels'],
       [/^Account,/, '/account-settings'],
     ];
     for (const [name, href] of expectations) {
@@ -243,7 +244,7 @@ describe('SettingsLandingScreen entries', () => {
       expect(mockPush).toHaveBeenLastCalledWith(href);
       await view.rerender(landing());
     }
-    expect(mockPush).toHaveBeenCalledTimes(3);
+    expect(mockPush).toHaveBeenCalledTimes(4);
   });
 
   it.each([WorkspaceRole.MODERATOR, WorkspaceRole.AGENT])(

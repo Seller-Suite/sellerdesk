@@ -1,3 +1,4 @@
+import type { ApiClient } from '@repo/api-client';
 import type { Permission } from '@repo/contracts';
 
 export type OrderDetailScope = {
@@ -11,6 +12,12 @@ export type GuardedOrderDetailProps = {
   orderId: string;
   /** True only while the instance that owns this detail is mounted and its visit is current. */
   isLive: () => boolean;
+  /** Embedded directory supplies root authority only for the independently guarded invoice read. */
+  invoiceAuthority?: {
+    client: ApiClient;
+    memberId: string;
+    sameVisit: () => boolean;
+  };
   onBack: () => void;
   onAccessLost: () => void;
 };

@@ -9,6 +9,7 @@ import {
   paymentHistoryResponseSchema,
   stockHistoryResponseSchema,
   WorkspaceRole,
+  workspaceWriteCapabilitiesSchema,
   type Permission,
   type WorkspaceListItem,
 } from '@repo/contracts';
@@ -18,6 +19,8 @@ import { within } from '@testing-library/react-native';
 import { useLayoutEffect, useState, type PropsWithChildren } from 'react';
 
 import { WorkspaceProvider } from '@/shell/workspaceContext';
+import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
+import { createRootSessionProofFixture } from './rootSessionProofFixture';
 
 import { createMemoryStorage, createTestQueryClient } from './shellTestProviders';
 
@@ -191,6 +194,7 @@ export function createSyntheticApi() {
     variants: [inStockVariant, outOfStockVariant] as (typeof inStockVariant)[],
     movements: [stockMovement] as (typeof stockMovement)[],
     unexpected: [] as string[],
+    orderMemberships: null as readonly WorkspaceListItem[] | null,
   };
 
   /** Answers one synthetic request, validating each fixture with the contract the real client parses it with. */
@@ -199,6 +203,27 @@ export function createSyntheticApi() {
     const route = rest.join('/');
     const custom = state.override?.({ workspaceId, route, url });
     if (custom) return custom;
+    if (
+      api === 'api' &&
+      workspaces === 'workspaces' &&
+      route === 'write-capabilities' &&
+      state.orderMemberships
+    ) {
+      const membership = state.orderMemberships.find((item) => item.id === workspaceId);
+      return membership
+        ? Response.json(
+            workspaceWriteCapabilitiesSchema.parse({
+              workspaceId,
+              memberId: MEMBER,
+              permissions: membership.permissions,
+              currency: 'INR',
+              canCreateOrder: false,
+              canCreateProduct: false,
+              canAdjustStock: false,
+            })
+          )
+        : Response.json({}, { status: 404 });
+    }
     if (api === 'api' && workspaces === 'workspaces' && workspaceId === ACME) {
       if (route === 'orders') {
         return Response.json(
@@ -276,7 +301,12 @@ export type SyntheticApi = ReturnType<typeof createSyntheticApi>;
 export type SessionControls = { setWorkspaces: (next: readonly WorkspaceListItem[]) => void };
 
 /** The real workspace provider, query client and typed transport that the app stack gives every workspace route. */
-export function createSessionHarness(api: SyntheticApi, permissions: Permission[]) {
+export function createSessionHarness(
+  api: SyntheticApi,
+  permissions: Permission[],
+  ordersAuthority?: { read: () => unknown; sessionId: () => string | undefined }
+) {
+  const root = ordersAuthority ? createRootSessionProofFixture(ordersAuthority.read) : null;
   const queryClient: QueryClient = createTestQueryClient();
   const { storage } = createMemoryStorage();
   const themeStorage = { read: () => 'light' as const, write: jest.fn() };
@@ -286,15 +316,33 @@ export function createSessionHarness(api: SyntheticApi, permissions: Permission[
   function SessionWrapper({ children }: PropsWithChildren) {
     const [workspaces, setWorkspaces] = useState(() => buildWorkspaces(permissions));
     useLayoutEffect(() => {
-      controls.setWorkspaces = setWorkspaces;
+      controls.setWorkspaces = (next) => {
+        if (ordersAuthority) api.state.orderMemberships = next;
+        setWorkspaces(next);
+      };
     }, []);
+    if (ordersAuthority) api.state.orderMemberships = workspaces;
+    const workspace = (
+      <WorkspaceProvider storage={storage} userId="TEST-ONLY user" workspaces={workspaces}>
+        {children}
+      </WorkspaceProvider>
+    );
     return (
       <ThemeModeProvider storage={themeStorage}>
         <QueryClientProvider client={queryClient}>
           <ApiClientProvider client={api.transport}>
-            <WorkspaceProvider storage={storage} userId="TEST-ONLY user" workspaces={workspaces}>
-              {children}
-            </WorkspaceProvider>
+            {root && ordersAuthority ? (
+              <root.Wrapper>
+                <WorkspaceSelectionHostProvider
+                  sessionId={ordersAuthority.sessionId()}
+                  client={api.transport}
+                >
+                  {workspace}
+                </WorkspaceSelectionHostProvider>
+              </root.Wrapper>
+            ) : (
+              workspace
+            )}
           </ApiClientProvider>
         </QueryClientProvider>
       </ThemeModeProvider>

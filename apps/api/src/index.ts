@@ -53,6 +53,7 @@ import { metaNative } from './modules/integrations/metaNative/metaWebhookVerifie
 import { startDrain } from './modules/inbox/loops/webhookDrain';
 import { createInboxLoops } from './modules/inbox/loops/inboxLoops';
 import {
+  createActorBoundReceiptHealthRoutes,
   createReceiptHealthRoutes,
   readReceiptHealth,
   readinessConfigFromEnv,
@@ -180,6 +181,12 @@ const receiptHealthRoutes = createReceiptHealthRoutes({
   findMembership: workspaceDependencies.findMembership,
   readReceiptHealth: (actor) => readReceiptHealth(db, actor, readinessConfigFromEnv(env)),
 });
+// Actor-bound readiness uses the same aggregate reader and permission; POST is read-only.
+const actorBoundReceiptHealthRoutes = createActorBoundReceiptHealthRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  readReceiptHealth: (actor) => readReceiptHealth(db, actor, readinessConfigFromEnv(env)),
+});
 const orderCustomerRoutes = createOrderCustomerRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
@@ -299,6 +306,7 @@ const app = createApp({
   inboxRoutes,
   templateChooserRoutes,
   receiptHealthRoutes,
+  actorBoundReceiptHealthRoutes,
   productRoutes,
   workspaceRoutes,
   businessSettingsRoutes,

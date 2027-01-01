@@ -495,7 +495,7 @@ describe.each([
 
     // The actual landing obtains one canonical no-store membership proof; the destinations do not load until opened.
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
-    expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
+    expect(rowTitles()).toEqual(['Business settings', 'Team', 'Channels', 'Account']);
     expect(screen.getByTestId('plan-comparison')).toBeOnTheScreen();
     expectOnlyMembershipReads();
 
@@ -549,7 +549,7 @@ describe.each([
 
   it('follows the business: switching owner to agent drops Business settings and reads only membership proof', async () => {
     await openJourney('/settings');
-    expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
+    expect(rowTitles()).toEqual(['Business settings', 'Team', 'Channels', 'Account']);
 
     await hostPress('switch to Globex');
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Globex'))).toBeOnTheScreen();
@@ -559,7 +559,7 @@ describe.each([
 
     await hostPress('switch to Acme');
     expect(await screen.findByText(LANDING_COPY.subtitleFor('Acme'))).toBeOnTheScreen();
-    expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
+    expect(rowTitles()).toEqual(['Business settings', 'Team', 'Channels', 'Account']);
     expect(screen.queryByText(LANDING_COPY.hiddenNotice)).toBeNull();
     expectOnlyMembershipReads();
     expect(server.requestsTo(GLOBEX, 'write-capabilities')).toHaveLength(1);
@@ -605,19 +605,21 @@ describe.each([
     'hides every link while the session is %s, and offers them again once it settles',
     async (_name, bad) => {
       await openJourney('/settings');
-      expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']);
+      expect(rowTitles()).toEqual(['Business settings', 'Team', 'Channels', 'Account']);
 
       mockSession = bad();
       await hostPress('refresh');
       expect(
-        screen.queryByRole('button', { name: /^(Business settings|Team|Account),/ })
+        screen.queryByRole('button', { name: /^(Business settings|Team|Channels|Account),/ })
       ).toBeNull();
       expect(screen.queryByTestId('plan-comparison')).toBeNull();
       expect(screen.queryByTestId('settings-entries')).toBeNull();
 
       mockSession = buildSession();
       await hostPress('refresh');
-      await waitFor(() => expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']));
+      await waitFor(() =>
+        expect(rowTitles()).toEqual(['Business settings', 'Team', 'Channels', 'Account'])
+      );
       expectOnlyMembershipReads();
     }
   );
@@ -667,7 +669,9 @@ describe.each([
 
       mockSession = buildSession();
       await hostPress('refresh');
-      await waitFor(() => expect(rowTitles()).toEqual(['Business settings', 'Team', 'Account']));
+      await waitFor(() =>
+        expect(rowTitles()).toEqual(['Business settings', 'Team', 'Channels', 'Account'])
+      );
       staleTeam();
       expect(navigated).toEqual([]);
       expectOnlyMembershipReads();
@@ -731,8 +735,8 @@ describe.each([
   });
 
   describe.each([
-    [WorkspaceRole.OWNER, ['Business settings', 'Team', 'Account'], true],
-    [WorkspaceRole.ADMIN, ['Business settings', 'Team', 'Account'], true],
+    [WorkspaceRole.OWNER, ['Business settings', 'Team', 'Channels', 'Account'], true],
+    [WorkspaceRole.ADMIN, ['Business settings', 'Team', 'Channels', 'Account'], true],
     [WorkspaceRole.MODERATOR, ['Team', 'Account'], false],
     [WorkspaceRole.AGENT, ['Team', 'Account'], false],
   ])('as %s', (role, titles, mayOpenBusinessSettings) => {

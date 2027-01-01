@@ -6,7 +6,11 @@ import { Button, LoadingScreen, Screen, Text, ThemeModeProvider, useThemeMode } 
 import { Platform, View } from 'react-native';
 
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
-import { ApiClientProvider, createApiClient } from '@repo/api-client';
+import {
+  ApiClientProvider,
+  createActorBoundReceiptHealthClient,
+  createApiClient,
+} from '@repo/api-client';
 import { useFonts } from 'expo-font';
 import { useQueryClient } from '@tanstack/react-query';
 import { ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
@@ -22,6 +26,7 @@ import {
 } from 'react';
 
 import { AuthShell } from '@/auth/authShell';
+import { ReceiptHealthClientProvider } from '@/channelConnection/receiptHealthClientContext';
 import {
   asRootSessionAtom,
   createRootSessionAuthority,
@@ -230,18 +235,18 @@ function RootSessionRoutes({
       opening.identityEpoch === confirmed.identityEpoch &&
       sameSessionAuthority(opening.authority, confirmed.authority);
     const apiUrl = resolveApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__);
-    const client = createApiClient(apiUrl, {
-      auth: {
-        usesBrowserCookies: Platform.OS === 'web',
-        getCookie: () => authClient.getCookie(),
-        captureRequestCurrent: () => {
-          const opening = store.getSnapshot();
-          return () => isProofCurrent(opening);
-        },
-        captureUnauthorized: () =>
-          isProofCurrent(store.getSnapshot()) ? captureRegisteredSessionRecheck() : undefined,
+    const auth = {
+      usesBrowserCookies: Platform.OS === 'web',
+      getCookie: () => authClient.getCookie(),
+      captureRequestCurrent: () => {
+        const opening = store.getSnapshot();
+        return () => isProofCurrent(opening);
       },
-    });
+      captureUnauthorized: () =>
+        isProofCurrent(store.getSnapshot()) ? captureRegisteredSessionRecheck() : undefined,
+    };
+    const client = createApiClient(apiUrl, { auth });
+    const receiptHealthClient = createActorBoundReceiptHealthClient(apiUrl, { auth });
     // Native connection evidence belongs to this settled identity/provider lifetime.
     // Guests keep the existing auth flow, including an offline sign-out transition.
     const connectivity =
@@ -250,6 +255,7 @@ function RootSessionRoutes({
         : undefined;
     return {
       client,
+      receiptHealthClient,
       connectivity,
       isProofCurrent,
       activate: () => {
@@ -286,28 +292,30 @@ function RootSessionRoutes({
     <QueryProvider userId={signedIn?.userId} connectivity={binding.connectivity}>
       <RetireSessionCache />
       <ApiClientProvider client={binding.client}>
-        <ThemeProvider value={getNavigationTheme(mode)}>
-          <RootSessionDispatchProvider proof={activeProof} isCurrent={binding.isProofCurrent}>
-            <WorkspaceSelectionHostProvider
-              client={binding.client}
-              isSettled={activeProof !== undefined}
-              sessionId={signedIn?.sessionId}
-            >
-              <View
-                testID="root-session-route-boundary"
-                className="flex-1"
-                style={privateCovered ? { display: 'none' } : undefined}
-                pointerEvents={privateCovered ? 'none' : 'auto'}
-                accessibilityElementsHidden={privateCovered}
-                importantForAccessibility={privateCovered ? 'no-hide-descendants' : 'auto'}
+        <ReceiptHealthClientProvider client={binding.receiptHealthClient}>
+          <ThemeProvider value={getNavigationTheme(mode)}>
+            <RootSessionDispatchProvider proof={activeProof} isCurrent={binding.isProofCurrent}>
+              <WorkspaceSelectionHostProvider
+                client={binding.client}
+                isSettled={activeProof !== undefined}
+                sessionId={signedIn?.sessionId}
               >
-                <WorkspaceStack access={access} userId={signedIn?.userId} />
-              </View>
-              {privateCovered ? cover : null}
-            </WorkspaceSelectionHostProvider>
-          </RootSessionDispatchProvider>
-        </ThemeProvider>
-        <ThemedStatusBar />
+                <View
+                  testID="root-session-route-boundary"
+                  className="flex-1"
+                  style={privateCovered ? { display: 'none' } : undefined}
+                  pointerEvents={privateCovered ? 'none' : 'auto'}
+                  accessibilityElementsHidden={privateCovered}
+                  importantForAccessibility={privateCovered ? 'no-hide-descendants' : 'auto'}
+                >
+                  <WorkspaceStack access={access} userId={signedIn?.userId} />
+                </View>
+                {privateCovered ? cover : null}
+              </WorkspaceSelectionHostProvider>
+            </RootSessionDispatchProvider>
+          </ThemeProvider>
+          <ThemedStatusBar />
+        </ReceiptHealthClientProvider>
       </ApiClientProvider>
     </QueryProvider>
   );

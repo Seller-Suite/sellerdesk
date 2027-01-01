@@ -1,47 +1,66 @@
 import { useLayoutEffect } from 'react';
 
 type FocusCleanup = void | (() => void);
+type FocusRegistration = {
+  effect: () => FocusCleanup;
+  cleanup: FocusCleanup;
+  active: boolean;
+};
 
 /** Every push the mounted Customers route sent to the router; the synthetic router never navigates anywhere. */
 export const routerPush = jest.fn();
 
 const routerApi = { push: routerPush, replace: jest.fn(), back: jest.fn(), navigate: jest.fn() };
-let runFocusEffect: (() => FocusCleanup) | undefined;
-let focusCleanup: FocusCleanup;
-let mountsFocused = true;
+const registrations = new Set<FocusRegistration>();
+let routeFocused = true;
 
-/** The `expo-router` surface the Customers route uses: a stable router and a focus effect the test can blur and refocus. */
+function start(registration: FocusRegistration) {
+  if (registration.active) return;
+  registration.active = true;
+  registration.cleanup = registration.effect();
+}
+function stop(registration: FocusRegistration) {
+  if (!registration.active) return;
+  registration.active = false;
+  if (typeof registration.cleanup === 'function') registration.cleanup();
+  registration.cleanup = undefined;
+}
+
+/** A stable router with independent focus listeners; nested order/invoice hooks must not replace each other. */
 export const expoRouterModule = {
   useRouter: () => routerApi,
   useFocusEffect: (effect: () => FocusCleanup) =>
     useLayoutEffect(() => {
-      runFocusEffect = effect;
-      focusCleanup = mountsFocused ? effect() : undefined;
+      const registration: FocusRegistration = { effect, cleanup: undefined, active: false };
+      registrations.add(registration);
+      if (routeFocused) start(registration);
       return () => {
-        if (typeof focusCleanup === 'function') focusCleanup();
-        focusCleanup = undefined;
+        stop(registration);
+        registrations.delete(registration);
       };
     }, [effect]),
 };
 
-/** Stacks another screen on top of the route, as Expo Router does when an order opens; wrap the call in act. */
+/** Stacks another screen on top of the route; every registered focus listener is retired. Wrap in act. */
 export function blurRoute() {
-  if (typeof focusCleanup === 'function') focusCleanup();
-  focusCleanup = undefined;
+  routeFocused = false;
+  for (const registration of [...registrations]) stop(registration);
 }
 
-/** Returns to the route (the order detail was closed); wrap the call in act. */
+/** Returns to the route, publishing a fresh focus receipt for each mounted listener. Wrap in act. */
 export function focusRoute() {
-  focusCleanup = runFocusEffect?.();
+  routeFocused = true;
+  for (const registration of [...registrations]) start(registration);
 }
 
-/** Makes the next mounted route start behind another screen: its focus effect does not run until `focusRoute`. */
+/** Makes the next mounted route start behind another screen, until focusRoute is called. */
 export function mountRouteUnfocused() {
-  mountsFocused = false;
+  routeFocused = false;
 }
 
-/** Clears recorded pushes and the unfocused-mount setting between tests. */
+/** Clears recorded pushes and restores the initial focus state between tests. */
 export function resetRouterMock() {
   routerPush.mockReset();
-  mountsFocused = true;
+  registrations.clear();
+  routeFocused = true;
 }

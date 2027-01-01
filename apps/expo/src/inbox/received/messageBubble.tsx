@@ -1,6 +1,7 @@
 import { Text } from '@repo/ui';
 import { View } from 'react-native';
 
+import { deliveryPresentation } from './deliveryPresentation';
 import { receivedStrings } from './strings';
 import type { TimelineEntry } from './types';
 import { describeMessageKind, formatMessageTime } from './utils';
@@ -25,7 +26,7 @@ export function MessageBubble({ entry, timeZone }: MessageBubbleProps) {
   const body = message.isDeleted
     ? receivedStrings.deletedMessage
     : message.content || describeMessageKind(message.kind);
-  const failed = message.deliveryStatus === 'failed';
+  const delivery = deliveryPresentation(message);
   return (
     <View
       className={`max-w-md gap-1 rounded-lg px-3 py-2 ${isOutgoing ? 'self-end bg-accent' : 'self-start border border-border bg-card'}`}
@@ -44,12 +45,17 @@ export function MessageBubble({ entry, timeZone }: MessageBubbleProps) {
           {receivedStrings.truncatedMessage}
         </Text>
       ) : null}
+      {delivery.map(({ label, warning }) => (
+        <Text
+          accessibilityRole={warning ? 'alert' : undefined}
+          className={warning ? 'text-destructive' : 'text-muted-foreground'}
+          key={label}
+          variant="caption"
+        >
+          {label}
+        </Text>
+      ))}
       <View className="flex-row items-center justify-end gap-2">
-        {failed ? (
-          <Text accessibilityRole="alert" className="text-destructive" variant="caption">
-            {receivedStrings.deliveryFailed}
-          </Text>
-        ) : null}
         <Text className="text-muted-foreground" variant="caption">
           {formatMessageTime(message.providerCreatedAt, timeZone)}
         </Text>

@@ -71,6 +71,8 @@ export function ReadinessPanel({ allowed, state, timezone }: ReadinessPanelProps
         </Text>
       </>
     );
+  } else if (state.kind === 'unavailable') {
+    body = <Banner tone="info">{OVERVIEW_STRINGS.readinessUnverified}</Banner>;
   } else if (state.kind === 'error') {
     body = <PanelError onRetry={state.retry} subject={OVERVIEW_STRINGS.readinessHeading} />;
   } else if (state.kind === 'offline') {
