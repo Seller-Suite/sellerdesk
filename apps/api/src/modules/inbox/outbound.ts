@@ -9,6 +9,7 @@ import {
   type Database,
 } from '@repo/database';
 import { and, eq, sql } from 'drizzle-orm';
+import type { AdmissionBudget } from './admissionBudget';
 import { canonicalPayload, hashMatches } from './canonical';
 import { InboxError } from './errors';
 import { delivery, submit } from './messages';
@@ -110,9 +111,12 @@ export async function sendMessage(
   workspaceId: string,
   db: Database,
   input: Send,
-  providerSends: boolean
+  providerSends: boolean,
+  admission?: AdmissionBudget
 ) {
-  const { message, replayed } = await submit(workspaceId, db, input, providerSends);
+  const { message, replayed } = await (admission
+    ? submit(workspaceId, db, input, providerSends, admission)
+    : submit(workspaceId, db, input, providerSends));
   // A retry is offered only when a sender runs and the replay window is still open after the reads.
   const eligible = replayed && providerSends && (await retryEligible(workspaceId, db, message));
   const expired = message.replayExpiresAt !== null && message.replayExpiresAt <= new Date();
@@ -139,7 +143,8 @@ export function retryMessage(
   workspaceId: string,
   db: Database,
   input: RetryInput,
-  providerSends: boolean
+  providerSends: boolean,
+  admission?: AdmissionBudget
 ) {
   return db.transaction(async (tx) => {
     if (!providerSends) throw new Error('service_unavailable');
@@ -229,6 +234,7 @@ export function retryMessage(
     if (failure === 'validation_failed')
       throw new InboxError('validation_failed', { recipient: 'blocked' });
     if (failure) throw new Error(failure);
+    if (admission) await admission(workspaceId, input.memberId);
     await tx
       .update(outbox)
       .set({
@@ -258,10 +264,17 @@ export function retryMessage(
 }
 
 // Bind the send and retry operations to whether a sender is configured to deliver them.
-export function createOutbound(providerSends: boolean): OutboundService {
+// Production startup always supplies admission; the optional dependency preserves the
+// existing isolated domain-test factory without a Redis server.
+export function createOutbound(
+  providerSends: boolean,
+  admission?: AdmissionBudget
+): OutboundService {
   return {
     providerSends,
-    sendMessage: (workspaceId, db, input) => sendMessage(workspaceId, db, input, providerSends),
-    retryMessage: (workspaceId, db, input) => retryMessage(workspaceId, db, input, providerSends),
+    sendMessage: (workspaceId, db, input) =>
+      sendMessage(workspaceId, db, input, providerSends, admission),
+    retryMessage: (workspaceId, db, input) =>
+      retryMessage(workspaceId, db, input, providerSends, admission),
   };
 }
