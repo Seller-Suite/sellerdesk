@@ -24,6 +24,8 @@ export type MembersScreenProps = {
   /** False while the session or workspace selection is not settled; nothing private is shown or sent then. */
   ready: boolean;
   opening: MemberOpening | null;
+  /** Actual native Team is read-only, regardless of a synthetic positive server write gate. */
+  readOnly?: boolean;
   authorityError?: ReactNode;
   /** Called after the signed-in member leaves, so the host can switch workspace; the screen cannot decide where to go next. */
   onLeftWorkspace?: () => void;
@@ -105,6 +107,7 @@ export function MembersScreen({
   scopeKey,
   ready,
   opening,
+  readOnly = false,
   authorityError,
   onLeftWorkspace,
 }: MembersScreenProps) {
@@ -118,7 +121,8 @@ export function MembersScreen({
     setPending(null);
     setDialogError(null);
     setNotice(null);
-    void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    if (opening?.isCurrent())
+      void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
   });
   const roster = useMemberManagement({ scopeKey, workspaceId, ready, visit, opening });
   const { query } = roster;
@@ -136,6 +140,7 @@ export function MembersScreen({
   function mayDispatch(action: PendingMemberAction) {
     const row = query.data?.members.find((candidate) => candidate === action.member);
     return Boolean(
+      !readOnly &&
       roster.current() &&
       query.data?.writesEnabled &&
       row &&
@@ -161,7 +166,7 @@ export function MembersScreen({
   });
 
   // A temporary readiness outage keeps the latch but lets no confirmation outlive the access it was opened under.
-  if (!ready && pending) setPending(null);
+  if ((!ready || readOnly) && pending) setPending(null);
 
   /** Opens the confirmation for a role change; nothing is sent until the seller confirms. */
   function askToChangeRole(member: ManagedMember, role: WorkspaceRole) {
@@ -250,15 +255,7 @@ export function MembersScreen({
   }
 
   // Only a settled, successful roster of a ready visit is shown: while loading, reloading or after a failed reload no names remain.
-  const data =
-    ready &&
-    opening &&
-    roster.online &&
-    query.isSuccess &&
-    query.fetchStatus === 'idle' &&
-    !visit.refused
-      ? query.data
-      : undefined;
+  const data = ready && opening && roster.visible && !visit.refused ? query.data : undefined;
   // A confirmation opened from an earlier roster cannot outlive it.
   if (!data && pending) setPending(null);
   const hasLoadFailed = ready && !data && query.isError;
@@ -290,7 +287,7 @@ export function MembersScreen({
                 if (!roster.mayRetry()) return;
                 // The button disappears while the list reloads, so focus moves to the heading first.
                 focusStepHeading(headingRef.current, MEMBERS_COPY.loadingLabel);
-                if (roster.mayRetry()) void query.refetch();
+                roster.retry();
               }}
               variant="secondary"
             />
@@ -302,7 +299,8 @@ export function MembersScreen({
     );
   }
 
-  const { members, writesEnabled } = data;
+  const { members } = data;
+  const writesEnabled = !readOnly && data.writesEnabled;
   const dialog = pending ? describePendingAction(pending) : null;
   const isBusy = change.isPending;
 

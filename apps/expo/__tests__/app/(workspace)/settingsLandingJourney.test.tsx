@@ -18,7 +18,7 @@ import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { useLayoutEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions, Platform, Pressable, Text } from 'react-native';
+import { AppState, Dimensions, Platform, Pressable, Text } from 'react-native';
 
 import AccountSettingsRoute from '@/app/(workspace)/account-settings';
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
@@ -52,7 +52,9 @@ jest.mock('@repo/ui', () => {
 
 // The router stand-in records each push and hands it to the test host, which mounts the matching real route.
 let mockNavigate: (href: string) => void = () => undefined;
+const mockNavigation = { isFocused: () => true, addListener: () => () => undefined };
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockNavigation,
   useFocusEffect: (effect: () => void | (() => void)) =>
     jest.requireActual('react').useLayoutEffect(effect, [effect]),
   useRouter: () => ({
@@ -380,8 +382,18 @@ async function openJourney(
   initialWorkspaces = buildWorkspaces(role);
   server.setWorkspaces(initialWorkspaces);
   rootSession = createRootSessionProofFixture(() => mockSession);
-  if (!withWebMembership) platformOverride = jest.replaceProperty(Platform, 'OS', 'android');
-  else browser = installFakeBrowser();
+  if (!withWebMembership) {
+    platformOverride = jest.replaceProperty(Platform, 'OS', 'android');
+    // This is the foreground Account-only fallback, not a background private route.
+    AppState.currentState = 'active';
+  } else {
+    browser = installFakeBrowser();
+    Object.assign(document, { visibilityState: 'visible', hasFocus: () => true });
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+  }
   const mounted = await render(<JourneyHost initial={initial} navigated={navigated} />, {
     wrapper: RootedSessionWrapper,
   });
@@ -426,6 +438,8 @@ function expectOnlyMembershipReads() {
   for (const [, init] of server.fetchMock.mock.calls) expect(init?.cache).toBe('no-store');
 }
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+const originalWindow = (globalThis as { window?: unknown }).window;
+const originalAppState = AppState.currentState;
 let browser: ReturnType<typeof installFakeBrowser> | undefined;
 let platformOverride: { restore(): void } | undefined;
 const windowBefore = Dimensions.get('window');
@@ -448,6 +462,8 @@ beforeEach(() => {
 afterEach(() => {
   browser?.restore();
   platformOverride?.restore();
+  AppState.currentState = originalAppState;
+  (globalThis as { window?: unknown }).window = originalWindow;
   if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
   else Reflect.deleteProperty(globalThis, 'navigator');
   onlineManager.setOnline(true);
