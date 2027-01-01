@@ -59,3 +59,5 @@ export type { InboxAttachmentsAppType } from './modules/inboxAttachments/routes'
 export type { ActorBoundReceiptHealthAppType } from './modules/inbox/readiness/actorBoundRoutes';
 
 export type { ActorBoundInvoiceDraftAppType } from './modules/orders/invoiceDraftRoutes';
+
+export type { CustomerTagsAppType } from './modules/customerTags/routes';
