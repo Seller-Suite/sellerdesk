@@ -17,14 +17,19 @@ type ConversationRowProps = {
   onOpen: (conversationId: string) => void;
 };
 
-// One conversation: channel, name, last message, time and an unread badge. The phone number is masked here, never shown in full.
+// One conversation: channel, name, last message, time, an unread badge and a text Needs action marker. The phone number is masked here, never shown in full.
 export function ConversationRow({ item, selected, now, timeZone, onOpen }: ConversationRowProps) {
   const name = resolveConversationName(item);
   const preview = resolveConversationPreview(item);
   const unread = item.unreadCount > 0;
   return (
     <Pressable
-      accessibilityLabel={receivedStrings.conversationLabel(name, preview, item.unreadCount)}
+      accessibilityLabel={receivedStrings.conversationLabel(
+        name,
+        preview,
+        item.unreadCount,
+        item.needsAction
+      )}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       className={`min-h-16 flex-row items-center gap-3 border-b border-border px-3 py-3 ${selected ? 'bg-accent' : 'bg-card'}`}
@@ -61,6 +66,15 @@ export function ConversationRow({ item, selected, now, timeZone, onOpen }: Conve
             count={item.unreadCount}
           />
         </View>
+        {item.needsAction ? (
+          <Text
+            className="self-start rounded-full bg-warning-subtle px-2 text-warning"
+            testID={`conversation-needs-action-${item.id}`}
+            variant="caption"
+          >
+            {receivedStrings.needsAction}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );

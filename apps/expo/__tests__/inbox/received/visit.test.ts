@@ -16,6 +16,7 @@ describe('error classification', () => {
     [new ApiError(401, 'unauthorized', 'x'), true, false],
     [new ApiError(403, 'forbidden', 'x'), true, false],
     [new ApiError(404, 'workspace_not_found', 'x'), true, false],
+    [new ApiError(404, 'unknown_error', 'body stripped'), true, false],
     [new ApiError(404, 'conversation_not_found', 'x'), false, true],
     [new ApiError(404, 'not_found', 'x'), false, true],
     [new ApiError(500, 'internal_error', 'x'), false, false],

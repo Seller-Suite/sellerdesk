@@ -1,3 +1,4 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import { InboxHome } from '@/inbox/inboxHome';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -30,10 +31,23 @@ let mockSessionPending = false;
 let mockSessionRefetching = false;
 let mockSessionError: Error | null = null;
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => jest.requireMock('@repo/api-client').useApiClient(),
+});
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockAuthority.selectionProof,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
@@ -56,7 +70,10 @@ jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockFake.client,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useNavigation: () => mockAuthority.navigation,
+}));
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
@@ -324,6 +341,7 @@ describe('automatic mark-read', () => {
 
   it('does not mark read without the reply permission', async () => {
     mockWorkspace = { id: WORKSPACE_A, timezone: 'Asia/Kolkata', permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
     const { first } = seedWorkspace();
     await render(<InboxHome />, { wrapper: Wrapper });
     await openFirstThread(first.id);
@@ -336,12 +354,14 @@ describe('automatic mark-read', () => {
     setAppState('background');
     const { first } = seedWorkspace();
     await render(<InboxHome />, { wrapper: Wrapper });
-    await openFirstThread(first.id);
     await act(async () => {});
     expect(mockFake.callsOf('read')).toHaveLength(0);
+    expect(mockFake.callsOf('list')).toHaveLength(0);
+    expect(screen.queryByTestId(`conversation-row-${first.id}`)).toBeNull();
 
     setAppState('active');
     await act(async () => appStateHandlers.forEach((handler) => handler('active')));
+    await openFirstThread(first.id);
     await waitFor(() => expect(mockFake.callsOf('read')).toHaveLength(1));
   });
 
@@ -447,6 +467,7 @@ describe('the visit follows who is reading', () => {
     await waitFor(() => expect(mockFake.callsOf('read')).toHaveLength(1));
 
     mockWorkspace = { id: WORKSPACE_A, timezone: 'Asia/Kolkata', permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
     await rerender(<InboxHome />);
     await act(async () => {});
 

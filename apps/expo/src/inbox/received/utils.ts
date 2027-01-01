@@ -136,3 +136,15 @@ export function canAutoMarkRead(state: AutoMarkReadState): boolean {
     state.newestMessageId !== state.markedThroughMessageId
   );
 }
+
+// Tells whether the server's answer about this session names the workspace the seller selected and grants inbox.read there. Anything
+// else is a changed scope and the inbox stays hidden. The server still checks permission again on every read and write.
+export function isMemberProofCurrent(
+  capability: { workspaceId: string; permissions: readonly string[] },
+  workspaceId: string
+): boolean {
+  return (
+    capability.workspaceId.toLowerCase() === workspaceId.toLowerCase() &&
+    capability.permissions.includes('inbox.read')
+  );
+}

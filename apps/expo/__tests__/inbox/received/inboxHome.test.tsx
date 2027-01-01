@@ -1,3 +1,4 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import { InboxHome } from '@/inbox/inboxHome';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -25,10 +26,23 @@ let mockSelectionReady = true;
 let mockUserId: string | undefined = 'user-seller-1';
 let mockSessionId = 'session-1';
 
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => jest.requireMock('@repo/api-client').useApiClient(),
+});
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockAuthority.selectionProof,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
@@ -48,7 +62,10 @@ jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockFake.client,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useNavigation: () => mockAuthority.navigation,
+}));
 jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default
@@ -167,6 +184,7 @@ describe('InboxHome received conversations', () => {
 
   it('does not try to mark read without the reply permission but still shows the thread', async () => {
     mockWorkspace = { id: WORKSPACE_A, timezone: 'Asia/Kolkata', permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
     const { first } = seedWorkspaceA();
     await render(<InboxHome />, { wrapper: Wrapper });
     await fireEvent.press(await screen.findByTestId(`conversation-row-${first.id}`));
@@ -356,6 +374,7 @@ describe('InboxHome received conversations', () => {
     await screen.findByText('Hi there');
 
     mockWorkspace = { id: WORKSPACE_B, timezone: 'Asia/Kolkata', permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
     await view.rerender(<InboxHome />);
     expect(await screen.findByText('Globex Buyer')).toBeOnTheScreen();
     expect(screen.queryByText('Asha Rao')).toBeNull();
@@ -404,6 +423,7 @@ describe('InboxHome received conversations', () => {
   it('treats another tenant as a refusal and shows no conversation', async () => {
     seedWorkspaceA();
     mockWorkspace = { id: WORKSPACE_B, timezone: 'Asia/Kolkata', permissions: ['inbox.read'] };
+    mockFake.setCapabilityPermissions(['inbox.read']);
     await render(<InboxHome />, { wrapper: Wrapper });
     expect(await screen.findByRole('alert')).toHaveTextContent(/Your access to this inbox changed/);
     expect(screen.queryByText('Asha Rao')).toBeNull();

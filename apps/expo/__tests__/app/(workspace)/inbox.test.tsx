@@ -1,12 +1,13 @@
+import { createInboxAuthorityFixture } from '../../utils/inboxAuthorityFixture';
 import InboxRoute from '@/app/(workspace)/inbox';
 import { InboxChannelConnectRoute } from '@/channelConnection/inboxChannelConnectRoute';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import type { PropsWithChildren } from 'react';
+import { useEffect, useState, type PropsWithChildren } from 'react';
 import { Dimensions } from 'react-native';
 
-import { createFakeInbox, uuid } from '../../utils/fakeInboxServer';
+import { createFakeInbox, setAppState, uuid } from '../../utils/fakeInboxServer';
 
 const WORKSPACE_ID = uuid(7001);
 const mockFake = createFakeInbox();
@@ -27,9 +28,22 @@ jest.mock('@/lib/authClient', () => ({
     signOut: jest.fn(),
   },
 }));
+const mockAuthority = createInboxAuthorityFixture({
+  readSession: () => jest.requireMock('@/lib/authClient').authClient.useSession(),
+  readWorkspace: () => jest.requireMock('@/shell/workspaceContext').useWorkspaceContext(),
+  readClient: () => jest.requireMock('@repo/api-client').useApiClient(),
+});
+jest.mock('@/auth/rootSessionDispatch', () => ({
+  useRootSessionDispatch: () => mockAuthority.root(),
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockAuthority.connection,
+}));
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     isSelectionReady: true,
+    selectionProof: mockAuthority.selectionProof,
     selectedWorkspace: {
       id: '00000000-0000-4000-8000-000000007001',
       timezone: 'Asia/Kolkata',
@@ -37,11 +51,15 @@ jest.mock('@/shell/workspaceContext', () => ({
     },
   }),
 }));
-const mockPush = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockFake.client,
+}));
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush }),
+  useNavigation: () => mockAuthority.navigation,
 }));
 
 // The package's own jest mock supplies zero insets without a provider.
@@ -55,7 +73,10 @@ const WIDE_WINDOW = { width: 1280, height: 900, scale: 1, fontScale: 1 };
 
 // Gives the route a theme, toasts and a query cache, as the app shell does.
 function Providers({ children }: PropsWithChildren) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [client] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  );
+  useEffect(() => () => client.clear(), [client]);
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
       <ToastProvider>
@@ -71,6 +92,10 @@ describe('InboxRoute', () => {
 
   beforeEach(() => {
     Dimensions.set({ window: WIDE_WINDOW, screen: WIDE_WINDOW });
+    // The real native Inbox now requires a positive foreground/connectivity proof.
+    setAppState('active');
+    onlineManager.setOnline(true);
+    mockPush.mockClear();
   });
 
   afterAll(() => {

@@ -9,7 +9,8 @@ import {
 
 // Synthetic, in-memory stand-in for the inbox read API. It follows the real routes' filters, paging and error envelope.
 export const SYNTHETIC_PHONE = '+919999999999';
-const MEMBER_ID = uuid(900);
+export const MEMBER_ID = uuid(900);
+const EXPECTED_MEMBER_HEADER = 'X-Expected-Member-Id';
 
 type ConversationRecord = {
   item: InboxConversationListItem;
@@ -94,6 +95,19 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
   const failures = new Map<string, Injected>();
   const holds = new Map<string, Promise<void>>();
   const forcedCursors = new Map<string, string>();
+  // The member the server resolves this session to; a read that names another member is refused as the real routes refuse it.
+  let serverMemberId = MEMBER_ID;
+  // What the write-capabilities answer grants; the inbox proof needs inbox.read.
+  let capabilityPermissions: string[] = ['inbox.read', 'inbox.reply'];
+  type CallOptions = { headers?: Record<string, string> };
+  // Records the member a read named and refuses it when it is not the member the server resolved.
+  function checkExpectedMember(options: CallOptions | undefined) {
+    const named = options?.headers?.[EXPECTED_MEMBER_HEADER];
+    calls[calls.length - 1]!.expectedMemberId = named;
+    if (named !== undefined && named.toLowerCase() !== serverMemberId.toLowerCase())
+      return failure(404, 'workspace_not_found');
+    return undefined;
+  }
 
   // Makes the next calls of one kind answer with a status and error code, like the real routes do.
   function failNext(kind: string, count = 1, status = 404, code = 'not_found') {
@@ -140,7 +154,7 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
       unread: records.filter((r) => r.item.unreadCount > 0).length,
       needsAction: records.filter((r) => r.item.needsAction).length,
       resolved: records.filter((r) => r.item.status === 'resolved').length,
-      currentMemberId: MEMBER_ID,
+      currentMemberId: serverMemberId,
     };
   }
   function find(workspaceId: string, conversationId: string) {
@@ -185,41 +199,56 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     return reply(200, { items: page.map((r) => r.item), cursor: next, counts: countsFor(records) });
   }
 
-  const listConversations = async ({
-    param,
-    query,
-  }: {
-    param: { workspaceId: string };
-    query: ListQuery;
-  }) => {
+  const listConversations = async (
+    {
+      param,
+      query,
+    }: {
+      param: { workspaceId: string };
+      query: ListQuery;
+    },
+    options?: CallOptions
+  ) => {
     const { workspaceId } = param;
     calls.push({ kind: 'list', workspaceId, ...query });
+    const wrongMember = checkExpectedMember(options);
+    if (wrongMember) return wrongMember;
     const injected = await intercept('list');
     if (injected) return injected;
     return pageOf(workspaceId, query, 'list');
   };
 
   // The private search: the term arrives only in the JSON body, and the call is recorded with that body.
-  const searchConversations = async ({
-    param,
-    json,
-  }: {
-    param: { workspaceId: string };
-    json: ListQuery;
-  }) => {
+  const searchConversations = async (
+    {
+      param,
+      json,
+    }: {
+      param: { workspaceId: string };
+      json: ListQuery;
+    },
+    options?: CallOptions
+  ) => {
     const { workspaceId } = param;
     calls.push({ kind: 'search', workspaceId, ...json });
+    const wrongMember = checkExpectedMember(options);
+    if (wrongMember) return wrongMember;
     const injected = await intercept('search');
     if (injected) return injected;
     return pageOf(workspaceId, json, 'search');
   };
 
-  const getConversation = async ({
-    param,
-  }: {
-    param: { workspaceId: string; conversationId: string };
-  }) => {
+  const getConversation = async (
+    {
+      param,
+    }: {
+      param: { workspaceId: string; conversationId: string };
+    },
+    options?: CallOptions
+  ) => {
     calls.push({ kind: 'detail', ...param });
+    const wrongMember = checkExpectedMember(options);
+    if (wrongMember) return wrongMember;
     const injected = await intercept('detail');
     if (injected) return injected;
     const record = find(param.workspaceId, param.conversationId);
@@ -238,14 +267,19 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     return reply(200, detail);
   };
 
-  const listTimeline = async ({
-    param,
-    query,
-  }: {
-    param: { workspaceId: string; conversationId: string };
-    query: { cursor?: string; limit?: string };
-  }) => {
+  const listTimeline = async (
+    {
+      param,
+      query,
+    }: {
+      param: { workspaceId: string; conversationId: string };
+      query: { cursor?: string; limit?: string };
+    },
+    options?: CallOptions
+  ) => {
     calls.push({ kind: 'timeline', ...param, ...query });
+    const wrongMember = checkExpectedMember(options);
+    if (wrongMember) return wrongMember;
     const injected = await intercept('timeline');
     if (injected) return injected;
     const record = find(param.workspaceId, param.conversationId);
@@ -265,14 +299,19 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     });
   };
 
-  const markRead = async ({
-    param,
-    json,
-  }: {
-    param: { workspaceId: string; conversationId: string };
-    json: { source: string; throughMessageId?: string };
-  }) => {
+  const markRead = async (
+    {
+      param,
+      json,
+    }: {
+      param: { workspaceId: string; conversationId: string };
+      json: { source: string; throughMessageId?: string };
+    },
+    options?: CallOptions
+  ) => {
     calls.push({ kind: 'read', ...param, ...json });
+    const mismatch = checkExpectedMember(options);
+    if (mismatch) return mismatch;
     const injected = await intercept('read');
     if (injected) return injected;
     const record = find(param.workspaceId, param.conversationId);
@@ -286,10 +325,65 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     return reply(200, { id: record.item.id });
   };
 
+  // Applies one seller command to a thread the way the server does: a status change, or an unread mark that leaves one unread.
+  const applyCommand = async (
+    kind: 'status' | 'unread',
+    param: { workspaceId: string; conversationId: string },
+    json?: { status: 'open' | 'resolved' },
+    options?: CallOptions
+  ) => {
+    calls.push({ kind, ...param, ...json });
+    const mismatch = checkExpectedMember(options);
+    if (mismatch) return mismatch;
+    const injected = await intercept(kind);
+    if (injected) return injected;
+    const record = find(param.workspaceId, param.conversationId);
+    if (!record)
+      return failure(
+        404,
+        workspaces.has(param.workspaceId) ? 'conversation_not_found' : 'workspace_not_found'
+      );
+    if (kind === 'status') record.item = { ...record.item, status: json!.status };
+    else {
+      record.item = { ...record.item, unreadCount: Math.max(1, record.item.unreadCount) };
+      record.forcedUnread = true;
+    }
+    return reply(200, { id: record.item.id });
+  };
+  const setStatus = (
+    args: {
+      param: { workspaceId: string; conversationId: string };
+      json: { status: 'open' | 'resolved' };
+    },
+    options?: CallOptions
+  ) => applyCommand('status', args.param, args.json, options);
+  const markUnread = (
+    args: { param: { workspaceId: string; conversationId: string } },
+    options?: CallOptions
+  ) => applyCommand('unread', args.param, undefined, options);
+
+  // The member proof: who the server says this session is in the workspace, and what that member may do.
+  const getWriteCapabilities = async ({ param }: { param: { workspaceId: string } }) => {
+    calls.push({ kind: 'capabilities', workspaceId: param.workspaceId });
+    const injected = await intercept('capabilities');
+    if (injected) return injected;
+    if (!workspaces.has(param.workspaceId)) return failure(404, 'workspace_not_found');
+    return reply(200, {
+      workspaceId: param.workspaceId,
+      memberId: serverMemberId,
+      currency: 'INR',
+      permissions: capabilityPermissions,
+      canCreateOrder: false,
+      canCreateProduct: false,
+      canAdjustStock: false,
+    });
+  };
+
   const client = {
     api: {
       workspaces: {
         ':workspaceId': {
+          'write-capabilities': { $get: getWriteCapabilities },
           inbox: {
             search: { $post: searchConversations },
             conversations: {
@@ -298,6 +392,8 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
                 $get: getConversation,
                 timeline: { $get: listTimeline },
                 read: { $post: markRead },
+                status: { $post: setStatus },
+                unread: { $post: markUnread },
               },
             },
           },
@@ -315,6 +411,13 @@ export function createFakeInbox({ pageSize }: { pageSize?: number } = {}) {
     forceCursor,
     networkFailNext,
     hold,
+    serverMemberId: () => serverMemberId,
+    setServerMember: (id: string) => {
+      serverMemberId = id;
+    },
+    setCapabilityPermissions: (permissions: string[]) => {
+      capabilityPermissions = permissions;
+    },
     callsOf: (kind: string) => calls.filter((call) => call.kind === kind),
   };
 }

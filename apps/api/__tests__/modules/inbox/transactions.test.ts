@@ -566,9 +566,8 @@ describe('Inbox navigation', () => {
   it.each(['resolve', 'reopen', 'flag', 'unflag', 'arrival', 'read', 'unread'] as const)(
     'persists %s under the conversation lock',
     async (action) => {
-      const bound = action === 'read' || action === 'arrival';
       const { db, calls } = createFakeDatabase([
-        ...(bound ? authorised : []),
+        ...authorised,
         [actor],
         [{ ...thread }],
         [channel],
@@ -576,15 +575,10 @@ describe('Inbox navigation', () => {
         [{ seq: '1' }],
         [],
       ]);
-      await command(
-        WORKSPACE,
-        db,
-        MEMBER,
-        't',
-        action,
-        undefined,
-        bound ? { actorUserId: USER, permissions: REPLY } : undefined
-      );
+      await command(WORKSPACE, db, MEMBER, 't', action, undefined, {
+        actorUserId: USER,
+        permissions: REPLY,
+      });
       if (['arrival', 'read', 'unread'].includes(action))
         expect(argsOf(calls, 'values')[0]?.[0]).toMatchObject({
           forcedUnread: action === 'unread',
@@ -618,11 +612,13 @@ describe('Inbox navigation', () => {
     }
     await expect(
       command(
-        'w',
-        createFakeDatabase([[actor], [{ ...thread, status: 'resolved' }]]).db,
-        'a',
+        WORKSPACE,
+        createFakeDatabase([...authorised, [actor], [{ ...thread, status: 'resolved' }]]).db,
+        MEMBER,
         't',
-        'flag'
+        'flag',
+        undefined,
+        { actorUserId: USER, permissions: REPLY }
       )
     ).rejects.toThrow('validation_failed');
   });

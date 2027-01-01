@@ -48,6 +48,7 @@ export type InboxReadVisit = {
   refused: boolean;
   refuse: () => void;
   isCurrent: () => boolean;
+  signal?: AbortSignal;
 };
 
 /**
