@@ -550,7 +550,7 @@ describe('InboxSetupRoute', () => {
     ).toEqual([]);
   });
 
-  it('is staged; no actual route or shell references the host', () => {
+  it('is only integrated through the dedicated channel readiness feature', () => {
     const appRoot = nodePath.resolve(__dirname, '../../src/app');
     const referencing = (folder: string) =>
       nodeFileSystem

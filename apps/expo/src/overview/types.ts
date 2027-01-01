@@ -34,5 +34,6 @@ export type CapabilityRow = {
 export type OverviewReadState<Data> =
   | { kind: 'loading' }
   | { kind: 'offline' }
+  | { kind: 'unavailable' }
   | { kind: 'error'; retry: () => void }
   | { kind: 'data'; data: Data };

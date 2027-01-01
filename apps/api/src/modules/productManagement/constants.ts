@@ -14,6 +14,9 @@ export const PRODUCT_CREATE_LOCK_NAMESPACE = 'product-create';
 /** Tags the canonical product-create request before hashing, so the hash is specific to this operation. */
 export const PRODUCT_CREATE_HASH_OPERATION = 'product.create';
 
+/** The request header that carries the recovery fingerprint; the Idempotency-Key header carries the operation id. */
+export const OPERATION_FINGERPRINT_HEADER = 'Operation-Fingerprint';
+
 /** Namespaces the advisory lock that serialises retries of one stock-adjustment key, apart from other keyed writes. */
 export const STOCK_ADJUST_LOCK_NAMESPACE = 'stock-adjust';
 
@@ -31,6 +34,7 @@ export const PRODUCT_MESSAGES = {
   FORBIDDEN: 'You cannot do that in this workspace.',
   SKU_CONFLICT: 'A variant with this SKU already exists in this workspace.',
   ...PRODUCT_INPUT_MESSAGES,
+  RECOVERY_TOKEN_REQUIRED: 'Send the registered recovery operation id and fingerprint.',
   WRITES_DISABLED: 'Product creation is not available yet.',
   STOCK_WRITES_DISABLED: 'Stock adjustment is not available yet.',
   VARIANT_NOT_FOUND: 'This product variant was not found.',

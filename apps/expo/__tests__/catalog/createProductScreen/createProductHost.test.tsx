@@ -17,6 +17,12 @@ const proof: WorkspaceWriteCapabilities = {
   canAdjustStock: false,
   canCreateProduct: true,
 };
+// The explicit legacy coordinator fixtures render this staged host outside a navigation container.
+// Supply a synthetic focused visit without bypassing the actual-route root/selection/connection tests.
+jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual('react').useLayoutEffect(effect, [effect]),
+}));
 let mockReady = true;
 let mockSession = 'session';
 jest.mock('@/shell/workspaceContext', () => ({

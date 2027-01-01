@@ -3,7 +3,9 @@ import type { WorkspaceWriteCapabilities } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, screen } from '@testing-library/react-native';
-import type { PropsWithChildren } from 'react';
+import { useLayoutEffect, type PropsWithChildren } from 'react';
+import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
+import { createRootSessionProofFixture } from './rootSessionProofFixture';
 
 export const WORKSPACE_ID = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
 export const OTHER_WORKSPACE_ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -89,15 +91,44 @@ export function createTransport(state: RouteState) {
 }
 
 /** Real client and Query provider over the disposable transport. */
-export function createWrapper(fetchMock: ReturnType<typeof createTransport>['fetchMock']) {
+export type ProductRouteAuthorityFixture = ReturnType<typeof createProductRouteAuthorityFixture>;
+export function createProductRouteAuthorityFixture(
+  readSession: () => { data: { user: { id: string }; session: { id: string } } },
+  workspace: () => { id: string; permissions: string[] }
+) {
+  const selection = createWorkspaceSelectionProof();
+  const root = createRootSessionProofFixture(readSession);
+  return { selection, root, readSession, workspace };
+}
+
+export function createWrapper(
+  fetchMock: ReturnType<typeof createTransport>['fetchMock'],
+  authority?: ProductRouteAuthorityFixture
+) {
   const client = createApiClient('http://api.test', { fetch: fetchMock });
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return function Wrapper({ children }: PropsWithChildren) {
+    const workspace = authority?.workspace();
+    const session = authority?.readSession().data;
+    const permissions = workspace?.permissions.slice().sort().join(',');
+    const workspaceId = workspace?.id;
+    const userId = session?.user.id;
+    const sessionId = session?.session.id;
+    useLayoutEffect(() => {
+      if (!authority || !workspaceId || !userId || !sessionId || permissions === undefined) return;
+      authority.selection.commit(workspaceId, permissions, {
+        userId,
+        sessionId,
+        client,
+      });
+      return () => authority.selection.retire();
+    }, [workspaceId, permissions, userId, sessionId]);
+    const Root = authority?.root.Wrapper;
     return (
       <QueryClientProvider client={cache}>
         <ApiClientProvider client={client}>
           <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-            {children}
+            {Root ? <Root>{children}</Root> : children}
           </ThemeModeProvider>
         </ApiClientProvider>
       </QueryClientProvider>
@@ -110,4 +141,18 @@ export async function fillAndCreate(name = 'Test product') {
   await fireEvent.changeText(await screen.findByLabelText('Product name'), name);
   await fireEvent.changeText(screen.getByLabelText('Price for Default variant'), '10');
   await fireEvent.press(screen.getByRole('button', { name: 'Create product' }));
+}
+
+/** Fills the draft and opens the read-only review; the caller confirms or edits from there. */
+export async function fillAndReview(name = 'Test product', sku?: string) {
+  await fireEvent.changeText(await screen.findByLabelText('Product name'), name);
+  await fireEvent.changeText(screen.getByLabelText('Price for Default variant'), '10');
+  if (sku) await fireEvent.changeText(screen.getByLabelText('SKU for Default variant'), sku);
+  await fireEvent.press(screen.getByRole('button', { name: 'Review product' }));
+}
+
+/** Fills, reviews and confirms the create in one step. */
+export async function fillReviewAndCreate(name = 'Test product', sku?: string) {
+  await fillAndReview(name, sku);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Create product' }));
 }

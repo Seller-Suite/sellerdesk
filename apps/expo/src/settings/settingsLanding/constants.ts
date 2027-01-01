@@ -1,5 +1,6 @@
 import type { Permission } from '@repo/contracts';
 
+import { CHANNEL_CONNECTION_PATH, CHANNELS_MANAGE_PERMISSION } from '@/channelConnection/constants';
 import { MEMBERS_VIEW_PERMISSION } from '@/workspaceMembers/constants';
 
 import { BUSINESS_SETTINGS_PERMISSION } from '../constants';
@@ -26,6 +27,14 @@ export const SETTINGS_LANDING_ENTRIES: readonly SettingsLandingEntry[] = [
     href: '/members',
     icon: 'users',
     permission: MEMBERS_VIEW_PERMISSION,
+  },
+  {
+    key: 'channels',
+    title: 'Channels',
+    description: 'Review channel setup readiness and recovery information.',
+    href: CHANNEL_CONNECTION_PATH as SettingsLandingEntry['href'],
+    icon: 'messageCircle',
+    permission: CHANNELS_MANAGE_PERMISSION,
   },
   {
     key: 'account',

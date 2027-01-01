@@ -13,7 +13,10 @@ import type { createOrderReturnRoutes } from './modules/orderReturns/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
 import type { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
 import type { createQuickReplyReadRoutes } from './modules/quickReplies/routes';
-import type { createReceiptHealthRoutes } from './modules/inbox/readiness';
+import type {
+  createActorBoundReceiptHealthRoutes,
+  createReceiptHealthRoutes,
+} from './modules/inbox/readiness';
 import type { createInventoryRoutes } from './modules/inventory/routes';
 import type { createProductRoutes } from './modules/products/routes';
 import type { createApp } from './app';
@@ -39,6 +42,7 @@ export type AppDependencies = {
   orderPaymentRoutes?: ReturnType<typeof createOrderPaymentRoutes>;
   customerPrivacyRoutes?: ReturnType<typeof createCustomerPrivacyRoutes>;
   receiptHealthRoutes?: ReturnType<typeof createReceiptHealthRoutes>;
+  actorBoundReceiptHealthRoutes?: ReturnType<typeof createActorBoundReceiptHealthRoutes>;
   workspaceMemberRoutes?: ReturnType<typeof createWorkspaceMemberRoutes>;
   inventoryRoutes?: ReturnType<typeof createInventoryRoutes>;
   orderReturnRoutes?: ReturnType<typeof createOrderReturnRoutes>;
