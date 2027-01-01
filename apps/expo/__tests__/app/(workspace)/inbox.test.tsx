@@ -1,8 +1,8 @@
 import InboxRoute from '@/app/(workspace)/inbox';
-import { InboxHome } from '@/inbox/inboxHome';
+import { InboxChannelConnectRoute } from '@/channelConnection/inboxChannelConnectRoute';
 import { ThemeModeProvider, ToastProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
 import { Dimensions } from 'react-native';
 
@@ -37,6 +37,8 @@ jest.mock('@/shell/workspaceContext', () => ({
     },
   }),
 }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
   useApiClient: () => mockFake.client,
@@ -75,8 +77,8 @@ describe('InboxRoute', () => {
     Dimensions.set({ window: originalWindow, screen: originalScreen });
   });
 
-  it('re-exports the inbox home as the route of the inbox tab, with no screen logic of its own', () => {
-    expect(InboxRoute).toBe(InboxHome);
+  it('re-exports the channel-aware inbox home as the route of the inbox tab, with no screen logic of its own', () => {
+    expect(InboxRoute).toBe(InboxChannelConnectRoute);
   });
 
   it('opens the first-time connect state when the workspace has no conversations', async () => {
@@ -84,5 +86,11 @@ describe('InboxRoute', () => {
 
     expect(await screen.findByTestId('inbox-screen')).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'Connect your first channel' })).toBeOnTheScreen();
+  });
+
+  it('opens the read-only channel readiness page without starting a connection', async () => {
+    await render(<InboxRoute />, { wrapper: Providers });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Connect WhatsApp' }));
+    expect(mockPush).toHaveBeenCalledWith('/channels');
   });
 });

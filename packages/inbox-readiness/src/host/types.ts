@@ -29,12 +29,15 @@ export type ReadinessActorBinding = {
   workspaceId: string;
 };
 
-/** A future server-bound reader must attest the actual actor, not echo the expected request. */
+/** An actor-bound response must attest member and workspace independently. The local user and
+ * session describe the captured opening, never a server-issued session identifier. The live
+ * predicate must be checked before dispatch and after asynchronous response decoding. */
 export type ReadinessActorSnapshotReader = {
   client: ApiClient;
   read: (
     expected: ReadinessActorBinding,
-    signal?: AbortSignal
+    signal: AbortSignal | undefined,
+    isCurrent: () => boolean
   ) => Promise<{
     actor: ReadinessActorBinding;
     health: ReceiptHealth;

@@ -214,6 +214,7 @@ const SCREEN_MODULE_KEYS: Readonly<Record<string, string>> = {
   '/account-settings': 'settings',
   '/members': 'settings',
   '/business-settings': 'settings',
+  '/channels': 'settings',
 };
 
 // The path without a trailing slash, so "/orders/" is the same screen as "/orders"; the root path stays "/".
