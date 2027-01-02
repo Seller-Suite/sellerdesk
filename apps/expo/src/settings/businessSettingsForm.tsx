@@ -31,6 +31,10 @@ import type {
   SettingsEditAccess,
 } from './types';
 import { buildSubmission, describeSaveFailure, isFormDirty, settingsToFormValues } from './utils';
+import {
+  stagedEditorCurrent,
+  type StagedBusinessSettingsBinding,
+} from './stagedBusinessSettingsWriter';
 
 type Notice = { tone: 'error' | 'info' | 'success'; message: string };
 
@@ -49,6 +53,8 @@ type BusinessSettingsFormProps = {
   onEditStart: () => void;
   /** Reloads the latest settings, with fresh proof, and restarts the form from them. 'noProof' means the access could not be confirmed. */
   onReload: () => Promise<'reloaded' | 'noProof' | 'notLoaded'>;
+  stagedMode?: boolean;
+  stagedBinding?: StagedBusinessSettingsBinding;
 };
 
 /** Names a country or currency code for the read-only fields; an unknown code is shown as it is. */
@@ -81,6 +87,8 @@ export function BusinessSettingsForm({
   access,
   onEditStart,
   onReload,
+  stagedMode = false,
+  stagedBinding,
 }: BusinessSettingsFormProps) {
   // The settings this draft is based on. A background refresh must not move them, or a stale draft would pass the version check.
   const [settings, setSettings] = useState(loadedSettings);
@@ -90,6 +98,7 @@ export function BusinessSettingsForm({
   const [errors, setErrors] = useState<BusinessSettingsFieldErrors>({});
   const [notice, setNotice] = useState<Notice>();
   const [hasConflict, setHasConflict] = useState(false);
+  const conflictRef = useRef(false);
   // This form instance's identity: false once it is replaced or closed, so its retained callbacks do nothing.
   const live = useRef(false);
   // True only between the moment a save's request may leave and the moment its outcome is handled.
@@ -129,11 +138,20 @@ export function BusinessSettingsForm({
   useLayoutEffect(() => {
     if (isDirty) onEditStart();
   }, [isDirty, onEditStart]);
-  const isEditUnsupported = access.state === 'unsupported';
+  const isEditUnsupported =
+    access.state === 'unsupported' || (stagedMode && !stagedEditorCurrent(stagedBinding));
+  const canEditStage = () => !stagedMode || stagedEditorCurrent(stagedBinding);
 
   /** Updates one field's text and clears its message, so an error does not outlive the edit that fixes it. */
   function changeField(field: keyof BusinessSettingsFormValues, text: string) {
-    if (saveGate.inFlight || isEditUnsupported || !isLive()) return;
+    if (
+      saveGate.inFlight ||
+      isEditUnsupported ||
+      !isLive() ||
+      !canEditStage() ||
+      (stagedMode && field === 'taxId')
+    )
+      return;
     advanceGeneration();
     setValues((current) => ({ ...current, [field]: text }));
     setErrors((current) => ({ ...current, [field]: undefined }));
@@ -145,7 +163,15 @@ export function BusinessSettingsForm({
     // A save is dispatched only by the latest render's callback (current draft and base version), for the identity and visit this form was opened under, once at a time, and never after an unknown outcome.
     const isLatestRender =
       latest.current.generation === draftGeneration && latest.current.version === settings.version;
-    if (saveGate.inFlight || saveGate.unknown || !isLatestRender || !isLive()) return;
+    if (
+      saveGate.inFlight ||
+      saveGate.unknown ||
+      (stagedMode && conflictRef.current) ||
+      !isLatestRender ||
+      !isLive() ||
+      !canEditStage()
+    )
+      return;
     const submission = buildSubmission(settings, values);
     if (submission.status === 'unchanged') {
       setNotice({ tone: 'info', message: STRINGS.nothingToSave });
@@ -182,7 +208,7 @@ export function BusinessSettingsForm({
     try {
       proof = await access.refresh().catch(() => null);
       // Nothing has been sent yet, so neither of these is a failure to show or an unknown outcome.
-      if (!isLive()) return;
+      if (!isLive() || !canEditStage()) return;
       if (!proof) {
         setNotice({ tone: 'error', message: STRINGS.notSentAccess });
         return;
@@ -198,16 +224,19 @@ export function BusinessSettingsForm({
       const dispatchProof = proof;
       const saved = await mutation.save({
         request: { ...request, expectedMemberId: dispatchProof.memberId },
+        staged:
+          stagedMode && stagedBinding ? { binding: stagedBinding, base: settings } : undefined,
         // Checked again inside the mutation, right before the request leaves: the same form, draft generation, base version, live scope and proof.
         canDispatch: () =>
           isLive() &&
+          canEditStage() &&
           !saveGate.unknown &&
           latest.current.generation === generation &&
           latest.current.version === version &&
           access.isCurrent(dispatchProof),
       });
       if (!isLive()) return;
-      if (!access.isCurrent(proof)) {
+      if (!canEditStage() || !access.isCurrent(proof)) {
         // The write was answered but its authorization is no longer current: show nothing from the answer and pause until the latest is read with a fresh proof.
         saveGate.set({ unknown: true });
         return;
@@ -219,7 +248,7 @@ export function BusinessSettingsForm({
     } catch (error: unknown) {
       // Nothing was sent, so this is neither a failure to show nor an unknown outcome.
       if (error instanceof StaleSaveError) return;
-      if (isDispatching.current && !access.isCurrent(proof)) {
+      if (isDispatching.current && (!canEditStage() || !access.isCurrent(proof))) {
         saveGate.set({ unknown: true });
         return;
       }
@@ -228,6 +257,7 @@ export function BusinessSettingsForm({
       if (failure.kind === 'unknown') saveGate.set({ unknown: true });
       if (!isLive()) return;
       if (failure.kind === 'conflict') {
+        conflictRef.current = true;
         setHasConflict(true);
       } else if (failure.kind !== 'unknown') {
         setErrors(failure.fieldErrors);
@@ -241,7 +271,7 @@ export function BusinessSettingsForm({
 
   /** Reloads only when no save is in flight, so a reload can never overlap a write it might not show; says so when access could not be confirmed. */
   async function reload() {
-    if (saveGate.inFlight || !isLive()) return;
+    if (saveGate.inFlight || !isLive() || (stagedMode && saveGate.unknown)) return;
     const outcome = await onReload();
     if (outcome === 'noProof' && isLive()) {
       setNotice({ tone: 'error', message: STRINGS.reloadNotConfirmed });
@@ -271,10 +301,16 @@ export function BusinessSettingsForm({
             <Text className="font-semibold">
               {isOutcomeUnknown ? STRINGS.unknownTitle : STRINGS.conflictTitle}
             </Text>
-            <Text>{isOutcomeUnknown ? STRINGS.unknownBody : STRINGS.conflictBody}</Text>
+            <Text>
+              {isOutcomeUnknown && stagedMode
+                ? 'The staged save has an uncertain outcome. Further saves remain paused; a fresh profile read cannot confirm this operation.'
+                : isOutcomeUnknown
+                  ? STRINGS.unknownBody
+                  : STRINGS.conflictBody}
+            </Text>
           </Banner>
           <Button
-            disabled={isSaving}
+            disabled={isSaving || (stagedMode && isOutcomeUnknown)}
             label={STRINGS.conflictAction}
             onPress={() => void reload()}
             variant="secondary"
@@ -312,7 +348,7 @@ export function BusinessSettingsForm({
               autoCapitalize={field.autoCapitalize}
               autoComplete={field.autoComplete}
               className={field.multiline ? 'h-28' : undefined}
-              editable={!isSaving && !isEditUnsupported}
+              editable={!isSaving && !isEditUnsupported && !(stagedMode && field.name === 'taxId')}
               invalid={Boolean(errors[field.name])}
               keyboardType={field.keyboardType}
               multiline={field.multiline}
@@ -365,7 +401,13 @@ export function BusinessSettingsForm({
           variant="secondary"
         />
         <Button
-          disabled={!isDirty || isOutcomeUnknown || access.state !== 'ready'}
+          disabled={
+            !isDirty ||
+            isOutcomeUnknown ||
+            (stagedMode && hasConflict) ||
+            isEditUnsupported ||
+            access.state !== 'ready'
+          }
           label={isSaving ? STRINGS.saving : STRINGS.save}
           loading={isSaving}
           onPress={save}

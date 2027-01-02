@@ -15,6 +15,11 @@ import { BUSINESS_SETTINGS_PERMISSION, BUSINESS_SETTINGS_STRINGS as STRINGS } fr
 import { useBusinessSettings, useSaveGate, type SaveGate } from './hooks';
 import { useSettingsEditAccess } from './useSettingsEditAccess';
 import { isSettingsEditSupported } from './utils';
+import {
+  stagedEditorCurrent,
+  type StagedBusinessSettingsBinding,
+  type StagedBusinessSettingsEditor,
+} from './stagedBusinessSettingsWriter';
 
 type Scope = {
   scopeKey: string;
@@ -32,6 +37,8 @@ type Scope = {
   startEditing: () => void;
   /** Binds the visit to its initial server-attested member, even across a hidden view. */
   bindMember: (memberId: string) => boolean;
+  stagedMode: boolean;
+  stagedBinding?: StagedBusinessSettingsBinding;
 };
 
 /** Shown while the session, workspace selection or permissions are not settled; no private data is on screen. */
@@ -65,6 +72,8 @@ function WorkspaceBusinessSettings({
   isEditStarted,
   startEditing,
   bindMember,
+  stagedMode,
+  stagedBinding,
 }: Scope) {
   const { query, isActive } = useBusinessSettings(
     workspaceId,
@@ -76,13 +85,27 @@ function WorkspaceBusinessSettings({
     readReady
   );
   const [formEpoch, setFormEpoch] = useState(0);
+  const connection = useMemo(
+    () => ({
+      getSnapshot: () => (readOpening.isCurrent() ? 0 : null),
+      subscribe: (notify: () => void) => {
+        readOpening.signal.addEventListener('abort', notify);
+        return () => readOpening.signal.removeEventListener('abort', notify);
+      },
+    }),
+    [readOpening]
+  );
   const access = useSettingsEditAccess({
     enabled: isEditStarted && !!query.data?.actorMemberId,
     expectedMemberId: query.data?.actorMemberId,
     visitId: scopeKey,
     workspaceId,
     visit,
-    isSupported: isSettingsEditSupported(Platform.OS),
+    isSupported: stagedMode
+      ? stagedEditorCurrent(stagedBinding)
+      : isSettingsEditSupported(Platform.OS),
+    connection: stagedMode ? connection : undefined,
+    expectedCurrency: stagedMode ? query.data?.settings.currency : undefined,
   });
 
   if (query.isPending) return <LoadingSettings />;
@@ -107,12 +130,15 @@ function WorkspaceBusinessSettings({
    * current and no save in flight, does it lift the pause and restart the form from the answer.
    */
   async function reloadLatest(): Promise<'reloaded' | 'noProof' | 'notLoaded'> {
-    if (!isActive() || saveGate.inFlight) return 'notLoaded';
+    const canReload = () =>
+      isActive() &&
+      !saveGate.inFlight &&
+      (!stagedMode || (!saveGate.unknown && stagedEditorCurrent(stagedBinding)));
+    if (!canReload()) return 'notLoaded';
     const proof = await access.refresh();
-    if (!proof || !isActive() || !readOpening.isCurrent() || saveGate.inFlight) return 'noProof';
+    if (!proof || !canReload() || !readOpening.isCurrent()) return 'noProof';
     const result = await query.refetch();
-    if (result.status !== 'success' || !isActive() || !readOpening.isCurrent() || saveGate.inFlight)
-      return 'notLoaded';
+    if (result.status !== 'success' || !canReload() || !readOpening.isCurrent()) return 'notLoaded';
     if (!access.isCurrent(proof)) return 'noProof';
     saveGate.set({ unknown: false });
     setFormEpoch((epoch) => epoch + 1);
@@ -131,6 +157,8 @@ function WorkspaceBusinessSettings({
         settings={query.data.settings}
         visit={visit}
         workspaceId={workspaceId}
+        stagedMode={stagedMode}
+        stagedBinding={stagedBinding}
       />
     </Screen>
   );
@@ -145,6 +173,8 @@ function ScopedBusinessSettings({
   readOpening,
   viewOpening,
   readReady,
+  stagedMode,
+  stagedBinding,
 }: Omit<Scope, 'visit' | 'saveGate' | 'isEditStarted' | 'startEditing' | 'bindMember'> & {
   ready: boolean;
 }) {
@@ -183,6 +213,8 @@ function ScopedBusinessSettings({
       startEditing={startEditing}
       visit={visit}
       workspaceId={workspaceId}
+      stagedMode={stagedMode}
+      stagedBinding={stagedBinding}
     />
   );
 }
@@ -192,7 +224,23 @@ function ScopedBusinessSettings({
  * user, session, API client, workspace or permission set remounts it with a new visit and a new cache
  * scope; a refetching or failed session hides the settings instead of leaving them on screen.
  */
-export function BusinessSettingsScreen() {
+export function BusinessSettingsScreen({
+  stagedEdit,
+}: { stagedEdit?: StagedBusinessSettingsEditor } = {}) {
+  // Once explicitly staged, removing the writer cannot fall through to the existing web editor.
+  const [wasStaged, setWasStaged] = useState(stagedEdit !== undefined);
+  if (stagedEdit && !wasStaged) setWasStaged(true);
+  const stagedMode = wasStaged || stagedEdit !== undefined;
+  const stageRegistration = useMemo(() => ({ editor: stagedEdit }), [stagedEdit]);
+  const committedStage = useRef<typeof stageRegistration | undefined>(undefined);
+  const [, recheckStage] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    committedStage.current = stageRegistration;
+    if (stagedMode) recheckStage();
+    return () => {
+      if (committedStage.current === stageRegistration) committedStage.current = undefined;
+    };
+  }, [stageRegistration, stagedMode]);
   const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
   const { data, isPending, isRefetching, error } = authClient.useSession();
   const client = useApiClient();
@@ -214,7 +262,22 @@ export function BusinessSettingsScreen() {
   });
   // Native is read-only. A web editor keeps its existing local draft across an ordinary
   // network loss, but neither it nor a native read may dispatch without current connection proof.
-  const viewOpening = Platform.OS === 'web' ? localOpening : readOpening;
+  const viewOpening = Platform.OS === 'web' && !stagedMode ? localOpening : readOpening;
+  const stagedBinding = useMemo(
+    () =>
+      stagedEdit
+        ? {
+            editor: stagedEdit,
+            writer: stagedEdit.writer,
+            signal: readOpening.signal,
+            isCurrent: () =>
+              committedStage.current === stageRegistration &&
+              readOpening.isCurrent() &&
+              stagedEdit.isCurrent(),
+          }
+        : undefined,
+    [stagedEdit, readOpening, stageRegistration]
+  );
   const readReady = readOpening.isCurrent();
   const viewReady = viewOpening.isCurrent();
   const [, recheckCommittedRoot] = useReducer((n: number) => n + 1, 0);
@@ -286,6 +349,8 @@ export function BusinessSettingsScreen() {
       ready={ready && viewReady && Boolean(observed)}
       scopeKey={scopeKey}
       workspaceId={scope.workspaceId}
+      stagedMode={stagedMode}
+      stagedBinding={stagedBinding}
     />
   );
 }

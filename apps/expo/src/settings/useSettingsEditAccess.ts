@@ -1,7 +1,10 @@
 import { useLayoutEffect } from 'react';
 
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
-import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+import {
+  useWorkspaceWriteCapabilities,
+  type CapabilityConnectionProof,
+} from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import type { SettingsEditAccess } from './types';
 import { toSettingsEditProof } from './utils';
@@ -19,6 +22,8 @@ export function useSettingsEditAccess({
   workspaceId,
   visit,
   isSupported,
+  connection,
+  expectedCurrency,
 }: {
   enabled: boolean;
   expectedMemberId: string | undefined;
@@ -26,15 +31,24 @@ export function useSettingsEditAccess({
   workspaceId: string;
   visit: PrivateReadVisit;
   isSupported: boolean;
+  connection?: CapabilityConnectionProof;
+  expectedCurrency?: string;
 }): SettingsEditAccess {
   const capabilities = useWorkspaceWriteCapabilities({
     enabled: enabled && isSupported && !visit.refused,
     visitId,
+    connection,
+    onAccessRefused: connection ? () => visit.refuse() : undefined,
   });
   const matchesMember = (memberId: string) =>
     !!expectedMemberId && expectedMemberId.toLowerCase() === memberId.toLowerCase();
+  const matchesCurrency = (currency: string | null) =>
+    expectedCurrency === undefined || expectedCurrency === currency;
   const candidate = toSettingsEditProof(capabilities.capability, workspaceId);
-  const capability = candidate && matchesMember(candidate.memberId) ? candidate : null;
+  const capability =
+    candidate && matchesMember(candidate.memberId) && matchesCurrency(candidate.currency)
+      ? candidate
+      : null;
   // A refused read means this member lost access: the visit closes like a refused settings read.
   const isRefused = isPrivateReadRefusal(capabilities.error) || Boolean(candidate && !capability);
   useLayoutEffect(() => {
@@ -52,13 +66,16 @@ export function useSettingsEditAccess({
     capability,
     refresh: async () => {
       const fresh = toSettingsEditProof(await capabilities.refresh(), workspaceId);
-      if (fresh && !matchesMember(fresh.memberId)) {
+      if (fresh && (!matchesMember(fresh.memberId) || !matchesCurrency(fresh.currency))) {
         visit.refuse();
         return null;
       }
       return fresh;
     },
     isCurrent: (proof) =>
-      proof !== null && matchesMember(proof.memberId) && capabilities.isCurrent(proof),
+      proof !== null &&
+      matchesMember(proof.memberId) &&
+      matchesCurrency(proof.currency) &&
+      capabilities.isCurrent(proof),
   };
 }
