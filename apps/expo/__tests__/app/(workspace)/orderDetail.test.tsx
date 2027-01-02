@@ -1,9 +1,13 @@
 import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import { OrderDetailScreen } from '@repo/orders';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render } from '@testing-library/react-native';
+import { act, render, waitFor } from '@testing-library/react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import type { ReactNode } from 'react';
+import type { ReactNode, PropsWithChildren, ComponentType } from 'react';
+import { AppState } from 'react-native';
+import type { Permission } from '@repo/contracts';
+import { createOrderDirectoryAuthorityFixture } from '../../utils/orderDirectoryAuthorityFixture';
+import { capabilityFor } from '../../utils/ordersRouteHarness';
 
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
 import { authClient } from '@/lib/authClient';
@@ -11,16 +15,79 @@ import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 // The screen is replaced by a spy so the route is tested on what it passes in, not on the order screen itself.
-jest.mock('@repo/orders', () => ({ OrderDetailScreen: jest.fn(() => null) }));
+jest.mock('@repo/orders', () => ({
+  ...jest.requireActual('@repo/orders'),
+  OrderDetailScreen: jest.fn(() => null),
+}));
 
 jest.mock('expo-router', () => ({
+  ...jest.requireActual('../../utils/customerRouterMock').expoRouterModule,
   router: { back: jest.fn(), canGoBack: jest.fn(), replace: jest.fn() },
   useLocalSearchParams: jest.fn(),
 }));
 
 jest.mock('@/shell/workspaceContext', () => ({ useWorkspaceContext: jest.fn() }));
+const readMockWorkspace = jest.mocked(useWorkspaceContext);
 
-jest.mock('@/lib/authClient', () => ({ authClient: { useSession: jest.fn() } }));
+jest.mock('@/lib/authClient', () => ({
+  authClient: {
+    useSession: jest.fn(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
+let mockAuthority: ReturnType<typeof createOrderDirectoryAuthorityFixture>;
+let Root: ComponentType<PropsWithChildren>;
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+afterEach(() => {
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+});
+function resetAuthority() {
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
+  mockAuthority = createOrderDirectoryAuthorityFixture(
+    () => authClient.useSession(),
+    () => readMockWorkspace().selectedWorkspace ?? null,
+    () => apiClient
+  );
+  Root = mockAuthority.wrap(({ children }: PropsWithChildren) => <>{children}</>);
+}
+function settled() {
+  const s = authClient.useSession();
+  const w = readMockWorkspace();
+  return Boolean(
+    s.data?.user.id &&
+    s.data.session.id &&
+    s.data.user.id === s.data.session.userId &&
+    !s.isPending &&
+    !s.isRefetching &&
+    !s.error &&
+    w.isSelectionReady &&
+    w.selectedWorkspace?.permissions.includes('orders.read')
+  );
+}
+async function awaitAdmission() {
+  if (settled())
+    await waitFor(() =>
+      expect(lastScreenProps()?.workspace).toMatchObject({
+        workspaceId: readMockWorkspace().selectedWorkspace!.id,
+        userId: authClient.useSession().data!.user.id,
+      })
+    );
+}
 
 const ORDER_ID = '7b1f3c2e-8a4d-4f6e-9b1a-2c3d4e5f6a7b';
 const USER_ID = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d';
@@ -47,6 +114,7 @@ function selectWorkspace(
 ) {
   jest.mocked(useWorkspaceContext).mockReturnValue({
     workspaces: [],
+    selectionProof: mockAuthority.selection,
     selectedWorkspace: overrides.none
       ? undefined
       : {
@@ -59,14 +127,23 @@ function selectWorkspace(
   } as unknown as ReturnType<typeof useWorkspaceContext>);
 }
 
-const fetchStub = jest.fn(async () => Response.json({}, { status: 404 }));
+const fetchStub = jest.fn(async () =>
+  Response.json(
+    capabilityFor({
+      workspaceId: WORKSPACE_ID,
+      permissions: readMockWorkspace().selectedWorkspace?.permissions as Permission[],
+    })
+  )
+);
 let apiClient = createApiClient('http://api.test', { fetch: fetchStub });
 
 /** Renders the route inside a query cache and transport the test can inspect and replace. */
 function Providers({ queryClient, children }: { queryClient: QueryClient; children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <ApiClientProvider client={apiClient}>{children}</ApiClientProvider>
+      <ApiClientProvider client={apiClient}>
+        <Root>{children}</Root>
+      </ApiClientProvider>
     </QueryClientProvider>
   );
 }
@@ -78,15 +155,21 @@ async function renderRoute(queryClient = new QueryClient()) {
       <OrderDetailRoute />
     </Providers>
   );
+  await awaitAdmission();
   return {
     queryClient,
     view,
-    rerender: () =>
-      view.rerender(
-        <Providers queryClient={queryClient}>
-          <OrderDetailRoute />
-        </Providers>
-      ),
+    rerender: async () => {
+      await act(async () => {
+        mockAuthority.notify();
+        await view.rerender(
+          <Providers queryClient={queryClient}>
+            <OrderDetailRoute />
+          </Providers>
+        );
+      });
+      await awaitAdmission();
+    },
   };
 }
 
@@ -102,6 +185,7 @@ describe('OrderDetailRoute', () => {
     apiClient = createApiClient('http://api.test', { fetch: fetchStub });
     jest.mocked(useLocalSearchParams).mockReturnValue({ orderId: ORDER_ID });
     jest.mocked(authClient.useSession).mockReturnValue(sessionResult());
+    resetAuthority();
     selectWorkspace();
   });
 
@@ -144,7 +228,9 @@ describe('OrderDetailRoute', () => {
     jest.mocked(router.canGoBack).mockReturnValue(true);
     await renderRoute();
 
-    lastScreenProps()?.onBack?.();
+    await act(async () => {
+      lastScreenProps()?.onBack?.();
+    });
 
     expect(router.back).toHaveBeenCalledTimes(1);
     expect(router.replace).not.toHaveBeenCalled();
@@ -154,7 +240,9 @@ describe('OrderDetailRoute', () => {
     jest.mocked(router.canGoBack).mockReturnValue(false);
     await renderRoute();
 
-    lastScreenProps()?.onBack?.();
+    await act(async () => {
+      lastScreenProps()?.onBack?.();
+    });
 
     expect(router.replace).toHaveBeenCalledWith('/inbox');
     expect(router.back).not.toHaveBeenCalled();
@@ -168,6 +256,7 @@ describe('OrderDetailRoute readiness and scope', () => {
     jest.mocked(useLocalSearchParams).mockReturnValue({ orderId: ORDER_ID });
     jest.mocked(router.canGoBack).mockReturnValue(true);
     jest.mocked(authClient.useSession).mockReturnValue(sessionResult());
+    resetAuthority();
     selectWorkspace();
   });
 
@@ -238,7 +327,9 @@ describe('OrderDetailRoute readiness and scope', () => {
 
     jest.mocked(authClient.useSession).mockReturnValue(sessionResult());
     await rerender();
-    expect(jest.mocked(OrderDetailScreen).mock.calls.length).toBeGreaterThan(mountsBefore);
+    await waitFor(() =>
+      expect(jest.mocked(OrderDetailScreen).mock.calls.length).toBeGreaterThan(mountsBefore)
+    );
   });
 
   it('ignores a handler retained from an instance retired by a session change', async () => {
@@ -259,7 +350,7 @@ describe('OrderDetailRoute readiness and scope', () => {
 
     expect(router.back).not.toHaveBeenCalled();
     expect(invalidate).not.toHaveBeenCalled();
-    expect(lastScreenProps()?.onBack).not.toBe(retained?.onBack);
+    await waitFor(() => expect(lastScreenProps()?.onBack).not.toBe(retained?.onBack));
   });
 
   it.each([
@@ -279,7 +370,7 @@ describe('OrderDetailRoute readiness and scope', () => {
     await act(async () => retained?.onBack?.());
 
     expect(router.back).not.toHaveBeenCalled();
-    expect(lastScreenProps()?.onBack).not.toBe(retained?.onBack);
+    await waitFor(() => expect(lastScreenProps()?.onBack).not.toBe(retained?.onBack));
   });
 
   it('ignores a retained back handler after the route unmounts', async () => {

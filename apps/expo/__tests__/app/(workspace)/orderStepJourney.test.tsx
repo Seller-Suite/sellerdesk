@@ -13,7 +13,7 @@ import {
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions } from 'react-native';
 
 import OrdersRoute from '@/app/(workspace)/orders';
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
@@ -309,7 +309,13 @@ function cachedTextMatching(pattern: RegExp) {
     .filter((text) => pattern.test(text));
 }
 
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 beforeEach(() => {
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
   mockSession = {
     data: { user: { id: USER_ID }, session: { id: SESSION_ID, userId: USER_ID } },
     isPending: false,
@@ -337,7 +343,10 @@ beforeEach(() => {
   apiClient = createApiClient('http://api.test', { fetch: fetchDouble });
 });
 
-afterEach(() => queryClient.clear());
+afterEach(() => {
+  queryClient.clear();
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+});
 
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
@@ -397,8 +406,19 @@ describe('guarded step refusals', () => {
 
     await fireEvent.press(await screen.findByTestId('order-action-pack'));
 
-    await waitFor(() => expect(screen.getByTestId('order-action-error')).toBeOnTheScreen());
+    if (status === 401 || status === 403) {
+      // The canonical direct opening treats actual actor refusals as access loss, not a retryable inline write error.
+      expect(await screen.findByTestId('order-detail-read-error')).toBeOnTheScreen();
+      expect(screen.queryByTestId('order-actions')).toBeNull();
+    } else {
+      await waitFor(() => expect(screen.getByTestId('order-action-error')).toBeOnTheScreen());
+    }
     await settle();
+    if (status === 401 || status === 403) {
+      expect(queryClient.getQueriesData({ queryKey: ['orders'] })).toEqual([]);
+      expect(cachedTextMatching(new RegExp(ORDER_ID + '|ORD-000301'))).toEqual([]);
+      expect(orderReads()).toHaveLength(1);
+    }
     expect(screen.queryByTestId('order-action-success')).toBeNull();
     expect(writePaths()).toEqual(['pack']);
     expect(order).toMatchObject({ version: 4, fulfilmentStatus: 'unfulfilled' });

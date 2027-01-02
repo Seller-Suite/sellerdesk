@@ -3,10 +3,16 @@ import { ORDER_DETAIL_HOST_STRINGS } from '@/orders/orderDetailHost/constants';
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
-import { ApiClientProvider, type ApiClient } from '@repo/api-client';
+import { ApiClientProvider, createApiClient, type ApiClient } from '@repo/api-client';
 import { OrderDetailScreen } from '@repo/orders';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react-native';
+import { act, render, screen, waitFor } from '@testing-library/react-native';
+
+import { AppState } from 'react-native';
+import type { ComponentType, PropsWithChildren } from 'react';
+import type { Permission } from '@repo/contracts';
+import { createOrderDirectoryAuthorityFixture } from '../../utils/orderDirectoryAuthorityFixture';
+import { capabilityFor } from '../../utils/ordersRouteHarness';
 
 const mockLifecycle = { mount: jest.fn(), unmount: jest.fn() };
 
@@ -14,6 +20,7 @@ const mockLifecycle = { mount: jest.fn(), unmount: jest.fn() };
 jest.mock('@repo/orders', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
   return {
+    ...jest.requireActual('@repo/orders'),
     OrderDetailScreen: jest.fn(() => {
       useEffect(() => {
         mockLifecycle.mount();
@@ -25,8 +32,60 @@ jest.mock('@repo/orders', () => {
 });
 
 jest.mock('@/shell/workspaceContext', () => ({ useWorkspaceContext: jest.fn() }));
+const readMockWorkspace = jest.mocked(useWorkspaceContext);
 
-jest.mock('@/lib/authClient', () => ({ authClient: { useSession: jest.fn() } }));
+jest.mock('@/lib/authClient', () => ({
+  authClient: {
+    useSession: jest.fn(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockAuthority.atom;
+        },
+      },
+    },
+  },
+}));
+jest.mock(
+  'expo-router',
+  () => jest.requireActual('../../utils/customerRouterMock').expoRouterModule
+);
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../../utils/connectionFixture').routeConnection.proof,
+}));
+let mockAuthority: ReturnType<typeof createOrderDirectoryAuthorityFixture>;
+let Root: ComponentType<PropsWithChildren>;
+let activeClient: ApiClient;
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+afterEach(() => {
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+});
+function resetAuthority() {
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
+  activeClient = CLIENT;
+  mockAuthority = createOrderDirectoryAuthorityFixture(
+    () => authClient.useSession(),
+    () => readMockWorkspace().selectedWorkspace ?? null,
+    () => activeClient
+  );
+  Root = mockAuthority.wrap(({ children }: PropsWithChildren) => <>{children}</>);
+}
+function newClient() {
+  return createApiClient('http://api.test', {
+    fetch: async () => {
+      const w = readMockWorkspace().selectedWorkspace!;
+      return Response.json(
+        capabilityFor({ workspaceId: w.id, permissions: w.permissions as Permission[] })
+      );
+    },
+  });
+}
 
 const ORDER_ID = '7b1f3c2e-8a4d-4f6e-9b1a-2c3d4e5f6a7b';
 const USER_ID = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d';
@@ -70,20 +129,24 @@ function setState(session: SessionState, selection: SelectionState) {
     .mockReturnValue(session as unknown as ReturnType<typeof authClient.useSession>);
   jest.mocked(useWorkspaceContext).mockReturnValue({
     workspaces: [],
+    selectionProof: mockAuthority.selection,
     selectWorkspace: jest.fn(),
     ...selection,
   } as unknown as ReturnType<typeof useWorkspaceContext>);
 }
 
-const CLIENT = {} as ApiClient;
+const CLIENT = newClient();
 const queryClient = new QueryClient();
 
 /** The host inside the query and API client providers, over the given client. */
 function tree(client: ApiClient = CLIENT, client2 = queryClient) {
+  activeClient = client;
   return (
     <QueryClientProvider client={client2}>
       <ApiClientProvider client={client}>
-        <OrderDetailHost onBack={jest.fn()} orderId={ORDER_ID} />
+        <Root>
+          <OrderDetailHost onBack={jest.fn()} orderId={ORDER_ID} />
+        </Root>
       </ApiClientProvider>
     </QueryClientProvider>
   );
@@ -98,18 +161,20 @@ function lastScreenProps() {
 describe('OrderDetailHost', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAuthority();
     setState(readySession(), readySelection());
   });
 
   it('mounts the screen with the order, the user, the workspace and its permissions once everything agrees', async () => {
     await render(tree());
 
+    await waitFor(() => expect(lastScreenProps()).toBeDefined());
     expect(lastScreenProps()).toMatchObject({
       orderId: ORDER_ID,
       returnStockEnabled: false,
       workspace: { userId: USER_ID, workspaceId: WORKSPACE_ID, permissions: [...PERMISSIONS] },
     });
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(1));
   });
 
   it.each([
@@ -164,27 +229,37 @@ describe('OrderDetailHost', () => {
     expect(mockLifecycle.mount).not.toHaveBeenCalled();
 
     setState(readySession(), readySelection());
-    await rerender(tree());
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
 
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(1));
     expect(mockLifecycle.unmount).not.toHaveBeenCalled();
   });
 
   it('retires the screen as soon as the session refetches or reports an error, and again mounts a fresh one after', async () => {
     const { rerender } = await render(tree());
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(1));
 
     setState(readySession({ isRefetching: true }), readySelection());
-    await rerender(tree());
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
     expect(mockLifecycle.unmount).toHaveBeenCalledTimes(1);
 
     setState(readySession(), readySelection());
-    await rerender(tree());
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(2));
   });
 
   it('remounts for another session of the same user, another workspace, another role and another client', async () => {
     const { rerender } = await render(tree());
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(1));
     let mounts = mockLifecycle.mount.mock.calls.length;
 
     setState(
@@ -193,33 +268,58 @@ describe('OrderDetailHost', () => {
       }),
       readySelection()
     );
-    await rerender(tree());
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(++mounts);
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(mounts + 1));
+    mounts++;
 
     setState(
       readySession({
         data: { user: { id: USER_ID }, session: { id: 'session-two', userId: USER_ID } },
       }),
       readySelection({
-        selectedWorkspace: { id: 'other-workspace', name: 'W', permissions: [...PERMISSIONS] },
+        selectedWorkspace: {
+          id: '22222222-2222-4222-8222-222222222222',
+          name: 'W',
+          permissions: [...PERMISSIONS],
+        },
       })
     );
-    await rerender(tree());
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(++mounts);
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(mounts + 1));
+    mounts++;
 
     setState(
       readySession({
         data: { user: { id: USER_ID }, session: { id: 'session-two', userId: USER_ID } },
       }),
       readySelection({
-        selectedWorkspace: { id: 'other-workspace', name: 'W', permissions: ['orders.read'] },
+        selectedWorkspace: {
+          id: '22222222-2222-4222-8222-222222222222',
+          name: 'W',
+          permissions: ['orders.read'],
+        },
       })
     );
-    await rerender(tree());
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(++mounts);
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(mounts + 1));
+    mounts++;
 
-    await rerender(tree({} as ApiClient));
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(++mounts);
+    await act(async () => {
+      const next = tree(newClient());
+      mockAuthority.notify();
+      await rerender(next);
+    });
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(mounts + 1));
+    mounts++;
     expect(mockLifecycle.unmount).toHaveBeenCalledTimes(mounts - 1);
   });
 
@@ -236,9 +336,12 @@ describe('OrderDetailHost', () => {
         },
       })
     );
-    await rerender(tree());
+    await act(async () => {
+      mockAuthority.notify();
+      await rerender(tree());
+    });
 
-    expect(mockLifecycle.mount).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockLifecycle.mount).toHaveBeenCalledTimes(1));
     expect(mockLifecycle.unmount).not.toHaveBeenCalled();
   });
 
@@ -247,6 +350,7 @@ describe('OrderDetailHost', () => {
     const invalidate = jest.spyOn(client, 'invalidateQueries');
     await render(tree(CLIENT, client));
 
+    await waitFor(() => expect(lastScreenProps()).toBeDefined());
     lastScreenProps()?.onAccessLost?.();
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: WORKSPACES_QUERY_KEY });

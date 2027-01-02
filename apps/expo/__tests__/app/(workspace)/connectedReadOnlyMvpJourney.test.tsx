@@ -38,6 +38,7 @@ import { TEST_CUSTOMER_ID, TEST_DETAIL, TEST_ORDER_ID } from '../../utils/custom
 import { buildConversation, buildMessage, setAppState, uuid } from '../../utils/fakeInboxServer';
 import { buildWindow } from '../../utils/quickEditFixtures';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
+import { createMirroredSessionAtom } from '../../utils/selectionAuthority';
 
 const ACME = uuid(8001);
 const GLOBEX = uuid(8002);
@@ -169,8 +170,19 @@ jest.mock('@/providers/queryProvider', () => ({
   ...jest.requireActual('@/providers/queryProvider'),
   useNativeConnectionProof: () => mockAuthority.connection,
 }));
+const mockSdkSession = createMirroredSessionAtom(() => mockSession);
 jest.mock('@/lib/authClient', () => ({
-  authClient: { useSession: () => mockSession, signOut: jest.fn() },
+  authClient: {
+    useSession: () => mockSession,
+    signOut: jest.fn(),
+    $store: {
+      atoms: {
+        get session() {
+          return mockSdkSession.atom;
+        },
+      },
+    },
+  },
 }));
 jest.mock('expo-router', () => ({
   router: { canGoBack: () => false, back: jest.fn(), replace: jest.fn() },
@@ -436,6 +448,7 @@ describe.each([
     // The customer summary is read-only, not an invented clickable order link. Navigate to the actual existing order route explicitly.
     await go('order');
     expect(await screen.findByRole('header', { name: `Order ${ORDER_NUMBER}` })).toBeOnTheScreen();
+    expect(fromAcme('write-capabilities')).toHaveLength(1);
     expect(within(screen.getByTestId('payment-net')).getByText('₹350.00')).toBeOnTheScreen();
     expect(within(screen.getByTestId('payment-remaining')).getByText('₹850.00')).toBeOnTheScreen();
     expect(fromAcme(`orders/${TEST_ORDER_ID}/payment-history`)).toHaveLength(0);
@@ -450,8 +463,8 @@ describe.each([
     expect(await screen.findByText(PRIVATE_MESSAGE)).toBeOnTheScreen();
     expect(fromAcme(`inbox/conversations/${CONVERSATION}/timeline`)).toHaveLength(1);
     expect(requests.filter(({ url }) => url.pathname === '/api/workspaces')).toHaveLength(1);
-    // The member was proved once by the server, and every conversation read named exactly that member.
-    expect(fromAcme('write-capabilities')).toHaveLength(1);
+    // Both the direct order and Inbox independently proved the same canonical member; every Inbox read names it.
+    expect(fromAcme('write-capabilities')).toHaveLength(2);
     const conversationReads = requests.filter(({ url }) =>
       url.pathname.startsWith(`/api/workspaces/${ACME}/inbox/conversations`)
     );

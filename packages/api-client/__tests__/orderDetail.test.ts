@@ -17,6 +17,7 @@ describe('getOrderDetail', () => {
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe(`http://api.test/api/workspaces/${WORKSPACE_ID}/orders/${ORDER_ID}`);
     expect(init?.method).toBe('GET');
+    expect(init?.cache).toBe('no-store');
   });
 
   it('returns the order with its payment summary', async () => {
@@ -58,4 +59,52 @@ describe('getOrderDetail', () => {
     );
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
+});
+
+it('rejects a valid mismatched target before it can be cached', async () => {
+  const { client } = createClient(
+    Response.json({ order: { ...ORDER_DETAIL, id: '33333333-3333-4333-8333-333333333333' } })
+  );
+  await expect(
+    getOrderDetail(client, { workspaceId: WORKSPACE_ID, orderId: ORDER_ID })
+  ).rejects.toMatchObject({ status: 502, code: 'response_order_mismatch' });
+});
+it('does not decode a retired success or concrete refusal', async () => {
+  for (const status of [200, 403]) {
+    const response = Response.json({ order: ORDER_DETAIL }, { status });
+    const decode = jest.spyOn(response, 'json');
+    let current = true;
+    const client = createApiClient('http://api.test', {
+      fetch: async () => {
+        current = false;
+        return response;
+      },
+    });
+    await expect(
+      getOrderDetail(
+        client,
+        { workspaceId: WORKSPACE_ID, orderId: ORDER_ID },
+        { isCurrent: () => current }
+      )
+    ).rejects.toMatchObject(
+      status === 403 ? { status: 403, code: 'unknown_error' } : { name: 'AbortError' }
+    );
+    expect(decode).not.toHaveBeenCalled();
+  }
+});
+it('sanitizes actual late refusal retired during asynchronous error-body read', async () => {
+  let current = true;
+  const response = Response.json({}, { status: 403 });
+  jest.spyOn(response, 'json').mockImplementation(async () => {
+    current = false;
+    return { error: { code: 'forbidden', message: 'PRIVATE' } };
+  });
+  const { client } = createClient(response);
+  await expect(
+    getOrderDetail(
+      client,
+      { workspaceId: WORKSPACE_ID, orderId: ORDER_ID },
+      { isCurrent: () => current }
+    )
+  ).rejects.toMatchObject({ status: 403, code: 'unknown_error', message: 'Request failed' });
 });
