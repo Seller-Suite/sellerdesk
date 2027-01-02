@@ -7,6 +7,7 @@ import { StrictMode, useLayoutEffect, type ComponentProps, type PropsWithChildre
 import { AppState, Dimensions, Platform, type AppStateStatus } from 'react-native';
 
 import CustomersRoute from '@/app/(workspace)/customers';
+import { StagedCustomerDirectoryRoute } from '@/customers/stagedCustomerDirectoryRoute';
 import { createConnectivityMonitor } from '@/providers/connectivity';
 import type { ConnectivityMonitor, ConnectivityReading } from '@/providers/types';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
@@ -101,6 +102,12 @@ let platformReplacement: jest.ReplaceProperty<typeof Platform.OS>;
 let capabilityMember: string;
 let assignedCursor: string | null;
 let profileAnswer: ((customerId: string) => Promise<Response>) | null;
+let profileVersion: number;
+let profileDisplayName: string;
+let addedTag: boolean;
+let writeReplyLost: boolean;
+let listAnswer: (() => Promise<Response>) | null;
+let suggestionsAnswer: (() => Promise<Response>) | null;
 
 /** Exercises the real application's browser connection proof, not a feature prop override. */
 function setBrowserOnline(online: boolean) {
@@ -152,10 +159,19 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
     cache: init?.cache,
   });
+  if (url.pathname === `${BASE}/customers/search` && listAnswer) return listAnswer();
   if (url.pathname === `${BASE}/customers/search`)
-    return Response.json(TEST_LIST_PAGE, { headers: PRIVATE });
+    return Response.json(
+      {
+        ...TEST_LIST_PAGE,
+        items: TEST_LIST_PAGE.items.map((item) =>
+          item.customerId === TEST_CUSTOMER_ID ? { ...item, displayName: profileDisplayName } : item
+        ),
+      },
+      { headers: PRIVATE }
+    );
   if (url.pathname === `${BASE}/customers/${TEST_CUSTOMER_ID}`)
-    return Response.json(TEST_DETAIL, { headers: PRIVATE });
+    return Response.json({ ...TEST_DETAIL, displayName: profileDisplayName }, { headers: PRIVATE });
   if (url.pathname === `${BASE}/customers/${TEST_OTHER_CUSTOMER_ID}`)
     return Response.json(TEST_OTHER_DETAIL, { headers: PRIVATE });
   if (url.pathname === `${BASE}/write-capabilities`)
@@ -171,19 +187,90 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
       },
       { headers: PRIVATE }
     );
+  const actor = { workspaceId: WORKSPACE, memberId: MEMBER, userId: USER };
+  if (url.pathname === `${BASE}/inbox/customer-tags` && suggestionsAnswer)
+    return suggestionsAnswer();
+  if (url.pathname === `${BASE}/inbox/customer-tags`)
+    return Response.json({
+      actor,
+      items: [{ id: NOTE, name: 'TEST-ONLY suggested tag' }],
+      nextCursor: null,
+    });
+  if (url.pathname === `${BASE}/inbox/customers/${TEST_CUSTOMER_ID}` && method === 'PATCH') {
+    const body = JSON.parse(String(init?.body));
+    expect(body).toEqual({
+      displayName: 'TEST-ONLY edited buyer',
+      expectedMemberId: MEMBER,
+      expectedUserId: USER,
+      expectedVersion: profileVersion,
+    });
+    profileDisplayName = body.displayName;
+    profileVersion += 1;
+    if (writeReplyLost) throw new Error('Synthetic response loss after commit');
+    return Response.json(
+      {
+        ...actor,
+        customerId: TEST_CUSTOMER_ID,
+        version: profileVersion,
+        displayName: profileDisplayName,
+        locationLabel: 'TEST-ONLY Asha location',
+      },
+      { headers: PRIVATE }
+    );
+  }
+  if (url.pathname === `${BASE}/inbox/customers/${TEST_CUSTOMER_ID}/tags` && method === 'POST') {
+    expect(JSON.parse(String(init?.body))).toEqual({
+      expectedCustomerVersion: profileVersion,
+      tag: { kind: 'existing', tagId: NOTE },
+    });
+    profileVersion += 1;
+    addedTag = true;
+    return Response.json(
+      {
+        actor,
+        customerId: TEST_CUSTOMER_ID,
+        customerVersion: profileVersion,
+        tag: { id: NOTE, name: 'TEST-ONLY suggested tag' },
+        state: 'linked',
+        changed: true,
+      },
+      { headers: PRIVATE }
+    );
+  }
+  if (
+    url.pathname === `${BASE}/inbox/customers/${TEST_CUSTOMER_ID}/tags/${NOTE}` &&
+    method === 'DELETE'
+  ) {
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedCustomerVersion: profileVersion });
+    expect(headers.get('X-Expected-Member-Id')).toBe(MEMBER);
+    expect(headers.get('X-Expected-User-Id')).toBe(USER);
+    expect(addedTag).toBe(true);
+    profileVersion += 1;
+    addedTag = false;
+    return Response.json(
+      {
+        actor,
+        customerId: TEST_CUSTOMER_ID,
+        customerVersion: profileVersion,
+        tag: { id: NOTE, name: 'TEST-ONLY suggested tag' },
+        state: 'unlinked',
+        changed: true,
+      },
+      { headers: PRIVATE }
+    );
+  }
   const match = /^\/api\/workspaces\/[^/]+\/inbox\/customers\/([^/]+)\/(.+)$/.exec(url.pathname);
   if (!match) throw new Error('Unexpected test request');
   const [, customerId, action] = match;
-  const actor = { workspaceId: WORKSPACE, memberId: MEMBER, userId: USER };
   if (action === 'profile/actor-bound' && profileAnswer) return profileAnswer(customerId!);
   if (action === 'profile/actor-bound')
     return Response.json(
       {
         ...actor,
         customerId,
-        version: 4,
+        version: profileVersion,
         displayName:
-          customerId === TEST_CUSTOMER_ID ? TEST_DETAIL.displayName : TEST_OTHER_DETAIL.displayName,
+          customerId === TEST_CUSTOMER_ID ? profileDisplayName : TEST_OTHER_DETAIL.displayName,
         locationLabel:
           customerId === TEST_CUSTOMER_ID ? 'TEST-ONLY Asha location' : 'TEST-ONLY Ravi location',
       },
@@ -194,10 +281,13 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
       {
         actor,
         customerId,
-        customerVersion: 4,
+        customerVersion: profileVersion,
         items: url.searchParams.has('cursor')
           ? [{ id: NOTE, name: 'TEST-ONLY next assigned tag' }]
-          : [{ id: TAG, name: 'TEST-ONLY assigned tag' }],
+          : [
+              { id: TAG, name: 'TEST-ONLY assigned tag' },
+              ...(addedTag ? [{ id: NOTE, name: 'TEST-ONLY suggested tag' }] : []),
+            ],
         nextCursor: url.searchParams.has('cursor') ? null : assignedCursor,
       },
       { headers: PRIVATE }
@@ -260,6 +350,12 @@ beforeEach(() => {
   capabilityMember = MEMBER;
   assignedCursor = null;
   profileAnswer = null;
+  profileVersion = 4;
+  profileDisplayName = TEST_DETAIL.displayName;
+  addedTag = false;
+  writeReplyLost = false;
+  listAnswer = null;
+  suggestionsAnswer = null;
   mockRetainedMore = undefined;
   noteAnswer = async (customerId) => notes(customerId, 'TEST-ONLY note');
   jest.spyOn(globalThis, 'fetch').mockImplementation(serve);
@@ -677,4 +773,184 @@ it('retires held private profile response and a retained assigned-tag callback b
   await fireEvent.press(screen.getByRole('button', { name: 'More assigned tags' }));
   expect(await screen.findByText('TEST-ONLY next assigned tag')).toBeOnTheScreen();
   expect(featureCalls()).toHaveLength(before + 1);
+});
+
+/** Explicit staged generation; never inferred from the role, network, or ordinary route. */
+function stagedAdmission() {
+  let value: number | null = 1;
+  let serial = 1;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => value,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    set(enabled: boolean, notify = true) {
+      value = enabled ? ++serial : null;
+      if (notify) listeners.forEach((listener) => listener());
+    },
+  };
+}
+async function openStaged(
+  admission?: ReturnType<typeof stagedAdmission>,
+  os: 'ios' | 'android' = 'ios'
+) {
+  await native(os);
+  Dimensions.set(buildWindow(390));
+  await render(
+    <StrictMode>
+      <StagedCustomerDirectoryRoute admission={admission} />
+    </StrictMode>,
+    { wrapper: Providers }
+  );
+  await fireEvent.press(await screen.findByRole('button', FIRST));
+}
+const mutations = () =>
+  calls.filter(
+    (call) =>
+      call.method === 'PATCH' ||
+      call.method === 'DELETE' ||
+      (call.method === 'POST' && call.path.endsWith('/tags'))
+  );
+
+it('staged actual directory absent write admission remains read-only', async () => {
+  await openStaged();
+  expect(await screen.findByLabelText('Location: TEST-ONLY Asha location')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Display name')).toBeNull();
+  expect(calls.some((call) => call.path.endsWith('/customer-tags'))).toBe(false);
+  expect(mutations()).toHaveLength(0);
+});
+it.each(['ios', 'android'] as const)(
+  'staged actual directory refreshes profile and tag canonical version after lost write response, with no replay on %s',
+  async (os) => {
+    await openStaged(stagedAdmission(), os);
+    await screen.findByLabelText('Display name');
+    writeReplyLost = true;
+    await fireEvent.changeText(screen.getByLabelText('Display name'), 'TEST-ONLY edited buyer');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save customer profile' }));
+    const reload = await screen.findByRole('button', { name: 'Reload customer details' });
+    expect(mutations()).toHaveLength(1);
+    expect(screen.queryByLabelText('Display name')).toBeNull();
+    await fireEvent.press(reload);
+    expect(await screen.findByDisplayValue('TEST-ONLY edited buyer')).toBeOnTheScreen();
+    expect(mutations()).toHaveLength(1);
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Add existing tag TEST-ONLY suggested tag' })
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm add tag' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Reload customer details' }));
+    expect(await screen.findByText('TEST-ONLY suggested tag')).toBeOnTheScreen();
+    expect(mutations()).toHaveLength(2);
+    expect(profileVersion).toBe(6);
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Remove tag TEST-ONLY suggested tag' })
+    );
+    expect(
+      screen.getByText('Removes it only from this customer, not your workspace.')
+    ).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm remove tag' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Reload customer details' }));
+    expect(
+      await screen.findByRole('button', { name: 'Add existing tag TEST-ONLY suggested tag' })
+    ).toBeOnTheScreen();
+    expect(mutations()).toHaveLength(3);
+    expect(profileVersion).toBe(7);
+  }
+);
+it('retiring staged admission while native credential acquisition is held cannot dispatch through ABA', async () => {
+  const admission = stagedAdmission();
+  await openStaged(admission);
+  await screen.findByLabelText('Display name');
+  let release!: (value: string) => void;
+  mockGetCookie = () =>
+    new Promise<string>((resolve) => {
+      release = resolve;
+    });
+  await fireEvent.changeText(screen.getByLabelText('Display name'), 'TEST-ONLY edited buyer');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save customer profile' }));
+  await waitFor(() => expect(release).toBeDefined());
+  await act(async () => {
+    admission.set(false);
+    admission.set(true);
+    mockGetCookie = () => 'session=TEST-ONLY';
+    release('session=TEST-ONLY');
+  });
+  expect(await screen.findByDisplayValue(TEST_DETAIL.displayName)).toBeOnTheScreen();
+  expect(mutations()).toHaveLength(0);
+});
+
+it('holds the new write opening until both fresh actual list and detail are ready, and permits explicit retry on list failure', async () => {
+  await openStaged(stagedAdmission());
+  await screen.findByLabelText('Display name');
+  writeReplyLost = true;
+  await fireEvent.changeText(screen.getByLabelText('Display name'), 'TEST-ONLY edited buyer');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save customer profile' }));
+  const reload = await screen.findByRole('button', { name: 'Reload customer details' });
+  const heldList = deferred();
+  const beforeDetail = calls.filter(
+    (call) => call.path === `${BASE}/customers/${TEST_CUSTOMER_ID}`
+  ).length;
+  listAnswer = () => heldList.promise;
+  await fireEvent.press(reload);
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.path === `${BASE}/customers/${TEST_CUSTOMER_ID}`)
+    ).toHaveLength(beforeDetail + 1)
+  );
+  expect(screen.getByText('Refreshing customer details…')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Display name')).toBeNull();
+  await act(async () => heldList.resolve(Response.json({}, { status: 503 })));
+  const retry = await screen.findByRole('button', { name: 'Retry customer details refresh' });
+  expect(screen.queryByLabelText('Display name')).toBeNull();
+  listAnswer = null;
+  await fireEvent.press(retry);
+  expect(await screen.findByDisplayValue('TEST-ONLY edited buyer')).toBeOnTheScreen();
+  expect(mutations()).toHaveLength(1);
+});
+it('invalidating the exact selected detail synchronously blocks an in-flight native credential dispatch', async () => {
+  await openStaged(stagedAdmission());
+  await screen.findByLabelText('Display name');
+  let release!: (value: string) => void;
+  mockGetCookie = () =>
+    new Promise<string>((resolve) => {
+      release = resolve;
+    });
+  await fireEvent.changeText(screen.getByLabelText('Display name'), 'TEST-ONLY edited buyer');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save customer profile' }));
+  await waitFor(() => expect(release).toBeDefined());
+  await act(async () => {
+    void queryClient.invalidateQueries({
+      predicate: (query) =>
+        query.queryKey.includes('detail') && query.queryKey.includes(TEST_CUSTOMER_ID),
+      refetchType: 'none',
+    });
+    mockGetCookie = () => 'session=TEST-ONLY';
+    release('session=TEST-ONLY');
+  });
+  expect(mutations()).toHaveLength(0);
+});
+it('does not decode held write-only suggestions after staged proof changes before subscribers are notified', async () => {
+  const admission = stagedAdmission();
+  const held = deferred();
+  suggestionsAnswer = () => held.promise;
+  await openStaged(admission);
+  await waitFor(() =>
+    expect(calls.some((call) => call.path.endsWith('/customer-tags'))).toBe(true)
+  );
+  const response = Response.json({
+    actor: { workspaceId: WORKSPACE, memberId: MEMBER, userId: USER },
+    items: [{ id: NOTE, name: 'TEST-ONLY retired private suggestion' }],
+    nextCursor: null,
+  });
+  const decode = jest.spyOn(response, 'json');
+  await act(async () => {
+    admission.set(false, false);
+    held.resolve(response);
+  });
+  expect(decode).not.toHaveBeenCalled();
+  expect(screen.queryByText('TEST-ONLY retired private suggestion')).toBeNull();
+  expect(mutations()).toHaveLength(0);
 });

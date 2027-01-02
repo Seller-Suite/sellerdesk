@@ -224,3 +224,22 @@ it.each(['profile', 'tag'])(
     ).toHaveLength(0);
   }
 );
+
+it('rechecks a write-only workspace suggestion read after the held native cookie even when the profile stays readable', async () => {
+  const f = fixture();
+  f.holdWriteCookie();
+  await render(<CustomerFeaturesSection opening={f.opener} />, { wrapper: Wrapper });
+  await waitFor(() => expect(f.getCookie).toHaveBeenCalled());
+  f.revokeWrite();
+  expect(f.opener.isCurrent()).toBe(true);
+  await act(async () => f.releaseCookie());
+  await screen.findByRole('button', { name: 'Reload customer details' });
+  expect(
+    f.fetcher.mock.calls.some(([input]) => {
+      const path =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      return path.endsWith('/customer-tags');
+    })
+  ).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Add existing tag VIP' })).toBeNull();
+});
