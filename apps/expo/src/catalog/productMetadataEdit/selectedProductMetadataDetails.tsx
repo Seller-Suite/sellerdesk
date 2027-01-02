@@ -393,7 +393,14 @@ function DetailsPanel({
               selection={edit.selection}
               onRefusal={visit.refuse}
               onClose={() => {
-                if (edit.selection.isCurrent()) setEdit(null);
+                if (!edit.selection.isCurrent() || registered.current !== edit.attempt) return;
+                // A saved (or canceled) editor may have changed the authoritative metadata.
+                // Retire this exact outer read before showing any details, and re-read; never
+                // let a retained old editor callback retire or overwrite a successor attempt.
+                edit.attempt.retire();
+                setRead(null);
+                setEdit(null);
+                setReload((n) => n + 1);
               }}
             />
           ) : null}

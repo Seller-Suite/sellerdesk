@@ -4,6 +4,7 @@ import {
   WorkspaceRole,
   type WorkspaceListItem,
   type WorkspaceWriteCapabilities,
+  type ProductMetadataReadiness,
 } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager } from '@tanstack/react-query';
@@ -209,7 +210,7 @@ async function setup({
   };
   let first = heldRead;
   let heldMetadata: ReturnType<typeof deferred<Response>> | undefined;
-  let currentDetail = detail;
+  let currentDetail: ProductMetadataReadiness['product'] = detail;
   let wrongMember = false;
   const cookieStarted = deferred<void>();
   const transport = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(
@@ -304,16 +305,16 @@ async function setup({
         description: string | null;
         category: string | null;
       }
-    ) => ({
-      actor,
-      product: {
+    ) => {
+      currentDetail = {
         id: PRODUCT,
         name: input.name,
         description: input.description,
         category: input.category,
         version: input.expectedVersion + 1,
-      },
-    })
+      };
+      return { actor, product: currentDetail };
+    }
   );
   const injected = { writer: stagedWriter, isCurrent: () => true };
   function StageHost() {
@@ -508,6 +509,29 @@ it('explicit staged injected writer reuses editor and never dispatches implicit 
   await screen.findByText('Product details saved.');
   expect(f.stagedWriter).toHaveBeenCalledTimes(1);
   expect(f.stagedWriter.mock.calls[0]?.[1]).toEqual({ ...actor, productId: PRODUCT });
+  const oldClose = mockButtons.get('Close')!;
+  const held = f.holdMetadata();
+  const reads = f.metadataCalls().length;
+  await press('Close');
+  await waitFor(() => expect(f.metadataCalls()).toHaveLength(reads + 1));
+  expect(screen.queryByText(detail.name)).toBeNull();
+  expect(screen.queryByText('TEST-ONLY staged name')).toBeNull();
+  await flush(() =>
+    held.resolve(
+      Response.json({
+        actor,
+        product: { ...detail, name: 'TEST-ONLY staged name', version: 2 },
+        canEditMetadata: true,
+      })
+    )
+  );
+  expect(await screen.findByText('TEST-ONLY staged name')).toBeOnTheScreen();
+  expect(screen.queryByText(detail.name)).toBeNull();
+  expect(screen.getByText(/Details changed since the catalog was loaded/)).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Edit product details' })).toBeNull();
+  await flush(() => oldClose());
+  expect(screen.getByText('TEST-ONLY staged name')).toBeOnTheScreen();
+  expect(f.metadataCalls()).toHaveLength(reads + 1);
   expect(f.transport.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   await f.view.unmount();
 });
