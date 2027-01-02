@@ -9,6 +9,10 @@ import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePriv
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { BUSINESS_SETTINGS_QUERY_KEY } from './constants';
+import {
+  invokeStagedBusinessSettings,
+  type StagedBusinessSettingsBinding,
+} from './stagedBusinessSettingsWriter';
 
 /** Thrown when an answer arrives for a view or authorization that is no longer current; it is never shown. */
 class RetiredViewError extends Error {
@@ -96,6 +100,7 @@ export class StaleSaveError extends Error {
 export type SaveBusinessSettingsCommand = {
   request: UpdateBusinessSettingsRequest;
   canDispatch: () => boolean;
+  staged?: { binding: StagedBusinessSettingsBinding; base: BusinessSettings };
 };
 
 /**
@@ -122,20 +127,28 @@ export function useUpdateBusinessSettings(workspaceId: string, visit: PrivateRea
     retry: false,
     gcTime: 0,
     networkMode: 'always',
-    mutationFn: async ({ request, canDispatch, sentWith }) => {
+    mutationFn: async ({ request, canDispatch, sentWith, staged }) => {
       // The client the save was asked with must still be the current one. No await sits between these checks and the request, so nothing can retire the form in between.
       if (currentClient.current !== sentWith || visit.refused || !canDispatch()) {
         throw new StaleSaveError();
       }
       try {
-        return await updateBusinessSettings(sentWith, workspaceId, request);
+        return staged
+          ? await invokeStagedBusinessSettings(
+              staged.binding,
+              workspaceId,
+              staged.base,
+              request,
+              canDispatch
+            )
+          : await updateBusinessSettings(sentWith, workspaceId, request);
       } catch (error) {
         if (isPrivateReadRefusal(error)) visit.refuse();
         throw error;
       }
     },
-    onSuccess: () => {
-      void cache.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    onSuccess: (_data, command) => {
+      if (!command.staged) void cache.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
     },
   });
   /** Starts a save bound to the API client of this render. */
