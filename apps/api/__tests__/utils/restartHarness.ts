@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from './paymentHistoryActorFixture';
 import { users, type Database } from '@repo/database';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -213,6 +214,7 @@ export function bootApi(db: Database, overrides: Record<string, string> = {}): B
       findMembership,
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
+      captureHistoryActor: fixturePaymentHistoryActor(db, getSessionUser),
       writesEnabled: writeGates.orderCreateEnabled,
     }),
     inventoryRoutes: createInventoryRoutes({

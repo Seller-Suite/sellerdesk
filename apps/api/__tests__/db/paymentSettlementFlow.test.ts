@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from '../utils/paymentHistoryActorFixture';
 import {
   IDEMPOTENCY_KEY_HEADER,
   WorkspaceRole,
@@ -82,6 +83,10 @@ describe('manual payment and refund settlement flow (typed client, real API, rea
       },
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
+      captureHistoryActor: fixturePaymentHistoryActor(db, async () => ({
+        ...TEST_USER,
+        id: tenant.userId,
+      })),
       writesEnabled,
     });
     const app = createApp({

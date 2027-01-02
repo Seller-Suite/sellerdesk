@@ -11,6 +11,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
+import { AUTH_MESSAGES } from '../../middleware/constants';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
 import { requirePermission } from '../../middleware/requirePermission';
@@ -29,13 +30,15 @@ import {
   UUID_PATTERN,
 } from './constants';
 import { LedgerRequestError } from './errors';
-import type { LedgerRecorder, PaymentHistoryReader } from './types';
+import type { LedgerRecorder, PaymentHistoryActorCapture, PaymentHistoryReader } from './types';
 
 type Dependencies = {
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
   recordLedgerEntry: LedgerRecorder;
   readPaymentHistory: PaymentHistoryReader;
+  /** Required for history reads; absent compositions cannot release a page. */
+  captureHistoryActor?: PaymentHistoryActorCapture;
   /** The order-write rollout gate (ORDERS_CREATE_ENABLED): while off, nothing is written. */
   writesEnabled: boolean;
 };
@@ -60,6 +63,7 @@ export function createOrderPaymentRoutes({
   findMembership,
   recordLedgerEntry,
   readPaymentHistory,
+  captureHistoryActor,
   writesEnabled,
 }: Dependencies) {
   // Refuses before reading the body or touching the database while order writes are gated off.
@@ -191,18 +195,34 @@ export function createOrderPaymentRoutes({
           if (!UUID_PATTERN.test(orderId)) {
             return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, LEDGER_MESSAGES.ORDER_NOT_FOUND);
           }
-          const { workspaceId, memberId, permissions } = c.get('workspace');
-          return c.json(
-            await readPaymentHistory({
-              // The session account, not a body or path value, is the actor the member must belong to.
-              userId: c.get('user').id,
-              workspaceId,
-              memberId,
-              permissions,
-              orderId: orderId.toLowerCase(),
-              query: c.req.valid('query'),
-            })
-          );
+          const { workspaceId, memberId, role, permissions } = c.get('workspace');
+          const userId = c.get('user').id;
+          const actor = await captureHistoryActor?.(c.req.raw.headers, userId);
+          if (!actor)
+            return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+          const history = await readPaymentHistory({
+            userId,
+            workspaceId,
+            memberId,
+            permissions,
+            orderId: orderId.toLowerCase(),
+            query: c.req.valid('query'),
+          });
+          // The final proof is a single current snapshot of the exact signed session and workspace
+          // actor. No independent awaited authentication or membership reads follow it.
+          const result = await actor.verify({ workspaceId, memberId, role });
+          if (result === 'no_session')
+            return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
+          if (result === 'no_member')
+            return jsonError(
+              c,
+              404,
+              API_ERROR_CODES.WORKSPACE_NOT_FOUND,
+              AUTH_MESSAGES.WORKSPACE_NOT_FOUND
+            );
+          if (result !== 'active')
+            return jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, LEDGER_MESSAGES.FORBIDDEN);
+          return c.json(history);
         }
       )
       // Each path is written as a literal, so the typed client sees the route; the permission is the kind's.

@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from '../utils/paymentHistoryActorFixture';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -168,6 +169,7 @@ describe('P0 acceptance flow: synthetic customer to delivered, returned and canc
         findMembership,
         recordLedgerEntry: (request) => recordLedgerEntry(db, request),
         readPaymentHistory: (request) => readPaymentHistory(db, request),
+        captureHistoryActor: fixturePaymentHistoryActor(db, getSessionUser),
         writesEnabled: gates.orders,
       }),
     });

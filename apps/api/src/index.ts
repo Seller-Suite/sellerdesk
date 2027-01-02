@@ -41,6 +41,7 @@ import { createProduct } from './modules/productManagement/createProduct';
 import { catalogWritePolicy } from './modules/productManagement/policy';
 import { createProductRoutes } from './modules/products/routes';
 import { createCustomerPrivacyRoutes, readCustomerErasureImpact } from './modules/customerPrivacy';
+import { createPaymentHistoryActorCapture } from './modules/orderPayments/capturePaymentHistoryActor';
 import { readPaymentHistory } from './modules/orderPayments/readPaymentHistory';
 import { recordLedgerEntry } from './modules/orderPayments/recordLedgerEntry';
 import { createAiAgentRoutes } from './modules/aiAgent/routes';
@@ -269,6 +270,7 @@ const orderPaymentRoutes = createOrderPaymentRoutes({
   findMembership: workspaceDependencies.findMembership,
   recordLedgerEntry: (request) => recordLedgerEntry(db, request),
   readPaymentHistory: (request) => readPaymentHistory(db, request),
+  captureHistoryActor: createPaymentHistoryActorCapture(db, getSession),
   writesEnabled: writeGates.orderCreateEnabled,
 });
 // Read-only stock movement history; it has no write path, so it needs no gate.

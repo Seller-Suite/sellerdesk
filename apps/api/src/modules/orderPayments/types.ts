@@ -4,6 +4,7 @@ import type {
   PaymentHistoryResponse,
   Permission,
   RecordLedgerEntryInput,
+  WorkspaceRole,
 } from '@repo/contracts';
 
 /** Trusted route context: session user, tenant and member never come from a request body. */
@@ -67,3 +68,15 @@ export type PaymentHistoryRequest = {
 export type PaymentHistoryReader = (
   request: PaymentHistoryRequest
 ) => Promise<PaymentHistoryResponse>;
+
+/** Private final proof for a page; the captured credential stays inside the server closure. */
+export type PaymentHistoryActorCapture = (
+  headers: Headers,
+  expectedUserId: string
+) => Promise<{
+  verify: (expected: {
+    workspaceId: string;
+    memberId: string;
+    role: WorkspaceRole;
+  }) => Promise<'active' | 'no_session' | 'no_member' | 'forbidden'>;
+} | null>;

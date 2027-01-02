@@ -5,6 +5,7 @@ import { LedgerRequestError } from '../../../src/modules/orderPayments/errors';
 import { createOrderPaymentRoutes } from '../../../src/modules/orderPayments/routes';
 import type {
   LedgerRecorder,
+  PaymentHistoryActorCapture,
   PaymentHistoryReader,
   RecordLedgerEntryRequest,
 } from '../../../src/modules/orderPayments/types';
@@ -31,6 +32,7 @@ function buildApp(
     role?: WorkspaceRole;
     writesEnabled?: boolean;
     readPaymentHistory?: PaymentHistoryReader;
+    captureHistoryActor?: PaymentHistoryActorCapture | null;
   } = {}
 ) {
   const {
@@ -47,6 +49,15 @@ function buildApp(
         member && workspaceId === WORKSPACE_ID ? { memberId: MEMBER_ID, role } : null,
       recordLedgerEntry,
       readPaymentHistory: options.readPaymentHistory ?? jest.fn(),
+      ...(options.captureHistoryActor === null
+        ? {}
+        : {
+            captureHistoryActor:
+              options.captureHistoryActor ??
+              (async () => ({
+                verify: async () => 'active' as const,
+              })),
+          }),
       writesEnabled,
     })
   );
@@ -339,4 +350,50 @@ describe('GET .../orders/:orderId/payment-history', () => {
     expect(await refusedRead.json()).not.toHaveProperty('items');
     expect(readPaymentHistory).not.toHaveBeenCalled();
   });
+});
+
+describe('payment history final actor boundary', () => {
+  const path = PAYMENTS.replace('/payments', '/payment-history');
+
+  it('fails closed without a captured signed actor and never reads the page', async () => {
+    const readPaymentHistory = jest.fn();
+    const response = await buildApp(okRecorder(), {
+      readPaymentHistory,
+      captureHistoryActor: null,
+    }).request(path);
+    expect(response.status).toBe(401);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(readPaymentHistory).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no_session', 401],
+    ['no_member', 404],
+    ['forbidden', 403],
+  ] as const)(
+    'does not release the private page after final coherent proof returns %s',
+    async (status, code) => {
+      const page = { items: [], nextCursor: null };
+      const readPaymentHistory = jest.fn(async () => page);
+      const verify = jest.fn(async () => {
+        expect(readPaymentHistory).toHaveBeenCalledTimes(1);
+        return status;
+      });
+      const captureHistoryActor = jest.fn(async () => ({ verify }));
+      const response = await buildApp(okRecorder(), {
+        readPaymentHistory,
+        captureHistoryActor,
+      }).request(path);
+      expect(response.status).toBe(code);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(await response.json()).not.toHaveProperty('items');
+      expect(captureHistoryActor).toHaveBeenCalledWith(expect.any(Headers), TEST_USER.id);
+      expect(verify).toHaveBeenCalledWith({
+        workspaceId: WORKSPACE_ID,
+        memberId: MEMBER_ID,
+        role: WorkspaceRole.AGENT,
+      });
+      expect(verify).toHaveBeenCalledTimes(1);
+    }
+  );
 });
