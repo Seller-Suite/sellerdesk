@@ -32,10 +32,10 @@ import { Platform } from 'react-native';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { asRootSessionAtom } from '@/auth/rootSessionAuthority';
-import { createStockAdjustmentConnectionProof } from '@/inventory/stockAdjustmentMount/utils';
 import { authClient } from '@/lib/authClient';
 import { resolveApiUrl } from '@/lib/apiUrl';
 import { captureRegisteredSessionRecheck } from '@/lib/sessionRecheck';
+import { useSettingsReadConnection } from '@/settings/readAuthority';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import {
   useWorkspaceWriteCapabilities,
@@ -171,7 +171,10 @@ export function OrderInvoiceDraftEntry({
     }, [focus])
   );
   const focused = useSyncExternalStore(focus.subscribe, focus.getSnapshot, noSnapshot);
-  const [connection] = useState(createStockAdjustmentConnectionProof);
+  // The canonical connection source has positive native service and app foreground proof.
+  // Unknown native state and every visibility/network/focus ABA retire the private draft.
+  const { source: routeConnection } = useSettingsReadConnection();
+  const connection = routeConnection.connection;
   const generation = useSyncExternalStore(connection.subscribe, connection.getSnapshot, noSnapshot);
   const selection = useSyncExternalStore(
     selectionProof?.subscribe ?? noSubscribe,

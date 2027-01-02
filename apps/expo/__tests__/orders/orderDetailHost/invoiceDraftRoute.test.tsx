@@ -3,10 +3,12 @@ import { invoiceDraftOrderSchema } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions, Platform, type AppStateStatus } from 'react-native';
 import type { PropsWithChildren } from 'react';
 
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
+import { createConnectivityMonitor } from '@/providers/connectivity';
+import type { ConnectivityMonitor, ConnectivityReading } from '@/providers/types';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { installFakeBrowser } from '../../utils/fakeBrowser';
@@ -30,6 +32,12 @@ const SESSION = 'TEST-ONLY session';
 const READ = ['orders.read'] as const;
 let mockOrderId = LISTED_ORDER_ID;
 let mockSessionPending = false;
+let mockMonitor: ConnectivityMonitor | undefined;
+let mockDraftCookie: () => string | Promise<string>;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockMonitor?.proof ?? null,
+}));
 let mockSelection = createWorkspaceSelectionProof();
 let mockClient: ReturnType<typeof createApiClient>;
 let mockRoot: ReturnType<typeof createRootSessionProofFixture>;
@@ -60,7 +68,7 @@ jest.mock('@/lib/authClient', () => ({
         },
       },
     },
-    getCookie: jest.fn(),
+    getCookie: () => mockDraftCookie(),
   },
 }));
 jest.mock('@/shell/workspaceContext', () => ({
@@ -129,11 +137,54 @@ function Wrapper({ children }: PropsWithChildren) {
 }
 let browser: ReturnType<typeof installFakeBrowser>;
 const originalOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+const appListeners = new Set<(state: AppStateStatus) => void>();
+let networkEvent: ((reading: ConnectivityReading) => void) | undefined;
+function publishAppState(state: AppStateStatus) {
+  Object.defineProperty(AppState, 'currentState', {
+    configurable: true,
+    writable: true,
+    value: state,
+  });
+  mockMonitor?.handleAppState(state);
+  appListeners.forEach((callback) => callback(state));
+}
+function native(
+  os: 'ios' | 'android',
+  reading: ConnectivityReading | null = { isConnected: true, isServiceReachable: true }
+) {
+  browser.restore();
+  jest.replaceProperty(Platform, 'OS', os);
+  if (!reading) return;
+  mockMonitor = createConnectivityMonitor({
+    fetch: async () => reading,
+    subscribe(listener) {
+      networkEvent = listener;
+      return () => {
+        if (networkEvent === listener) networkEvent = undefined;
+      };
+    },
+  });
+  mockMonitor.start('active');
+}
+
 const originalWindow = Dimensions.get('window');
 const originalScreen = Dimensions.get('screen');
 
 beforeEach(() => {
   resetRouterMock();
+  mockMonitor = undefined;
+  networkEvent = undefined;
+  publishAppState('active');
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((event, listener) => {
+    const callback = listener as (state: AppStateStatus) => void;
+    if (event === 'change') appListeners.add(callback);
+    return {
+      remove: () => {
+        appListeners.delete(callback);
+      },
+    };
+  });
   fetchMock.mockReset();
   mockSessionPending = false;
   mockOrderId = LISTED_ORDER_ID;
@@ -141,6 +192,7 @@ beforeEach(() => {
   mockWorkspace = { id: WORKSPACE_ID, permissions: [...READ] };
   mockRoot = createRootSessionProofFixture(mockSnapshot);
   readCookie = () => 'TEST-ONLY synthetic cookie';
+  mockDraftCookie = () => 'TEST-ONLY private draft cookie';
   mockClient = createApiClient('http://api.test', {
     fetch: fetchMock,
     auth: { usesBrowserCookies: false, getCookie: () => readCookie() },
@@ -169,6 +221,9 @@ beforeEach(() => {
   jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
 });
 afterEach(() => {
+  mockMonitor?.stop();
+  appListeners.clear();
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
   browser.restore();
   jest.restoreAllMocks();
   if (originalOnline) Object.defineProperty(navigator, 'onLine', originalOnline);
@@ -390,3 +445,104 @@ it.each(['close', 'blur'])(
     expect(callsTo('/invoice-draft')).toHaveLength(1);
   }
 );
+
+it.each(['ios', 'android'] as const)(
+  'opens a native %s draft only after the exact actor and explicit tap are proved',
+  async (os) => {
+    native(os);
+    await mount();
+    await screen.findByRole('button', { name: 'Preview invoice draft' });
+    expect(callsTo('/invoice-draft')).toHaveLength(0);
+    expect(callsTo('/write-capabilities')).toHaveLength(1);
+    await open();
+    expect(await screen.findByTestId('invoice-draft-preview')).toBeOnTheScreen();
+    expect(screen.getByText(/Not issued/)).toBeOnTheScreen();
+    expect(screen.getByText(/Not sent/)).toBeOnTheScreen();
+    expect(callsTo('/invoice-draft')).toHaveLength(1);
+    const [, init] = callsTo('/invoice-draft')[0]!;
+    expect(new Headers(init?.headers).get('Cookie')).toBe('TEST-ONLY private draft cookie');
+    expect(init?.cache).toBe('no-store');
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedMemberId: MEMBER_ID });
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method !== 'GET')).toHaveLength(1);
+  }
+);
+
+it.each([null, { isConnected: true, isServiceReachable: null }])(
+  'withholds the native draft and order reads without positive service proof %p',
+  async (reading) => {
+    native('ios', reading);
+    await mount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('order-detail-host-waiting')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Preview invoice draft' })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['foreground', 'network'] as const)(
+  'retired native %s ABA cannot dispatch a held invoice cookie or reopen the old draft',
+  async (retirement) => {
+    native('android');
+    await mount();
+    await screen.findByRole('button', { name: 'Preview invoice draft' });
+    let settle!: (cookie: string) => void;
+    const pending = jest.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          settle = resolve;
+        })
+    );
+    mockDraftCookie = pending;
+    await open();
+    await waitFor(() => expect(pending).toHaveBeenCalledTimes(1));
+    expect(callsTo('/invoice-draft')).toHaveLength(0);
+    await act(async () => {
+      if (retirement === 'foreground') {
+        publishAppState('background');
+        publishAppState('active');
+      } else {
+        networkEvent?.({ isConnected: false, isServiceReachable: false });
+        networkEvent?.({ isConnected: true, isServiceReachable: true });
+      }
+      mockDraftCookie = () => 'TEST-ONLY fresh draft cookie';
+      settle('TEST-ONLY retired draft cookie');
+    });
+    await screen.findByRole('button', { name: 'Preview invoice draft' });
+    expect(callsTo('/invoice-draft')).toHaveLength(0);
+    expect(screen.queryByTestId('invoice-draft-preview')).toBeNull();
+    await open();
+    expect(await screen.findByTestId('invoice-draft-preview')).toBeOnTheScreen();
+    expect(callsTo('/invoice-draft')).toHaveLength(1);
+    expect(new Headers(callsTo('/invoice-draft')[0]![1]?.headers).get('Cookie')).toBe(
+      'TEST-ONLY fresh draft cookie'
+    );
+  }
+);
+
+it('does not display a native draft attested to a different member', async () => {
+  native('ios');
+  draftResponse = () =>
+    Response.json({
+      memberId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      workspaceId: WORKSPACE_ID,
+      order: draftOrder(),
+    });
+  await mount();
+  await open();
+  expect(await screen.findByTestId('invoice-draft-unavailable')).toBeOnTheScreen();
+  expect(screen.queryByTestId('invoice-draft-preview')).toBeNull();
+  expect(callsTo('/invoice-draft')).toHaveLength(1);
+});
+
+it('actual current native refusal retires the canonical detail without leaking its body', async () => {
+  native('android');
+  draftResponse = () =>
+    Response.json({ error: { code: 'forbidden', message: 'SECRET-ONLY' } }, { status: 403 });
+  await mount();
+  await open();
+  expect(await screen.findByTestId('order-detail-read-error')).toBeOnTheScreen();
+  expect(screen.queryByTestId('invoice-draft-preview')).toBeNull();
+  expect(screen.queryByText('SECRET-ONLY')).toBeNull();
+});
