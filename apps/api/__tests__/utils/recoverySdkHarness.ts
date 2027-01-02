@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import type { OperationRecoveryKind, OperationRecoveryToken } from '@repo/contracts';
+import type {
+  OperationRecoveryKind,
+  OperationRecoveryToken,
+  OperationRecoveryResponse,
+} from '@repo/contracts';
 import type { Database } from '@repo/database';
 
 import {
@@ -89,6 +93,11 @@ export function createRecoveryReadHarness(
   const isCurrent = (candidate: OperationRecoveryOpening) => live && candidate === opening;
   return {
     requests,
+    expected(status: OperationRecoveryResponse['status']): OperationRecoveryResponse {
+      return status === 'unknown'
+        ? { ...token, status }
+        : { ...token, status, kind, workspaceId: actor.workspaceId, memberId: actor.memberId };
+    },
     prepare: () => prepareOperationRecovery(client, opening, isCurrent),
     status: () => readOperationRecoveryStatus(client, opening, isCurrent),
     fence: () => fenceOperationRecovery(client, opening, isCurrent),
