@@ -16,12 +16,16 @@ import { authClient } from '@/lib/authClient';
 import { useNativeConnectionProof } from '@/providers/queryProvider';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import type { WorkspaceSelectionReceipt } from '@/shell/selectionProof';
-import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
+import {
+  useWorkspaceWriteCapabilities,
+  type CapabilityConnectionProof,
+} from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import { createOrderConnectionProof } from '../createOrderEntry/connection';
 import type { QuickEditScope } from '../quickEdit/types';
 
 const unavailable = () => null;
+const unguardedGeneration = () => 0;
 const noSubscribe = () => () => undefined;
 const memberProofIds = new WeakMap<object, number>();
 let nextMemberProofId = 0;
@@ -72,9 +76,48 @@ function createSelectionVisitTracker() {
   };
 }
 
+/** Observe settled SDK identities at event time, including A→B→A before React commits.
+ * A pending same-account session refresh does not reset an accepted denial visit. */
+export function useOrderIdentityVisit() {
+  const [tracker] = useState(() => {
+    let previous: string | undefined;
+    let serial = 0;
+    return {
+      getSnapshot() {
+        const value = authClient.$store?.atoms?.session?.get?.();
+        if (value && !value.isPending && !value.isRefetching && !value.error) {
+          const next = JSON.stringify([
+            value.data?.user?.id,
+            value.data?.session?.id,
+            value.data?.session?.userId,
+          ]);
+          if (next !== previous) {
+            previous = next;
+            serial++;
+          }
+        }
+        return serial;
+      },
+      subscribe(notify: () => void) {
+        return (
+          authClient.$store?.atoms?.session?.listen?.(() => {
+            this.getSnapshot();
+            notify();
+          }) ?? noSubscribe()
+        );
+      },
+    };
+  });
+  // Bind once: the atom listener observes every published settled identity transition.
+  const subscribe = useCallback((notify: () => void) => tracker.subscribe(notify), [tracker]);
+  const serial = useSyncExternalStore(subscribe, tracker.getSnapshot, () => 0);
+  return { serial, isCurrent: () => tracker.getSnapshot() === serial };
+}
+
 type DirectoryVisitIdentity = {
   client: ReturnType<typeof useApiClient>;
   identityEpoch: number;
+  sessionVisit: number;
   selectionVisit: number;
   userId: string;
   sessionId: string;
@@ -90,6 +133,7 @@ function sameVisit(a: DirectoryVisitIdentity | null, b: DirectoryVisitIdentity |
       b &&
       a.client === b.client &&
       a.identityEpoch === b.identityEpoch &&
+      a.sessionVisit === b.sessionVisit &&
       a.selectionVisit === b.selectionVisit &&
       a.userId === b.userId &&
       a.sessionId === b.sessionId &&
@@ -101,11 +145,18 @@ function sameVisit(a: DirectoryVisitIdentity | null, b: DirectoryVisitIdentity |
 
 /** Orders remains read-only. A canonical member receipt authorizes the directory read,
  * never a write: no gate flags are used. All authority is rechecked at event/response time. */
-export function useOrderDirectoryAdmission() {
+export function useOrderDirectoryAdmission(additionalProof?: CapabilityConnectionProof) {
+  // The direct detail route additionally retires on actual foreground and synchronous Back.
+  const additionalGeneration = useSyncExternalStore(
+    additionalProof?.subscribe ?? noSubscribe,
+    additionalProof?.getSnapshot ?? unguardedGeneration,
+    unavailable
+  );
   const root = useRootSessionDispatch();
   const proof = root?.proof;
   const authority = proof?.authority;
   const session = authClient.useSession();
+  const sdkVisit = useOrderIdentityVisit();
   const client = useApiClient();
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
   const [selectionVisits] = useState(createSelectionVisitTracker);
@@ -182,9 +233,11 @@ export function useOrderDirectoryAdmission() {
       subscribe(notify: () => void) {
         const stopFocus = focusSource.subscribe(notify);
         const stopNetwork = physical?.subscribe(notify);
+        const stopAdditional = additionalProof?.subscribe(notify);
         return () => {
           stopFocus();
           stopNetwork?.();
+          stopAdditional?.();
         };
       },
       getSnapshot() {
@@ -192,15 +245,27 @@ export function useOrderDirectoryAdmission() {
           focus !== null &&
           focusSource.getSnapshot() === focus &&
           connectionGeneration !== null &&
-          physical?.getSnapshot() === connectionGeneration
+          physical?.getSnapshot() === connectionGeneration &&
+          additionalGeneration !== null &&
+          (!additionalProof || additionalProof.getSnapshot() === additionalGeneration)
           ? connectionGeneration
           : null;
       },
     }),
-    [root, proof, focusSource, focus, physical, connectionGeneration]
+    [
+      root,
+      proof,
+      focusSource,
+      focus,
+      physical,
+      connectionGeneration,
+      additionalProof,
+      additionalGeneration,
+    ]
   );
   const baseCurrent = () =>
     rootCurrent &&
+    sdkVisit.isCurrent() &&
     root?.isCurrent(proof) === true &&
     selectionProof?.getSnapshot() === selection &&
     connection.getSnapshot() !== null;
@@ -213,6 +278,7 @@ export function useOrderDirectoryAdmission() {
       ? {
           client,
           identityEpoch: proof.identityEpoch,
+          sessionVisit: sdkVisit.serial,
           selectionVisit: selectionVisits.serial(),
           userId,
           sessionId,
@@ -252,6 +318,7 @@ export function useOrderDirectoryAdmission() {
           selection?.generation,
           focus,
           connectionGeneration,
+          additionalGeneration,
           member.memberId,
           memberProofId(member),
         ])
@@ -285,11 +352,47 @@ export function useOrderDirectoryAdmission() {
     memberId: confirmed?.memberId ?? null,
     scopeKey: confirmed ? JSON.stringify([confirmed.visitId, confirmed.memberId]) : null,
     ready: rootCurrent,
-    connectionUnavailable: rootCurrent && focus !== null && connectionGeneration === null,
+    connectionUnavailable:
+      rootCurrent &&
+      focus !== null &&
+      (connectionGeneration === null || additionalGeneration === null),
     error: access.error,
     retry() {
       if (baseCurrent()) void access.refresh();
     },
     isCurrent: () => opening !== null && baseCurrent() && access.isCurrent(member),
+    // The direct owner can retain a genuine late refusal through a temporary same-actor gap,
+    // never a different committed selection visit.
+    isSameVisit: () => {
+      readSelection();
+      if (
+        !visit.identity ||
+        !sdkVisit.isCurrent() ||
+        sdkVisit.serial !== visit.identity.sessionVisit ||
+        selectionVisits.serial() !== visit.identity.selectionVisit
+      )
+        return false;
+      const live = authClient.$store?.atoms?.session?.get?.();
+      // A genuine settled replacement or logout is not the same visit; a same-actor unsettled
+      // refresh preserves its refusal. The root still separately gates every actual dispatch.
+      if (live && !live.isPending && !live.isRefetching && !live.error) {
+        return (
+          live.data?.user?.id === visit.identity.userId &&
+          live.data?.session?.id === visit.identity.sessionId &&
+          live.data?.session?.userId === visit.identity.userId
+        );
+      }
+      return true;
+    },
+    subscribe: (notify: () => void) => {
+      const stopConnection = connection.subscribe(notify);
+      const stopSelection = selectionProof?.subscribe(notify);
+      const stopRoot = authClient.$store?.atoms?.session?.listen?.(notify);
+      return () => {
+        stopConnection();
+        stopSelection?.();
+        stopRoot?.();
+      };
+    },
   };
 }

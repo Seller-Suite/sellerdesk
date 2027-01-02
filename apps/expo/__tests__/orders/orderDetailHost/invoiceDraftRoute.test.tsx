@@ -10,6 +10,7 @@ import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
 import { installFakeBrowser } from '../../utils/fakeBrowser';
+import { blurRoute, focusRoute, resetRouterMock } from '../../utils/customerRouterMock';
 import {
   LISTED_ORDER_ID,
   MEMBER_ID,
@@ -21,26 +22,13 @@ import {
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
   useLocalSearchParams: () => ({ orderId: mockOrderId }),
-  useFocusEffect: (effect: () => () => void) => {
-    const { useEffect } = jest.requireActual('react');
-    useEffect(() => {
-      mockFocusEffect = effect;
-      mockFocusCleanup = effect();
-      return () => {
-        mockFocusCleanup?.();
-        mockFocusEffect = undefined;
-        mockFocusCleanup = undefined;
-      };
-    }, [effect]);
-  },
+  ...jest.requireActual('../../utils/customerRouterMock').expoRouterModule,
 }));
 
 const USER = 'TEST-ONLY user';
 const SESSION = 'TEST-ONLY session';
 const READ = ['orders.read'] as const;
 let mockOrderId = LISTED_ORDER_ID;
-let mockFocusEffect: (() => () => void) | undefined;
-let mockFocusCleanup: (() => void) | undefined;
 let mockSessionPending = false;
 let mockSelection = createWorkspaceSelectionProof();
 let mockClient: ReturnType<typeof createApiClient>;
@@ -145,6 +133,7 @@ const originalWindow = Dimensions.get('window');
 const originalScreen = Dimensions.get('screen');
 
 beforeEach(() => {
+  resetRouterMock();
   fetchMock.mockReset();
   mockSessionPending = false;
   mockOrderId = LISTED_ORDER_ID;
@@ -160,6 +149,10 @@ beforeEach(() => {
   commitSelection();
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   browser = installFakeBrowser();
+  Object.defineProperties(document, {
+    visibilityState: { value: 'visible' },
+    hasFocus: { value: () => true },
+  });
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   onlineManager.setOnline(true);
   draftResponse = normalDraft;
@@ -200,7 +193,7 @@ it.each([390, 1280])(
     await mount();
     await screen.findByRole('button', { name: 'Preview invoice draft' });
     expect(callsTo('/invoice-draft')).toHaveLength(0);
-    expect(callsTo('/write-capabilities')).toHaveLength(0);
+    expect(callsTo('/write-capabilities')).toHaveLength(1);
     await open();
     expect(await screen.findByTestId('invoice-draft-preview')).toBeOnTheScreen();
     expect(screen.getByText(/Not issued/)).toBeOnTheScreen();
@@ -216,8 +209,8 @@ it.each([390, 1280])(
 it('does not admit an unattested workspace selection', async () => {
   mockSelection.commit(WORKSPACE_ID, READ.join(','));
   await mount();
-  await screen.findByTestId('order-detail-screen');
-  expect(await screen.findByTestId('invoice-draft-entry-unavailable')).toBeOnTheScreen();
+  expect(await screen.findByTestId('order-detail-host-waiting')).toBeOnTheScreen();
+  expect(callsTo('/orders/' + LISTED_ORDER_ID)).toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Preview invoice draft' })).toBeNull();
   expect(callsTo('/write-capabilities')).toHaveLength(0);
   expect(callsTo('/invoice-draft')).toHaveLength(0);
@@ -330,9 +323,8 @@ it('retires the pending draft across blur then focus before the response arrives
   await open();
   await waitFor(() => expect(callsTo('/invoice-draft')).toHaveLength(1));
   await act(async () => {
-    expect(mockFocusEffect).toBeDefined();
-    mockFocusCleanup?.();
-    mockFocusCleanup = mockFocusEffect?.();
+    blurRoute();
+    focusRoute();
     settle(normalDraft());
   });
   await screen.findByRole('button', { name: 'Preview invoice draft' });
@@ -376,24 +368,25 @@ it.each(['close', 'blur'])(
     readCookie = pending;
     await open();
     await waitFor(() => expect(pending).toHaveBeenCalledTimes(1));
-    expect(callsTo('/write-capabilities')).toHaveLength(0);
+    expect(callsTo('/write-capabilities')).toHaveLength(1);
     await act(async () => {
       if (retirement === 'close') {
         // Deliver retained UI callback within the same act, before React can unmount the reader.
         fireEvent.press(screen.getByRole('button', { name: 'Close invoice draft' }));
       } else {
-        mockFocusCleanup?.();
-        mockFocusCleanup = mockFocusEffect?.();
+        blurRoute();
+        readCookie = () => 'TEST-ONLY fresh synthetic cookie';
+        focusRoute();
       }
       settle('TEST-ONLY late synthetic cookie');
     });
     await screen.findByRole('button', { name: 'Preview invoice draft' });
-    expect(callsTo('/write-capabilities')).toHaveLength(0);
+    expect(callsTo('/write-capabilities')).toHaveLength(retirement === 'blur' ? 2 : 1);
     expect(callsTo('/invoice-draft')).toHaveLength(0);
     readCookie = () => 'TEST-ONLY fresh synthetic cookie';
     await open();
     expect(await screen.findByTestId('invoice-draft-preview')).toBeOnTheScreen();
-    expect(callsTo('/write-capabilities')).toHaveLength(1);
+    expect(callsTo('/write-capabilities')).toHaveLength(retirement === 'blur' ? 3 : 2);
     expect(callsTo('/invoice-draft')).toHaveLength(1);
   }
 );

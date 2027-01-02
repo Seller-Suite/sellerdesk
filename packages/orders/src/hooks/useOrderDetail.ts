@@ -1,5 +1,4 @@
-import type { ApiError } from '@repo/api-client';
-import { getOrderDetail, useApiClient } from '@repo/api-client';
+import { ApiError, getOrderDetail, useApiClient } from '@repo/api-client';
 import type { InvoiceDraftOrder } from '@repo/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -78,7 +77,11 @@ export function useOrderDetail(target: OrderTarget, historyRefusal?: ApiError): 
     queryFn: async ({ signal }) => {
       if (!isCurrent()) throw new Error('Order detail opening retired.');
       try {
-        const detail = await getOrderDetail(client, { workspaceId, orderId }, { signal });
+        const detail = await getOrderDetail(
+          client,
+          { workspaceId, orderId },
+          { signal, ...(opening ? { isCurrent } : {}) }
+        );
         if (!isCurrent()) throw new Error('Order detail opening retired.');
         return detail;
       } catch (error) {
@@ -191,8 +194,10 @@ export function useOrderDetail(target: OrderTarget, historyRefusal?: ApiError): 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryClient, scopeKey, cacheState, settled, isCurrent, recovery, subscribeOpening]);
 
+  const identityMismatch =
+    query.error instanceof ApiError && query.error.code === 'response_order_mismatch';
   return {
-    data: lostError || !isCurrent() ? undefined : query.data,
+    data: lostError || identityMismatch || !isCurrent() ? undefined : query.data,
     error: lostError ?? query.error,
     isError: lostError !== null || query.isError,
     isAccessLost: lostError !== null,

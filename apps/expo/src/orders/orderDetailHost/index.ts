@@ -1,1 +1,1 @@
-export { GuardedOrderDetail, OrderDetailHost } from './orderDetailHost';
+export { CanonicalOrderDetail, GuardedOrderDetail, OrderDetailHost } from './orderDetailHost';

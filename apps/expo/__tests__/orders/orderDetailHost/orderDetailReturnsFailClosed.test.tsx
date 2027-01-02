@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions } from 'react-native';
 
 import OrderDetailRoute from '@/app/(workspace)/orders/[orderId]';
 import OrdersRoute from '@/app/(workspace)/orders';
@@ -105,7 +105,16 @@ function expectFailClosed(transport: ReturnType<typeof buildTransport>) {
   );
 }
 
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+afterEach(() => {
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+});
 beforeEach(() => {
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
   mockSession = {
     data: { user: { id: 'rs-user' }, session: { id: 'rs-session', userId: 'rs-user' } },
     isPending: false,
@@ -124,7 +133,7 @@ describe.each(WIDTHS)('return read and restock fail closed on %s', (_label, widt
     Dimensions.set(buildWindow(width));
     const transport = buildTransport();
     const { Wrapper } = createWrapper(transport.fetchMock);
-    await render(<OrderDetailRoute />, { wrapper: Wrapper });
+    await render(<OrderDetailRoute />, { wrapper: mockAuthority.wrap(Wrapper) });
     await waitFor(() => expect(screen.getByTestId('order-return')).toBeOnTheScreen());
     await waitFor(() => expect(screen.getByTestId('return-stock-not-available')).toBeOnTheScreen());
     expectFailClosed(transport);

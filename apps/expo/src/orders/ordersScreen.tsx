@@ -4,14 +4,8 @@ import {
   orderSearchTextSchema,
   type OrderStatus,
 } from '@repo/contracts';
-import {
-  ApiClientProvider,
-  ApiError,
-  createScopedApiClient,
-  useApiClient,
-  type ApiClient,
-} from '@repo/api-client';
-import { createOrderLedgerRecovery, OrderDirectoryOpeningProvider } from '@repo/orders';
+import { ApiError, createScopedApiClient, useApiClient, type ApiClient } from '@repo/api-client';
+import { createOrderLedgerRecovery } from '@repo/orders';
 import { Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -22,7 +16,7 @@ import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import { ORDER_QUEUES, type OrderQueue } from './constants';
 import { useMountedGate, useOrderAccessVisit, useOrderList, type OrderAccessVisit } from './hooks';
-import { GuardedOrderDetail } from './orderDetailHost';
+import { CanonicalOrderDetail } from './orderDetailHost';
 import { OrdersSearch } from './ordersSearch/ordersSearch';
 import { useOrderDirectoryAdmission } from './orderDirectory/admission';
 import type { QuickEditScope } from './quickEdit/types';
@@ -325,7 +319,7 @@ function WorkspaceOrdersContent({
     const exactDetail = () =>
       isLiveFor(filterGeneration) && detailLease.getSnapshot() === selected.lease;
     return (
-      <DirectoryOrderDetail
+      <CanonicalOrderDetail
         key={JSON.stringify([opening, selected.lease])}
         client={scopedClient}
         scope={{ userId, workspaceId, permissions }}
@@ -339,6 +333,7 @@ function WorkspaceOrdersContent({
           if (status === 401 || status === 403) visit.refuse();
         }}
         onAccessLost={refreshWorkspaces}
+        fallback={<LoadingOrders />}
         onBack={() => {
           if (!exactDetail()) return;
           detailLease.set(null);
@@ -456,64 +451,6 @@ function WorkspaceOrdersContent({
         />
       )}
     </View>
-  );
-}
-
-/** A detail lease retires before Back commits, including while native credentials are pending. */
-function DirectoryOrderDetail({
-  client,
-  scope,
-  memberId,
-  recovery,
-  orderId,
-  isCurrent,
-  subscribe,
-  sameVisit,
-  onReadRefusal,
-  onAccessLost,
-  onBack,
-}: {
-  client: ApiClient;
-  scope: QuickEditScope;
-  memberId: string;
-  recovery: ReturnType<typeof createOrderLedgerRecovery>;
-  orderId: string;
-  isCurrent: () => boolean;
-  subscribe: (notify: () => void) => () => void;
-  sameVisit: () => boolean;
-  onReadRefusal: (status: number) => void;
-  onAccessLost: () => void;
-  onBack: () => void;
-}) {
-  const rootClient = useApiClient();
-  const target = { ...scope, orderId };
-  // This lease component is keyed by the exact opening; the first predicate is immutable.
-  const [directoryCurrent] = useState(() => isCurrent);
-  const [stableSameVisit] = useState(() => sameVisit);
-  const [privateCurrent] = useState(
-    () => () => directoryCurrent() && recovery.refusal(target) === null
-  );
-  const [detailClient] = useState(() => createScopedApiClient(client, privateCurrent));
-  if (!detailClient) return <LoadingOrders />;
-  return (
-    <ApiClientProvider client={detailClient}>
-      <OrderDirectoryOpeningProvider
-        recovery={recovery}
-        memberId={memberId}
-        isCurrent={privateCurrent}
-        subscribe={subscribe}
-        onReadRefusal={onReadRefusal}
-      >
-        <GuardedOrderDetail
-          scope={scope}
-          orderId={orderId}
-          isLive={directoryCurrent}
-          invoiceAuthority={{ client: rootClient, memberId, sameVisit: stableSameVisit }}
-          onAccessLost={onAccessLost}
-          onBack={onBack}
-        />
-      </OrderDirectoryOpeningProvider>
-    </ApiClientProvider>
   );
 }
 
