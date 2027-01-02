@@ -9,6 +9,16 @@ export const READINESS_STRINGS = {
   loading: 'Checking setup',
   checksHeading: 'Readiness checks',
   receiptsHeading: 'Received events',
+  breakdownHeading: 'Receipt breakdown',
+  breakdownShow: 'Show receipt breakdown',
+  breakdownHide: 'Hide receipt breakdown',
+  breakdownScope:
+    'Recorded receipts in this local snapshot only. These counts do not verify provider connections or represent a complete message history.',
+  breakdownZero: '0 means no recorded receipts in that category in this snapshot.',
+  breakdownSource: 'By source',
+  breakdownEvent: 'By event type',
+  breakdownRetrying: 'Retrying by recorded reason',
+  breakdownParked: 'Parked by recorded reason',
   channelsHeading: 'Channels',
   deadHeading: 'Dead receipts',
   deadEmpty: 'No dead receipts. Every received event is either done or still retrying.',
@@ -111,6 +121,15 @@ export const ERROR_CODE_LABELS: Record<ReceiptErrorCode, string> = {
   status_held: 'Waiting for a message that never arrived',
   identity_held: 'Waiting for a customer to be identified',
   other: 'Other failure',
+};
+
+/** Neutral labels for counts of recorded reasons, not causal or provider-delivery claims. */
+export const BREAKDOWN_ERROR_LABELS: Record<ReceiptErrorCode, string> = {
+  invalid_receipt: 'Event could not be read',
+  lease_expired: 'Processing lease expired',
+  status_held: 'Waiting for message match',
+  identity_held: 'Waiting for customer identity',
+  other: 'Other recorded reason',
 };
 
 export const RECEIPT_STATUS_LABELS = {

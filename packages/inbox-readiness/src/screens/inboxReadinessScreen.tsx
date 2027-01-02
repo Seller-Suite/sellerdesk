@@ -9,6 +9,7 @@ import {
   ReadinessUnavailable,
 } from '../components/readinessStates';
 import { ReadinessVerdict } from '../components/readinessVerdict';
+import { ReceiptBreakdown } from '../components/receiptBreakdown';
 import { ReceiptCounts } from '../components/receiptCounts';
 import { READINESS_STRINGS } from '../constants';
 import { useReadinessVisit } from '../hooks/useReadinessVisit';
@@ -116,6 +117,14 @@ function ReadinessVisit({
           </Box>
           <Box className={isWide ? 'min-w-0 flex-1 gap-6' : 'gap-6'}>
             <ReceiptCounts channels={query.data.channels} receipts={query.data.receipts} />
+            {query.isSuccess && !query.isFetching ? (
+              <ReceiptBreakdown
+                bySource={query.data.receipts.bySource}
+                byEventType={query.data.receipts.byEventType}
+                failedByError={query.data.receipts.failedByError}
+                deadByError={query.data.receipts.deadByError}
+              />
+            ) : null}
             <DeadReceiptList
               dead={query.data.recentDead}
               total={query.data.receipts.byStatus.dead}
