@@ -9,7 +9,7 @@ import { workspaceMembers, type Database } from '@repo/database';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { MemberAdminError } from './errors';
-import { lockMemberScope, writeMemberAudit } from './memberScope';
+import { lockMemberScope, writeMemberAudit, type MemberScope, type Tx } from './memberScope';
 import type { ChangeMemberRoleRequest } from './types';
 import { MEMBER_VERSION_SQL, hashMemberRequest } from './utils';
 
@@ -21,7 +21,8 @@ import { MEMBER_VERSION_SQL, hashMemberRequest } from './utils';
  */
 export async function changeMemberRole(
   db: Database,
-  request: ChangeMemberRoleRequest
+  request: ChangeMemberRoleRequest,
+  authorizeStaged?: (tx: Tx, scope: MemberScope) => Promise<void>
 ): Promise<ChangeMemberRoleResponse> {
   const { workspaceId, targetMemberId, idempotencyKey, input } = request;
   const requestHash = hashMemberRequest(
@@ -33,7 +34,10 @@ export async function changeMemberRole(
   );
 
   return db.transaction(async (tx) => {
-    const { actor, target, activeOwnerCount, priorRequest } = await lockMemberScope(tx, request);
+    const scope = await lockMemberScope(tx, request);
+    // A separate staged composition may narrow the existing transaction, including replay.
+    if (authorizeStaged) await authorizeStaged(tx, scope);
+    const { actor, target, activeOwnerCount, priorRequest } = scope;
 
     if (priorRequest) {
       const { metadata } = priorRequest;

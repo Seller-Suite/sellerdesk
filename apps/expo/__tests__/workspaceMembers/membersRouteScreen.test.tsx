@@ -1,4 +1,9 @@
-import { ApiClientProvider, createApiClient, type ApiClient } from '@repo/api-client';
+import {
+  ApiClientProvider,
+  createApiClient,
+  type ApiClient,
+  type ApiAuthOptions,
+} from '@repo/api-client';
 import { WorkspaceRole, type Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -10,7 +15,10 @@ import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture'
 import { installFakeBrowser } from '../utils/fakeBrowser';
 
 import { MEMBER_MANAGEMENT_QUERY_KEY, MEMBERS_COPY } from '@/workspaceMembers/constants';
-import { MembersRouteScreen } from '@/workspaceMembers/membersRouteScreen';
+import {
+  MembersRouteScreen,
+  type StagedTeamRoleAdmission,
+} from '@/workspaceMembers/membersRouteScreen';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 const WORKSPACE_A = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
@@ -176,11 +184,15 @@ function createServer(
 /** Renders the real route screen against the mocked session and selection, and returns ways to re-render it. */
 async function renderRoute(
   fetchMock: jest.Mock<Promise<Response>, FetchCall>,
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  options: { roleStage?: StagedTeamRoleAdmission; auth?: ApiAuthOptions } = {}
 ) {
   clients.add(queryClient);
   const storage = { read: async () => null, write: async () => undefined };
-  let client: ApiClient = createApiClient('http://api.test', { fetch: fetchMock });
+  let client: ApiClient = createApiClient('http://api.test', {
+    fetch: fetchMock,
+    ...(options.auth ? { auth: options.auth } : {}),
+  });
   const root = createRootSessionProofFixture(mockReadSession);
   const updateProof = () => {
     root.notify();
@@ -222,7 +234,7 @@ async function renderRoute(
       <QueryClientProvider client={queryClient}>
         <ApiClientProvider client={client}>
           <root.Wrapper>
-            <MembersRouteScreen />
+            <MembersRouteScreen roleStage={options.roleStage} />
           </root.Wrapper>
         </ApiClientProvider>
       </QueryClientProvider>
@@ -238,7 +250,10 @@ async function renderRoute(
       await view.rerender(tree());
     },
     replaceClient: async () => {
-      client = createApiClient('http://api.test', { fetch: fetchMock });
+      client = createApiClient('http://api.test', {
+        fetch: fetchMock,
+        ...(options.auth ? { auth: options.auth } : {}),
+      });
       await act(async () => {
         updateProof();
       });
@@ -1094,5 +1109,294 @@ describe('MembersRouteScreen accessibility and responsive behaviour (synthetic, 
     let node = notice.parent;
     while (node && node.props.accessibilityLiveRegion === undefined) node = node.parent;
     expect(node?.props.accessibilityLiveRegion).toBe('polite');
+  });
+});
+
+describe('explicit staged role-only mounted Team route', () => {
+  function stage(initial: number | null = 1) {
+    let generation = initial;
+    const listeners = new Set<() => void>();
+    return {
+      proof: {
+        getSnapshot: () => generation,
+        subscribe: (notify: () => void) => {
+          listeners.add(notify);
+          return () => listeners.delete(notify);
+        },
+      },
+      publish(value: number | null) {
+        generation = value;
+        for (const notify of [...listeners]) notify();
+      },
+    };
+  }
+
+  function authorize() {
+    mockSelection = {
+      selectedWorkspace: { id: WORKSPACE_A, permissions: ['members.view', 'members.manage'] },
+      isSelectionReady: true,
+    };
+  }
+
+  const memberResponse = () => ({
+    member: { id: AGENT_ID, role: WorkspaceRole.MODERATOR, version: '21' },
+    previousRole: WorkspaceRole.AGENT,
+    replayed: false,
+  });
+
+  async function confirm() {
+    await fireEvent.press(await screen.findByLabelText('Make Synthetic Agent Moderator'));
+    await fireEvent.press(
+      await screen.findByRole('button', { name: MEMBERS_COPY.roleChangeConfirm })
+    );
+  }
+
+  it('makes a reviewed versioned role change through one fresh capability and exact cookie/member, never removal or ownership', async () => {
+    authorize();
+    const admission = stage();
+    let changed = false;
+    const server = createServer(
+      {
+        [WORKSPACE_A]: () => {
+          const body = rosterBody(WORKSPACE_A);
+          body.members[1]!.assignableRoles.push(WorkspaceRole.OWNER);
+          if (changed) {
+            body.members[1]!.role = WorkspaceRole.MODERATOR;
+            body.members[1]!.version = '21';
+          }
+          return Response.json(body);
+        },
+      },
+      () => {
+        changed = true;
+        return Response.json(memberResponse());
+      }
+    );
+    await renderRoute(server.fetchMock, undefined, {
+      roleStage: admission.proof,
+      auth: {
+        usesBrowserCookies: false,
+        getCookie: () => 'synthetic=native',
+        captureRequestCurrent: () => () => true,
+      },
+    });
+    await screen.findByLabelText('Make Synthetic Agent Moderator');
+    expect(screen.queryByLabelText('Make Synthetic Owner Admin')).toBeNull();
+    expect(screen.queryByLabelText('Make Synthetic Agent Owner')).toBeNull();
+    expect(screen.queryByLabelText('Remove Synthetic Agent')).toBeNull();
+    expect(screen.queryByRole('button', { name: MEMBERS_COPY.leave })).toBeNull();
+    const capabilities = () =>
+      server.fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/write-capabilities'));
+    expect(capabilities()).toHaveLength(1);
+    await confirm();
+    expect(await screen.findByText(MEMBERS_COPY.roleChanged)).toBeOnTheScreen();
+    expect(capabilities()).toHaveLength(2);
+    expect(server.writes()).toHaveLength(1);
+    const [url, init] = server.writes()[0]!;
+    expect(String(url)).toBe(
+      'http://api.test/api/workspaces/' + WORKSPACE_A + '/members/' + AGENT_ID
+    );
+    expect(init?.method).toBe('PATCH');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      role: WorkspaceRole.MODERATOR,
+      expectedVersion: '20',
+    });
+    const headers = new Headers(init?.headers);
+    expect(headers.get('X-Expected-Member-Id')).toBe(SELF_ID);
+    expect(headers.get('cookie')).toBe('synthetic=native');
+    expect(headers.get('Idempotency-Key')).toBeTruthy();
+    expect(init?.cache).toBe('no-store');
+  });
+
+  it('keeps a positive legacy roster read-only when explicit staged admission is closed', async () => {
+    authorize();
+    const admission = stage(null);
+    const server = createServer({ [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) });
+    await renderRoute(server.fetchMock, undefined, { roleStage: admission.proof });
+    expect(await screen.findByText(/Synthetic Owner/)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Make Synthetic Agent Moderator')).toBeNull();
+    expect(server.writes()).toHaveLength(0);
+  });
+
+  it('retires a retained confirm across same-turn admission ABA before any fresh capability or write', async () => {
+    authorize();
+    const admission = stage();
+    const server = createServer({ [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) });
+    await renderRoute(server.fetchMock, undefined, { roleStage: admission.proof });
+    await fireEvent.press(await screen.findByLabelText('Make Synthetic Agent Moderator'));
+    const press = retainedPress(MEMBERS_COPY.roleChangeConfirm);
+    await act(async () => {
+      admission.publish(null);
+      admission.publish(2);
+      press();
+    });
+    expect(server.writes()).toHaveLength(0);
+    expect(
+      server.fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/write-capabilities'))
+    ).toHaveLength(1);
+  });
+
+  it('retires held native PATCH credentials across admission ABA without a network write', async () => {
+    authorize();
+    const admission = stage();
+    const server = createServer({ [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) });
+    let reads = 0,
+      holdAt = -1;
+    const cookie = deferred<string>();
+    const entered = deferred<void>();
+    await renderRoute(server.fetchMock, undefined, {
+      roleStage: admission.proof,
+      auth: {
+        usesBrowserCookies: false,
+        getCookie: () => {
+          reads++;
+          if (reads === holdAt) {
+            entered.resolve();
+            return cookie.promise;
+          }
+          return 'synthetic=native';
+        },
+        captureRequestCurrent: () => () => true,
+      },
+    });
+    await fireEvent.press(await screen.findByLabelText('Make Synthetic Agent Moderator'));
+    holdAt = reads + 2;
+    const press = fireEvent.press(
+      await screen.findByRole('button', { name: MEMBERS_COPY.roleChangeConfirm })
+    );
+    await entered.promise;
+    await act(async () => {
+      admission.publish(null);
+      admission.publish(2);
+      cookie.resolve('synthetic=native');
+    });
+    await press;
+    expect(server.writes()).toHaveLength(0);
+    expect(screen.queryByText(MEMBERS_COPY.roleChanged)).toBeNull();
+  });
+
+  it('refuses fresh same-workspace member replacement before PATCH and hides the old private roster', async () => {
+    authorize();
+    const admission = stage();
+    const server = createServer({ [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) });
+    let reads = 0;
+    const fetchMock = jest.fn<Promise<Response>, FetchCall>(async (input, init) => {
+      const response = await server.fetchMock(input, init);
+      if (String(input).endsWith('/write-capabilities') && ++reads === 2) {
+        return Response.json({ ...(await response.json()), memberId: AGENT_ID });
+      }
+      return response;
+    });
+    await renderRoute(fetchMock, undefined, { roleStage: admission.proof });
+    await confirm();
+    await screen.findByText(MEMBERS_COPY.deniedTitle);
+    expect(screen.queryByText(/Synthetic/)).toBeNull();
+    expect(server.writes()).toHaveLength(0);
+  });
+
+  it('does not replay or claim success after an absent outcome; refreshes the roster and announces uncertainty', async () => {
+    authorize();
+    const admission = stage();
+    let changed = false;
+    const server = createServer(
+      {
+        [WORKSPACE_A]: () => {
+          const body = rosterBody(WORKSPACE_A);
+          if (changed) {
+            body.members[1]!.role = WorkspaceRole.MODERATOR;
+            body.members[1]!.version = '21';
+          }
+          return Response.json(body);
+        },
+      },
+      () => {
+        changed = true;
+        throw new Error('TEST ONLY lost response');
+      }
+    );
+    await renderRoute(server.fetchMock, undefined, { roleStage: admission.proof });
+    await confirm();
+    await screen.findByText(MEMBERS_COPY.roleOutcomeUnknown);
+    expect(screen.queryByText(MEMBERS_COPY.roleChanged)).toBeNull();
+    expect(server.writes()).toHaveLength(1);
+    expect(server.rosterReads().length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('uses the same staged versioned path with browser-managed cookies and no native cookie fallback', async () => {
+    authorize();
+    goWeb();
+    const admission = stage();
+    const server = createServer(
+      { [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) },
+      () => Response.json(memberResponse())
+    );
+    await renderRoute(server.fetchMock, undefined, {
+      roleStage: admission.proof,
+      auth: {
+        usesBrowserCookies: true,
+        getCookie: () => {
+          throw new Error('Browser must not read a native cookie');
+        },
+        captureRequestCurrent: () => () => true,
+      },
+    });
+    await confirm();
+    await screen.findByText(MEMBERS_COPY.roleChanged);
+    expect(server.writes()).toHaveLength(1);
+    expect(server.writes()[0]![1]?.credentials).toBe('include');
+    expect(new Headers(server.writes()[0]![1]?.headers).has('cookie')).toBe(false);
+  });
+
+  it('reports a current version conflict, refreshes, and never repeats the rejected write', async () => {
+    authorize();
+    const admission = stage();
+    let changed = false;
+    const server = createServer(
+      {
+        [WORKSPACE_A]: () => {
+          const body = rosterBody(WORKSPACE_A);
+          if (changed) {
+            body.members[1]!.version = '21';
+            body.members[1]!.role = WorkspaceRole.MODERATOR;
+          }
+          return Response.json(body);
+        },
+      },
+      () => {
+        changed = true;
+        return refusal(409, 'member_version_conflict');
+      }
+    );
+    await renderRoute(server.fetchMock, undefined, { roleStage: admission.proof });
+    await confirm();
+    await screen.findByText(MEMBERS_COPY.versionConflict);
+    expect(screen.queryByText(MEMBERS_COPY.roleChanged)).toBeNull();
+    expect(server.writes()).toHaveLength(1);
+    expect(server.rosterReads().length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('ignores a successful staged PATCH after the exact root/session opening has retired', async () => {
+    authorize();
+    const admission = stage();
+    const result = deferred<Response>();
+    const server = createServer(
+      { [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) },
+      () => result.promise
+    );
+    const route = await renderRoute(server.fetchMock, undefined, { roleStage: admission.proof });
+    await fireEvent.press(await screen.findByLabelText('Make Synthetic Agent Moderator'));
+    const press = fireEvent.press(
+      await screen.findByRole('button', { name: MEMBERS_COPY.roleChangeConfirm })
+    );
+    await waitFor(() => expect(server.writes()).toHaveLength(1));
+    mockSession = {
+      ...mockSession,
+      data: { user: { id: 'user-1' }, session: { id: 'session-2', userId: 'user-1' } },
+    };
+    await route.rerender();
+    await act(async () => result.resolve(Response.json(memberResponse())));
+    await press;
+    expect(screen.queryByText(MEMBERS_COPY.roleChanged)).toBeNull();
+    expect(server.writes()).toHaveLength(1);
   });
 });

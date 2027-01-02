@@ -25,7 +25,21 @@ const noGeneration = () => 0;
 
 /** Binds the actual read-only Team roster to root/selection, authoritative member, route focus,
  * foreground and real native/browser connectivity. No write gate or policy is changed. */
-export function MembersRouteScreen() {
+export type StagedTeamRoleAdmission = Readonly<{
+  /** null closes admission; every reopen publishes a new, never-reused generation. */
+  getSnapshot: () => number | null;
+  subscribe: (notify: () => void) => () => void;
+}>;
+
+/** The existing production route keeps its original behavior and hard-off server gate. */
+export function MembersRouteScreen({ roleStage }: { roleStage?: StagedTeamRoleAdmission } = {}) {
+  const stageGeneration = useSyncExternalStore(
+    roleStage?.subscribe ?? noSubscription,
+    roleStage?.getSnapshot ?? unavailable,
+    unavailable
+  );
+  const stagedEnabled =
+    stageGeneration !== null && Number.isSafeInteger(stageGeneration) && stageGeneration >= 0;
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
   const root = useRootSessionDispatch();
   const proof = root?.proof;
@@ -110,6 +124,18 @@ export function MembersRouteScreen() {
     if (!verified || !member || !root || !proof || !selectionProof || !receipt) return null;
     return {
       memberId: member.memberId,
+      ...(roleStage
+        ? {
+            roleStage: {
+              isCurrent: () =>
+                stagedEnabled &&
+                roleStage.getSnapshot() === stageGeneration &&
+                member.permissions.includes('members.manage'),
+              permissionFingerprint: member.permissions.slice().sort().join(','),
+              currency: member.currency,
+            },
+          }
+        : {}),
       isCurrent: () =>
         root.isCurrent(proof) &&
         selectionProof.getSnapshot() === receipt &&
@@ -146,6 +172,9 @@ export function MembersRouteScreen() {
     generation,
     source,
     focus,
+    roleStage,
+    stageGeneration,
+    stagedEnabled,
   ]);
   const [last, setLast] = useState<{ key: string; workspaceId: string } | null>(null);
   const candidate = settled && workspaceId ? { key: scopeKey, workspaceId } : null;
@@ -196,7 +225,10 @@ export function MembersRouteScreen() {
     <MembersScreen
       key={bound.key}
       ready={Boolean(opening)}
-      readOnly={Platform.OS !== 'web'}
+      readOnly={
+        roleStage ? !stagedEnabled || !opening?.roleStage?.isCurrent() : Platform.OS !== 'web'
+      }
+      roleOnly={roleStage !== undefined}
       opening={opening}
       authorityError={authorityError}
       scopeKey={bound.key}

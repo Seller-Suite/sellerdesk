@@ -19,4 +19,10 @@ export type MemberOpening = Readonly<{
   memberId: string;
   isCurrent: () => boolean;
   subscribe: (notify: () => void) => () => void;
+  /** Only the explicitly staged role-only path may use this exact captured proof. */
+  roleStage?: Readonly<{
+    isCurrent: () => boolean;
+    permissionFingerprint: string;
+    currency: string | null;
+  }>;
 }>;
