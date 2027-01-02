@@ -77,3 +77,5 @@ export type { QuickReplyReadAppType } from './modules/quickReplies/routes';
 export type { OperationRecoveryAppType } from './modules/operationRecovery/routes';
 
 export type { ActorBoundTemplatePreviewAppType } from './modules/inbox/templateChooser/actorBoundRoutes';
+
+export type { RegisteredWriterAppType } from './modules/operationRecovery/registeredWriterRoutes';
