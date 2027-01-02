@@ -35,8 +35,17 @@ type Props = {
   /** Actual route must synchronously retire its particular opening when Back is pressed. */
   isOpeningCurrent?: () => boolean;
   subscribeOpening?: (notify: () => void) => () => void;
+  /** Explicit staged host may supply one already-focused positive native source. */
+  connectionSource?: ReturnType<typeof createSettingsLandingConnection>;
   /** Explicit staged recovery access; never grants new writes when capability is false. */
   allowRecoveryOnly?: boolean;
+  isNewWriteAvailable?: () => boolean;
+  refreshFresh?: (
+    prior: WorkspaceWriteCapabilities,
+    refresh: () => Promise<WorkspaceWriteCapabilities | null>,
+    isCurrent: (proof: WorkspaceWriteCapabilities) => boolean,
+    purpose: 'dispatch' | 'resolve'
+  ) => Promise<WorkspaceWriteCapabilities | null>;
 };
 type Read = ReturnType<typeof useWorkspaceWriteCapabilities>;
 type Scope = Omit<SubmissionContext, 'active' | 'writeEnabled'>;
@@ -49,7 +58,10 @@ export function CreateProductHost({
   openId,
   isOpeningCurrent,
   subscribeOpening,
+  connectionSource,
   allowRecoveryOnly = false,
+  isNewWriteAvailable,
+  refreshFresh,
 }: Props) {
   const client = useApiClient();
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
@@ -60,13 +72,16 @@ export function CreateProductHost({
     selectionProof?.getSnapshot ?? unavailable,
     unavailable
   );
-  const [source] = useState(createSettingsLandingConnection);
+  const [fallbackSource] = useState(createSettingsLandingConnection);
+  const source = connectionSource ?? fallbackSource;
   const focus = useSyncExternalStore(source.connection.subscribe, source.getFocus, unavailable);
   useFocusEffect(
     useCallback(() => {
+      // The injected source belongs to its staged route wrapper, not this child.
+      if (connectionSource) return;
       source.setFocused(true);
       return () => source.setFocused(false);
-    }, [source])
+    }, [source, connectionSource])
   );
   const session = authClient.useSession();
   const userId = session.data?.user.id;
@@ -177,6 +192,8 @@ export function CreateProductHost({
       isOpeningCurrent={recoverable ? current : undefined}
       read={read}
       allowRecoveryOnly={allowRecoveryOnly && recoverable}
+      isNewWriteAvailable={recoverable ? isNewWriteAvailable : undefined}
+      refreshFresh={recoverable ? refreshFresh : undefined}
       scope={{ client, openId, userId, sessionId, workspaceId, permissions }}
     />
   );
@@ -194,11 +211,15 @@ function Visit({
   read,
   isOpeningCurrent,
   allowRecoveryOnly,
+  isNewWriteAvailable,
+  refreshFresh,
 }: {
   scope: Scope;
   owner: Props['owner'];
   read: Read;
   allowRecoveryOnly: boolean;
+  isNewWriteAvailable?: Props['isNewWriteAvailable'];
+  refreshFresh?: Props['refreshFresh'];
   isOpeningCurrent?: () => boolean;
 }) {
   const [checking, setChecking] = useState<{
@@ -210,21 +231,24 @@ function Visit({
     (read.isPending && checking?.client === scope.client ? checking.proof : null);
   if (read.error) return <Unavailable />;
   if (!proof) return read.isPending ? <Text>Checking product access…</Text> : <Unavailable />;
+  const canCreate = proof.canCreateProduct && (isNewWriteAvailable?.() ?? true);
   if (
-    (!proof.canCreateProduct && !allowRecoveryOnly) ||
+    (!canCreate && !allowRecoveryOnly) ||
     proof.workspaceId !== scope.workspaceId ||
     !orderCurrencySchema.safeParse(proof.currency).success
   )
     return <Unavailable />;
   return (
     <Editor
-      key={JSON.stringify([proof.memberId, proof.currency, proof.canCreateProduct])}
+      key={JSON.stringify([proof.memberId, proof.currency, canCreate])}
       scope={scope}
       owner={owner}
       isOpeningCurrent={isOpeningCurrent}
       read={read}
       proof={proof}
       allowRecoveryOnly={allowRecoveryOnly}
+      isNewWriteAvailable={isNewWriteAvailable}
+      refreshFresh={refreshFresh}
       setChecking={setChecking}
     />
   );
@@ -239,12 +263,16 @@ function Editor({
   setChecking,
   isOpeningCurrent,
   allowRecoveryOnly,
+  isNewWriteAvailable,
+  refreshFresh,
 }: {
   scope: Scope;
   owner: Props['owner'];
   read: Read;
   proof: WorkspaceWriteCapabilities;
   allowRecoveryOnly: boolean;
+  isNewWriteAvailable?: Props['isNewWriteAvailable'];
+  refreshFresh?: Props['refreshFresh'];
   isOpeningCurrent?: () => boolean;
   setChecking: (
     value: { client: Scope['client']; proof: WorkspaceWriteCapabilities } | null
@@ -252,15 +280,17 @@ function Editor({
 }) {
   const [context] = useState<ProductScreenContext>(() => {
     const seen = new WeakSet([proof]);
+    let lastProof = proof;
     const originals = new WeakMap<ProductWriteProof, WorkspaceWriteCapabilities>();
     // Bind server-owned membership and currency to this one authenticated editor generation.
     function bind(value: WorkspaceWriteCapabilities): ProductWriteProof {
+      const canCreate = value.canCreateProduct && (isNewWriteAvailable?.() ?? true);
       const result = {
         ...scope,
         active: true,
-        writeEnabled: value.canCreateProduct,
-        canCreateProduct: value.canCreateProduct,
-        recoveryOnly: allowRecoveryOnly && !value.canCreateProduct,
+        writeEnabled: canCreate,
+        canCreateProduct: canCreate,
+        recoveryOnly: allowRecoveryOnly && !canCreate,
         workspaceId: value.workspaceId,
         permissions: value.permissions,
         memberId: value.memberId,
@@ -274,13 +304,20 @@ function Editor({
       ...initial,
       verifier: {
         initial,
-        async refresh() {
-          if (isOpeningCurrent && !isOpeningCurrent()) return null;
-          setChecking({ client: scope.client, proof });
+        async refresh(purpose = 'dispatch') {
+          if (
+            (isOpeningCurrent && !isOpeningCurrent()) ||
+            (purpose === 'dispatch' && isNewWriteAvailable?.() === false)
+          )
+            return null;
+          setChecking({ client: scope.client, proof: lastProof });
           try {
-            const fresh = await read.refresh();
+            const fresh = refreshFresh
+              ? await refreshFresh(lastProof, read.refresh, read.isCurrent, purpose)
+              : await read.refresh();
             if (!fresh || seen.has(fresh) || (isOpeningCurrent && !isOpeningCurrent())) return null;
             seen.add(fresh);
+            lastProof = fresh;
             return bind(fresh);
           } finally {
             setChecking(null);

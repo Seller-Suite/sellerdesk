@@ -28,6 +28,13 @@ import type { createRegisteredOrderDispatch } from './createOrderEntry/registere
 type RegisteredRecovery = {
   dispatch: ReturnType<typeof createRegisteredOrderDispatch>;
   onRefreshOrders: () => void;
+  isNewWriteAvailable?: () => boolean;
+  refreshFresh?: (
+    prior: WorkspaceWriteCapabilities,
+    refresh: () => Promise<WorkspaceWriteCapabilities | null>,
+    isCurrent: (proof: WorkspaceWriteCapabilities) => boolean,
+    purpose: 'dispatch' | 'resolve'
+  ) => Promise<WorkspaceWriteCapabilities | null>;
 };
 
 type HostProps = {
@@ -137,6 +144,7 @@ function OrderVisit({
       const prior = source?.capability;
       if (
         (registeredRecovery && !registeredRecovery.dispatch.isCurrent()) ||
+        (request.action === 'submit' && registeredRecovery?.isNewWriteAvailable?.() === false) ||
         !source ||
         !prior?.canCreateOrder ||
         !source.isCurrent(prior) ||
@@ -151,7 +159,14 @@ function OrderVisit({
         return null;
       setChecking(prior);
       try {
-        const proof = await source.refresh();
+        const proof = registeredRecovery?.refreshFresh
+          ? await registeredRecovery.refreshFresh(
+              prior,
+              source.refresh,
+              source.isCurrent,
+              request.action === 'submit' ? 'dispatch' : 'resolve'
+            )
+          : await source.refresh();
         if (
           (registeredRecovery && !registeredRecovery.dispatch.isCurrent()) ||
           request.signal.aborted ||
@@ -219,7 +234,9 @@ function OrderVisit({
     permissions: proof.permissions,
     currency: currency.data,
   };
-  const draft = proof.canCreateOrder ? (
+  const newWriteAvailable =
+    proof.canCreateOrder && (registeredRecovery?.isNewWriteAvailable?.() ?? true);
+  const draft = newWriteAvailable ? (
     <CreateOrderDraftScreen
       open
       scope={scope}
@@ -273,7 +290,14 @@ function OrderVisit({
           return null;
         setChecking(prior);
         try {
-          const fresh = await source.refresh();
+          const fresh = registeredRecovery.refreshFresh
+            ? await registeredRecovery.refreshFresh(
+                prior,
+                source.refresh,
+                source.isCurrent,
+                'resolve'
+              )
+            : await source.refresh();
           if (
             !fresh ||
             signal.aborted ||
