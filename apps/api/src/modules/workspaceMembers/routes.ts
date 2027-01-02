@@ -7,6 +7,7 @@ import {
   changeMemberRoleInputSchema,
   removeMemberInputSchema,
   permissionsForRole,
+  WorkspaceRole,
 } from '@repo/contracts';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -57,6 +58,8 @@ function toMemberAdminResponse(c: Context, error: unknown) {
     throw error;
   }
   switch (error.kind) {
+    case 'unauthenticated':
+      return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
     case 'forbidden':
       return jsonError(c, 403, API_ERROR_CODES.FORBIDDEN, AUTH_MESSAGES.FORBIDDEN);
     case 'not_a_member':
@@ -157,20 +160,24 @@ export function createWorkspaceMemberRoutes({
   changeMemberRole,
   removeMember,
   writesEnabled,
+  stagedRoleOnly,
 }: WorkspaceMemberRoutesDependencies) {
-  // Refuses before reading the body or touching the database while member writes are gated off.
-  const requireWritesEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
-    if (!writesEnabled) {
-      return jsonError(
-        c,
-        503,
-        API_ERROR_CODES.SERVICE_UNAVAILABLE,
-        MEMBER_ADMIN_MESSAGES.WRITES_DISABLED
-      );
-    }
-    await next();
-    return undefined;
-  });
+  // A role-only stage never opens the legacy removal/leave gate, even if a caller
+  // inadvertently supplies a positive legacy flag. The normal composition is unchanged.
+  const roleEnabled = stagedRoleOnly ? stagedRoleOnly.enabled === true : writesEnabled;
+  const requireWritesEnabled = (enabled: boolean) =>
+    createMiddleware<WorkspaceContext>(async (c, next) => {
+      if (!enabled) {
+        return jsonError(
+          c,
+          503,
+          API_ERROR_CODES.SERVICE_UNAVAILABLE,
+          MEMBER_ADMIN_MESSAGES.WRITES_DISABLED
+        );
+      }
+      await next();
+      return undefined;
+    });
 
   return new Hono<WorkspaceContext>()
     .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/${MEMBERS_ROUTE_SEGMENT}`)
@@ -181,13 +188,49 @@ export function createWorkspaceMemberRoutes({
         // Tenant, member, user and permissions come from the validated session and live membership.
         const { workspaceId, memberId, role, permissions } = c.get('workspace');
         const actorUserId = c.get('user').id;
+        const staged = stagedRoleOnly
+          ? await stagedRoleOnly.capture(c.req.raw.headers, actorUserId)
+          : undefined;
+        if (stagedRoleOnly && !c.req.header(EXPECTED_MEMBER_HEADER))
+          throw new MemberAdminError('not_a_member');
+        if (stagedRoleOnly && !staged) throw new MemberAdminError('unauthenticated');
         const result = await readMemberRoster({
           workspaceId,
           actorMemberId: memberId,
           actorUserId,
           permissions,
-          writesEnabled,
+          writesEnabled: roleEnabled,
         });
+        if (staged) {
+          const current = await staged.verifyRoster({ workspaceId, memberId, role });
+          if (current === 'no_session') throw new MemberAdminError('unauthenticated');
+          if (
+            current === 'no_member' ||
+            result.workspaceId !== workspaceId ||
+            result.currentMemberId !== memberId
+          )
+            throw new MemberAdminError('not_a_member');
+          if (current !== 'active') throw new MemberAdminError('forbidden');
+          // The existing role matrix still decides assignability. The stage only narrows it:
+          // no ownership changes, self-demotion, removal or leaving are in this flow.
+          return c.json(
+            {
+              ...result,
+              writesEnabled: roleEnabled,
+              members: result.members.map((member) => ({
+                ...member,
+                canRemove: false,
+                assignableRoles:
+                  roleEnabled && !member.isCurrent && member.role !== WorkspaceRole.OWNER
+                    ? member.assignableRoles.filter(
+                        (candidate) => candidate !== WorkspaceRole.OWNER
+                      )
+                    : [],
+              })),
+            },
+            200
+          );
+        }
         // The repeatable-read snapshot can finish after revocation or a member/role replacement.
         // Revalidate the same actor and original request headers before releasing its private names.
         const membership = await findMembership(workspaceId, actorUserId);
@@ -220,7 +263,7 @@ export function createWorkspaceMemberRoutes({
     })
     .patch(
       '/:memberId',
-      requireWritesEnabled,
+      requireWritesEnabled(roleEnabled),
       requireExpectedMember,
       requirePermission('members.manage'),
       requireJsonBody,
@@ -231,7 +274,25 @@ export function createWorkspaceMemberRoutes({
           return inputs.response;
         }
         try {
-          const { workspaceId, memberId } = c.get('workspace');
+          const { workspaceId, memberId, role } = c.get('workspace');
+          if (stagedRoleOnly) {
+            if (!c.req.header(EXPECTED_MEMBER_HEADER)) throw new MemberAdminError('not_a_member');
+            const actorUserId = c.get('user').id;
+            const staged = await stagedRoleOnly.capture(c.req.raw.headers, actorUserId);
+            if (!staged) throw new MemberAdminError('unauthenticated');
+            const result = await staged.change(
+              {
+                workspaceId,
+                actorMemberId: memberId,
+                actorUserId,
+                idempotencyKey: inputs.idempotencyKey,
+                targetMemberId: inputs.targetMemberId,
+                input: c.req.valid('json'),
+              },
+              role
+            );
+            return c.json(result, 200);
+          }
           const freshUser = await getSessionUser(c.req.raw.headers);
           if (freshUser?.id !== c.get('user').id) {
             return jsonError(c, 401, API_ERROR_CODES.UNAUTHORIZED, AUTH_MESSAGES.UNAUTHORIZED);
@@ -252,7 +313,7 @@ export function createWorkspaceMemberRoutes({
     )
     .post(
       '/:memberId/remove',
-      requireWritesEnabled,
+      requireWritesEnabled(writesEnabled && !stagedRoleOnly),
       requireExpectedMember,
       requireJsonBody,
       zValidator('json', removeMemberInputSchema, bodyValidationHandler),

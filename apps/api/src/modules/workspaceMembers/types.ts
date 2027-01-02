@@ -5,6 +5,7 @@ import type {
   Permission,
   RemoveMemberInput,
   RemoveMemberResponse,
+  WorkspaceRole,
 } from '@repo/contracts';
 
 import type { SessionUserReader, WorkspaceMembershipFinder } from '../../middleware/types';
@@ -45,12 +46,32 @@ export type MemberRoleChanger = (
 ) => Promise<ChangeMemberRoleResponse>;
 export type MemberRemover = (request: RemoveMemberRequest) => Promise<RemoveMemberResponse>;
 
+/** Explicit stage-only authority. A verified signed credential is retained privately in its closure. */
+export type StagedRoleActor = {
+  verifyRoster(expected: {
+    workspaceId: string;
+    memberId: string;
+    role: WorkspaceRole;
+  }): Promise<'active' | 'no_session' | 'no_member' | 'forbidden'>;
+  change(
+    request: ChangeMemberRoleRequest,
+    expectedRole: WorkspaceRole
+  ): Promise<ChangeMemberRoleResponse>;
+};
+
+export type StagedRoleOnly = {
+  enabled: boolean;
+  capture(headers: Headers, expectedUserId: string): Promise<StagedRoleActor | null>;
+};
+
 export type WorkspaceMemberRoutesDependencies = {
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
   readMemberRoster: MemberRosterReader;
   changeMemberRole: MemberRoleChanger;
   removeMember: MemberRemover;
+  /** Independent staged role-only composition. Never enables the legacy removal gate. */
+  stagedRoleOnly?: StagedRoleOnly;
   /** The member-administration rollout gate: while off, nothing is written. */
   writesEnabled: boolean;
 };

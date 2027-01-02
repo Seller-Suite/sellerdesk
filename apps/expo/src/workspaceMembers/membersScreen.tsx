@@ -1,5 +1,5 @@
 import { ApiError } from '@repo/api-client';
-import type { ManagedMember, WorkspaceRole } from '@repo/contracts';
+import { WorkspaceRole, type ManagedMember } from '@repo/contracts';
 import { Banner, Box, Button, EmptyState, Screen, SkeletonRow, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -26,6 +26,8 @@ export type MembersScreenProps = {
   opening: MemberOpening | null;
   /** Actual native Team is read-only, regardless of a synthetic positive server write gate. */
   readOnly?: boolean;
+  /** Explicit staged role-only view: no self, owner, removal or legacy dispatch. */
+  roleOnly?: boolean;
   authorityError?: ReactNode;
   /** Called after the signed-in member leaves, so the host can switch workspace; the screen cannot decide where to go next. */
   onLeftWorkspace?: () => void;
@@ -108,6 +110,7 @@ export function MembersScreen({
   ready,
   opening,
   readOnly = false,
+  roleOnly = false,
   authorityError,
   onLeftWorkspace,
 }: MembersScreenProps) {
@@ -141,6 +144,12 @@ export function MembersScreen({
     const row = query.data?.members.find((candidate) => candidate === action.member);
     return Boolean(
       !readOnly &&
+      (!roleOnly ||
+        (opening?.roleStage?.isCurrent() === true &&
+          action.kind === 'role' &&
+          !action.member.isCurrent &&
+          action.member.role !== WorkspaceRole.OWNER &&
+          action.role !== WorkspaceRole.OWNER)) &&
       roster.current() &&
       query.data?.writesEnabled &&
       row &&
@@ -153,6 +162,8 @@ export function MembersScreen({
     isActive: roster.isActive,
     currentSignal: roster.currentSignal,
     expectedMemberId: opening?.memberId,
+    roleOnly,
+    roleStage: opening?.roleStage,
     mayDispatch: (action) =>
       claimed.current?.action === action &&
       claimed.current.opening === opening &&
@@ -229,7 +240,11 @@ export function MembersScreen({
           return;
         }
         const failure = describeMemberFailure(error);
-        if (failure.refreshed) {
+        if (roleOnly && (!(error instanceof ApiError) || error.status >= 500)) {
+          setPending(null);
+          setDialogError(null);
+          setNotice({ tone: 'error', message: MEMBERS_COPY.roleOutcomeUnknown });
+        } else if (failure.refreshed) {
           setPending(null);
           setDialogError(null);
           setNotice({ tone: 'error', message: failure.message });
@@ -300,7 +315,8 @@ export function MembersScreen({
   }
 
   const { members } = data;
-  const writesEnabled = !readOnly && data.writesEnabled;
+  const writesEnabled =
+    !readOnly && data.writesEnabled && (!roleOnly || opening?.roleStage?.isCurrent() === true);
   const dialog = pending ? describePendingAction(pending) : null;
   const isBusy = change.isPending;
 
@@ -322,6 +338,7 @@ export function MembersScreen({
         {members.map((member) => (
           <MemberRow
             actionsEnabled={writesEnabled}
+            roleOnly={roleOnly}
             disabled={isBusy}
             key={member.id}
             member={member}
@@ -330,9 +347,22 @@ export function MembersScreen({
           />
         ))}
       </Box>
-      {members.length === 0 || hasAnyAction(writesEnabled, members) ? null : (
+      {members.length === 0 ||
+      (roleOnly
+        ? writesEnabled &&
+          members.some(
+            (member) =>
+              !member.isCurrent &&
+              member.role !== WorkspaceRole.OWNER &&
+              member.assignableRoles.some((role) => role !== WorkspaceRole.OWNER)
+          )
+        : hasAnyAction(writesEnabled, members)) ? null : (
         <Text className="text-muted-foreground" variant="caption">
-          {writesEnabled ? MEMBERS_COPY.readOnlyHint : MEMBERS_COPY.writesDisabledHint}
+          {writesEnabled
+            ? roleOnly
+              ? MEMBERS_COPY.roleOnlyHint
+              : MEMBERS_COPY.readOnlyHint
+            : MEMBERS_COPY.writesDisabledHint}
         </Text>
       )}
       <NoticeDialog

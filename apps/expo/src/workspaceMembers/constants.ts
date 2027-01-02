@@ -51,6 +51,10 @@ export const MEMBERS_COPY = {
   leaveConsequence:
     'You lose access to this workspace immediately and can only return if someone adds you again.',
   roleChanged: 'Role updated.',
+  roleOnlyHint:
+    'Only roles the server allows can be changed here. Ownership and removal are unavailable.',
+  roleOutcomeUnknown:
+    'We couldn’t confirm whether the role changed. Refresh the team list before trying again.',
   memberRemoved: 'Member removed.',
   memberLeft: 'You left the workspace.',
   leftDescription: 'You no longer have access to this team. Switch workspace to keep working.',

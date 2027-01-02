@@ -1,4 +1,4 @@
-import type { ManagedMember, WorkspaceRole } from '@repo/contracts';
+import { WorkspaceRole, type ManagedMember } from '@repo/contracts';
 import { Avatar, Box, Button, Card, Text } from '@repo/ui';
 
 import { MEMBERS_COPY, ROLE_LABELS } from './constants';
@@ -9,6 +9,8 @@ type MemberRowProps = {
   disabled: boolean;
   /** False while the server's write gate is off: the row then shows the member and nothing to do. */
   actionsEnabled: boolean;
+  /** An explicitly staged role-only screen never exposes removal, self or owner changes. */
+  roleOnly?: boolean;
   onChangeRole: (member: ManagedMember, role: WorkspaceRole) => void;
   onRemove: (member: ManagedMember) => void;
 };
@@ -18,9 +20,15 @@ export function MemberRow({
   member,
   disabled,
   actionsEnabled,
+  roleOnly = false,
   onChangeRole,
   onRemove,
 }: MemberRowProps) {
+  const assignable = roleOnly
+    ? member.isCurrent || member.role === WorkspaceRole.OWNER
+      ? []
+      : member.assignableRoles.filter((role) => role !== WorkspaceRole.OWNER)
+    : member.assignableRoles;
   const removeLabel = member.isCurrent ? MEMBERS_COPY.leave : MEMBERS_COPY.remove;
   // One spoken summary per member, so the name is not read twice (avatar and text) and role and join date stay with it.
   const summaryLabel = `${member.displayName}${member.isCurrent ? `, ${MEMBERS_COPY.you}` : ''}, ${ROLE_LABELS[member.role]}, ${MEMBERS_COPY.joined} ${formatJoinedDate(member.joinedAt)}`;
@@ -45,7 +53,7 @@ export function MemberRow({
         </Box>
       </Box>
       <Box className="flex-row flex-wrap gap-2">
-        {(actionsEnabled ? member.assignableRoles : []).map((role) => (
+        {(actionsEnabled ? assignable : []).map((role) => (
           <Button
             accessibilityLabel={`Make ${member.displayName} ${ROLE_LABELS[role]}`}
             disabled={disabled}
@@ -56,7 +64,7 @@ export function MemberRow({
             variant="secondary"
           />
         ))}
-        {actionsEnabled && member.canRemove ? (
+        {actionsEnabled && !roleOnly && member.canRemove ? (
           <Button
             accessibilityLabel={
               member.isCurrent ? removeLabel : `${MEMBERS_COPY.remove} ${member.displayName}`

@@ -1,13 +1,17 @@
 import {
+  ApiError,
   changeWorkspaceMemberRole,
+  createScopedApiClient,
+  getWorkspaceWriteCapabilities,
   createIdempotentRequestKeys,
   removeWorkspaceMember,
   useApiClient,
 } from '@repo/api-client';
+import { WorkspaceRole } from '@repo/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 
-import type { MemberChangeOutcome, PendingMemberAction } from '../types';
+import type { MemberChangeOutcome, MemberOpening, PendingMemberAction } from '../types';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 
 import {
@@ -29,6 +33,8 @@ export function useMemberChange({
   isActive,
   currentSignal,
   expectedMemberId,
+  roleOnly = false,
+  roleStage,
   mayDispatch,
   onSettled,
   onAccessLost,
@@ -39,6 +45,8 @@ export function useMemberChange({
   isActive: () => boolean;
   currentSignal: () => AbortSignal | undefined;
   expectedMemberId: string | undefined;
+  roleOnly?: boolean;
+  roleStage?: MemberOpening['roleStage'];
   mayDispatch: (action: PendingMemberAction) => boolean;
   onSettled: (action: PendingMemberAction) => void;
   onAccessLost: () => void;
@@ -67,14 +75,57 @@ export function useMemberChange({
       )
         throw new Error('Member action retired.');
       if (action.kind === 'role') {
-        await changeWorkspaceMemberRole(
-          client,
-          scope,
-          { role: action.role, expectedVersion: action.member.version },
-          options
-        );
+        if (roleOnly) {
+          const live = () =>
+            roleStage?.isCurrent() === true &&
+            !signal.aborted &&
+            currentSignal() === signal &&
+            isActive() &&
+            mayDispatch(action);
+          if (
+            !live() ||
+            !roleStage ||
+            action.member.isCurrent ||
+            action.member.role === WorkspaceRole.OWNER ||
+            action.role === WorkspaceRole.OWNER
+          )
+            throw new Error('Staged member role action retired.');
+          // One fresh canonical no-store capability read without retiring the roster review.
+          // The scoped client protects both held native credentials and the actual dispatch/decode.
+          const scoped = createScopedApiClient(client, live);
+          if (!scoped) throw new Error('Staged member role action unavailable.');
+          const fresh = await getWorkspaceWriteCapabilities(scoped, workspaceId, { signal });
+          if (!live()) throw new Error('Staged member role action retired.');
+          if (
+            fresh.memberId !== expectedMemberId ||
+            fresh.currency !== roleStage.currency ||
+            fresh.permissions.slice().sort().join(',') !== roleStage.permissionFingerprint ||
+            !fresh.permissions.includes('members.manage')
+          )
+            throw new ApiError(404, 'workspace_not_found', 'Team access changed.');
+          const result = await changeWorkspaceMemberRole(
+            scoped,
+            scope,
+            { role: action.role, expectedVersion: action.member.version },
+            options
+          );
+          if (
+            !live() ||
+            result.previousRole !== action.member.role ||
+            result.member.version === action.member.version
+          )
+            throw new Error('Staged member role outcome not confirmed.');
+        } else {
+          await changeWorkspaceMemberRole(
+            client,
+            scope,
+            { role: action.role, expectedVersion: action.member.version },
+            options
+          );
+        }
         outcome = 'role_changed';
       } else {
+        if (roleOnly) throw new Error('Removal is unavailable in the role-only stage.');
         const result = await removeWorkspaceMember(
           client,
           scope,
@@ -103,7 +154,11 @@ export function useMemberChange({
     },
     onError: (error) => {
       if (isWorkspaceAccessLost(error)) onAccessLost();
-      if (isActive() && describeMemberFailure(error).refreshed) {
+      if (
+        isActive() &&
+        (describeMemberFailure(error).refreshed ||
+          (roleOnly && (!(error instanceof ApiError) || error.status >= 500)))
+      ) {
         void queryClient.invalidateQueries({ queryKey: memberManagementScopeKey(scopeKey) });
       }
     },
