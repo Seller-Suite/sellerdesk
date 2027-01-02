@@ -46,6 +46,7 @@ export type InboxVisit = {
 // Who is reading which workspace in which visit; every cache key and request carries it so tenants and visits never mix.
 export type InboxScope = {
   userId: string;
+  sessionId?: string;
   workspaceId: string;
   visitId: number;
   timezone: string;

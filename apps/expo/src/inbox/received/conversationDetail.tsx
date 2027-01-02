@@ -1,8 +1,18 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Avatar, Banner, Button, ChannelBadge, SkeletonRow, Text } from '@repo/ui';
-import { useCallback, useEffect, useLayoutEffect, useRef, useMemo, useReducer, useId } from 'react';
+import { Avatar, Banner, Button, ChannelBadge, DividerHandle, SkeletonRow, Text } from '@repo/ui';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useReducer,
+  useId,
+  useState,
+} from 'react';
 import { AppState, FlatList, View } from 'react-native';
 
+import { LinkedCustomerPanel } from '../customerPanel/linkedCustomerPanel';
 import { useConversationActions } from './useConversationActions';
 import {
   inboxKeys,
@@ -28,6 +38,7 @@ type ConversationDetailProps = {
   scope: InboxScope;
   conversationId: string;
   onBack?: () => void;
+  wide?: boolean;
   isOpeningCurrent?: () => boolean;
   openingSignal?: AbortSignal;
   openingId?: number;
@@ -42,6 +53,7 @@ export function ConversationDetail({
   scope,
   conversationId,
   onBack,
+  wide = false,
   isOpeningCurrent,
   openingSignal,
   openingId,
@@ -49,6 +61,17 @@ export function ConversationDetail({
   onMarkedUnread,
 }: ConversationDetailProps) {
   const visit = useInboxVisit();
+  const [panel, setPanel] = useState<{ controller: AbortController; id: number } | null>(null);
+  const panelRef = useRef<typeof panel>(null);
+  const panelSequence = useRef(0);
+  const defaultPanelOpened = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      panelRef.current?.controller.abort();
+      panelRef.current = null;
+    },
+    []
+  );
   const queryClient = useQueryClient();
   const instanceId = useId();
   const [openingRegistration, renewOpening] = useReducer((n: number) => n + 1, 0);
@@ -269,6 +292,76 @@ export function ConversationDetail({
     ? dedupeTimelineNewestFirst(timeline.data.pages.map((page) => page.items))
     : [];
   const contact = showThread ? detail.data : undefined;
+  const customerId = contact?.customer?.id;
+  const canShowPanel = Boolean(
+    scope.sessionId &&
+    contact &&
+    detailFresh &&
+    timelineFresh &&
+    appActive &&
+    scope.commandOpening?.isCurrent() &&
+    isOpeningCurrent?.()
+  );
+  const controlsToken = useMemo(() => ({}), [panel, generation]); // eslint-disable-line react-hooks/exhaustive-deps
+  const currentControls = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    currentControls.current = controlsToken;
+    return () => {
+      if (currentControls.current === controlsToken) currentControls.current = null;
+    };
+  }, [controlsToken]);
+  const closePanel = useCallback(() => {
+    if (panelRef.current !== panel || currentControls.current !== controlsToken) return;
+    currentControls.current = null;
+    defaultPanelOpened.current = true;
+    panel?.controller.abort();
+    panelRef.current = null;
+    setPanel(null);
+  }, [panel, controlsToken]);
+  const isPanelCurrent = useCallback(
+    () =>
+      Boolean(
+        panel &&
+        panelRef.current === panel &&
+        !panel.controller.signal.aborted &&
+        canShowPanel &&
+        isGenerationCurrent(generation) &&
+        queryClient.getQueryState(inboxKeys.conversation(childScope, conversationId))?.status ===
+          'success' &&
+        queryClient.getQueryState(inboxKeys.conversation(childScope, conversationId))
+          ?.fetchStatus === 'idle' &&
+        queryClient.getQueryState(inboxKeys.timeline(childScope, conversationId))?.status ===
+          'success' &&
+        queryClient.getQueryState(inboxKeys.timeline(childScope, conversationId))?.fetchStatus ===
+          'idle'
+      ),
+    [panel, canShowPanel, isGenerationCurrent, generation, queryClient, childScope, conversationId]
+  );
+  const openPanel = useCallback(() => {
+    if (
+      panelRef.current ||
+      currentControls.current !== controlsToken ||
+      !canShowPanel ||
+      !isGenerationCurrent(generation)
+    )
+      return;
+    currentControls.current = null;
+    defaultPanelOpened.current = true;
+    const next = { controller: new AbortController(), id: ++panelSequence.current };
+    panelRef.current = next;
+    setPanel(next);
+  }, [controlsToken, canShowPanel, isGenerationCurrent, generation]);
+  useEffect(() => {
+    if (!wide || !canShowPanel || defaultPanelOpened.current) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active && !defaultPanelOpened.current) openPanel();
+    });
+    return () => {
+      active = false;
+    };
+  }, [wide, canShowPanel, openPanel]);
+  const showPanel = Boolean(panel && canShowPanel);
   const name = contact ? resolveConversationName(contact) : receivedStrings.conversationTitle;
   const phone = contact?.contact.phone;
   // Seller actions need the permission to reply and a detail that is on screen now, never a cached one.
@@ -305,96 +398,126 @@ export function ConversationDetail({
   };
 
   return (
-    <View className="min-h-0 flex-1 bg-background" testID="conversation-detail">
-      <View className="flex-row items-center gap-3 border-b border-border bg-card px-3 py-3">
-        {onBack ? (
-          <Button label={receivedStrings.back} onPress={onBack} size="sm" variant="secondary" />
+    <View className="min-h-0 flex-1 flex-row bg-background" testID="conversation-detail">
+      <View
+        className="min-h-0 min-w-0 flex-1"
+        style={!wide && showPanel ? { display: 'none' } : undefined}
+        accessibilityElementsHidden={!wide && showPanel}
+        importantForAccessibility={!wide && showPanel ? 'no-hide-descendants' : 'auto'}
+      >
+        <View className="flex-row items-center gap-3 border-b border-border bg-card px-3 py-3">
+          {onBack ? (
+            <Button label={receivedStrings.back} onPress={onBack} size="sm" variant="secondary" />
+          ) : null}
+          {contact ? (
+            <>
+              <View>
+                <Avatar name={name} />
+                <ChannelBadge className="absolute -bottom-1 -right-1" type={contact.channelType} />
+              </View>
+              <View className="min-w-0 flex-1">
+                <Text accessibilityRole="header" numberOfLines={1} variant="title">
+                  {name}
+                </Text>
+                <Text className="text-muted-foreground" numberOfLines={1} variant="caption">
+                  {receivedStrings.channelLabel[contact.channelType]}
+                  {phone ? ` · ${phone}` : ''}
+                  {contact.status === 'resolved' ? ` · ${receivedStrings.resolved}` : ''}
+                </Text>
+              </View>
+            </>
+          ) : (
+            <Text accessibilityRole="header" variant="title">
+              {name}
+            </Text>
+          )}
+          {!wide && canShowPanel ? (
+            <Button label="Customer details" size="sm" variant="secondary" onPress={openPanel} />
+          ) : null}
+        </View>
+        {canAct && contact ? (
+          <ConversationActions
+            failed={actions.isError && !(actions.error instanceof InboxVisitClosedError)}
+            onAction={runAction}
+            pendingAction={actions.isPending ? actions.variables?.action : undefined}
+            status={contact.status}
+          />
         ) : null}
-        {contact ? (
-          <>
-            <View>
-              <Avatar name={name} />
-              <ChannelBadge className="absolute -bottom-1 -right-1" type={contact.channelType} />
-            </View>
-            <View className="min-w-0 flex-1">
-              <Text accessibilityRole="header" numberOfLines={1} variant="title">
-                {name}
-              </Text>
-              <Text className="text-muted-foreground" numberOfLines={1} variant="caption">
-                {receivedStrings.channelLabel[contact.channelType]}
-                {phone ? ` · ${phone}` : ''}
-                {contact.status === 'resolved' ? ` · ${receivedStrings.resolved}` : ''}
-              </Text>
-            </View>
-          </>
+        {unavailable ? (
+          <View className="gap-2 p-4">
+            <Text accessibilityRole="alert">
+              {offline && !failed
+                ? receivedStrings.offline
+                : detail.isError
+                  ? receivedStrings.detailError
+                  : receivedStrings.timelineError}
+            </Text>
+            <Button
+              label={receivedStrings.retry}
+              onPress={() => {
+                void detail.refetch();
+                void timeline.refetch();
+              }}
+            />
+          </View>
+        ) : pending ? (
+          <View className="gap-2 p-3">
+            <SkeletonRow />
+            <SkeletonRow />
+            <SkeletonRow />
+          </View>
         ) : (
-          <Text accessibilityRole="header" variant="title">
-            {name}
-          </Text>
+          <FlatList
+            inverted
+            className="min-h-0 flex-1"
+            contentContainerClassName="gap-2 p-3"
+            data={entries}
+            keyExtractor={(entry) => (entry.kind === 'message' ? entry.message.id : entry.event.id)}
+            renderItem={({ item }) => <MessageBubble entry={item} timeZone={scope.timezone} />}
+            ListFooterComponent={
+              timeline.hasNextPage ? (
+                <Button
+                  label={receivedStrings.loadEarlier}
+                  loading={timeline.isFetchingNextPage}
+                  onPress={() => void timeline.fetchNextPage()}
+                  variant="secondary"
+                />
+              ) : null
+            }
+            ListEmptyComponent={
+              <Text className="text-center text-muted-foreground">
+                {receivedStrings.noMessagesYet}
+              </Text>
+            }
+          />
         )}
+        <View className="gap-2 border-t border-border p-3">
+          {contact?.window.state === 'expired' ? (
+            <Banner tone="info">{receivedStrings.windowExpired}</Banner>
+          ) : null}
+          <Banner tone="info">{receivedStrings.receiveOnly}</Banner>
+        </View>
       </View>
-      {canAct && contact ? (
-        <ConversationActions
-          failed={actions.isError && !(actions.error instanceof InboxVisitClosedError)}
-          onAction={runAction}
-          pendingAction={actions.isPending ? actions.variables?.action : undefined}
-          status={contact.status}
+      {wide && canShowPanel ? (
+        <DividerHandle
+          isOpen={showPanel}
+          onToggle={showPanel ? closePanel : openPanel}
+          hideLabel="Collapse customer panel"
+          showLabel="Expand customer panel"
         />
       ) : null}
-      {unavailable ? (
-        <View className="gap-2 p-4">
-          <Text accessibilityRole="alert">
-            {offline && !failed
-              ? receivedStrings.offline
-              : detail.isError
-                ? receivedStrings.detailError
-                : receivedStrings.timelineError}
-          </Text>
-          <Button
-            label={receivedStrings.retry}
-            onPress={() => {
-              void detail.refetch();
-              void timeline.refetch();
-            }}
-          />
-        </View>
-      ) : pending ? (
-        <View className="gap-2 p-3">
-          <SkeletonRow />
-          <SkeletonRow />
-          <SkeletonRow />
-        </View>
-      ) : (
-        <FlatList
-          inverted
-          className="min-h-0 flex-1"
-          contentContainerClassName="gap-2 p-3"
-          data={entries}
-          keyExtractor={(entry) => (entry.kind === 'message' ? entry.message.id : entry.event.id)}
-          renderItem={({ item }) => <MessageBubble entry={item} timeZone={scope.timezone} />}
-          ListFooterComponent={
-            timeline.hasNextPage ? (
-              <Button
-                label={receivedStrings.loadEarlier}
-                loading={timeline.isFetchingNextPage}
-                onPress={() => void timeline.fetchNextPage()}
-                variant="secondary"
-              />
-            ) : null
-          }
-          ListEmptyComponent={
-            <Text className="text-center text-muted-foreground">
-              {receivedStrings.noMessagesYet}
-            </Text>
-          }
+      {showPanel && panel ? (
+        <LinkedCustomerPanel
+          key={panel.id}
+          scope={scope}
+          conversationId={conversationId}
+          customerId={customerId}
+          isCurrent={isPanelCurrent}
+          signal={panel.controller.signal}
+          onClose={closePanel}
+          wide={wide}
         />
-      )}
-      <View className="gap-2 border-t border-border p-3">
-        {contact?.window.state === 'expired' ? (
-          <Banner tone="info">{receivedStrings.windowExpired}</Banner>
-        ) : null}
-        <Banner tone="info">{receivedStrings.receiveOnly}</Banner>
-      </View>
+      ) : null}
     </View>
   );
 }

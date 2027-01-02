@@ -161,64 +161,73 @@ export async function getCustomerDirectoryDetail(
   if (!isWellFormedClaim(request)) throw new CustomerDirectoryError('forbidden');
   if (!uuid.safeParse(request.customerId).success) throw new CustomerDirectoryError('not_found');
 
-  return db.transaction(async (tx) => {
-    const { canReadOrders } = await authorizeLiveMember(tx, request);
-    const { workspaceId, customerId } = request;
-    const [customer] = await tx
-      .select({
-        customerId: customers.id,
-        displayName: customers.displayName,
-        phoneLast4: sql<string | null>`right(${customers.phoneE164}, 4)`,
-        customerSince: customers.createdAt,
-      })
-      .from(customers)
-      .where(
-        and(
-          eq(customers.workspaceId, workspaceId),
-          eq(customers.id, customerId),
-          isNull(customers.erasedAt)
-        )
-      );
-    if (!customer) throw new CustomerDirectoryError('not_found');
+  return db.transaction(
+    (tx) => readCustomerDirectoryDetailInSnapshot(tx, request),
+    CUSTOMER_DIRECTORY_READ_TRANSACTION
+  );
+}
 
-    const channelRows = await tx
-      .selectDistinct({ type: inboxChannels.type })
-      .from(inboxContacts)
-      .innerJoin(
-        inboxChannels,
-        and(
-          eq(inboxChannels.workspaceId, inboxContacts.workspaceId),
-          eq(inboxChannels.id, inboxContacts.channelId)
-        )
+/** Reuse the existing masked directory projection and permission checks in a caller-owned read-only snapshot. */
+export async function readCustomerDirectoryDetailInSnapshot(
+  tx: Transaction,
+  request: CustomerDirectoryDetailRequest
+): Promise<CustomerDirectoryDetail> {
+  if (!isWellFormedClaim(request)) throw new CustomerDirectoryError('forbidden');
+  if (!uuid.safeParse(request.customerId).success) throw new CustomerDirectoryError('not_found');
+  const { canReadOrders } = await authorizeLiveMember(tx, request);
+  const { workspaceId, customerId } = request;
+  const [customer] = await tx
+    .select({
+      customerId: customers.id,
+      displayName: customers.displayName,
+      phoneLast4: sql<string | null>`right(${customers.phoneE164}, 4)`,
+      customerSince: customers.createdAt,
+    })
+    .from(customers)
+    .where(
+      and(
+        eq(customers.workspaceId, workspaceId),
+        eq(customers.id, customerId),
+        isNull(customers.erasedAt)
       )
-      .where(
-        and(eq(inboxContacts.workspaceId, workspaceId), eq(inboxContacts.customerId, customerId))
-      )
-      .orderBy(asc(inboxChannels.type));
-    const tagRows = await tx
-      .select({ name: tags.name })
-      .from(customerTags)
-      .innerJoin(
-        tags,
-        and(eq(tags.workspaceId, customerTags.workspaceId), eq(tags.id, customerTags.tagId))
-      )
-      .where(
-        and(eq(customerTags.workspaceId, workspaceId), eq(customerTags.customerId, customerId))
-      )
-      .orderBy(asc(tags.nameKey))
-      .limit(CUSTOMER_DIRECTORY_TAGS_LIMIT);
+    );
+  if (!customer) throw new CustomerDirectoryError('not_found');
 
-    const orderSummary = canReadOrders ? await readOrderSummary(tx, workspaceId, customerId) : null;
-    return customerDirectoryDetailSchema.parse({
-      customerId: customer.customerId,
-      displayName: customer.displayName,
-      phoneLast4: customer.phoneLast4,
-      channels: channelRows.map((row) => row.type),
-      customerSince: customer.customerSince.toISOString(),
-      tags: tagRows.map((row) => row.name),
-      orders: orderSummary,
-    });
-  }, CUSTOMER_DIRECTORY_READ_TRANSACTION);
+  const channelRows = await tx
+    .selectDistinct({ type: inboxChannels.type })
+    .from(inboxContacts)
+    .innerJoin(
+      inboxChannels,
+      and(
+        eq(inboxChannels.workspaceId, inboxContacts.workspaceId),
+        eq(inboxChannels.id, inboxContacts.channelId)
+      )
+    )
+    .where(
+      and(eq(inboxContacts.workspaceId, workspaceId), eq(inboxContacts.customerId, customerId))
+    )
+    .orderBy(asc(inboxChannels.type));
+  const tagRows = await tx
+    .select({ name: tags.name })
+    .from(customerTags)
+    .innerJoin(
+      tags,
+      and(eq(tags.workspaceId, customerTags.workspaceId), eq(tags.id, customerTags.tagId))
+    )
+    .where(and(eq(customerTags.workspaceId, workspaceId), eq(customerTags.customerId, customerId)))
+    .orderBy(asc(tags.nameKey))
+    .limit(CUSTOMER_DIRECTORY_TAGS_LIMIT);
+
+  const orderSummary = canReadOrders ? await readOrderSummary(tx, workspaceId, customerId) : null;
+  return customerDirectoryDetailSchema.parse({
+    customerId: customer.customerId,
+    displayName: customer.displayName,
+    phoneLast4: customer.phoneLast4,
+    channels: channelRows.map((row) => row.type),
+    customerSince: customer.customerSince.toISOString(),
+    tags: tagRows.map((row) => row.name),
+    orders: orderSummary,
+  });
 }
 
 /** Counts a customer's orders, totals their non-cancelled value and lists the latest few. */

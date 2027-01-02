@@ -215,6 +215,7 @@ export function InboxHome() {
       pendingContent={pureControls}
       scope={{
         userId,
+        sessionId,
         workspaceId: selectedWorkspace.id,
         visitId: visit.id,
         timezone: selectedWorkspace.timezone,
