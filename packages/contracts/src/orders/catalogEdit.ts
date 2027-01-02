@@ -48,3 +48,13 @@ export const editProductMetadataResponseSchema = z.strictObject({
 export type EditProductMetadataInput = z.infer<typeof editProductMetadataInputSchema>;
 export type EditProductMetadataScope = z.infer<typeof editProductMetadataScopeSchema>;
 export type EditProductMetadataResponse = z.infer<typeof editProductMetadataResponseSchema>;
+
+/** Dedicated metadata readiness uses the same narrow actor and product projection as CAS. */
+export const productMetadataReadinessQuerySchema = z.strictObject({
+  expectedMemberId: z.uuid(),
+  expectedUserId: z.uuid(),
+});
+export const productMetadataReadinessResponseSchema = editProductMetadataResponseSchema.extend({
+  canEditMetadata: z.boolean(),
+});
+export type ProductMetadataReadiness = z.infer<typeof productMetadataReadinessResponseSchema>;

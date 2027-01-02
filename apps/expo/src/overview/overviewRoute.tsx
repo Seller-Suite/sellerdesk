@@ -16,14 +16,19 @@ import { Platform } from 'react-native';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
+import { useNativeConnectionProof } from '@/providers/queryProvider';
 import { usePrivateReadVisit } from '@/providers/usePrivateReadVisit';
+import type { WorkspaceSelectionReceipt } from '@/shell/selectionProof';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import { AccountPanel } from './components/accountPanel';
 import { overviewActorBoundReadinessMounted, OVERVIEW_STRINGS } from './constants';
-import { createOverviewConnection } from './hooks/overviewConnection';
+import {
+  createNativeOverviewConnection,
+  createOverviewConnection,
+} from './hooks/overviewConnection';
 import {
   useGuardedOverviewReadiness,
   type OverviewOpening,
@@ -36,8 +41,42 @@ import { buildOverviewScopeKey, canReadReadiness, isPrivateOverviewAvailable } f
 const noSubscription = () => () => undefined;
 const unavailable = () => null;
 
+/** A settled different workspace/grant/account/client starts a new visit even on A→B→A.
+ * A temporary null readiness receipt alone does not reset an actual refusal. */
+function createOverviewSelectionVisit() {
+  let previous: WorkspaceSelectionReceipt | null = null;
+  let serial = 0;
+  return {
+    observe(next: WorkspaceSelectionReceipt | null) {
+      if (!next?.authority) return;
+      if (
+        !previous ||
+        previous.workspaceId !== next.workspaceId ||
+        previous.permissionFingerprint !== next.permissionFingerprint ||
+        previous.authority?.userId !== next.authority.userId ||
+        previous.authority?.sessionId !== next.authority.sessionId ||
+        previous.authority?.client !== next.authority.client
+      )
+        serial++;
+      previous = next;
+    },
+    serial: () => serial,
+  };
+}
+function NativeOverviewUnavailable({ account }: { account: OverviewAccount }) {
+  return (
+    <Screen testID="overview-native-unavailable">
+      <Text accessibilityRole="header" variant="title">
+        {OVERVIEW_STRINGS.title}
+      </Text>
+      <Banner tone="info">{`${OVERVIEW_STRINGS.nativeUnavailableTitle}. ${OVERVIEW_STRINGS.nativeUnavailableDescription}`}</Banner>
+      <AccountPanel account={account} />
+    </Screen>
+  );
+}
+
 /** Actual route. Root and selection proof are not inferred from a rendered user or old business
- * preference. A browser focus/network event can retire a retained callback before React commits. */
+ * preference. A verified focus/network event can retire a retained callback before React commits. */
 export function OverviewRoute() {
   const root = useRootSessionDispatch();
   const rootProof = root?.proof;
@@ -48,12 +87,25 @@ export function OverviewRoute() {
   const [binding, setBinding] = useState({ client, revision: 0 });
   const revision = binding.client === client ? binding.revision : binding.revision + 1;
   if (binding.client !== client) setBinding({ client, revision });
-  const receipt = useSyncExternalStore(
-    selectionProof?.subscribe ?? noSubscription,
-    selectionProof?.getSnapshot ?? unavailable,
-    unavailable
+  const [selectionVisits] = useState(createOverviewSelectionVisit);
+  const readSelection = useCallback(() => {
+    const current = selectionProof?.getSnapshot() ?? null;
+    selectionVisits.observe(current);
+    return current;
+  }, [selectionProof, selectionVisits]);
+  const listenSelection = useCallback(
+    (notify: () => void) =>
+      selectionProof?.subscribe(() => {
+        readSelection();
+        notify();
+      }) ?? noSubscription(),
+    [selectionProof, readSelection]
   );
-  const [source] = useState(createOverviewConnection);
+  const receipt = useSyncExternalStore(listenSelection, readSelection, unavailable);
+  const [browser] = useState(createOverviewConnection);
+  const native = useNativeConnectionProof();
+  const nativeSource = useMemo(() => createNativeOverviewConnection(native), [native]);
+  const source = Platform.OS === 'web' ? browser : nativeSource;
   useFocusEffect(
     useCallback(() => {
       source.setFocused(true);
@@ -167,7 +219,7 @@ export function OverviewRoute() {
         }
       : null;
   const candidate =
-    renderedRootMatches && rootProof && account && user && sessionData && selectedWorkspace
+    selectionCurrent() && rootProof && account && user && sessionData && selectedWorkspace
       ? {
           key:
             buildOverviewScopeKey({
@@ -179,7 +231,9 @@ export function OverviewRoute() {
               permissions: selectedWorkspace.permissions,
             }) +
             ':' +
-            rootProof.identityEpoch,
+            rootProof.identityEpoch +
+            ':' +
+            selectionVisits.serial(),
           workspace: selectedWorkspace,
           account,
         }
@@ -188,20 +242,17 @@ export function OverviewRoute() {
   if (candidate && previous?.key !== candidate.key) setPrevious(candidate);
   // The actual root retains the provider through same-auth transient refresh. Keep the
   // originating visit's refusal latch mounted but show only a loading cover until proof returns.
-  const scope = candidate ?? (!rootReady || !isSelectionReady ? previous : null);
-  if (!isPrivateOverviewAvailable(Platform.OS)) {
+  const scope =
+    candidate ?? (!rootReady || !isSelectionReady || selectedWorkspace ? previous : null);
+  const nativeCover = !isPrivateOverviewAvailable(Platform.OS, networkGeneration !== null);
+  // Keep an established private visit mounted across a native connectivity/foreground outage,
+  // but render its account-only cover. This retains genuine late refusals and no private fields.
+  if (!scope && nativeCover)
     return rootReady && account ? (
-      <Screen testID="overview-native-unavailable">
-        <Text accessibilityRole="header" variant="title">
-          {OVERVIEW_STRINGS.title}
-        </Text>
-        <Banner tone="info">{`${OVERVIEW_STRINGS.nativeUnavailableTitle}. ${OVERVIEW_STRINGS.nativeUnavailableDescription}`}</Banner>
-        <AccountPanel account={account} />
-      </Screen>
+      <NativeOverviewUnavailable account={account} />
     ) : (
       <LoadingScreen />
     );
-  }
   if (!scope) {
     return rootReady && isSelectionReady && account && !selectedWorkspace ? (
       <Screen testID="overview-no-business">
@@ -227,6 +278,7 @@ export function OverviewRoute() {
       opening={scopeReady ? opening : null}
       connection={connection}
       rootReady={scopeReady}
+      nativeCover={nativeCover}
       onAccessLost={refreshAccess}
       offline={networkGeneration === null && source.isFocused() && scopeReady}
     />
@@ -240,6 +292,7 @@ function OverviewVisit({
   opening,
   connection,
   rootReady,
+  nativeCover,
   onAccessLost,
   offline,
 }: {
@@ -249,6 +302,7 @@ function OverviewVisit({
   opening: OverviewOpening | null;
   connection: OverviewOpening['connection'];
   rootReady: boolean;
+  nativeCover: boolean;
   onAccessLost: () => void;
   offline: boolean;
 }) {
@@ -328,6 +382,7 @@ function OverviewVisit({
       : actorCurrent
         ? readiness
         : ({ kind: 'loading' } as const);
+  if (nativeCover && rootReady) return <NativeOverviewUnavailable account={account} />;
   return (
     <OverviewScreen
       workspace={workspace}

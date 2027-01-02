@@ -1,4 +1,4 @@
-import { WorkspaceRole, type Permission } from '@repo/contracts';
+import { PRODUCT_EDIT_MAX_EXPECTED_VERSION, WorkspaceRole, type Permission } from '@repo/contracts';
 import { products, workspaceMembers, workspaces, type Database } from '@repo/database';
 import { type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -9,7 +9,10 @@ import {
   type EditProductMetadataRequest,
 } from '../../../src/modules/productManagement/editProductMetadata';
 import { catalogWritePolicy } from '../../../src/modules/productManagement/policy';
-import { readProductMetadata } from '../../../src/modules/productManagement/readProductMetadata';
+import {
+  readProductMetadata,
+  readProductMetadataReadiness,
+} from '../../../src/modules/productManagement/readProductMetadata';
 import { createProductRoutes } from '../../../src/modules/products/routes';
 
 const actor = {
@@ -324,4 +327,196 @@ describe('metadata HTTP mapping through actual routes and services', () => {
     expect(response.status).toBe(status);
     if (status === 200) expect(await response.json()).toEqual({ actor, product });
   });
+});
+
+describe('strict product metadata readiness snapshot', () => {
+  const expected = {
+    expectedMemberId: actor.memberId,
+    expectedUserId: actor.userId,
+  };
+  const writableReadActor = {
+    ...readActor,
+    permissions: ['products.read', 'products.write'] as Permission[],
+  };
+
+  it.each([{ expectedMemberId: productId }, { expectedUserId: productId }])(
+    'refuses a different expected actor before opening a snapshot: %p',
+    async (change) => {
+      const f = fixture();
+      await expect(
+        readProductMetadataReadiness(
+          f.db,
+          writableReadActor,
+          productId,
+          { ...expected, ...change },
+          true
+        )
+      ).rejects.toMatchObject({ kind: 'workspace_not_found' });
+      expect(f.transaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    {
+      enabled: false,
+      permissions: writableReadActor.permissions,
+      role: WorkspaceRole.ADMIN,
+      version: 8,
+      canEditMetadata: false,
+    },
+    {
+      enabled: true,
+      permissions: readActor.permissions,
+      role: WorkspaceRole.ADMIN,
+      version: 8,
+      canEditMetadata: false,
+    },
+    {
+      enabled: true,
+      permissions: writableReadActor.permissions,
+      role: WorkspaceRole.AGENT,
+      version: 8,
+      canEditMetadata: false,
+    },
+    {
+      enabled: true,
+      permissions: writableReadActor.permissions,
+      role: WorkspaceRole.ADMIN,
+      version: PRODUCT_EDIT_MAX_EXPECTED_VERSION + 1,
+      canEditMetadata: false,
+    },
+    {
+      enabled: true,
+      permissions: writableReadActor.permissions,
+      role: WorkspaceRole.ADMIN,
+      version: PRODUCT_EDIT_MAX_EXPECTED_VERSION,
+      canEditMetadata: true,
+    },
+  ])(
+    'derives edit readiness from the exact existing policy and representable next CAS revision: %p',
+    async ({ enabled, permissions, role, version, canEditMetadata }) => {
+      const currentProduct = { ...product, version };
+      const f = fixture({ member: [{ role }], read: [currentProduct] });
+      await expect(
+        readProductMetadataReadiness(
+          f.db,
+          { ...readActor, permissions },
+          productId,
+          expected,
+          enabled
+        )
+      ).resolves.toEqual({ actor, product: currentProduct, canEditMetadata });
+      expect(f.transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      });
+      expect(predicate(f.memberWhere.mock.calls[0]![0]).params).toEqual([
+        actor.workspaceId,
+        actor.memberId,
+        actor.userId,
+        'active',
+      ]);
+      expect(predicate(f.productWhere.mock.calls[0]![0]).params).toEqual([
+        actor.workspaceId,
+        productId,
+        'active',
+      ]);
+      expect(f.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it('normalizes UUID spelling only, never confuses a different actor', async () => {
+    const actualMember = 'abcdefab-abcd-4abc-8abc-abcdefabcdef';
+    const actualUser = 'fedcbafe-fedc-4fed-8fed-fedcbafedcba';
+    const f = fixture();
+    await expect(
+      readProductMetadataReadiness(
+        f.db,
+        { ...writableReadActor, memberId: actualMember, actorUserId: actualUser },
+        productId,
+        { expectedMemberId: actualMember.toUpperCase(), expectedUserId: actualUser.toUpperCase() },
+        true
+      )
+    ).resolves.toEqual({
+      actor: { ...actor, memberId: actualMember, userId: actualUser },
+      product,
+      canEditMetadata: true,
+    });
+    expect(f.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('strict readiness HTTP through the actual product routes', () => {
+  function app(db: Database, createEnabled = true, metadataEditEnabled?: boolean) {
+    return new Hono().route(
+      '/',
+      createProductRoutes({
+        db,
+        getSessionUser: async () => ({ id: actor.userId, name: 'Seller', role: 'user' }),
+        findMembership: async () => ({ memberId: actor.memberId, role: WorkspaceRole.ADMIN }),
+        createProduct: async () => {
+          throw new Error('Unexpected create operation');
+        },
+        adjustStock: async () => {
+          throw new Error('Unexpected stock adjustment');
+        },
+        createEnabled,
+        stockAdjustEnabled: false,
+        ...(metadataEditEnabled === undefined ? {} : { metadataEditEnabled }),
+      })
+    );
+  }
+  const basePath = `/api/workspaces/${actor.workspaceId}/products/${productId}/metadata/edit-readiness`;
+  const strictQuery = `?expectedMemberId=${actor.memberId}&expectedUserId=${actor.userId}`;
+  it.each([
+    { path: basePath, status: 422 },
+    { path: basePath + '?expectedMemberId=invalid&expectedUserId=' + actor.userId, status: 422 },
+    { path: basePath + strictQuery + '&extra=1', status: 422 },
+    { path: basePath.replace(productId, 'invalid') + strictQuery, status: 422 },
+    { path: basePath + strictQuery.replace(actor.memberId, productId), status: 404 },
+    { path: basePath + strictQuery.replace(actor.userId, productId), status: 404 },
+  ])(
+    'refuses malformed or mismatched expected scope before DB: $status $path',
+    async ({ path, status }) => {
+      const f = fixture();
+      const response = await app(f.db).request(path);
+      expect(response.status).toBe(status);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(f.transaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { create: false, metadata: false, canEditMetadata: false },
+    { create: true, metadata: undefined, canEditMetadata: false },
+    { create: true, metadata: false, canEditMetadata: false },
+    { create: false, metadata: true, canEditMetadata: false },
+    { create: true, metadata: true, canEditMetadata: true },
+  ])(
+    'advertises only the same conjunction as PATCH and never performs it: %p',
+    async ({ create, metadata, canEditMetadata }) => {
+      const f = fixture();
+      const response = await app(f.db, create, metadata).request(basePath + strictQuery);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(await response.json()).toEqual({ actor, product, canEditMetadata });
+      expect(f.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { data: { member: [] }, status: 404 },
+    { data: { member: [{ role: 'invalid' }] }, status: 403 },
+    { data: { read: [] }, status: 404 },
+  ])(
+    'maps current snapshot refusal or absent active product without returning metadata: $status',
+    async ({ data, status }) => {
+      const f = fixture(data);
+      const response = await app(f.db, true, true).request(basePath + strictQuery);
+      expect(response.status).toBe(status);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(await response.json()).not.toHaveProperty('product');
+      expect(f.update).not.toHaveBeenCalled();
+    }
+  );
 });

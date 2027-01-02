@@ -29,6 +29,7 @@ import {
 import type { CreateOrderRequest } from '../../src/modules/orders/types';
 import { hashOrderRequest, normalizeOrderInput } from '../../src/modules/orders/utils';
 import { orderTenant, type OrderTenant } from '../utils/orderFixtures';
+import { createRecoveryReadHarness } from '../utils/recoverySdkHarness';
 import { createTestDatabase, type TestDatabase } from '../utils/testDatabase';
 
 describe('staged recovery-registered canonical manual writer (disposable Postgres)', () => {
@@ -77,6 +78,75 @@ describe('staged recovery-registered canonical manual writer (disposable Postgre
         .digest('hex'),
     };
   }
+
+  it('attests a lost manual writer result through the actual staged recovery SDK and PG route', async () => {
+    const value = request();
+    const token = registration(value);
+    const wire = createRecoveryReadHarness(db, value, 'manual_order_create', token);
+    const expected = {
+      ...token,
+      kind: 'manual_order_create',
+      workspaceId: value.workspaceId,
+      memberId: value.memberId,
+    };
+    expect(await wire.prepare()).toEqual({ ...expected, status: 'pending' });
+
+    // In-process writer seam only: no registered writer route or dispatch response exists.
+    await createRegisteredManualOrder(db, value, token);
+    expect(await wire.status()).toEqual({ ...expected, status: 'committed' });
+    expect(await wire.fence()).toEqual({ ...expected, status: 'committed' });
+    await expect(createRegisteredManualOrder(db, value, token)).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    expect(wire.requests).toEqual(['prepare', 'status', 'fence']);
+    expect(await db.select().from(orders)).toHaveLength(1);
+    expect(await db.select().from(orderItems)).toHaveLength(1);
+    expect(await db.select().from(operationRecoveryReceipts)).toHaveLength(1);
+  });
+
+  it('fences through the actual SDK before a delayed manual writer and refuses retired credentials', async () => {
+    const value = request();
+    const token = registration(value);
+    const wire = createRecoveryReadHarness(db, value, 'manual_order_create', token);
+    const expected = {
+      ...token,
+      kind: 'manual_order_create',
+      workspaceId: value.workspaceId,
+      memberId: value.memberId,
+    };
+    expect(await wire.prepare()).toEqual({ ...expected, status: 'pending' });
+    expect(await wire.fence()).toEqual({ ...expected, status: 'definitive_not_committed' });
+    await expect(createRegisteredManualOrder(db, value, token)).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    expect(await wire.status()).toEqual({ ...expected, status: 'definitive_not_committed' });
+
+    let releaseCookie!: (cookie: string) => void;
+    let cookieStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      cookieStarted = resolve;
+    });
+    const heldCookie = new Promise<string>((resolve) => {
+      releaseCookie = resolve;
+    });
+    const retired = createRecoveryReadHarness(db, value, 'manual_order_create', token, {
+      getCookie: () => {
+        cookieStarted();
+        return heldCookie;
+      },
+    });
+    const pending = expect(retired.status()).rejects.toMatchObject({
+      name: 'OperationRecoveryOpeningRetiredError',
+    });
+    await started;
+    retired.retire();
+    releaseCookie('synthetic_recovery_session=' + value.userId);
+    await pending;
+    expect(retired.requests).toEqual([]);
+    expect(await db.select().from(orders)).toEqual([]);
+    expect(await db.select().from(orderItems)).toEqual([]);
+    expect(await db.select().from(operationRecoveryReceipts)).toHaveLength(1);
+  });
 
   it('keeps ordinary default-disabled order replay unchanged and creates no recovery receipt', async () => {
     const value = request();

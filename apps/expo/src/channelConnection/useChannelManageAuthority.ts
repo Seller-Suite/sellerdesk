@@ -4,7 +4,6 @@ import type { ReadinessMemberAuthority } from '@repo/inbox-readiness';
 import { useFocusEffect } from 'expo-router';
 import {
   useCallback,
-  useId,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -12,32 +11,48 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { Platform } from 'react-native';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
+import { useNativeConnectionProof } from '@/providers/queryProvider';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import {
   useWorkspaceWriteCapabilities,
   type CapabilityConnectionProof,
 } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
-import { createChannelFocusConnection } from './focusConnection';
+import {
+  createChannelFocusConnection,
+  createNativeChannelFocusConnection,
+} from './focusConnection';
 import { isChannelSessionCoherent } from './utils';
 
 const noSubscription = () => () => undefined;
 const unavailable = () => null;
 
-/** All actual private readiness reads must belong to one focused browser opening,
+/** All actual private readiness reads must belong to one focused verified read opening,
  * exact root proof, exact selection receipt and fresh canonical member proof. */
 export function useChannelManageAuthority({
   enabled,
   onAccessRefused,
+  visitId,
+  isRefused,
 }: {
   enabled: boolean;
   onAccessRefused: (error: Error) => void;
+  visitId: string;
+  isRefused: () => boolean;
 }) {
-  const visitId = useId();
-  const [source] = useState(createChannelFocusConnection);
+  const [browser] = useState(createChannelFocusConnection);
+  const native = useNativeConnectionProof();
+  const nativeSource = useMemo(() => createNativeChannelFocusConnection(native), [native]);
+  const source = Platform.OS === 'web' ? browser : nativeSource;
+  const physicalGeneration = useSyncExternalStore(
+    source.subscribe,
+    source.getSnapshot,
+    unavailable
+  );
   useFocusEffect(
     useCallback(() => {
       source.setFocused(true);
@@ -81,6 +96,7 @@ export function useChannelManageAuthority({
   const selectionCurrent = useCallback(
     () =>
       Boolean(
+        !isRefused() &&
         renderedRootMatches &&
         root?.isCurrent(rootProof) === true &&
         isSelectionReady &&
@@ -93,6 +109,7 @@ export function useChannelManageAuthority({
         selectionProof?.getSnapshot() === receipt
       ),
     [
+      isRefused,
       renderedRootMatches,
       root,
       rootProof,
@@ -151,5 +168,21 @@ export function useChannelManageAuthority({
     }),
     [capability, error, rootReady, generation, checkCurrent]
   );
-  return { authority, error, isPending, refresh };
+  const readConnection = useMemo(
+    () => ({
+      online: generation !== null,
+      epoch: generation ?? 0,
+      isCurrent: (epoch: number) =>
+        generation !== null && epoch === generation && connection.getSnapshot() === generation,
+    }),
+    [generation, connection]
+  );
+  return {
+    authority,
+    error,
+    isPending,
+    refresh,
+    readConnection,
+    nativeConnectionReady: Platform.OS !== 'web' && physicalGeneration !== null,
+  };
 }
