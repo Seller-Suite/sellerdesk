@@ -5,10 +5,11 @@ import {
   getProductMetadataReadiness,
   useApiClient,
 } from '@repo/api-client';
-import type {
-  EditProductMetadataInput,
-  EditProductMetadataScope,
-  ProductMetadataReadiness,
+import {
+  editProductMetadataResponseSchema,
+  type EditProductMetadataInput,
+  type EditProductMetadataScope,
+  type ProductMetadataReadiness,
 } from '@repo/contracts';
 import { Button, Text } from '@repo/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -76,15 +77,22 @@ type Props = {
   /** Must latch at the original canonical catalog visit only, even on retired 401/403/404. */
   onRefusal: (error: ApiError) => void;
   enabled?: boolean;
+  /** Explicitly injected in a staged selected-details composition; production supplies neither. */
+  writer?: typeof editProductMetadata;
+  requireInjectedWriter?: boolean;
 };
 
 /** The actual catalog route is unchanged. A synthetic enabled mount can exercise
  * the existing editor; default-off renders nothing and admits no requests. */
 export function StagedProductMetadataEntry({
   enabled = PRODUCT_METADATA_ENTRY_MOUNTED,
+  writer,
+  requireInjectedWriter = false,
   ...props
 }: Props) {
-  return enabled ? <EnabledProductMetadataEntry {...props} /> : null;
+  return enabled && (!requireInjectedWriter || writer) ? (
+    <EnabledProductMetadataEntry {...props} writer={writer ?? editProductMetadata} />
+  ) : null;
 }
 
 type Attempt = {
@@ -106,7 +114,10 @@ function EnabledProductMetadataEntry({
   owner,
   onClose,
   onRefusal,
-}: Omit<Props, 'enabled'>) {
+  writer,
+}: Omit<Props, 'enabled' | 'writer' | 'requireInjectedWriter'> & {
+  writer: typeof editProductMetadata;
+}) {
   const client = useApiClient();
   const { scope, sessionId, permissionFingerprint } = selection;
   const { opening } = useInboxActionOpening(client, {
@@ -199,7 +210,7 @@ function EnabledProductMetadataEntry({
       opening.signal.removeEventListener('abort', retire);
       selection.signal.removeEventListener('abort', retire);
     };
-  }, [client, opening, selection, scope, owner, reload, onRefusal]);
+  }, [client, opening, selection, scope, owner, reload, onRefusal, writer]);
 
   if (
     !state ||
@@ -231,31 +242,48 @@ function EnabledProductMetadataEntry({
     const token = owner.begin(scope);
     if (!token) return;
     setState({ attempt, value, phase: 'saving' });
-    void editProductMetadata(attempt.client, scope, input, attempt.signal).then(
-      () => {
-        // Retired successes never attribute a saved status to the successor opening.
-        const current = isCurrent();
-        owner.settle(scope, token, current);
-        if (current) setState({ attempt, value, phase: 'saved' });
-      },
-      (error: unknown) => {
-        owner.settle(scope, token, false);
-        const refused = error instanceof ApiError && [401, 403, 404].includes(error.status);
-        if (refused) onRefusal(error);
-        if (isCurrent())
-          setState({
-            attempt,
-            value,
-            phase: refused
-              ? 'refused'
-              : error instanceof ApiError &&
-                  error.status === 409 &&
-                  error.code === 'product_version_conflict'
-                ? 'conflict'
-                : 'uncertain',
-          });
-      }
-    );
+    void Promise.resolve()
+      .then(() => {
+        if (!isCurrent()) throw new Error('Product edit opening retired.');
+        return writer(attempt.client, scope, input, attempt.signal);
+      })
+      .then(
+        (result) => {
+          // Retired successes never attribute a saved status to the successor opening.
+          const current = isCurrent();
+          const parsed = editProductMetadataResponseSchema.safeParse(result);
+          const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+          const confirmed =
+            parsed.success &&
+            sameId(parsed.data.actor.workspaceId, scope.workspaceId) &&
+            sameId(parsed.data.actor.userId, scope.userId) &&
+            sameId(parsed.data.actor.memberId, scope.memberId) &&
+            sameId(parsed.data.product.id, scope.productId) &&
+            parsed.data.product.version === input.expectedVersion + 1 &&
+            parsed.data.product.name === input.name &&
+            parsed.data.product.description === input.description &&
+            parsed.data.product.category === input.category;
+          owner.settle(scope, token, current && confirmed);
+          if (current) setState({ attempt, value, phase: confirmed ? 'saved' : 'uncertain' });
+        },
+        (error: unknown) => {
+          owner.settle(scope, token, false);
+          const refused = error instanceof ApiError && [401, 403, 404].includes(error.status);
+          if (refused) onRefusal(error);
+          if (isCurrent())
+            setState({
+              attempt,
+              value,
+              phase: refused
+                ? 'refused'
+                : error instanceof ApiError &&
+                    error.status === 409 &&
+                    error.code === 'product_version_conflict'
+                  ? 'conflict'
+                  : 'uncertain',
+            });
+        }
+      );
   }
 
   if (phase === 'loading') return <Text>Loading current product details…</Text>;

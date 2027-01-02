@@ -12,6 +12,11 @@ import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { CatalogResults, CatalogSearch } from './catalogResults';
 import { CatalogProductRow, CatalogVariantRow, type Product } from './catalogRows';
 import { catalogOpeningId, useCatalogSelectionVisit } from './readAuthority';
+import {
+  SelectedProductMetadataDetails,
+  type ProductMetadataActor,
+} from './productMetadataEdit/selectedProductMetadataDetails';
+import { ProductMetadataVisitOwner } from './productMetadataEdit/stagedProductMetadataEntry';
 import { useCatalogClientId, useCatalogProducts, useCatalogVariants } from './hooks';
 import {
   catalogReadScope,
@@ -218,13 +223,16 @@ function WorkspaceCatalog({
   ready,
   linkAdmission,
   readOpening,
+  metadataActor,
 }: {
   workspaceId: string;
   scope: string;
   ready: boolean;
   linkAdmission?: LinkAdmission;
   readOpening?: InboxActionOpening;
+  metadataActor?: ProductMetadataActor;
 }) {
+  const [metadataOwner] = useState(() => new ProductMetadataVisitOwner());
   const [product, setProduct] = useState<Product>();
   const liveProduct = useRef<Product | undefined>(undefined);
   function chooseProduct(next?: Product) {
@@ -291,6 +299,17 @@ function WorkspaceCatalog({
           <Text accessibilityRole="header" variant="title" className="my-3" numberOfLines={2}>
             {product.name}
           </Text>
+          {readOpening && metadataActor ? (
+            <SelectedProductMetadataDetails
+              key={'metadata:' + product.id}
+              product={product}
+              actor={metadataActor}
+              opening={readOpening}
+              isSelectedCurrent={readCurrent}
+              visit={visit}
+              owner={metadataOwner}
+            />
+          ) : null}
           {VARIANT_STOCK_LINK_ENABLED && linkAdmission ? (
             <StagedVariantStockEntry
               key={product.id}
@@ -395,6 +414,12 @@ function OrdinaryCatalogScreen() {
       workspaceId={route.workspaceId}
       ready={ready && nextScope === route.scope}
       readOpening={opening}
+      metadataActor={{
+        userId,
+        sessionId,
+        workspaceId: route.workspaceId,
+        permissionFingerprint: fingerprint,
+      }}
     />
   );
 }
