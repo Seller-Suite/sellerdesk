@@ -29,7 +29,7 @@ export type ProductScreenContext = ProductWriteProof & {
   isRecoveryCurrent?: () => boolean;
   verifier: {
     initial: ProductWriteProof;
-    refresh: () => Promise<ProductWriteProof | null>;
+    refresh: (purpose?: 'dispatch' | 'resolve') => Promise<ProductWriteProof | null>;
     isCurrent: (proof: ProductWriteProof) => boolean;
   };
 };
@@ -99,8 +99,8 @@ export function createBinding<H extends { close: () => void }>(
     client,
     verifier,
     // Keep the final current check synchronous with the call to the submission coordinator.
-    refresh() {
-      return verifier?.refresh() ?? null;
+    refresh(purpose?: 'dispatch' | 'resolve') {
+      return verifier?.refresh(purpose) ?? null;
     },
     accept(proof: ProductWriteProof | null) {
       if (!proof || seen.has(proof) || !matches(proof)) return false;

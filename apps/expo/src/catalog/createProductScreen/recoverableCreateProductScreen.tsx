@@ -192,7 +192,9 @@ function RecoverableFlow({
     retirePress();
     locked.current = true;
     setPending(true);
-    const result = (await verify()) ? await handle.resolve() : { status: 'unavailable' as const };
+    const result = (await verify('resolve'))
+      ? await handle.resolve()
+      : { status: 'unavailable' as const };
     if (active.current && binding.snapshot() === handle) showRecovery(result);
   }
 
@@ -202,13 +204,15 @@ function RecoverableFlow({
     retirePress();
     locked.current = true;
     setPending(true);
-    const result = (await verify()) ? await handle.discard() : { status: 'unavailable' as const };
+    const result = (await verify('resolve'))
+      ? await handle.discard()
+      : { status: 'unavailable' as const };
     if (active.current && binding.snapshot() === handle) showRecovery(result);
   }
 
-  async function verify() {
+  async function verify(purpose: 'dispatch' | 'resolve') {
     try {
-      const proof = await binding.refresh();
+      const proof = await binding.refresh(purpose);
       return active.current && binding.snapshot() === handle && binding.accept(proof);
     } catch {
       return false;
@@ -221,7 +225,7 @@ function RecoverableFlow({
     retirePress();
     locked.current = true;
     setPending(true);
-    const allowed = await verify();
+    const allowed = await verify('dispatch');
     if (!active.current || binding.snapshot() !== handle) return;
     if (!allowed) {
       handle.close();

@@ -4,6 +4,7 @@ import {
   operationRecoveryResponseSchema,
   workspaceListItemSchema,
   type OperationRecoveryToken,
+  type OperationRecoveryResponse,
 } from '@repo/contracts';
 
 import { createSecureRecoveryToken } from '../../operationRecovery/crypto';
@@ -29,7 +30,14 @@ type DeviceStore = ReturnType<typeof createDeviceRecoveryStore>;
 
 type Dependencies = {
   /** Builds the one device slot over the supplied authoritative status reader; null when unsupported. */
-  createStore: (readReceipt: RecoveryReceiptReader) => DeviceStore | null;
+  createStore: (
+    readReceipt: RecoveryReceiptReader,
+    validateReceipt: (
+      scope: RecoveryOpening,
+      token: OperationRecoveryToken,
+      receipt: OperationRecoveryResponse
+    ) => boolean
+  ) => DeviceStore | null;
   createPort: CreateProductRecoveryPort;
   /** Explicit staged admission, independent of legacy write capability. Default off. */
   isRegisteredDispatchCurrent?: (context: RecoverableContext) => boolean;
@@ -131,22 +139,45 @@ export function createRecoverableProductSubmission({
     }
   }
 
+  /** Pure validator shared by normal synthetic storage and the staged root-owned store.
+   * The shared reader must not invoke this controller's SDK reader from inside the device lock. */
+  function validateReceipt(
+    opening: RecoveryOpening,
+    token: OperationRecoveryToken,
+    receipt: OperationRecoveryResponse
+  ) {
+    const scope = current;
+    return Boolean(
+      scope &&
+      isLive(scope) &&
+      opening.isCurrent() &&
+      opening.userId === scope.context.userId &&
+      opening.sessionId === scope.context.sessionId &&
+      opening.workspaceId === scope.context.workspaceId &&
+      opening.memberId === scope.context.memberId &&
+      (opening.kind === undefined || opening.kind === PRODUCT_RECOVERY_KIND) &&
+      sameToken(receipt, token) &&
+      (receipt.status === 'unknown' ||
+        (receipt.kind === PRODUCT_RECOVERY_KIND &&
+          receipt.workspaceId === opening.workspaceId &&
+          receipt.memberId === opening.memberId &&
+          (receipt.status !== 'definitive_not_committed' ||
+            !successfulResponses.has(pairKey(token)))))
+    );
+  }
+
   // Ask the server about the exact pair; the scope that owns this opening supplies the typed client.
   const readReceipt: RecoveryReceiptReader = async (opening, token) => {
     const scope = openings.get(opening);
     if (!scope || !isLive(scope)) throw new Error('Retired recovery scope.');
-    const receipt = await scope.port.status(callFor(scope, token));
-    if (!isLive(scope)) throw new Error('Retired recovery scope.');
-    // A successful registered response cannot be reconciled as definitively not committed.
-    // On contradiction retain the token instead of using a different terminal outcome to clear it.
-    if (successfulResponses.has(pairKey(token))) {
-      const parsed = operationRecoveryResponseSchema.safeParse(receipt);
-      if (parsed.success && parsed.data.status === 'definitive_not_committed')
-        throw new Error('Inconsistent operation recovery response.');
-    }
+    const receipt = operationRecoveryResponseSchema.parse(
+      await scope.port.status(callFor(scope, token))
+    );
+    if (!validateReceipt(opening, token, receipt))
+      throw new Error('Inconsistent operation recovery response.');
     return receipt;
   };
-  const store = createStore(readReceipt);
+  const store = createStore(readReceipt, validateReceipt);
 
   // Bind one server call to the exact member and workspace of the current scope.
   function callFor(
