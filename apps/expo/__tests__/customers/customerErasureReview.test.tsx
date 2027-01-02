@@ -1,9 +1,16 @@
-import { ApiError } from '@repo/api-client';
+import { ApiError, ApiClientProvider, type ApiClient } from '@repo/api-client';
 import type { CustomerErasureImpactResponse } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { useEffect, type PropsWithChildren } from 'react';
+import { useEffect, type PropsWithChildren, type ComponentType } from 'react';
+import { createOrderDirectoryAuthorityFixture } from '../utils/orderDirectoryAuthorityFixture';
+import {
+  createErasureFeatureTransport,
+  ERASURE_TEST_MEMBER,
+  ERASURE_TEST_USER,
+  installErasureForegroundFixture,
+} from '../utils/erasureAuthorityFixture';
 import * as ReactNative from 'react-native';
 
 import CustomersRoute from '@/app/(workspace)/customers';
@@ -19,6 +26,7 @@ import {
 notifyManager.setScheduler((callback) => callback());
 
 jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+jest.mock('@/lib/apiUrl', () => ({ resolveApiUrl: () => 'https://synthetic.invalid' }));
 
 let mockWorkspace: { id: string; permissions: string[] } | undefined;
 let mockSelectionReady: boolean;
@@ -27,31 +35,46 @@ let mockSessionId: string | undefined;
 let mockSessionUserId: string | undefined;
 let mockPending: boolean;
 let mockRefetching: boolean;
-let mockApiClient: object = { synthetic: 1 };
+let mockApiClient: ApiClient;
 const mockList = jest.fn();
 const mockDetail = jest.fn();
 const mockErasure = jest.fn();
+let mockAuthority: ReturnType<typeof createOrderDirectoryAuthorityFixture>;
+let Root: ComponentType<PropsWithChildren>;
+let restoreForeground: () => void;
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockAuthority.selection,
   }),
 }));
+function mockSnapshot() {
+  return {
+    isPending: mockPending,
+    isRefetching: mockRefetching,
+    error: undefined,
+    data: mockUserId
+      ? { user: { id: mockUserId }, session: { id: mockSessionId, userId: mockSessionUserId } }
+      : undefined,
+  };
+}
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: mockPending,
-      isRefetching: mockRefetching,
-      error: undefined,
-      data: mockUserId
-        ? { user: { id: mockUserId }, session: { id: mockSessionId, userId: mockSessionUserId } }
-        : undefined,
-    }),
+    useSession: mockSnapshot,
+    getCookie: () => 'synthetic cookie',
+    get $store() {
+      return { atoms: { session: mockAuthority.atom } };
+    },
   },
+}));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () =>
+    jest.requireActual('../utils/connectionFixture').routeConnection.proof,
 }));
 jest.mock('@repo/api-client', () => ({
   ...jest.requireActual('@repo/api-client'),
-  useApiClient: () => mockApiClient,
   listCustomerDirectory: (...args: unknown[]) => mockList(...args),
   getCustomerDirectoryDetail: (...args: unknown[]) => mockDetail(...args),
   getCustomerErasureImpact: (...args: unknown[]) => mockErasure(...args),
@@ -76,8 +99,8 @@ function latestRefreshHandler() {
   return mockRefreshHandlers[mockRefreshHandlers.length - 1]!;
 }
 
-const WORKSPACE_ID = 'workspace-test-1';
-const ALL_PERMISSIONS = ['inbox.read', 'orders.read', 'customers.erase'];
+const WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
+const ALL_PERMISSIONS = ['inbox.read', 'orders.read', 'customers.write', 'customers.erase'];
 const ASHA = { name: 'View TEST-ONLY Asha Buyer' };
 const RAVI = { name: 'View TEST-ONLY Ravi Buyer' };
 const REFUSAL = 'You do not have access to customers in this workspace.';
@@ -118,6 +141,10 @@ function deferred<Value>() {
   return { promise, resolve, reject };
 }
 
+const transport = createErasureFeatureTransport(
+  () => mockWorkspace,
+  () => mockUserId
+);
 let client: QueryClient;
 
 /** Real React Query with in-memory defaults; the transport is always synthetic. */
@@ -125,7 +152,11 @@ function Wrapper({ children }: PropsWithChildren) {
   useEffect(() => () => client.clear(), []);
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        <ApiClientProvider client={mockApiClient}>
+          <Root>{children}</Root>
+        </ApiClientProvider>
+      </QueryClientProvider>
     </ThemeModeProvider>
   );
 }
@@ -164,14 +195,27 @@ beforeEach(() => {
   mockErasure.mockReset();
   mockRefreshHandlers.length = 0;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  mockUserId = 'test-user';
+  mockUserId = ERASURE_TEST_USER;
   mockSessionId = 'test-session';
-  mockSessionUserId = 'test-user';
+  mockSessionUserId = ERASURE_TEST_USER;
   mockPending = false;
   mockRefetching = false;
-  mockApiClient = { synthetic: 1 };
   mockSelectionReady = true;
   mockWorkspace = { id: WORKSPACE_ID, permissions: ALL_PERMISSIONS };
+  restoreForeground = installErasureForegroundFixture();
+  jest.spyOn(globalThis, 'fetch').mockImplementation(transport.fetch);
+  mockApiClient = transport.client();
+  mockAuthority = createOrderDirectoryAuthorityFixture(
+    () =>
+      mockSnapshot() as Parameters<
+        typeof createOrderDirectoryAuthorityFixture
+      >[0] extends () => infer R
+        ? R
+        : never,
+    () => (mockSelectionReady ? (mockWorkspace ?? null) : null),
+    () => mockApiClient
+  );
+  Root = mockAuthority.wrap(({ children }: PropsWithChildren) => <>{children}</>);
   mockList.mockResolvedValue(TEST_LIST_PAGE);
   mockDetail.mockImplementation(async (_client, _workspaceId, customerId: string) => ({
     ...TEST_DETAIL,
@@ -185,6 +229,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  restoreForeground?.();
+  jest.restoreAllMocks();
   await setWidth(750);
 });
 
@@ -215,11 +261,15 @@ describe.each([
     // The review adds no personal data: nothing from the profile's own fields appears inside it.
     expect(screen.getByTestId('erasure-impact-review')).not.toHaveTextContent(/TEST-ONLY|0001/);
     expect(mockErasure).toHaveBeenCalledTimes(1);
-    expect(mockErasure).toHaveBeenCalledWith(
-      mockApiClient,
+    expect(mockErasure.mock.calls.at(-1)?.[0]).not.toBe(mockApiClient);
+    expect(mockErasure.mock.calls.at(-1)?.slice(1)).toEqual([
       { workspaceId: WORKSPACE_ID, customerId: TEST_CUSTOMER_ID },
-      expect.objectContaining({ signal: expect.anything() })
-    );
+      expect.objectContaining({
+        signal: expect.anything(),
+        expectedMemberId: ERASURE_TEST_MEMBER,
+        isCurrent: expect.any(Function),
+      }),
+    ]);
   });
 
   it('shows no review and reads nothing without exactly customers.erase', async () => {
@@ -332,11 +382,14 @@ describe('a retired opening', () => {
 
     await openProfile(RAVI);
     await waitFor(() => expect(shownOrders()).toHaveTextContent('1'));
-    expect(mockErasure).toHaveBeenLastCalledWith(
-      mockApiClient,
+    expect(mockErasure.mock.calls.at(-1)?.[0]).not.toBe(mockApiClient);
+    expect(mockErasure.mock.calls.at(-1)?.slice(1)).toEqual([
       { workspaceId: WORKSPACE_ID, customerId: TEST_OTHER_CUSTOMER_ID },
-      expect.anything()
-    );
+      expect.objectContaining({
+        expectedMemberId: ERASURE_TEST_MEMBER,
+        isCurrent: expect.any(Function),
+      }),
+    ]);
 
     await act(async () => first.reject(new ApiError(403, 'forbidden', 'TEST-ONLY')));
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -500,11 +553,21 @@ describe('a retired visit', () => {
 
   it.each([
     ['a new session', () => (mockSessionId = 'test-session-2')],
-    ['another user', () => ((mockUserId = 'other-user'), (mockSessionUserId = 'other-user'))],
-    ['a new API client', () => (mockApiClient = { synthetic: 2 })],
+    [
+      'another user',
+      () => (
+        (mockUserId = '55555555-5555-4555-8555-555555555555'),
+        (mockSessionUserId = '55555555-5555-4555-8555-555555555555')
+      ),
+    ],
+    ['a new API client', () => (mockApiClient = transport.client())],
     [
       'another workspace',
-      () => (mockWorkspace = { id: 'workspace-test-2', permissions: ALL_PERMISSIONS }),
+      () =>
+        (mockWorkspace = {
+          id: '44444444-4444-4444-8444-444444444444',
+          permissions: ALL_PERMISSIONS,
+        }),
     ],
     [
       'another permission set',
@@ -656,11 +719,14 @@ describe.each([
     await openProfile(RAVI);
     await waitFor(() => expect(shownOrders()).toHaveTextContent('1'));
     expect(mockErasure).toHaveBeenCalledTimes(1);
-    expect(mockErasure).toHaveBeenCalledWith(
-      mockApiClient,
+    expect(mockErasure.mock.calls.at(-1)?.[0]).not.toBe(mockApiClient);
+    expect(mockErasure.mock.calls.at(-1)?.slice(1)).toEqual([
       { workspaceId: WORKSPACE_ID, customerId: TEST_OTHER_CUSTOMER_ID },
-      expect.anything()
-    );
+      expect.objectContaining({
+        expectedMemberId: ERASURE_TEST_MEMBER,
+        isCurrent: expect.any(Function),
+      }),
+    ]);
   });
 
   it('a re-read that answers for another customer hides the counts and never reads for it', async () => {

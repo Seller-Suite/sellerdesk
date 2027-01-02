@@ -23,6 +23,8 @@ import {
 } from './usePrivateReadVisit';
 
 /** Thrown when a read starts or answers after its visit was retired; it is dropped, never shown or kept. */
+const inactiveErasureKey = ['inactive-query', 'erasure-impact'] as const;
+
 export class RetiredVisitError extends Error {
   constructor() {
     super('This private read belongs to a retired visit.');
@@ -125,11 +127,13 @@ export function useCustomerErasureImpact({
     connectionStore.getServerSnapshot
   );
   const gate = useRef({ mounted: false, ready, generation: 0 });
-  const queryKey = useMemo(
+  const privateKey = useMemo(
     () => erasureImpactQueryKey(workspaceId, JSON.stringify([scopeKey, mount, connection.epoch])),
     [workspaceId, scopeKey, mount, connection.epoch]
   );
   const { isCurrent, refused } = visit;
+  const active = ready && connection.online && !refused && (!actorProof || actorProof.isCurrent());
+  const queryKey = actorProof && !active ? inactiveErasureKey : privateKey;
 
   /** Whether this visit may still read or accept an answer, optionally in the generation that started it. */
   const isLive = (generation?: number) =>
@@ -144,7 +148,7 @@ export function useCustomerErasureImpact({
 
   const query = useQuery({
     queryKey,
-    enabled: ready && connection.online && !refused && (!actorProof || actorProof.isCurrent()),
+    enabled: active,
     // Never pause and replay a previously requested private read on reconnect.
     networkMode: 'always',
     queryFn: async ({ signal }) => {
@@ -186,20 +190,27 @@ export function useCustomerErasureImpact({
   useLayoutEffect(() => {
     const state = gate.current;
     state.mounted = true;
-    void removeErasureImpactOutsideVisit(queryClient, queryKey);
+    if (queryKey === privateKey) void removeErasureImpactOutsideVisit(queryClient, privateKey);
     // Observe every online-manager transition and explicit refresh, including same-tick ABA.
     // An old handler and cache are retired synchronously before React commits the new attempt.
     const unsubscribe = connectionStore.subscribeRetirement(() => {
       state.generation += 1;
-      void removeErasureImpactVisit(queryClient, queryKey);
+      void removeErasureImpactVisit(queryClient, privateKey);
+    });
+    const stopActor = actorProof?.subscribe(() => {
+      if (!actorProof.isCurrent()) {
+        state.generation++;
+        void removeErasureImpactVisit(queryClient, privateKey);
+      }
     });
     return () => {
       unsubscribe();
+      stopActor?.();
       state.mounted = false;
       state.generation += 1;
-      void removeErasureImpactVisit(queryClient, queryKey);
+      void removeErasureImpactVisit(queryClient, privateKey);
     };
-  }, [connectionStore, queryClient, queryKey]);
+  }, [connectionStore, queryClient, queryKey, privateKey, actorProof]);
 
   useLayoutEffect(() => {
     gate.current.ready = ready;
@@ -208,11 +219,11 @@ export function useCustomerErasureImpact({
 
   useLayoutEffect(() => {
     if (refused) {
-      void removeErasureImpactAfterRefusal(queryClient, queryKey, refusal?.status ?? 401);
+      void removeErasureImpactAfterRefusal(queryClient, privateKey, refusal?.status ?? 401);
     } else if (!ready) {
-      void removeErasureImpactVisit(queryClient, queryKey);
+      void removeErasureImpactVisit(queryClient, privateKey);
     }
-  }, [refused, refusal, ready, queryClient, queryKey]);
+  }, [refused, refusal, ready, queryClient, privateKey]);
 
   // A handler belongs to one settled answer or error of this visit; any change retires it.
   const registration = useRef<object | undefined>(undefined);

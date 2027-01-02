@@ -15,6 +15,7 @@ import { CustomerDirectoryFeaturesHost } from './customerDirectoryFeaturesHost';
 import { CustomerDirectoryScreen } from './customerDirectoryScreen';
 import { createCustomerNativeFeatureConnection } from './nativeFeatureConnection';
 import { createCustomerDirectoryReader } from './reader';
+import { useCustomerErasureVisitProof } from './erasureVisitProof';
 import type { CustomerDirectoryScope, CustomerOrderNavigator } from './types';
 
 /** Counts a client change as a new revision, so a swapped API client retires the whole visit. */
@@ -97,7 +98,8 @@ export function CustomerDirectoryRoute({
   const client = useApiClient();
   const clientRevision = useClientRevision(client);
   const reader = useMemo(() => createCustomerDirectoryReader(client), [client]);
-  const { selectedWorkspace, isSelectionReady } = useWorkspaceContext();
+  const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
+  const isErasureVisitCurrent = useCustomerErasureVisitProof(client, selectionProof);
   const { data, isPending, isRefetching, error } = authClient.useSession();
   const root = useRootSessionDispatch();
   const userId = data?.user?.id;
@@ -162,6 +164,7 @@ export function CustomerDirectoryRoute({
       isScreenFocused={isScreenFocused}
       FeatureHost={featuresEnabled ? CustomerDirectoryFeaturesHost : undefined}
       featureConnection={readConnection}
+      isErasureVisitCurrent={isErasureVisitCurrent}
     />
   );
 }
