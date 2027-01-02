@@ -1,9 +1,10 @@
 import { useApiClient } from '@repo/api-client';
 import { Banner, Button, Screen, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useReducer } from 'react';
 import { Platform, View } from 'react-native';
 
+import { useInboxActionOpening, type InboxActionOpening } from '@/inbox/received/actionOpening';
 import { authClient } from '@/lib/authClient';
 import { usePrivateReadVisit, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
@@ -19,6 +20,9 @@ type Scope = {
   scopeKey: string;
   workspaceId: string;
   visit: PrivateReadVisit;
+  readOpening: InboxActionOpening;
+  viewOpening: InboxActionOpening;
+  readReady: boolean;
   /** This visit's save lock and unknown-outcome pause; it outlives any one form. */
   saveGate: SaveGate;
   /** Reports whether the authenticated scope this instance was opened under is still the live, settled one. */
@@ -53,6 +57,9 @@ function WorkspaceBusinessSettings({
   scopeKey,
   workspaceId,
   visit,
+  readOpening,
+  viewOpening,
+  readReady,
   saveGate,
   isAuthorized,
   isEditStarted,
@@ -60,11 +67,13 @@ function WorkspaceBusinessSettings({
   bindMember,
 }: Scope) {
   const { query, isActive } = useBusinessSettings(
-    scopeKey,
     workspaceId,
     visit,
     isAuthorized,
-    bindMember
+    bindMember,
+    readOpening,
+    viewOpening,
+    readReady
   );
   const [formEpoch, setFormEpoch] = useState(0);
   const access = useSettingsEditAccess({
@@ -88,7 +97,7 @@ function WorkspaceBusinessSettings({
 
   /** Fetches the settings again after a failed load; it never lifts a paused save, because it carries no fresh proof. */
   async function retryLoad() {
-    if (!isActive() || saveGate.inFlight) return;
+    if (!isActive() || !readOpening.isCurrent() || saveGate.inFlight) return;
     await query.refetch();
   }
 
@@ -100,9 +109,10 @@ function WorkspaceBusinessSettings({
   async function reloadLatest(): Promise<'reloaded' | 'noProof' | 'notLoaded'> {
     if (!isActive() || saveGate.inFlight) return 'notLoaded';
     const proof = await access.refresh();
-    if (!proof || !isActive() || saveGate.inFlight) return 'noProof';
+    if (!proof || !isActive() || !readOpening.isCurrent() || saveGate.inFlight) return 'noProof';
     const result = await query.refetch();
-    if (result.status !== 'success' || !isActive() || saveGate.inFlight) return 'notLoaded';
+    if (result.status !== 'success' || !isActive() || !readOpening.isCurrent() || saveGate.inFlight)
+      return 'notLoaded';
     if (!access.isCurrent(proof)) return 'noProof';
     saveGate.set({ unknown: false });
     setFormEpoch((epoch) => epoch + 1);
@@ -132,6 +142,9 @@ function ScopedBusinessSettings({
   workspaceId,
   isAuthorized,
   ready,
+  readOpening,
+  viewOpening,
+  readReady,
 }: Omit<Scope, 'visit' | 'saveGate' | 'isEditStarted' | 'startEditing' | 'bindMember'> & {
   ready: boolean;
 }) {
@@ -150,10 +163,18 @@ function ScopedBusinessSettings({
   // The proof a save needs is asked for only after the first edit, and stays for this visit (even across a hidden view).
   const [isEditStarted, setIsEditStarted] = useState(false);
   const startEditing = useCallback(() => setIsEditStarted(true), []);
-  if (!ready) return <LoadingSettings />;
+  const [readBinding, setReadBinding] = useState({ opening: viewOpening, epoch: 0 });
+  const readEpoch = readBinding.opening === viewOpening ? readBinding.epoch : readBinding.epoch + 1;
+  if (readBinding.opening !== viewOpening)
+    setReadBinding({ opening: viewOpening, epoch: readEpoch });
   if (visit.refused) return <AccessDenied />;
+  if (!ready) return <LoadingSettings />;
   return (
     <WorkspaceBusinessSettings
+      key={readEpoch}
+      readOpening={readOpening}
+      viewOpening={viewOpening}
+      readReady={readReady}
       bindMember={bindMember}
       isAuthorized={isAuthorized}
       isEditStarted={isEditStarted}
@@ -185,6 +206,29 @@ export function BusinessSettingsScreen() {
   const sessionId = data?.session?.id;
   const isCoherent = Boolean(userId && sessionId && data?.session?.userId === userId);
   const permissions = selectedWorkspace?.permissions ?? [];
+  const { opening: readOpening, localOpening } = useInboxActionOpening(client, {
+    userId: userId ?? '',
+    sessionId: sessionId ?? '',
+    workspaceId: selectedWorkspace?.id ?? '',
+    permissionFingerprint: [...permissions].sort().join(','),
+  });
+  // Native is read-only. A web editor keeps its existing local draft across an ordinary
+  // network loss, but neither it nor a native read may dispatch without current connection proof.
+  const viewOpening = Platform.OS === 'web' ? localOpening : readOpening;
+  const readReady = readOpening.isCurrent();
+  const viewReady = viewOpening.isCurrent();
+  const [, recheckCommittedRoot] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    let mounted = true;
+    if (!viewReady && !viewOpening.signal.aborted) {
+      queueMicrotask(() => {
+        if (mounted && viewOpening.isCurrent()) recheckCommittedRoot();
+      });
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [viewOpening, viewReady]);
   const hasPermission = permissions.includes(BUSINESS_SETTINGS_PERMISSION);
   const ready = !isPending && !isRefetching && !error && isSelectionReady && isCoherent;
   const observed =
@@ -219,14 +263,16 @@ export function BusinessSettingsScreen() {
   if (!scope && prior) setPrior(undefined);
 
   // The latest settled, permitted scope, read by retained callbacks at the moment they run.
-  const liveScope = useRef<string | undefined>(undefined);
+  const liveScope = useRef<object | undefined>(undefined);
+  const scopeRegistration = useMemo(() => ({ scopeKey, viewOpening }), [scopeKey, viewOpening]);
   useLayoutEffect(() => {
-    liveScope.current = ready && hasPermission && observed ? scopeKey : undefined;
+    liveScope.current =
+      ready && viewReady && hasPermission && observed ? scopeRegistration : undefined;
+    return () => {
+      if (liveScope.current === scopeRegistration) liveScope.current = undefined;
+    };
   });
-  const isAuthorized = useMemo(
-    () => () => scopeKey !== undefined && liveScope.current === scopeKey,
-    [scopeKey]
-  );
+  const isAuthorized = () => liveScope.current === scopeRegistration && viewOpening.isCurrent();
 
   if (!scope || scopeKey === undefined) return <LoadingSettings />;
   if (!scope.hasPermission) return ready && observed ? <AccessDenied /> : <LoadingSettings />;
@@ -234,7 +280,10 @@ export function BusinessSettingsScreen() {
     <ScopedBusinessSettings
       key={scopeKey}
       isAuthorized={isAuthorized}
-      ready={ready && Boolean(observed)}
+      readOpening={readOpening}
+      viewOpening={viewOpening}
+      readReady={readReady}
+      ready={ready && viewReady && Boolean(observed)}
       scopeKey={scopeKey}
       workspaceId={scope.workspaceId}
     />
