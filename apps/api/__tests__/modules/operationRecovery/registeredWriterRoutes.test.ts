@@ -1,4 +1,4 @@
-import { permissionsForRole, WorkspaceRole } from '@repo/contracts';
+import { permissionsForRole, STOCK_REASON_MAX_LENGTH, WorkspaceRole } from '@repo/contracts';
 import type { Database } from '@repo/database';
 import { HTTPException } from 'hono/http-exception';
 
@@ -11,7 +11,7 @@ import {
 
 const uuid = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const db = {} as Database;
-const workspaceId = uuid(1);
+const workspaceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const memberId = uuid(2);
 const user = { id: uuid(3), name: 'TEST ONLY', role: 'user' };
 const member = { memberId, role: WorkspaceRole.ADMIN };
@@ -109,6 +109,30 @@ describe('staged registered writer route boundary', () => {
     await denied(await send(h.app), 403);
     expect(h.dispatch).not.toHaveBeenCalled();
   });
+  it('refuses a noncanonical uppercase workspace path before any writer invocation', async () => {
+    const h = setup(true, true);
+    const upper = await h.app.request(prefix.replace(workspaceId, workspaceId.toUpperCase()), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    await denied(upper, 404);
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect((await send(h.app)).status).toBe(200);
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+  });
+  it('rejects a bounded oversized stock reason with 422 before the registered writer', async () => {
+    const h = setup(true, true);
+    await denied(
+      await send(h.app, {
+        ...body,
+        input: { quantity: 1, reason: 'x'.repeat(STOCK_REASON_MAX_LENGTH) + '@x' },
+      }),
+      422
+    );
+    expect(h.dispatch).not.toHaveBeenCalled();
+  });
+
   it('refuses session/member retirement before service or in final ack release', async () => {
     for (const at of ['before', 'after']) {
       const h = setup(true, true);

@@ -22,7 +22,7 @@ const adjustmentReasonSchema = z
   .string()
   .trim()
   .min(1)
-  .max(STOCK_REASON_MAX_LENGTH)
+  .max(STOCK_REASON_MAX_LENGTH, { abort: true })
   .regex(/^[^\p{Cc}]*$/u, 'Remove control characters.')
   .refine(
     (reason) => !CONTACT_DETAIL_PATTERN.test(reason),

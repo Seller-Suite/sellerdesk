@@ -1,3 +1,4 @@
+import { STOCK_REASON_MAX_LENGTH } from '../src/orders/constants';
 import {
   registeredWriterAckSchema,
   registeredWriterCommandSchema,
@@ -55,6 +56,35 @@ describe('registered writer wire contract', () => {
       false
     );
   });
+  it('aborts oversized stock reason validation before the bounded contact-detail check', () => {
+    const stock = {
+      kind: 'stock_adjustment',
+      variantId: id,
+      input: { quantity: 1, reason: 'x'.repeat(STOCK_REASON_MAX_LENGTH) + '@x' },
+    };
+    const parsed = registeredWriterRequestSchema.safeParse({ ...stock, ...token });
+    expect(parsed.success).toBe(false);
+    if (parsed.success) throw new Error('Expected invalid stock reason');
+    expect(parsed.error.issues.map(({ code, path }) => ({ code, path }))).toEqual([
+      { code: 'too_big', path: ['input', 'reason'] },
+    ]);
+    expect(
+      registeredWriterCommandSchema.safeParse({
+        ...stock,
+        input: { quantity: 1, reason: 'x'.repeat(STOCK_REASON_MAX_LENGTH) },
+      }).success
+    ).toBe(true);
+    const contact = registeredWriterCommandSchema.safeParse({
+      ...stock,
+      input: { quantity: 1, reason: 'x@y' },
+    });
+    expect(contact.success).toBe(false);
+    if (contact.success) throw new Error('Expected contact detail refusal');
+    expect(contact.error.issues.map(({ code, path }) => ({ code, path }))).toEqual([
+      { code: 'custom', path: ['input', 'reason'] },
+    ]);
+  });
+
   it('only permits private exact acknowledgement shape, never business result or terminal receipt', () => {
     const ack = {
       operationId: id,

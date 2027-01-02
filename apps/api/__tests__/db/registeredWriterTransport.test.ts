@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   operationRecoveryFingerprintPreimage,
   permissionsForRole,
+  STOCK_REASON_MAX_LENGTH,
   WorkspaceRole,
   type RegisteredWriterCommand,
   type OperationRecoveryToken,
@@ -298,6 +299,59 @@ describe('staged registered writer exact transport through SDK/Hono/disposable P
     expect(await counts()).toEqual(before);
     const [receipt] = await db.select().from(operationRecoveryReceipts);
     expect(receipt?.status).toBe('pending');
+  });
+
+  it('rejects noncanonical workspace case before mutation, then allows the identical canonical request', async () => {
+    const before = await counts();
+    const { command, hash } = commands()[1]!;
+    const token = tokenFor(command, hash);
+    const h = harness(command, token, { enabled: true });
+    expect(await h.recovery.prepare()).toEqual(h.recovery.expected('pending'));
+    const noncanonical = actor.workspaceId.toUpperCase();
+    expect(noncanonical).not.toEqual(actor.workspaceId);
+    const uppercase = await h.app.request(
+      origin + '/api/workspaces/' + noncanonical + '/operation-recovery/dispatch',
+      {
+        method: 'POST',
+        headers: { cookie: 'synthetic=' + actor.userId, 'content-type': 'application/json' },
+        body: JSON.stringify({ ...command, ...token, expectedMemberId: actor.memberId }),
+      }
+    );
+    expect(uppercase.status).toBe(404);
+    expect(uppercase.headers.get('cache-control')).toBe('private, no-store');
+    expect(await uppercase.text()).not.toContain(token.fingerprint);
+    expect(await counts()).toEqual(before);
+    expect(await h.recovery.status()).toEqual(h.recovery.expected('pending'));
+    expect(await h.dispatch()).toMatchObject({ workspaceId: actor.workspaceId, ack: 'dispatched' });
+    expect(await h.recovery.status()).toEqual(h.recovery.expected('committed'));
+    expect(await counts()).toEqual(before.map((n, i) => n + (i === 1 ? 1 : 0)));
+  });
+
+  it('rejects a bounded oversized stock reason before changing any business state or receipt', async () => {
+    const before = await counts();
+    const { command, hash } = commands()[2]!;
+    if (command.kind !== 'stock_adjustment') throw new Error('Expected stock command');
+    const token = tokenFor(command, hash);
+    const h = harness(command, token, { enabled: true });
+    expect(await h.recovery.prepare()).toEqual(h.recovery.expected('pending'));
+    const response = await h.app.request(
+      origin + '/api/workspaces/' + actor.workspaceId + '/operation-recovery/dispatch',
+      {
+        method: 'POST',
+        headers: { cookie: 'synthetic=' + actor.userId, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...command,
+          ...token,
+          expectedMemberId: actor.memberId,
+          input: { quantity: 1, reason: 'x'.repeat(STOCK_REASON_MAX_LENGTH) + '@x' },
+        }),
+      }
+    );
+    expect(response.status).toBe(422);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.text()).not.toContain(token.fingerprint);
+    expect(await h.recovery.status()).toEqual(h.recovery.expected('pending'));
+    expect(await counts()).toEqual(before);
   });
 
   it('refuses acknowledgement after session retirement following a real committed write', async () => {

@@ -14,7 +14,12 @@ import { bodyLimit } from 'hono/body-limit';
 import { createMiddleware } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
 
-import { AUTH_MESSAGES, ERROR_CODES, PRIVATE_CACHE_CONTROL } from '../../middleware/constants';
+import {
+  AUTH_MESSAGES,
+  ERROR_CODES,
+  PRIVATE_CACHE_CONTROL,
+  WORKSPACE_ID_PARAM,
+} from '../../middleware/constants';
 import { requireAuth } from '../../middleware/requireAuth';
 import { requireJsonBody } from '../../middleware/requireJsonBody';
 import { requireWorkspace } from '../../middleware/requireWorkspace';
@@ -73,6 +78,14 @@ export function createRegisteredWriterRoutes({
     await next();
     return undefined;
   });
+  // The wire acknowledgement and guarded SDK require canonical lowercase workspace UUIDs.
+  // Reject aliases before membership lookup or any writer can commit against an invalid ACK scope.
+  const canonicalWorkspace = createMiddleware<WorkspaceContext>(async (c, next) => {
+    const workspaceId = c.req.param(WORKSPACE_ID_PARAM);
+    if (!workspaceId || workspaceId !== workspaceId.toLowerCase()) return notFound(c);
+    await next();
+    return undefined;
+  });
   const requireEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
     if (!enabled)
       return jsonError(
@@ -123,6 +136,7 @@ export function createRegisteredWriterRoutes({
       privateResponse,
       noQuery,
       requireAuth(getSessionUser),
+      canonicalWorkspace,
       requireWorkspace(findMembership),
       requireEnabled,
       jsonType
