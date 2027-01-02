@@ -54,6 +54,9 @@ function useCatalogReadRegistration(keyParts: readonly (string | undefined)[], i
     return () => {
       source.retire(token);
       cache.removeQueries({ queryKey, exact: true });
+      // React Query creates a disabled placeholder before the committed registration.
+      // Its zero-delay GC is asynchronous: retire its exact private key as well.
+      cache.removeQueries({ queryKey: [...keyParts, null], exact: true });
     };
     // identity is the canonical serialization of these static query key parts.
     // eslint-disable-next-line react-hooks/exhaustive-deps

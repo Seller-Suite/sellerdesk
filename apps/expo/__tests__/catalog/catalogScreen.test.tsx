@@ -35,6 +35,8 @@ async function productActions() {
 }
 
 let cache: QueryClient;
+let holdDisabledPlaceholderGc = false;
+let heldDisabledPlaceholderGc = 0;
 let mockClient = {};
 let mockSession = 'session-1';
 let mockPending = false;
@@ -119,9 +121,27 @@ const variant = {
 
 /** Uses the actual route and React Query with a synthetic read-only transport. */
 function Wrapper({ children }: PropsWithChildren) {
-  const [client] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
-  );
+  const [client] = useState(() => {
+    const next = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    if (holdDisabledPlaceholderGc) {
+      // Reproduce CI's delayed zero-time GC deterministically, only for the real disabled
+      // placeholder created by useInfiniteQuery before the committed registration.
+      next.getQueryCache().subscribe((event) => {
+        if (
+          event.type === 'added' &&
+          event.query.queryKey[0] === 'catalog-products' &&
+          event.query.queryKey.at(-1) === null
+        ) {
+          const query = event.query as unknown as { optionalRemove: () => void };
+          jest.spyOn(query, 'optionalRemove').mockImplementation(() => undefined);
+          heldDisabledPlaceholderGc++;
+        }
+      });
+    }
+    return next;
+  });
   useEffect(() => {
     cache = client;
     return () => client.clear();
@@ -146,6 +166,8 @@ afterEach(() => setWindowWidth(750));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  holdDisabledPlaceholderGc = false;
+  heldDisabledPlaceholderGc = 0;
   mockSession = 'session-1';
   mockPending = false;
   mockSessionError = undefined;
@@ -625,6 +647,7 @@ it.each(['pending', 'error'])(
 it.each(['before', 'during'])(
   'keeps a real denial %s a temporary readiness outage in the same authorization visit',
   async (when) => {
+    holdDisabledPlaceholderGc = when === 'during';
     let rejectRead!: (error: Error) => void;
     mockProducts.mockImplementationOnce(
       () =>
@@ -634,6 +657,15 @@ it.each(['before', 'during'])(
     );
     const view = await render(<CatalogRoute />, { wrapper: Wrapper });
     await waitFor(() => expect(mockProducts).toHaveBeenCalledTimes(1));
+    if (when === 'during') {
+      expect(heldDisabledPlaceholderGc).toBeGreaterThan(0);
+      expect(
+        cache
+          .getQueryCache()
+          .getAll()
+          .some((query) => query.queryKey.at(-1) === null)
+      ).toBe(true);
+    }
     if (when === 'before') {
       await act(async () => rejectRead(new ApiError(403, 'forbidden', 'private')));
       expect(await screen.findByRole('alert')).toHaveTextContent(
