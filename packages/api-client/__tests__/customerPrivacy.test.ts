@@ -120,3 +120,27 @@ describe('actor-bound erasure read transport', () => {
     }
   );
 });
+
+it('does not dispatch actor-bound erasure after a native credential lookup retires', async () => {
+  let live = true;
+  let settle!: (cookie: string) => void;
+  const fetchMock = jest.fn(async () => Response.json(preview));
+  const client = createApiClient('http://api.test', {
+    auth: {
+      usesBrowserCookies: false,
+      getCookie: () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    },
+    fetch: fetchMock,
+  });
+  const pending = getCustomerErasureImpact(client, scope, {
+    expectedMemberId: '11111111-1111-4111-8111-111111111111',
+    isCurrent: () => live,
+  });
+  live = false;
+  settle('synthetic cookie');
+  await expect(pending).rejects.toThrow();
+  expect(fetchMock).not.toHaveBeenCalled();
+});

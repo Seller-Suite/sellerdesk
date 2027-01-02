@@ -13,7 +13,6 @@ import {
   CUSTOMER_TWO_PANE_MIN_WIDTH,
 } from './constants';
 import { CustomerDetailPanel } from './customerDetailPanel';
-import { CustomerErasureReview } from './customerErasureReview';
 import type { CustomerDirectoryFeaturesHost } from './customerDirectoryFeaturesHost';
 import { CustomerInfoNotice } from './customerNotice';
 import { CustomerResults } from './customerResults';
@@ -54,6 +53,7 @@ type Props = {
   isScreenFocused?: (generation: number | undefined) => boolean;
   FeatureHost?: typeof CustomerDirectoryFeaturesHost;
   featureConnection?: CapabilityConnectionProof;
+  isErasureVisitCurrent?: () => boolean;
 };
 
 /** The loading card shown while the session or the workspace selection cannot yet be trusted. */
@@ -112,6 +112,7 @@ function CustomerDirectoryReads({
   isScreenFocused,
   FeatureHost,
   featureConnection,
+  isErasureVisitCurrent,
   featureActor,
 }: {
   scope: CustomerDirectoryScope;
@@ -124,6 +125,7 @@ function CustomerDirectoryReads({
   isScreenFocused?: (generation: number | undefined) => boolean;
   FeatureHost?: typeof CustomerDirectoryFeaturesHost;
   featureConnection?: CapabilityConnectionProof;
+  isErasureVisitCurrent?: () => boolean;
   featureActor: CustomerDirectoryFeatureActor;
 }) {
   const [search, setSearch] = useState<string | null>(null);
@@ -382,13 +384,6 @@ function CustomerDirectoryReads({
             !detail.isFetching &&
             detail.data.customerId === selectedId ? (
               <>
-                <CustomerErasureReview
-                  key={opening}
-                  scope={scope}
-                  customerId={selectedId}
-                  ready={ready}
-                  visit={visit}
-                />
                 {FeatureHost && screenFocused ? (
                   <FeatureHost
                     key={JSON.stringify([opening, screenFocusGeneration])}
@@ -398,6 +393,7 @@ function CustomerDirectoryReads({
                     visit={visit}
                     actorBinding={featureActor}
                     connectionOverride={featureConnection}
+                    isErasureVisitCurrent={isErasureVisitCurrent}
                   />
                 ) : null}
               </>
@@ -425,6 +421,7 @@ function ScopedCustomerDirectory({
   isScreenFocused,
   FeatureHost,
   featureConnection,
+  isErasureVisitCurrent,
 }: Props & { scope: CustomerDirectoryScope; screenFocused: boolean }) {
   const visit = usePrivateReadVisit(onAccessLost);
   const [featureActor] = useState(createCustomerDirectoryFeatureActor);
@@ -442,6 +439,7 @@ function ScopedCustomerDirectory({
       isScreenFocused={isScreenFocused}
       FeatureHost={FeatureHost}
       featureConnection={featureConnection}
+      isErasureVisitCurrent={isErasureVisitCurrent}
       featureActor={featureActor}
     />
   );
@@ -459,6 +457,7 @@ export function CustomerDirectoryScreen({
   isScreenFocused,
   FeatureHost,
   featureConnection,
+  isErasureVisitCurrent,
 }: Props) {
   if (!scope) return ready ? <CustomerSignedOut /> : <CustomerLoading />;
   if (!canReadCustomerDirectory(scope.permissions))
@@ -476,6 +475,7 @@ export function CustomerDirectoryScreen({
       isScreenFocused={isScreenFocused}
       FeatureHost={FeatureHost}
       featureConnection={featureConnection}
+      isErasureVisitCurrent={isErasureVisitCurrent}
     />
   );
 }

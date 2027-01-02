@@ -2,6 +2,7 @@ import {
   createCustomerNotesClient,
   createCustomerProfileEditClient,
   createCustomerTagsClient,
+  createScopedApiClient,
   readCustomerNotes,
   useApiClient,
 } from '@repo/api-client';
@@ -21,6 +22,8 @@ import { Platform, View } from 'react-native';
 
 import { asRootSessionAtom } from '@/auth/rootSessionAuthority';
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { createInboxOpeningGeneration } from '@/inbox/received/actionOpening';
+import { createInboxAppVisibilityProof } from '@/inbox/lifecycle/appVisibility';
 import { createStockAdjustmentConnectionProof } from '@/inventory/stockAdjustmentMount/utils';
 import { authClient } from '@/lib/authClient';
 import { resolveApiUrl } from '@/lib/apiUrl';
@@ -34,6 +37,8 @@ import {
 
 import { createCustomerFeaturesAuthority } from './customerFeaturesAuthority';
 import { CustomerFeaturesSection } from './customerFeaturesSection';
+import { CustomerErasureReview } from './customerErasureReview';
+import { CUSTOMER_ERASURE_REVIEW_PERMISSION } from './constants';
 import type { CustomerNotesReader } from './customerNotes/types';
 import type { CustomerDirectoryScope } from './types';
 import type { CustomerDirectoryFeatureActor } from './utils';
@@ -92,6 +97,7 @@ type Props = {
   actorBinding: CustomerDirectoryFeatureActor;
   /** Exact positive native read connection from the route or an explicitly injected synthetic proof. */
   connectionOverride?: CapabilityConnectionProof;
+  isErasureVisitCurrent?: () => boolean;
 };
 
 /**
@@ -105,6 +111,7 @@ export function CustomerDirectoryFeaturesHost({
   visit,
   actorBinding,
   connectionOverride,
+  isErasureVisitCurrent,
 }: Props) {
   const root = useRootSessionDispatch();
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
@@ -112,6 +119,16 @@ export function CustomerDirectoryFeaturesHost({
   const cache = useQueryClient();
   const profileVisit = useId();
   const [browserConnection] = useState(createStockAdjustmentConnectionProof);
+  const mayErase = scope.permissions.includes(CUSTOMER_ERASURE_REVIEW_PERMISSION);
+  const erasureForeground = useMemo(
+    () => (mayErase ? createInboxOpeningGeneration(createInboxAppVisibilityProof()) : null),
+    [mayErase]
+  );
+  const erasureForegroundGeneration = useSyncExternalStore(
+    erasureForeground?.subscribe ?? noSubscription,
+    erasureForeground?.getSnapshot ?? unavailable,
+    unavailable
+  );
   const connection = connectionOverride ?? browserConnection;
   const generation = useSyncExternalStore(
     connection.subscribe,
@@ -345,15 +362,71 @@ export function CustomerDirectoryFeaturesHost({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [registration, capability, original, profileVisit, customerId, receipt, generation]);
 
+  const erasure = useMemo(() => {
+    if (
+      !registration ||
+      !capability ||
+      !isErasureVisitCurrent ||
+      !erasureForeground ||
+      erasureForegroundGeneration === null ||
+      !mayErase
+    )
+      return null;
+    const erasureCurrent = () =>
+      current() &&
+      isErasureVisitCurrent() &&
+      erasureForeground.getSnapshot() === erasureForegroundGeneration;
+    const scopedClient = createScopedApiClient(client, erasureCurrent);
+    if (!scopedClient) return null;
+    return Object.freeze({
+      client: scopedClient,
+      proof: Object.freeze({
+        memberId: capability.memberId,
+        epoch: registration.id,
+        isCurrent: erasureCurrent,
+        subscribe(notify: () => void) {
+          const stopRegistration = registration.subscribe(notify);
+          const stopForeground = erasureForeground.subscribe(notify);
+          return () => {
+            stopRegistration();
+            stopForeground();
+          };
+        },
+      }),
+    });
+    // This exact registration owns the captured original profile and refusal visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    registration,
+    capability,
+    client,
+    isErasureVisitCurrent,
+    erasureForegroundGeneration,
+    erasureForeground,
+    mayErase,
+  ]);
   if (!mayRead) return null;
   if (opening && committed && registration) {
     return (
-      <View
-        testID="customer-directory-features"
-        className="mt-3 gap-3 rounded-lg border border-border bg-card p-4"
-      >
-        <CustomerFeaturesSection opening={opening} />
-      </View>
+      <>
+        {erasure && isErasureVisitCurrent ? (
+          <CustomerErasureReview
+            key={JSON.stringify([registration.id, erasureForegroundGeneration])}
+            scope={scope}
+            customerId={customerId}
+            actorProof={erasure.proof}
+            client={erasure.client}
+            visit={visit}
+            isErasureVisitCurrent={isErasureVisitCurrent}
+          />
+        ) : null}
+        <View
+          testID="customer-directory-features"
+          className="mt-3 gap-3 rounded-lg border border-border bg-card p-4"
+        >
+          <CustomerFeaturesSection opening={opening} />
+        </View>
+      </>
     );
   }
   if (generation === null)

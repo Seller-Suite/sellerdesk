@@ -83,49 +83,13 @@ upgraded stored role, and a stale wide claim cannot outlive a downgrade.
 
 ## Erasure impact review on the profile
 
-An open profile shows the counts-only `CustomerErasureImpactReview` from `@repo/orders` (the reviewed
-service, client and panel; nothing of it is reimplemented here) beneath the profile fields, only to a
-member who holds exactly `customers.erase`. Without it nothing is shown and nothing is read.
-`customerErasureReview.tsx` owns the integration; `customerDirectoryScreen.tsx` mounts it.
+An open profile may show the counts-only `CustomerErasureImpactReview` from `@repo/orders` beneath the profile fields, only with the existing `customers.erase` permission and an exact current canonical member, root/selection, focused foreground profile and positive connection. Without proof no private count is requested or shown; the ordinary directory and its truthful baseline remain unchanged.
 
-- **Identity.** The target is built from the directory's coherent scope: user id, session id, the actual
-  `session.userId` (the scope now carries it, and it is part of the visit key), API client revision,
-  workspace, permission set and the profile's customer id, plus the directory's readiness. The
-  workspace list exposes no membership id or role, so "member" here is the permission set of the active
-  membership in the selected workspace.
-- **Opening.** Every time a profile is opened (a row pressed, the same one again included) the review is
-  remounted, so each opening has its own reads, generation and Refresh handler. It is mounted only while
-  the profile query is successful, not fetching, and answers for exactly the selected customer. A
-  re-read in flight, a transient failure, a pending or refused profile, or an answer for another customer
-  unmounts it at once (counts are never kept from a previously loaded profile), and a fresh read starts
-  only when a successful current profile returns.
-- **One latch.** The directory's `usePrivateReadVisit` is passed as `authorizationVisit`, so a refusal
-  (401, 403 or 404) on the review replaces the whole directory with the refusal and refreshes
-  authorization once; a refusal the directory took first removes the counts at once. The review is not
-  given `onAccessLost`, because the shared latch already notifies the host once.
-- **Retirement.** The review sees the shared visit through a gate bound to its own mount. A profile
-  switch, back, new search, loss of readiness or a new identity retires the opening; from then on its
-  late answer is dropped, its late refusal does not latch the directory or refresh authorization (the
-  next live read would be refused itself if access were truly lost), and a Refresh handler it handed out
-  does nothing. This differs on purpose from the directory's own list and profile reads, whose late
-  refusals still latch. The package alone does not give this: it calls the host visit's `refuse` even
-  after it unmounted, which is why the gate exists (see the mutation-sensitive tests).
-- **Nothing kept.** `gcTime: 0`, `staleTime: 0`, no retry, `cache: 'no-store'` in the client, and the
-  entries are removed on close, refusal and retirement.
-- **What it shows.** Counts, "Erasure cannot be run from SellerSet yet", whether order history blocks
-  erasure, and that the legal retention period for financial records is unconfirmed. No erase action,
-  no retention assumption and no personal data beyond the profile fields the directory already shows.
-
-Covered by `__tests__/customers/customerErasureReview.test.tsx` (the mounted route at a 1280 and a 750
-wide window over a synthetic typed transport).
-
-**Composition with the narrow list/profile focus and draft behaviour.** The counts panel sits inside the
-profile pane, after the profile card, so it never takes, moves or announces focus: web focus still goes
-to Back on a narrow open and to the opened row on close, native still announces the pane once, and the
-held search draft and submitted search are untouched and never sent to the counts read. A new search,
-Back, a lost readiness, a new identity or a lost `customers.erase` closes the pane and the panel together.
-`__tests__/customers/customerProfileComposition.test.tsx` covers this at 320, 390 and 1280 wide with
-synthetic transport only; it does not exercise a physical browser or device.
+- **Authority.** `customerDirectoryFeaturesHost.tsx` already proves the actual member for profile/tags/notes. Erasure shares that exact registration rather than making another capability read. `customerErasureReview.tsx` passes the member, original scoped client and monotonic proof to the package. The actual app never falls back to the legacy GET. Its body-only, no-store actor-bound read posts the expected member ID, not an erasure action. The server rechecks current session, member, role, workspace and exact customer against the existing counts-only projection.
+- **Opening.** Every selected-profile opening, re-read, Back/search, root/selection/focus or foreground/connectivity transition retires its prior registration. A held native credential must pass the same original per-read proof after the asynchronous lookup. The count response and a retained Refresh are admitted only while the exact profile cache and original actor remain current. Web needs actual visible focused document; native needs positive reachability plus active AppState. No guessed connectivity.
+- **Refusal.** The directory owns its existing conservative shared 401/403/404 latch. A genuine late denial may refuse the still-owned original semantic actor through a temporary readiness/other-profile gap, but never the successor after a settled account or committed selection/grant ABA. No retired body is decoded or shown. The counts-only contract cannot disambiguate a customer 404 from an inaccessible workspace, so no narrower policy is invented.
+- **Nothing kept.** No retry, zero GC/stale time, no-store, exact cancellation and synchronous private-cache purge when retired. The inactive actor-proof reader uses no private-shaped query key. The only rendered values are counts and whether retained order history blocks erasure; execution remains `not_supported`, financial retention remains `unresolved`. No erase, data redaction, export, consent or legal policy.
+- **Composition.** The panel remains after the profile card and before additional customer details, takes no focus and does not change search or recent-order navigation. Tests cover actual default route in synthetic web/iOS/Android, wide/narrow profile composition, absence of proof, held cookies, stale callbacks, same-tick ABA and refusal; no physical device or real customer data is used.
 
 ## Navigation
 
