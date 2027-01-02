@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { WorkspaceRole, returnPositionResponseSchema } from '@repo/contracts';
+import {
+  WorkspaceRole,
+  returnPositionResponseSchema,
+  actorBoundReturnPositionResponseSchema,
+} from '@repo/contracts';
 import {
   customers,
   orderItems,
@@ -256,6 +260,61 @@ describe('return and restock position over HTTP (real Postgres)', () => {
       payments: await db.select().from(orderPaymentEntries),
     };
   }
+
+  it('reads exact actor-bound return position over actual HTTP/PG without any writes', async () => {
+    const app = composeApp();
+    const { orderId, lineId } = await orderAt(app, DELIVERED);
+    for (const name of ['request', 'approve', 'receive'])
+      expect((await returnStep(app, orderId, name)).status).toBe(200);
+    const before = await snapshot();
+    const path = `/orders/${orderId}/return-position/actor-bound`;
+    const body = { expectedMemberId: agent.memberId, expectedUserId: agent.userId };
+    const actual = await send(app, path, { method: 'POST', body });
+    expect(actual.status).toBe(200);
+    expect(actual.headers.get('cache-control')).toBe('private, no-store');
+    const result = actorBoundReturnPositionResponseSchema.parse(await actual.json());
+    expect(result).toMatchObject({
+      workspaceId: admin.workspaceId,
+      memberId: agent.memberId,
+      userId: agent.userId,
+      position: {
+        orderId,
+        returnStatus: 'received',
+        lines: [
+          { orderItemId: lineId, orderedQuantity: 3, deductedQuantity: 3, restockedQuantity: null },
+        ],
+      },
+    });
+    expect(
+      (
+        await send(app, path, {
+          method: 'POST',
+          body: { ...body, expectedMemberId: admin.memberId },
+        })
+      ).status
+    ).toBe(404);
+    expect(
+      (await send(app, path, { method: 'POST', body: { ...body, expectedUserId: admin.userId } }))
+        .status
+    ).toBe(404);
+    expect(
+      (
+        await send(app, path, {
+          method: 'POST',
+          body: { expectedMemberId: outsider.memberId, expectedUserId: outsider.userId },
+          user: outsider,
+          workspaceId: outsider.workspaceId,
+        })
+      ).status
+    ).toBe(404);
+    expect(await snapshot()).toEqual(before);
+    // A stale route role cannot authorize a snapshot read under a newly changed DB role.
+    await db
+      .update(workspaceMembers)
+      .set({ role: WorkspaceRole.ADMIN })
+      .where(eq(workspaceMembers.id, agent.memberId));
+    expect((await send(app, path, { method: 'POST', body })).status).toBe(403);
+  });
 
   it('reads the position through the delivered return lifecycle, writing nothing and restocking once', async () => {
     const app = composeApp();

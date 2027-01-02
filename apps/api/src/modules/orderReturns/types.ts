@@ -1,4 +1,4 @@
-import type { Permission, ReturnPositionResponse } from '@repo/contracts';
+import type { Permission, ReturnPositionResponse, WorkspaceRole } from '@repo/contracts';
 
 /** What the trusted caller (the route) passes: tenant and member come from the validated session, never a body. */
 export type ReturnPositionRequest = {
@@ -7,6 +7,8 @@ export type ReturnPositionRequest = {
   workspaceId: string;
   memberId: string;
   permissions: readonly Permission[];
+  /** Actor-bound read additionally pins the exact original membership role. */
+  role?: WorkspaceRole;
   orderId: string;
 };
 

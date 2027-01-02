@@ -1,5 +1,6 @@
 import type { ApiError } from '@repo/api-client';
 import { Text } from '@repo/ui';
+import type { ReactNode } from 'react';
 import type { Permission } from '@repo/contracts';
 
 import type { OrderTarget } from '../api/orderRequests';
@@ -21,6 +22,8 @@ export type ReturnCardProps = {
    * Left false (the default) the card reads no stock record and offers no restock, and says so.
    */
   stockRecordEnabled?: boolean;
+  /** Canonical actor-bound read-only child, never mounts a writer. */
+  readOnlyPosition?: ReactNode;
 };
 
 /**
@@ -34,6 +37,7 @@ export function ReturnCard({
   permissions,
   onAccessLost,
   stockRecordEnabled = false,
+  readOnlyPosition,
 }: ReturnCardProps) {
   const hasReturn = order.returnStatus !== 'none';
 
@@ -52,7 +56,9 @@ export function ReturnCard({
       <Text className="text-muted-foreground" variant="caption">
         {ORDER_DETAIL_STRINGS.returnStatusNote}
       </Text>
-      {hasReturn && !stockRecordEnabled ? (
+      {hasReturn && readOnlyPosition !== undefined ? (
+        readOnlyPosition
+      ) : hasReturn && !stockRecordEnabled ? (
         <Text
           className="text-muted-foreground"
           testID="return-stock-not-available"

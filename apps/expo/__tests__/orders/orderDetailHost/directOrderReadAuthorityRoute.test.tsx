@@ -15,6 +15,7 @@ import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixtu
 import { installFakeBrowser } from '../../utils/fakeBrowser';
 import {
   LISTED_ORDER_ID,
+  MEMBER_ID,
   WORKSPACE_ID,
   capabilityFor,
   createdOrderBody,
@@ -38,7 +39,7 @@ jest.mock('@repo/ui', () => {
     },
   };
 });
-const USER = 'TEST-ONLY user';
+const USER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const SESSION = 'TEST-ONLY session';
 let mockSessionId = SESSION;
 const READ = ['orders.read'] as const;
@@ -95,6 +96,7 @@ const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(
 let queryClient: QueryClient;
 let detailResponse: () => Response | Promise<Response>;
 let capabilityResponse: () => Response | Promise<Response>;
+let returnPositionResponse: () => Response | Promise<Response>;
 let readCookie: () => string | Promise<string>;
 
 function detailOrder() {
@@ -103,6 +105,44 @@ function detailOrder() {
     id: LISTED_ORDER_ID,
     payment: { paidMinor: 0, refundedMinor: 0, netPaidMinor: 0, remainingMinor: 900 },
   };
+}
+function returnedOrder() {
+  return {
+    ...detailOrder(),
+    status: 'delivered',
+    fulfilmentStatus: 'delivered',
+    returnStatus: 'received',
+  };
+}
+function positionReply(overrides: Record<string, unknown> = {}) {
+  const order = returnedOrder();
+  return Response.json(
+    {
+      workspaceId: WORKSPACE_ID,
+      memberId: MEMBER_ID,
+      userId: USER,
+      position: {
+        orderId: order.id,
+        orderVersion: order.version,
+        status: order.status,
+        fulfilmentStatus: order.fulfilmentStatus,
+        returnStatus: order.returnStatus,
+        ledger: 'deducted',
+        restockOpen: true,
+        lines: order.items.map((item) => ({
+          orderItemId: item.lineId,
+          orderedQuantity: item.quantity,
+          deductedQuantity: item.quantity,
+          restockedQuantity: null,
+        })),
+        ...overrides,
+      },
+    },
+    { headers: { 'cache-control': 'private, no-store' } }
+  );
+}
+function returnedDetail() {
+  detailResponse = () => Response.json({ order: returnedOrder() });
 }
 function callsTo(suffix: string) {
   return fetchMock.mock.calls.filter(([url]) => new URL(String(url)).pathname.endsWith(suffix));
@@ -198,9 +238,17 @@ beforeEach(() => {
   onlineManager.setOnline(true);
   detailResponse = () => Response.json({ order: detailOrder() });
   capabilityResponse = () => Response.json(capabilityFor({ permissions: [...READ] }));
+  returnPositionResponse = () => positionReply();
   fetchMock.mockImplementation(async (input, init) => {
     const { pathname } = new URL(String(input));
     if (pathname.endsWith('/write-capabilities')) return capabilityResponse();
+    if (pathname.endsWith('/return-position/actor-bound') && init?.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({
+        expectedMemberId: MEMBER_ID,
+        expectedUserId: USER,
+      });
+      return returnPositionResponse();
+    }
     if (pathname.endsWith('/orders/' + LISTED_ORDER_ID) && init?.method === 'GET')
       return detailResponse();
     throw new Error('Unexpected synthetic request');
@@ -440,3 +488,116 @@ it.each(['missing-member', 'wrong-workspace', 'wrong-grant', 'refusal'] as const
     expect(screen.queryByText('PRIVATE')).toBeNull();
   }
 );
+
+const positionReads = () => callsTo('/return-position/actor-bound');
+it.each(['web', 'ios', 'android'] as const)(
+  'actual %s canonical detail reads exact return position without any restock writer',
+  async (os) => {
+    if (os !== 'web') native(os);
+    returnedDetail();
+    await mount();
+    await screen.findByTestId('return-stock-read-only');
+    expect(positionReads()).toHaveLength(1);
+    expect(positionReads()[0]![1]?.cache).toBe('no-store');
+    expect(screen.queryByTestId('restock-form')).toBeNull();
+    expect(callsTo('/return-position')).toHaveLength(0);
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          init?.method === 'POST' && !String(url).endsWith('/return-position/actor-bound')
+      )
+    ).toEqual([]);
+  }
+);
+it('hides stale figures during actual read-only refresh and old callback cannot repeat', async () => {
+  returnedDetail();
+  await mount();
+  await screen.findByTestId('return-stock-read-only');
+  const old = mockButtons['Refresh stock record']!.at(-1)!;
+  let settle!: (value: Response) => void;
+  returnPositionResponse = () =>
+    new Promise((resolve) => {
+      settle = resolve;
+    });
+  await act(async () => {
+    old();
+    old();
+  });
+  await waitFor(() => expect(settle).toBeDefined());
+  expect(screen.queryByTestId('return-stock-read-only')).toBeNull();
+  expect(positionReads()).toHaveLength(2);
+  await act(async () => settle(positionReply()));
+  await screen.findByTestId('return-stock-read-only');
+  await act(async () => old());
+  expect(positionReads()).toHaveLength(2);
+});
+it('refuses mismatched return position line/version rather than show private figures', async () => {
+  returnedDetail();
+  returnPositionResponse = () => positionReply({ orderVersion: 999 });
+  await mount();
+  await screen.findByTestId('return-stock-error');
+  expect(screen.queryByTestId('return-stock-read-only')).toBeNull();
+  expect(screen.queryByTestId('restock-form')).toBeNull();
+});
+it('retired focus ABA never decodes late private return record, fresh position may reopen', async () => {
+  returnedDetail();
+  let settle!: (value: Response) => void;
+  returnPositionResponse = () =>
+    new Promise((resolve) => {
+      settle = resolve;
+    });
+  await mount();
+  await waitFor(() => expect(settle).toBeDefined());
+  const late = positionReply();
+  const decode = jest.spyOn(late, 'json');
+  returnPositionResponse = () => positionReply();
+  await act(async () => {
+    blurRoute();
+    focusRoute();
+    settle(late);
+  });
+  await screen.findByTestId('return-stock-read-only');
+  expect(positionReads()).toHaveLength(2);
+  expect(decode).not.toHaveBeenCalled();
+});
+it('native held private return credential retires before dispatch on direct Back', async () => {
+  native('ios');
+  returnedDetail();
+  let calls = 0;
+  let settle!: (value: string) => void;
+  readCookie = () =>
+    ++calls === 3
+      ? new Promise((resolve) => {
+          settle = resolve;
+        })
+      : 'TEST-ONLY current';
+  await mount();
+  await waitFor(() => expect(settle).toBeDefined());
+  await act(async () => {
+    fireEvent.press(screen.getByRole('button', { name: /Back/ }));
+    settle('TEST-ONLY late');
+  });
+  expect(positionReads()).toHaveLength(0);
+  expect(screen.queryByTestId('return-stock-read-only')).toBeNull();
+});
+it('same-actor late concrete return refusal locks original detail after focus retirement', async () => {
+  returnedDetail();
+  let settle!: (value: Response) => void;
+  returnPositionResponse = () =>
+    new Promise((resolve) => {
+      settle = resolve;
+    });
+  await mount();
+  await waitFor(() => expect(settle).toBeDefined());
+  const denied = Response.json({ error: { message: 'PRIVATE' } }, { status: 403 });
+  const decode = jest.spyOn(denied, 'json');
+  await act(async () => {
+    blurRoute();
+    settle(denied);
+  });
+  await act(async () => focusRoute());
+  await screen.findByTestId('order-detail-host-denied');
+  expect(positionReads()).toHaveLength(1);
+  expect(decode).not.toHaveBeenCalled();
+  expect(screen.queryByText('PRIVATE')).toBeNull();
+});

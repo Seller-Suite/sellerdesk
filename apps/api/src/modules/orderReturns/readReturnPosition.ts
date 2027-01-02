@@ -68,7 +68,7 @@ function buildLines(
  */
 export async function readReturnPosition(
   db: Database,
-  { workspaceId, memberId, userId, permissions, orderId }: ReturnPositionRequest
+  { workspaceId, memberId, userId, permissions, orderId, role }: ReturnPositionRequest
 ): Promise<ReturnPositionResponse> {
   if (
     !permissions.includes('orders.read') ||
@@ -98,7 +98,8 @@ export async function readReturnPosition(
     if (
       !member ||
       !isWorkspaceRole(member.role) ||
-      !roleHasPermission(member.role, 'orders.read')
+      !roleHasPermission(member.role, 'orders.read') ||
+      (role !== undefined && member.role !== role)
     ) {
       throw new OrderRequestError('forbidden');
     }
