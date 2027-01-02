@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from '../utils/paymentHistoryActorFixture';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -148,6 +149,10 @@ describe('payment history actor safety over HTTP, the typed client and the servi
         findMembership: async () => membership,
         recordLedgerEntry: (request) => recordLedgerEntry(db, request),
         readPaymentHistory: (request) => readPaymentHistory(db, request),
+        captureHistoryActor: fixturePaymentHistoryActor(db, async (headers) => {
+          const id = headers.get('x-test-user');
+          return id ? { id, name: 'TEST-ONLY Member', role: 'user' } : null;
+        }),
         writesEnabled: false,
       }),
     });

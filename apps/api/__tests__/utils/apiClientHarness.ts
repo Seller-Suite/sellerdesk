@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from './paymentHistoryActorFixture';
 import {
   auditEvents,
   catalogOptionNames,
@@ -175,6 +176,7 @@ export function composeClientApp(db: Database, gates: HarnessGates) {
       findMembership,
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
+      captureHistoryActor: fixturePaymentHistoryActor(db, getSessionUser),
       writesEnabled: gates.orders,
     }),
     inventoryRoutes: createInventoryRoutes({

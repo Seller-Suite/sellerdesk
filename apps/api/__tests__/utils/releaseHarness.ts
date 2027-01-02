@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from './paymentHistoryActorFixture';
 import {
   auditEvents,
   catalogOptionNames,
@@ -213,6 +214,7 @@ export function composeReleaseApp(db: Database, gates: ReleaseGates) {
       findMembership,
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
+      captureHistoryActor: fixturePaymentHistoryActor(db, getSessionUser),
       writesEnabled: writeGates.orderCreateEnabled,
     }),
     workspaceMemberRoutes: createWorkspaceMemberRoutes({

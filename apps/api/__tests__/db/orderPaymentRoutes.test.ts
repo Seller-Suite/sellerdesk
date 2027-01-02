@@ -1,3 +1,4 @@
+import { fixturePaymentHistoryActor } from '../utils/paymentHistoryActorFixture';
 import { WorkspaceRole, summarizeLedger } from '@repo/contracts';
 import {
   orderPaymentEntries,
@@ -78,6 +79,10 @@ describe('payment and refund endpoints (real Postgres)', () => {
       },
       recordLedgerEntry: (request) => recordLedgerEntry(db, request),
       readPaymentHistory: (request) => readPaymentHistory(db, request),
+      captureHistoryActor: fixturePaymentHistoryActor(db, async () => ({
+        ...TEST_USER,
+        id: userId,
+      })),
       writesEnabled,
     });
     return createApp({
