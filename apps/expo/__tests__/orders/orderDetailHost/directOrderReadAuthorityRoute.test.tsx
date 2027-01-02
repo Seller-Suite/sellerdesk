@@ -304,7 +304,8 @@ it.each(['ios', 'android'] as const)(
     expect(new Headers(reads()[0]![1]?.headers).get('Cookie')).toContain('synthetic cookie');
     expect(reads()[0]![1]?.cache).toBe('no-store');
     expect(fetchMock.mock.calls.every(([, i]) => i?.method === 'GET')).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Preview invoice draft' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Preview invoice draft' })).toBeOnTheScreen();
+    expect(callsTo('/invoice-draft')).toHaveLength(0);
   }
 );
 it('does not display an otherwise valid mismatched order', async () => {

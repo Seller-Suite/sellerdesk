@@ -4,9 +4,11 @@ import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ComponentProps, PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions, Platform } from 'react-native';
 
 import OrdersRoute from '@/app/(workspace)/orders';
+import { createConnectivityMonitor } from '@/providers/connectivity';
+import type { ConnectivityMonitor } from '@/providers/types';
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 
 import { installFakeBrowser } from '../../utils/fakeBrowser';
@@ -43,6 +45,11 @@ let mockRetainedPreview: (() => void) | undefined;
 let client: ApiClient;
 let cache: QueryClient;
 let browser: ReturnType<typeof installFakeBrowser>;
+let mockMonitor: ConnectivityMonitor | undefined;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockMonitor?.proof ?? null,
+}));
 
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
@@ -100,10 +107,12 @@ jest.mock('@repo/ui', () => {
 });
 
 const oldOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+const oldAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 const oldWindow = Dimensions.get('window');
 const oldScreen = Dimensions.get('screen');
 beforeEach(() => {
   mockFocused = true;
+  mockMonitor = undefined;
   mockPending = false;
   mockWorkspace = { id: WORKSPACE_ID, permissions: [...READ] };
   mockFocusSubscriptions.clear();
@@ -111,6 +120,10 @@ beforeEach(() => {
   mockRoot = createRootSessionProofFixture(mockSnapshot);
   mockSelection = createWorkspaceSelectionProof();
   browser = installFakeBrowser();
+  Object.defineProperties(document, {
+    visibilityState: { value: 'visible' },
+    hasFocus: { value: () => true },
+  });
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   onlineManager.setOnline(true);
   Dimensions.set(buildWindow(390));
@@ -120,6 +133,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => cleanup());
+  mockMonitor?.stop();
+  if (oldAppState) Object.defineProperty(AppState, 'currentState', oldAppState);
   cache.clear();
   mockSelection.retire();
   mockFocusSubscriptions.clear();
@@ -214,7 +229,10 @@ async function mount(
   });
   client = createApiClient('https://example.invalid', {
     fetch: fetchMock,
-    auth: { usesBrowserCookies: true },
+    auth:
+      Platform.OS === 'web'
+        ? { usesBrowserCookies: true }
+        : { usesBrowserCookies: false, getCookie: () => 'session=TEST-ONLY' },
   });
   jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
   mockSelection.commit(WORKSPACE_ID, [...mockWorkspace.permissions].sort().join(','), {
@@ -408,3 +426,39 @@ it('retires an open draft on a pending and then ambiguous ledger entry even whil
     held.resolve(Response.json({}, { status: 503 }));
   }
 });
+
+it.each(['ios', 'android'] as const)(
+  'opens an actual native %s Orders landing draft only after explicit selection and preview',
+  async (os) => {
+    browser.restore();
+    jest.replaceProperty(Platform, 'OS', os);
+    Object.defineProperty(AppState, 'currentState', {
+      configurable: true,
+      writable: true,
+      value: 'active',
+    });
+    mockMonitor = createConnectivityMonitor({
+      fetch: async () => ({ isConnected: true, isServiceReachable: true }),
+      subscribe: () => () => undefined,
+    });
+    mockMonitor.start('active');
+    const server = await mount();
+    expect(server.drafts()).toHaveLength(0);
+    await openOrder();
+    await screen.findByRole('button', { name: 'Preview invoice draft' });
+    expect(server.drafts()).toHaveLength(0);
+    await preview();
+    expect(await screen.findByTestId('invoice-draft-preview')).toBeOnTheScreen();
+    expect(screen.getByText(/Not issued/)).toBeOnTheScreen();
+    expect(screen.getByText(/Not sent/)).toBeOnTheScreen();
+    expect(server.drafts()).toEqual([
+      {
+        path: expect.stringContaining('/invoice-draft'),
+        method: 'POST',
+        cache: 'no-store',
+        body: { expectedMemberId: MEMBER_ID },
+      },
+    ]);
+    expect(server.nonGets()).toEqual(server.drafts());
+  }
+);
