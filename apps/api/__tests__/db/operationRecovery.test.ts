@@ -431,6 +431,7 @@ describe('staged authoritative operation recovery on disposable Postgres', () =>
       findMembership,
       ...services,
       enabled: true,
+      isPrepareKindEnabled: (kind) => kind === 'product_create',
     });
     const path = `/api/workspaces/${actor.workspaceId}/operation-recovery`;
     const token = tokenFor('product_create');

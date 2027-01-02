@@ -60,6 +60,7 @@ function setup(enabled?: boolean) {
     readOperationStatus,
     fenceOperation,
     enabled,
+    isPrepareKindEnabled: () => true,
   });
   return { app, getSessionUser, findMembership };
 }
