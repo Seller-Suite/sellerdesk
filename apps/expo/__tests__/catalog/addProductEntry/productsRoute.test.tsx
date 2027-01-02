@@ -4,6 +4,10 @@ import { StrictMode } from 'react';
 import { Dimensions, Platform } from 'react-native';
 
 import ProductsRoute from '@/app/(workspace)/products';
+import {
+  catalogFixtureNavigation as mockFixtureNavigation,
+  installCatalogBrowserProof,
+} from '../../utils/catalogReadAuthorityFixture';
 import { ProductsWithAddProduct } from '@/catalog/addProductEntry/addProductEntry';
 import {
   createRecoverableProductSubmission,
@@ -81,15 +85,20 @@ jest.mock('@/lib/authClient', () => ({
   },
 }));
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockFixtureNavigation,
   useFocusEffect: (effect: () => void | (() => void)) =>
     jest.requireActual('react').useLayoutEffect(effect, [effect]),
 }));
 let mockPlatform: { restore: () => void };
+let restoreBrowser: () => void;
 beforeEach(() => {
   mockPlatform = jest.replaceProperty(Platform, 'OS', 'web');
-  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+  restoreBrowser = installCatalogBrowserProof();
 });
-afterEach(() => mockPlatform.restore());
+afterEach(() => {
+  restoreBrowser();
+  mockPlatform.restore();
+});
 
 const PRODUCT_A = catalogRow('11111111-1111-4111-8111-111111111111', 'TEST-ONLY Existing');
 const CREATED_ID = '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';

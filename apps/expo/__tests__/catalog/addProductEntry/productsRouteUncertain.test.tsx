@@ -3,6 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 import ProductsRoute from '@/app/(workspace)/products';
 import {
+  catalogFixtureNavigation as mockFixtureNavigation,
+  installCatalogBrowserProof,
+} from '../../utils/catalogReadAuthorityFixture';
+import {
   createRecoverableProductSubmission,
   type RecoverableProductOwner,
 } from '@/catalog/createProductRecovery/createRecoverableProductSubmission';
@@ -58,15 +62,20 @@ jest.mock('@/lib/authClient', () => ({
   },
 }));
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockFixtureNavigation,
   useFocusEffect: (effect: () => void | (() => void)) =>
     jest.requireActual('react').useLayoutEffect(effect, [effect]),
 }));
 let mockPlatform: { restore: () => void };
+let restoreBrowser: () => void;
 beforeEach(() => {
   mockPlatform = jest.replaceProperty(Platform, 'OS', 'web');
-  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+  restoreBrowser = installCatalogBrowserProof();
 });
-afterEach(() => mockPlatform.restore());
+afterEach(() => {
+  restoreBrowser();
+  mockPlatform.restore();
+});
 
 const double = createProductRecoveryDouble();
 const backend = createMemoryBackend();

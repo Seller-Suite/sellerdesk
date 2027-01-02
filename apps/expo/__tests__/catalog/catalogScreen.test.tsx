@@ -3,9 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { ThemeModeProvider } from '@repo/ui';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions } from 'react-native';
+import { AppState, Dimensions } from 'react-native';
 
 import CatalogRoute from '@/app/(workspace)/products';
+import {
+  createCatalogReadAuthorityFixture,
+  catalogFixtureNavigation as mockFixtureNavigation,
+  catalogFixtureNativeProof as mockFixtureNativeProof,
+} from '../utils/catalogReadAuthorityFixture';
 
 import { CatalogProductRow } from '@/catalog/catalogRows';
 import { CatalogResults } from '@/catalog/catalogResults';
@@ -30,6 +35,8 @@ async function productActions() {
 }
 
 let cache: QueryClient;
+let holdDisabledPlaceholderGc = false;
+let heldDisabledPlaceholderGc = 0;
 let mockClient = {};
 let mockSession = 'session-1';
 let mockPending = false;
@@ -42,23 +49,50 @@ let mockWorkspace: { id: string; permissions: string[] } | undefined = {
 };
 let mockSelectionReady = true;
 let mockUserId: string | undefined = 'test-user';
+const mockReadSession = () => ({
+  isPending: mockPending,
+  isRefetching: false,
+  error: mockSessionError,
+  data: mockUserId
+    ? {
+        session: { id: mockSession, userId: mockUserId },
+        user: { id: mockUserId, emailVerified: true },
+      }
+    : undefined,
+});
+const mockAuthority = createCatalogReadAuthorityFixture(
+  mockReadSession,
+  () => mockWorkspace,
+  () => mockClient,
+  () => mockSelectionReady
+);
 jest.mock('@/shell/workspaceContext', () => ({
   useWorkspaceContext: () => ({
     selectedWorkspace: mockWorkspace,
     isSelectionReady: mockSelectionReady,
+    selectionProof: mockAuthority.selection.proof,
   }),
 }));
 jest.mock('@/lib/authClient', () => ({
   authClient: {
-    useSession: () => ({
-      isPending: mockPending,
-      error: mockSessionError,
-      data: mockUserId ? { session: { id: mockSession }, user: { id: mockUserId } } : undefined,
-    }),
+    useSession: () => mockReadSession(),
   },
 }));
+jest.mock('expo-router', () => ({ useNavigation: () => mockFixtureNavigation }));
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockFixtureNativeProof,
+}));
+const originalAppState = AppState.currentState;
+beforeEach(() => {
+  AppState.currentState = 'active';
+});
+afterEach(() => {
+  AppState.currentState = originalAppState;
+});
 jest.mock('@repo/api-client', () => ({
   ApiError: jest.requireActual('@repo/api-client').ApiError,
+  createScopedApiClient: (client: object, current: () => boolean) => (current() ? client : null),
   useApiClient: () => mockClient,
   listCatalogProducts: (...args: unknown[]) => mockProducts(...args),
   listCatalogVariants: (...args: unknown[]) => mockVariants(...args),
@@ -87,16 +121,36 @@ const variant = {
 
 /** Uses the actual route and React Query with a synthetic read-only transport. */
 function Wrapper({ children }: PropsWithChildren) {
-  const [client] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
-  );
+  const [client] = useState(() => {
+    const next = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    if (holdDisabledPlaceholderGc) {
+      // Reproduce CI's delayed zero-time GC deterministically, only for the real disabled
+      // placeholder created by useInfiniteQuery before the committed registration.
+      next.getQueryCache().subscribe((event) => {
+        if (
+          event.type === 'added' &&
+          event.query.queryKey[0] === 'catalog-products' &&
+          event.query.queryKey.at(-1) === null
+        ) {
+          const query = event.query as unknown as { optionalRemove: () => void };
+          jest.spyOn(query, 'optionalRemove').mockImplementation(() => undefined);
+          heldDisabledPlaceholderGc++;
+        }
+      });
+    }
+    return next;
+  });
   useEffect(() => {
     cache = client;
     return () => client.clear();
   }, [client]);
   return (
     <ThemeModeProvider storage={{ read: () => 'light', write: jest.fn() }}>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        <mockAuthority.Wrapper>{children}</mockAuthority.Wrapper>
+      </QueryClientProvider>
     </ThemeModeProvider>
   );
 }
@@ -112,6 +166,8 @@ afterEach(() => setWindowWidth(750));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  holdDisabledPlaceholderGc = false;
+  heldDisabledPlaceholderGc = 0;
   mockSession = 'session-1';
   mockPending = false;
   mockSessionError = undefined;
@@ -591,6 +647,7 @@ it.each(['pending', 'error'])(
 it.each(['before', 'during'])(
   'keeps a real denial %s a temporary readiness outage in the same authorization visit',
   async (when) => {
+    holdDisabledPlaceholderGc = when === 'during';
     let rejectRead!: (error: Error) => void;
     mockProducts.mockImplementationOnce(
       () =>
@@ -600,6 +657,15 @@ it.each(['before', 'during'])(
     );
     const view = await render(<CatalogRoute />, { wrapper: Wrapper });
     await waitFor(() => expect(mockProducts).toHaveBeenCalledTimes(1));
+    if (when === 'during') {
+      expect(heldDisabledPlaceholderGc).toBeGreaterThan(0);
+      expect(
+        cache
+          .getQueryCache()
+          .getAll()
+          .some((query) => query.queryKey.at(-1) === null)
+      ).toBe(true);
+    }
     if (when === 'before') {
       await act(async () => rejectRead(new ApiError(403, 'forbidden', 'private')));
       expect(await screen.findByRole('alert')).toHaveTextContent(
