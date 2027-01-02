@@ -26,15 +26,13 @@ import { jsonError } from '../../middleware/utils';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
 
 import {
-  fenceOperation,
   OperationRecoveryError,
-  prepareOperation,
-  readOperationStatus,
   requiredRecoveryPermission,
+  type OperationRecoveryServices,
   type RecoveryActor,
-} from './service';
+} from './boundary';
 
-type Dependencies = {
+type Dependencies = OperationRecoveryServices & {
   db: Database;
   getSessionUser: SessionUserReader;
   findMembership: WorkspaceMembershipFinder;
@@ -62,6 +60,9 @@ export function createOperationRecoveryRoutes({
   db,
   getSessionUser,
   findMembership,
+  prepareOperation,
+  readOperationStatus,
+  fenceOperation,
   enabled = false,
 }: Dependencies) {
   const privateResponse = createMiddleware<WorkspaceContext>(async (c, next) => {

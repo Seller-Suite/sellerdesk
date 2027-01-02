@@ -2,6 +2,7 @@ import {
   ApiClientProvider,
   createActorBoundReceiptHealthClient,
   createApiClient,
+  type ApiAuthOptions,
 } from '@repo/api-client';
 import {
   READINESS_CHECK_KEYS,
@@ -11,22 +12,27 @@ import {
 } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react-native';
-import { type PropsWithChildren } from 'react';
-import { Platform } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { useLayoutEffect, type PropsWithChildren } from 'react';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { RootSessionDispatchProvider } from '@/auth/rootSessionDispatch';
 import type { RootSessionProof } from '@/auth/rootSessionAuthority';
 import { ChannelConnectionHost } from '@/channelConnection/channelConnectionHost';
 import { ReceiptHealthClientProvider } from '@/channelConnection/receiptHealthClientContext';
-import { WorkspaceProvider } from '@/shell/workspaceContext';
+import ChannelsRoute from '@/app/(workspace)/channels';
+import { createConnectivityMonitor } from '@/providers/connectivity';
+import type { ConnectivityMonitor, ConnectivityReading } from '@/providers/types';
+import { WorkspaceProvider, useWorkspaceContext } from '@/shell/workspaceContext';
 import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 
+import { blurRoute, focusRoute, resetRouterMock } from '../utils/customerRouterMock';
 import { createMemoryStorage } from '../utils/shellTestProviders';
 
 // Unlike the host suite, nothing about the member proof is mocked: the real capability reader, the real workspace
 // selection provider and the real session-atom and client binding decide whether the readiness read may start.
 const WORKSPACE = '3f6c1b9e-4a52-4e0b-9d7a-1c2b3d4e5f60';
+const OTHER_WORKSPACE = 'd1d1d1d1-1111-4111-8111-111111111111';
 const USER = 'user-seller-1';
 const MEMBER = '8dbbc3a4-939c-4043-874e-15ef064131e0';
 const NOW = '2026-12-30T10:00:00.000Z';
@@ -51,13 +57,24 @@ const mockSession = {
   error: null,
 };
 
-jest.mock('expo-router', () => ({
-  useFocusEffect: (callback: () => void | (() => void)) => {
-    const { useLayoutEffect } = jest.requireActual('react');
-    useLayoutEffect(callback, [callback]);
-  },
+jest.mock('expo-router', () => jest.requireActual('../utils/customerRouterMock').expoRouterModule);
+let mockMonitor: ConnectivityMonitor | undefined;
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockMonitor?.proof ?? null,
 }));
-
+let mockRetainedRefresh: (() => unknown) | undefined;
+jest.mock('@repo/ui', () => {
+  const actual = jest.requireActual('@repo/ui');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    Button: (props: { label: string; onPress: () => unknown }) => {
+      if (props.label === 'Refresh') mockRetainedRefresh = props.onPress;
+      return createElement(actual.Button, props);
+    },
+  };
+});
 jest.mock('@/lib/authClient', () => ({
   authClient: {
     useSession: () => mockSession,
@@ -94,9 +111,9 @@ jest.mock('@/inboxSetup/useIsOnline', () => {
 });
 
 // A valid synthetic snapshot: counts and closed states only, Meta unverified.
-function health(): ReceiptHealth {
+function health(workspaceId = WORKSPACE): ReceiptHealth {
   return {
-    workspaceId: WORKSPACE,
+    workspaceId,
     generatedAt: NOW,
     overall: 'local_checks_passed',
     providerVerification: 'unverified',
@@ -131,9 +148,32 @@ const fetchMock = jest.fn<Promise<Response>, [RequestInfo | URL, RequestInit?]>(
 const paths = () => fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
 const globalWindow = (globalThis as unknown as { window?: Record<string, unknown> }).window;
 const platformBefore = Platform.OS;
+const originalAppState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+let publishNetwork: (reading: ConnectivityReading) => void;
+let nativeCookie: () => Promise<string> | string;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetRouterMock();
+  mockMonitor = undefined;
+  mockRetainedRefresh = undefined;
+  nativeCookie = async () => 'session=synthetic';
+  appStateListeners.clear();
+  Object.defineProperty(AppState, 'currentState', {
+    value: 'active',
+    configurable: true,
+    writable: true,
+  });
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    const callback = listener as (state: AppStateStatus) => void;
+    appStateListeners.add(callback);
+    return {
+      remove: () => {
+        appStateListeners.delete(callback);
+      },
+    };
+  });
   mockSession.isRefetching = false;
   onlineManager.setOnline(true);
   Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'web' });
@@ -143,9 +183,10 @@ beforeEach(() => {
   }
   fetchMock.mockImplementation(async (input) => {
     const { pathname } = new URL(String(input));
+    const workspaceId = pathname.split('/')[3]!;
     if (pathname.endsWith('/write-capabilities')) {
       return Response.json({
-        workspaceId: WORKSPACE,
+        workspaceId,
         memberId: MEMBER,
         permissions: WORKSPACE_ITEM.permissions,
         currency: 'INR',
@@ -155,20 +196,38 @@ beforeEach(() => {
       });
     }
     if (pathname.endsWith('/inbox/setup/actor-bound')) {
-      return Response.json({ memberId: MEMBER, health: health() });
+      return Response.json({ memberId: MEMBER, health: health(workspaceId) });
     }
     return Response.json({ error: { code: 'not_found', message: 'Not found' } }, { status: 404 });
   });
+});
+afterEach(() => {
+  mockMonitor?.stop();
+  mockMonitor = undefined;
+  appStateListeners.clear();
+  if (originalAppState) Object.defineProperty(AppState, 'currentState', originalAppState);
+  jest.restoreAllMocks();
 });
 afterAll(() =>
   Object.defineProperty(Platform, 'OS', { configurable: true, get: () => platformBefore })
 );
 
 // Mounts the host under the canonical root bindings, or under a standalone provider with no selection host.
-function mount({ withSelectionHost }: { withSelectionHost: boolean }) {
-  const client = createApiClient('http://api.test', { fetch: fetchMock });
+function mount({
+  withSelectionHost,
+  twoWorkspaces = false,
+}: {
+  withSelectionHost: boolean;
+  twoWorkspaces?: boolean;
+}) {
+  const auth: ApiAuthOptions | undefined =
+    Platform.OS === 'web'
+      ? undefined
+      : { usesBrowserCookies: false, getCookie: () => 'session=synthetic-root' };
+  const client = createApiClient('http://api.test', { fetch: fetchMock, auth });
   const receiptClient = createActorBoundReceiptHealthClient('http://api.test', {
     fetch: fetchMock,
+    auth: auth ? { usesBrowserCookies: false, getCookie: () => nativeCookie() } : undefined,
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { storage } = createMemoryStorage();
@@ -179,9 +238,24 @@ function mount({ withSelectionHost }: { withSelectionHost: boolean }) {
     epoch: 1,
     identityEpoch: 1,
   };
+  let choose: ((id: string) => void) | undefined;
+  function CaptureSelection() {
+    const { selectWorkspace } = useWorkspaceContext();
+    useLayoutEffect(() => {
+      choose = selectWorkspace;
+      return () => {
+        if (choose === selectWorkspace) choose = undefined;
+      };
+    }, [selectWorkspace]);
+    return null;
+  }
+  const workspaces = twoWorkspaces
+    ? [WORKSPACE_ITEM, { ...WORKSPACE_ITEM, id: OTHER_WORKSPACE, name: 'Globex' }]
+    : [WORKSPACE_ITEM];
   function Wrapper({ children }: PropsWithChildren) {
     const provider = (
-      <WorkspaceProvider storage={storage} userId={USER} workspaces={[WORKSPACE_ITEM]}>
+      <WorkspaceProvider storage={storage} userId={USER} workspaces={workspaces}>
+        <CaptureSelection />
         {children}
       </WorkspaceProvider>
     );
@@ -215,6 +289,7 @@ function mount({ withSelectionHost }: { withSelectionHost: boolean }) {
   return {
     Wrapper,
     queryClient,
+    selectWorkspace: (id: string) => choose?.(id),
     retireRoot: () => {
       rootCurrent = false;
     },
@@ -323,4 +398,236 @@ describe('ChannelConnectionHost with the real member proof', () => {
     expect(paths().some((path) => path.endsWith('/inbox/setup/actor-bound'))).toBe(false);
     queryClient.clear();
   });
+});
+
+const readinessCalls = () =>
+  fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/inbox/setup/actor-bound'));
+async function native(os: 'ios' | 'android') {
+  Object.defineProperty(Platform, 'OS', { configurable: true, get: () => os });
+  mockMonitor = createConnectivityMonitor({
+    fetch: () => Promise.resolve({ isConnected: true, isServiceReachable: true }),
+    subscribe(listener) {
+      publishNetwork = listener;
+      return () => undefined;
+    },
+  });
+  mockMonitor.start('active');
+  await waitFor(() => expect(mockMonitor?.proof.getSnapshot()).not.toBeNull());
+}
+function publishAppState(state: AppStateStatus) {
+  AppState.currentState = state;
+  appStateListeners.forEach((listener) => listener(state));
+}
+
+it.each(['ios', 'android'] as const)(
+  'mounts the actual Channel route with native actor-bound aggregate readiness on %s',
+  async (os) => {
+    await native(os);
+    const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+    await render(<ChannelsRoute />, { wrapper: Wrapper });
+    expect(await screen.findByText('Local checks passed')).toBeOnTheScreen();
+    expect(screen.getByTestId('readiness-provider-note')).toHaveTextContent(/Meta is not verified/);
+    expect(screen.queryByTestId('channel-synthetic-slots')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull();
+    expect(readinessCalls()).toHaveLength(1);
+    const [url, init] = readinessCalls()[0]!;
+    expect(new URL(String(url)).pathname).toBe(
+      `/api/workspaces/${WORKSPACE}/inbox/setup/actor-bound`
+    );
+    expect(init).toMatchObject({ method: 'POST', cache: 'no-store' });
+    expect(new Headers(init?.headers).get('Cookie')).toBe('session=synthetic');
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedMemberId: MEMBER });
+    expect(paths()).toEqual([
+      `/api/workspaces/${WORKSPACE}/write-capabilities`,
+      `/api/workspaces/${WORKSPACE}/inbox/setup/actor-bound`,
+    ]);
+    queryClient.clear();
+  }
+);
+
+it('preserves the closed native baseline with no physical proof, despite default online state', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'ios' });
+  const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+  await render(<ChannelsRoute />, { wrapper: Wrapper });
+  expect(screen.getByTestId('channel-connection-unsupported-platform')).toBeOnTheScreen();
+  expect(screen.queryByText('Local checks passed')).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+  queryClient.clear();
+});
+
+it('shows no native readiness or capability when actual foreground is unknown despite a positive monitor', async () => {
+  await native('ios');
+  publishAppState('inactive');
+  const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+  await render(<ChannelsRoute />, { wrapper: Wrapper });
+  expect(screen.getByTestId('channel-connection-unsupported-platform')).toBeOnTheScreen();
+  expect(screen.queryByText('Local checks passed')).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+  queryClient.clear();
+});
+
+it('does not enable an injected synthetic setup renderer on a positively proven native read opening', async () => {
+  await native('android');
+  const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+  const synthetic = jest.fn(() => null);
+  await render(<ChannelConnectionHost synthetic={{ whatsapp: synthetic }} />, { wrapper: Wrapper });
+  expect(await screen.findByText('Local checks passed')).toBeOnTheScreen();
+  expect(synthetic).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('channel-synthetic-slots')).toBeNull();
+  expect(paths()).toEqual([
+    `/api/workspaces/${WORKSPACE}/write-capabilities`,
+    `/api/workspaces/${WORKSPACE}/inbox/setup/actor-bound`,
+  ]);
+  queryClient.clear();
+});
+
+it('holds a genuine late native refusal across the same identity connection gap without decoding its body', async () => {
+  await native('android');
+  let finish!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const responder = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) =>
+    String(input).endsWith('/inbox/setup/actor-bound') ? held : responder(input, init)
+  );
+  const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+  await render(<ChannelsRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(readinessCalls()).toHaveLength(1));
+  await act(async () => publishNetwork({ isConnected: false, isServiceReachable: false }));
+  const reply = Response.json(
+    { error: { code: 'forbidden', message: 'synthetic old refusal' } },
+    { status: 403 }
+  );
+  const decode = jest.spyOn(reply, 'json');
+  await act(async () => {
+    finish(reply);
+    await held;
+  });
+  await act(async () => publishNetwork({ isConnected: true, isServiceReachable: true }));
+  expect(await screen.findByTestId('channel-connection-no-access')).toBeOnTheScreen();
+  expect(screen.queryByText('Local checks passed')).toBeNull();
+  expect(readinessCalls()).toHaveLength(1);
+  expect(decode).not.toHaveBeenCalled();
+  queryClient.clear();
+});
+
+it('retires a native held readiness credential and old refresh across physical offline and recovery', async () => {
+  await native('android');
+  const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+  await render(<ChannelsRoute />, { wrapper: Wrapper });
+  await screen.findByText('Local checks passed');
+  const old = mockRetainedRefresh;
+  expect(old).toBeDefined();
+  let release!: (cookie: string) => void;
+  nativeCookie = () =>
+    new Promise<string>((resolve) => {
+      release = resolve;
+    });
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
+  await waitFor(() => expect(release).toBeDefined());
+  await act(async () => {
+    publishNetwork({ isConnected: false, isServiceReachable: false });
+    release('session=retired');
+    old!();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(screen.queryByText('Local checks passed')).toBeNull();
+  expect(readinessCalls()).toHaveLength(1);
+  nativeCookie = async () => 'session=fresh';
+  await act(async () => publishNetwork({ isConnected: true, isServiceReachable: true }));
+  await screen.findByText('Local checks passed');
+  await act(async () => old!());
+  expect(readinessCalls()).toHaveLength(2);
+  expect(
+    readinessCalls().every(
+      ([, init]) => new Headers(init?.headers).get('Cookie') !== 'session=retired'
+    )
+  ).toBe(true);
+  queryClient.clear();
+});
+
+it.each(['focus', 'foreground'] as const)(
+  'retires a native held credential during a batched %s ABA',
+  async (kind) => {
+    await native('ios');
+    const { Wrapper, queryClient } = mount({ withSelectionHost: true });
+    await render(<ChannelsRoute />, { wrapper: Wrapper });
+    await screen.findByText('Local checks passed');
+    const old = mockRetainedRefresh;
+    let release!: (cookie: string) => void;
+    nativeCookie = () =>
+      new Promise<string>((resolve) => {
+        release = resolve;
+      });
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(release).toBeDefined());
+    await act(async () => {
+      if (kind === 'focus') {
+        blurRoute();
+        focusRoute();
+      } else {
+        publishAppState('background');
+        publishAppState('active');
+      }
+      nativeCookie = async () => 'session=fresh';
+      release('session=retired');
+      old?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await screen.findByText('Local checks passed');
+    await waitFor(() => expect(readinessCalls()).toHaveLength(2));
+    await act(async () => old?.());
+    expect(readinessCalls()).toHaveLength(2);
+    expect(
+      readinessCalls().every(
+        ([, init]) => new Headers(init?.headers).get('Cookie') !== 'session=retired'
+      )
+    ).toBe(true);
+    queryClient.clear();
+  }
+);
+
+it('cannot apply a late real refusal from workspace A to a newly committed A visit after B', async () => {
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const responder = fetchMock.getMockImplementation()!;
+  let first = true;
+  fetchMock.mockImplementation((input, init) => {
+    if (first && String(input).endsWith('/inbox/setup/actor-bound')) {
+      first = false;
+      return held;
+    }
+    return responder(input, init);
+  });
+  const { Wrapper, queryClient, selectWorkspace } = mount({
+    withSelectionHost: true,
+    twoWorkspaces: true,
+  });
+  await render(<ChannelsRoute />, { wrapper: Wrapper });
+  await waitFor(() => expect(readinessCalls()).toHaveLength(1));
+  await act(async () => selectWorkspace(OTHER_WORKSPACE));
+  await screen.findByText('Local checks passed');
+  await waitFor(() => expect(readinessCalls()).toHaveLength(2));
+  await act(async () => selectWorkspace(WORKSPACE));
+  await waitFor(() => expect(readinessCalls()).toHaveLength(3));
+  await screen.findByText('Local checks passed');
+  const response = Response.json(
+    { error: { code: 'forbidden', message: 'synthetic old refusal' } },
+    { status: 403 }
+  );
+  const decode = jest.spyOn(response, 'json');
+  await act(async () => {
+    release(response);
+    await held;
+  });
+  expect(screen.getByText('Local checks passed')).toBeOnTheScreen();
+  expect(screen.queryByTestId('channel-connection-no-access')).toBeNull();
+  expect(decode).not.toHaveBeenCalled();
+  expect(readinessCalls()).toHaveLength(3);
+  queryClient.clear();
 });

@@ -2,9 +2,12 @@ import { act, fireEvent, render as renderNative, screen } from '@testing-library
 
 import { authClient } from '@/lib/authClient';
 import { createRootSessionProofFixture } from '../../utils/rootSessionProofFixture';
-import type { ReactElement } from 'react';
+import { useLayoutEffect, type PropsWithChildren, type ReactElement } from 'react';
 import { SESSION_CONFIRMATION_TIMEOUT_MS } from '@/lib/constants';
 import { AccountSettingsScreen } from '@/screens/accountSettings/accountSettingsScreen';
+import AccountSettingsRoute from '@/app/(workspace)/account-settings';
+import { createRootSessionAuthority } from '@/auth/rootSessionAuthority';
+import { RootSessionDispatchProvider } from '@/auth/rootSessionDispatch';
 import {
   clearAllUnresolvedVerifications,
   isVerificationUnresolved,
@@ -212,9 +215,101 @@ describe('Account Settings email verification', () => {
     expect(isVerificationUnresolved(original)).toBe(false);
   });
 
-  it('declines direct OTP without the canonical root provider', async () => {
+  it('does not expose account email or OTP controls without the canonical root provider', async () => {
     await renderNative(<AccountSettingsScreen />);
+    expect(screen.queryByLabelText('Email address')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send verification code' })).toBeNull();
+    expect(screen.getByRole('progressbar')).toBeOnTheScreen();
+    expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+    expect(otp.requestEmailChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another account, unverified address', 'other-user', false],
+    ['another account, verified address', 'other-user', true],
+    ['same account, replacement session, unverified address', 'user-1', false],
+    ['same account, replacement session, verified address', 'user-1', true],
+  ] as const)(
+    'does not display private email while the canonical root proves %s',
+    async (_label, rootUserId, emailVerified) => {
+      setSession({ emailVerified });
+      const otherRoot = {
+        ...mockSession.current,
+        data: {
+          user: { id: rootUserId, email: 'other@example.test', emailVerified: true },
+          session: { id: 'other-session', userId: rootUserId },
+        },
+      };
+      proofFixture = createRootSessionProofFixture(() => otherRoot);
+      await render(<AccountSettingsRoute />);
+      expect(screen.queryByText('current@example.com · Verified')).toBeNull();
+      expect(screen.queryByLabelText('Email address')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Send verification code' })).toBeNull();
+      expect(screen.getByRole('progressbar')).toBeOnTheScreen();
+      expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+      expect(otp.requestEmailChange).not.toHaveBeenCalled();
+    }
+  );
+
+  it('hides the private address and retires retained sends during a root-only readiness gap, then restores the same account', async () => {
+    const sdk = mockSession.current;
+    let rootSnapshot = sdk;
+    proofFixture = createRootSessionProofFixture(() => rootSnapshot);
+    await render(<AccountSettingsRoute />);
+    expect(screen.getByLabelText('Email address')).toHaveProp('value', 'current@example.com');
+    const oldSend = handlerOf('Send verification code');
+    await act(async () => {
+      rootSnapshot = { ...sdk, isRefetching: true };
+      proofFixture.notify();
+      await oldSend();
+    });
+    expect(screen.queryByLabelText('Email address')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send verification code' })).toBeNull();
+    expect(screen.getByRole('progressbar')).toBeOnTheScreen();
+    expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+    await act(async () => {
+      rootSnapshot = sdk;
+      proofFixture.notify();
+      await oldSend();
+    });
+    expect(screen.getByLabelText('Email address')).toHaveProp('value', 'current@example.com');
+    expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
+    otp.sendVerificationOtp.mockResolvedValue(OK);
     await press('Send verification code');
+    expect(otp.sendVerificationOtp).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the exact email view after the root commits its current proof in the parent layout', async () => {
+    const authority = createRootSessionAuthority({
+      get: () => mockSession.current,
+      listen: () => () => undefined,
+    });
+    const proof = authority.getSnapshot();
+    let committed = false;
+    let leakedBeforeCommit = false;
+    function ParentCommit({ children }: PropsWithChildren) {
+      useLayoutEffect(() => {
+        leakedBeforeCommit = Boolean(mockPressHandlers['Send verification code']?.length);
+        committed = true;
+        return () => {
+          committed = false;
+        };
+      }, []);
+      return (
+        <RootSessionDispatchProvider
+          proof={proof}
+          isCurrent={(candidate) => committed && candidate === proof}
+        >
+          {children}
+        </RootSessionDispatchProvider>
+      );
+    }
+    await renderNative(<AccountSettingsRoute />, { wrapper: ParentCommit });
+    expect(leakedBeforeCommit).toBe(false);
+    expect(await screen.findByLabelText('Email address')).toHaveProp(
+      'value',
+      'current@example.com'
+    );
     expect(otp.sendVerificationOtp).not.toHaveBeenCalled();
   });
 

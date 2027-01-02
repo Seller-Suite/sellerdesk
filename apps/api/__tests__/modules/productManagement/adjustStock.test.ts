@@ -1,7 +1,24 @@
-import { MAX_MINOR_UNITS, WorkspaceRole } from '@repo/contracts';
-import { stockAdjustmentRequests, stockMovements, productVariants } from '@repo/database';
+import {
+  MAX_MINOR_UNITS,
+  permissionsForRole,
+  WorkspaceRole,
+  WorkspaceStatus,
+} from '@repo/contracts';
+import {
+  operationRecoveryReceipts,
+  stockAdjustmentRequests,
+  stockMovements,
+  productVariants,
+  workspaceMembers,
+  workspaces,
+} from '@repo/database';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 
-import { adjustStock } from '../../../src/modules/productManagement/adjustStock';
+import {
+  adjustRegisteredStock,
+  adjustStock,
+} from '../../../src/modules/productManagement/adjustStock';
 import { ProductRequestError } from '../../../src/modules/productManagement/errors';
 import {
   catalogWritePolicy,
@@ -260,6 +277,142 @@ describe('adjustStock (database-free)', () => {
     expect((await refusal(adjustStock(agent.db, request(), catalogWritePolicy))).kind).toBe(
       'forbidden'
     );
+  });
+
+  const operationId = '77777777-aaaa-4bbb-8ccc-777777777777';
+  const aware = { legacyKeyMode: 'recovery-aware' } as const;
+  const isolation = [{ isolation: 'read committed' }];
+
+  it('keeps an ordinary non-recovery key on the existing stock path in aware mode', async () => {
+    const { db, calls } = createFakeDatabase([
+      ...writePath(variantRow(10, 4)),
+      [variantRow(15, 4)],
+      [movementRow()],
+      undefined,
+    ]);
+    expect(await adjustStock(db, request(), catalogWritePolicy, aware)).toMatchObject({
+      replayed: false,
+      variant: { stock: { onHand: 15, reserved: 4, available: 11 } },
+    });
+    expect(argsOf(calls, 'execute')).toHaveLength(1);
+    expect(argsOf(calls, 'from').map(([table]) => table)).not.toContain(operationRecoveryReceipts);
+    expect(argsOf(calls, 'insert').map(([table]) => table)).toEqual([
+      stockMovements,
+      stockAdjustmentRequests,
+    ]);
+  });
+
+  it('checks the canonical aware key actor shape before acquiring any lock or reading the registry', async () => {
+    const { db, calls } = createFakeDatabase([]);
+    await expect(
+      adjustStock(
+        db,
+        request({ idempotencyKey: operationId, actor: { ...ACTOR, userId: 'invalid' } }),
+        catalogWritePolicy,
+        aware
+      )
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(calls).toEqual([]);
+  });
+
+  it('takes common authority first, then refuses an inactive workspace without touching membership or the registry', async () => {
+    const { db, calls } = createFakeDatabase([isolation, [{ status: WorkspaceStatus.DELETING }]]);
+    await expect(
+      adjustStock(db, request({ idempotencyKey: operationId }), catalogWritePolicy, aware)
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(calls[0]?.method).toBe('execute');
+    expect(argsOf(calls, 'from').map(([table]) => table)).toEqual([workspaces]);
+    expect(argsOf(calls, 'for')).toEqual([['share']]);
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
+
+  it('refuses an otherwise valid aware actor when its current member is missing, before registry lookup', async () => {
+    const { db, calls } = createFakeDatabase([isolation, [{ status: WorkspaceStatus.ACTIVE }], []]);
+    await expect(
+      adjustStock(db, request({ idempotencyKey: operationId }), catalogWritePolicy, aware)
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(argsOf(calls, 'execute')).toHaveLength(1);
+    expect(argsOf(calls, 'from').map(([table]) => table)).toEqual([workspaces, workspaceMembers]);
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
+
+  it('maps a registered uppercase alias to existing conflict only after actual workspace and actor checks', async () => {
+    const { db, calls } = createFakeDatabase([
+      isolation,
+      [{ status: WorkspaceStatus.ACTIVE }],
+      MEMBER,
+      isolation,
+      [{ operationId }],
+    ]);
+    await expect(
+      adjustStock(
+        db,
+        request({ idempotencyKey: operationId.toUpperCase() }),
+        catalogWritePolicy,
+        aware
+      )
+    ).rejects.toMatchObject({ kind: 'idempotency_conflict' });
+    expect(argsOf(calls, 'from').map(([table]) => table)).toEqual([
+      workspaces,
+      workspaceMembers,
+      operationRecoveryReceipts,
+    ]);
+    const locks = argsOf(calls, 'execute').map(([query]) =>
+      new PgDialect().sqlToQuery(query as SQL)
+    );
+    expect(locks).toHaveLength(2);
+    expect(locks[0]).toEqual(locks[1]);
+    expect(locks[0]?.sql).toContain('pg_advisory_xact_lock');
+    expect(locks[0]?.params).toHaveLength(2);
+    expect(argsOf(calls, 'update')).toHaveLength(0);
+    expect(argsOf(calls, 'insert')).toHaveLength(0);
+  });
+
+  it('refuses unsupported aware isolation without a registry lookup and propagates unrelated failures', async () => {
+    const unsupported = createFakeDatabase([[{ isolation: 'serializable' }]]);
+    await expect(
+      adjustStock(
+        unsupported.db,
+        request({ idempotencyKey: operationId }),
+        catalogWritePolicy,
+        aware
+      )
+    ).rejects.toMatchObject({ kind: 'idempotency_conflict' });
+    expect(argsOf(unsupported.calls, 'from')).toHaveLength(0);
+    const boom = new Error('TEST-ONLY database failure');
+    const failure = createFakeDatabase([boom]);
+    await expect(
+      adjustStock(failure.db, request({ idempotencyKey: operationId }), catalogWritePolicy, aware)
+    ).rejects.toBe(boom);
+    expect(argsOf(failure.calls, 'from')).toHaveLength(0);
+  });
+
+  it('rejects an unrecognized writer admission mode without acquiring any lock', async () => {
+    const { db, calls } = createFakeDatabase([]);
+    await expect(
+      adjustStock(db, request(), catalogWritePolicy, { legacyKeyMode: 'invalid' as never })
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses invalid registered stock actor, token, body and variant before database access', async () => {
+    const actor = { ...ACTOR, permissions: permissionsForRole(WorkspaceRole.ADMIN) };
+    const token = { operationId, fingerprint: 'a'.repeat(64) };
+    const { db, calls } = createFakeDatabase([]);
+    const registered = { actor, variantId: VARIANT_ID, input: INPUT, token };
+    await expect(
+      adjustRegisteredStock(db, { ...registered, actor: { ...actor, memberId: 'invalid' } })
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    await expect(
+      adjustRegisteredStock(db, { ...registered, token: { ...token, fingerprint: 'invalid' } })
+    ).rejects.toMatchObject({ kind: 'invalid' });
+    await expect(
+      adjustRegisteredStock(db, { ...registered, input: { ...INPUT, quantity: 0 } })
+    ).rejects.toMatchObject({ kind: 'validation_failed' });
+    await expect(
+      adjustRegisteredStock(db, { ...registered, variantId: 'invalid' })
+    ).rejects.toMatchObject({ kind: 'not_found' });
+    expect(calls).toEqual([]);
   });
 
   it('lets a database failure propagate so the transaction rolls back', async () => {

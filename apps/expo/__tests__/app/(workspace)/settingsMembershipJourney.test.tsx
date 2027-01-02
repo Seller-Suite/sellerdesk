@@ -20,7 +20,7 @@ import { ThemeModeProvider } from '@repo/ui';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useLayoutEffect, useState, type PropsWithChildren } from 'react';
-import { Dimensions, Pressable, Text } from 'react-native';
+import { AppState, Dimensions, Pressable, Text } from 'react-native';
 
 import AccountSettingsRoute from '@/app/(workspace)/account-settings';
 import BusinessSettingsRoute from '@/app/(workspace)/business-settings';
@@ -37,7 +37,16 @@ import { installFakeBrowser } from '../../utils/fakeBrowser';
 import { buildWindow } from '../../utils/quickEditFixtures';
 import { createMemoryStorage, createTestQueryClient } from '../../utils/shellTestProviders';
 
+const mockNativeConnection = { getSnapshot: () => 1, subscribe: () => () => undefined };
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeConnection,
+}));
+const mockNavigation = { isFocused: () => true, addListener: () => () => undefined };
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockNavigation,
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual('react').useLayoutEffect(effect, [effect]),
   useRouter: () => ({ push: jest.fn(), navigate: jest.fn(), replace: jest.fn() }),
 }));
 
@@ -424,10 +433,13 @@ const waitForProof = () =>
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 const originalWindow = (globalThis as { window?: unknown }).window;
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 let browser: ReturnType<typeof installFakeBrowser> | undefined;
 /** Runs the rest of a test as a browser: editing is offered on web only, since nothing proves a device's connection. */
 function goWeb() {
   browser = installFakeBrowser();
+  Object.assign(document, { visibilityState: 'visible', hasFocus: () => true });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
   (globalThis as { window?: unknown }).window = {
     addEventListener: jest.fn(),
     removeEventListener: jest.fn(),
@@ -435,6 +447,7 @@ function goWeb() {
 }
 beforeEach(() => {
   jest.clearAllMocks();
+  AppState.currentState = 'active';
   browser = undefined;
   server = createServer();
   queryClient = createTestQueryClient();
@@ -444,6 +457,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   browser?.restore();
+  if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+  else Reflect.deleteProperty(globalThis, 'navigator');
   (globalThis as { window?: unknown }).window = originalWindow;
   // Nothing outside the synthetic server was reached, no member or account write was sent, and no email was requested.
   expect(server.state.unexpected).toEqual([]);

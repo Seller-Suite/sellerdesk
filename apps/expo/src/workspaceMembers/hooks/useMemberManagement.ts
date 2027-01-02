@@ -1,18 +1,57 @@
-import { getMemberManagement, useApiClient } from '@repo/api-client';
-import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  getActorBoundMemberManagement,
+  MemberManagementScopeMismatch,
+  useApiClient,
+} from '@repo/api-client';
+import { onlineManager, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLayoutEffect, useReducer, useState, useSyncExternalStore } from 'react';
 
 import { isPrivateReadRefusal, type PrivateReadVisit } from '@/providers/usePrivateReadVisit';
 
 import type { MemberOpening } from '../types';
-import { memberManagementKey } from '../utils';
+import { memberManagementKey, memberManagementScopeKey } from '../utils';
 
 const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
 const readOnline = () => onlineManager.isOnline();
-const serverOffline = () => false;
+const unavailable = () => false;
+const noSubscription = () => () => undefined;
+const noLifetime = () => null;
+const inactiveKey = ['workspace-member-management-inactive'] as const;
+let serial = 0;
+type Lifetime = Readonly<{ id: string; controller: AbortController }>;
+function createRosterLifetime() {
+  let active: Lifetime | null = null;
+  const listeners = new Set<() => void>();
+  function publish(next: Lifetime | null) {
+    active = next;
+    [...listeners].forEach((listener) => listener());
+  }
+  return {
+    getSnapshot: () => active,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    activate() {
+      active?.controller.abort();
+      const next = Object.freeze({ id: `roster-${++serial}`, controller: new AbortController() });
+      publish(next);
+      return next;
+    },
+    retire(lifetime: Lifetime) {
+      lifetime.controller.abort();
+      if (active === lifetime) publish(null);
+    },
+    isCurrent(lifetime: Lifetime) {
+      return active === lifetime && !lifetime.controller.signal.aborted;
+    },
+  };
+}
 
-/** Loads the exact roster opening, aborting at a synchronous proof/connection retirement and
- * retaining a real refusal for the same mounted authenticated member even from a late response. */
+/** One exact committed reader lifetime and private cache. A same-auth refusal remains owned by
+ * the screen visit, while root/focus/connection/capability retirement invalidates all callbacks. */
 export function useMemberManagement({
   scopeKey,
   workspaceId,
@@ -28,123 +67,110 @@ export function useMemberManagement({
 }) {
   const client = useApiClient();
   const cache = useQueryClient();
-  const mount = useId();
-  const online = useSyncExternalStore(subscribeOnline, readOnline, serverOffline);
-  const [epoch, retire] = useReducer((n: number) => n + 1, 0);
-  const [attempt, setAttempt] = useState({ opening, epoch, online, ready, serial: 0 });
-  const changed =
-    attempt.opening !== opening ||
-    attempt.epoch !== epoch ||
-    attempt.online !== online ||
-    attempt.ready !== ready;
-  const serial = changed ? attempt.serial + 1 : attempt.serial;
-  if (changed) setAttempt({ opening, epoch, online, ready, serial });
-  const key = memberManagementKey(scopeKey, `${mount}:${serial}`);
-  const active = useRef<{ serial: number; controller: AbortController } | null>(null);
+  const online = useSyncExternalStore(subscribeOnline, readOnline, unavailable);
+  const openingReady = useSyncExternalStore(
+    opening?.subscribe ?? noSubscription,
+    () => opening?.isCurrent() === true,
+    unavailable
+  );
+  const [owner] = useState(createRosterLifetime);
+  const lifetime = useSyncExternalStore(owner.subscribe, owner.getSnapshot, noLifetime);
+  const [retryEpoch, renew] = useReducer((n: number) => n + 1, 0);
+  const { isCurrent: visitCurrent, refuse } = visit;
+  const allowed = ready && openingReady && online && !visit.refused && opening !== null;
   useLayoutEffect(() => {
-    const registration = { serial, controller: new AbortController() };
-    active.current = registration;
+    if (!allowed || !opening) return;
+    const registration = owner.activate();
+    const retire = () => {
+      owner.retire(registration);
+      cache.removeQueries({
+        queryKey: memberManagementKey(scopeKey, registration.id),
+        exact: true,
+      });
+    };
     const check = () => {
-      if (active.current !== registration || registration.controller.signal.aborted) return;
-      if (!ready || !onlineManager.isOnline() || !opening?.isCurrent() || !visit.isCurrent()) {
-        registration.controller.abort();
-        // Only a previously ready registration needs a new cache identity on an event.
-        if (ready && opening && online && !visit.refused) retire();
-      }
+      if (
+        owner.isCurrent(registration) &&
+        (!opening.isCurrent() || !visitCurrent() || !onlineManager.isOnline())
+      )
+        retire();
     };
-    const stopProof = opening?.subscribe(check);
+    const stopProof = opening.subscribe(check);
     const stopOnline = onlineManager.subscribe(check);
+    check();
     return () => {
-      registration.controller.abort();
-      if (active.current === registration) active.current = null;
-      stopProof?.();
+      retire();
+      stopProof();
       stopOnline();
-      cache.removeQueries({
-        queryKey: memberManagementKey(scopeKey, `${mount}:${serial}`),
-        exact: true,
-      });
     };
-    // The attempt is a unique cache identity; visit remains the same refusal latch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cache, scopeKey, mount, serial, ready, opening, online]);
-
-  // A denied refetch can retain previously successful data in TanStack Query. Remove it even
-  // when the authority proof itself did not change and the observer would merely become disabled.
-  useLayoutEffect(() => {
-    if (visit.refused) {
-      active.current?.controller.abort();
-      cache.removeQueries({
-        queryKey: memberManagementKey(scopeKey, `${mount}:${serial}`),
-        exact: true,
-      });
-    }
-  }, [cache, scopeKey, mount, serial, visit.refused]);
-
-  /** Current exact opening signal; asynchronous cookie acquisition also receives this abort. */
-  function currentSignal(): AbortSignal | undefined {
-    const registration = active.current;
-    return ready &&
-      opening &&
-      registration?.serial === serial &&
-      !registration.controller.signal.aborted &&
-      onlineManager.isOnline() &&
-      visit.isCurrent() &&
-      opening.isCurrent()
-      ? registration.controller.signal
+    // retryEpoch admits a new read lease for an explicitly authorized fresh retry.
+  }, [allowed, opening, owner, cache, scopeKey, visitCurrent, retryEpoch]);
+  const enabled = allowed && lifetime !== null;
+  const key = enabled && lifetime ? memberManagementKey(scopeKey, lifetime.id) : inactiveKey;
+  function currentSignal() {
+    return lifetime &&
+      owner.isCurrent(lifetime) &&
+      ready &&
+      opening?.isCurrent() &&
+      visitCurrent() &&
+      onlineManager.isOnline()
+      ? lifetime.controller.signal
       : undefined;
   }
-
   const query = useQuery({
     queryKey: key,
-    enabled: ready && opening !== null && online && !visit.refused,
+    enabled,
     networkMode: 'always',
     retry: false,
     staleTime: 0,
     gcTime: 0,
-    refetchOnMount: 'always',
     structuralSharing: false,
-    queryFn: async ({ signal }) => {
-      const live = currentSignal();
-      if (!live || signal.aborted || !opening) throw new Error('Roster opening retired.');
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      live.addEventListener('abort', abort, { once: true });
-      signal.addEventListener('abort', abort, { once: true });
-      try {
-        if (live.aborted || signal.aborted || currentSignal() !== live)
-          throw new Error('Roster opening retired.');
-        const result = await getMemberManagement(client, workspaceId, {
-          signal: controller.signal,
-          expectedMemberId: opening.memberId,
-        });
-        if (result.currentMemberId !== opening.memberId || result.workspaceId !== workspaceId) {
-          visit.refuse();
-          throw new Error('Roster actor changed.');
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: enabled
+      ? async ({ signal }) => {
+          const live = currentSignal();
+          if (!live || signal.aborted || !opening) throw new Error('Roster opening retired.');
+          const controller = new AbortController();
+          const abort = () => controller.abort();
+          for (const source of [live, signal]) {
+            source.addEventListener('abort', abort, { once: true });
+            if (source.aborted) abort();
+          }
+          const isCurrent = () => !controller.signal.aborted && currentSignal() === live;
+          try {
+            if (!isCurrent()) throw new Error('Roster opening retired.');
+            const result = await getActorBoundMemberManagement(
+              { client, workspaceId, expectedMemberId: opening.memberId, isCurrent },
+              controller.signal
+            );
+            if (!isCurrent()) throw new Error('Roster opening retired.');
+            return result;
+          } catch (error) {
+            if (isPrivateReadRefusal(error) || error instanceof MemberManagementScopeMismatch) {
+              // A genuine late refusal of the original same-auth visit retires its successor read too.
+              refuse();
+              const active = owner.getSnapshot();
+              if (active) owner.retire(active);
+              cache.removeQueries({ queryKey: memberManagementScopeKey(scopeKey) });
+            }
+            throw error;
+          } finally {
+            for (const source of [live, signal]) source.removeEventListener('abort', abort);
+          }
         }
-        if (controller.signal.aborted || currentSignal() !== live)
-          throw new Error('Roster opening retired.');
-        return result;
-      } catch (error) {
-        if (isPrivateReadRefusal(error)) visit.refuse();
-        throw error;
-      } finally {
-        live.removeEventListener('abort', abort);
-        signal.removeEventListener('abort', abort);
-      }
-    },
+      : skipToken,
   });
-
-  /** True only for the successful current response, not older data or a retained callback. */
   function current() {
     const state = cache.getQueryState(key);
     return Boolean(
       currentSignal() &&
       state?.status === 'success' &&
       state.fetchStatus === 'idle' &&
+      !state.isInvalidated &&
       state.data === query.data
     );
   }
-  /** Rechecks the exact failed query before an explicit retry, including after focus movement. */
   function mayRetry() {
     const state = cache.getQueryState(key);
     return Boolean(
@@ -154,6 +180,12 @@ export function useMemberManagement({
       state.error === query.error
     );
   }
+  function retry() {
+    if (!mayRetry() || !lifetime) return;
+    owner.retire(lifetime);
+    cache.removeQueries({ queryKey: key, exact: true });
+    renew();
+  }
   return {
     query,
     current,
@@ -161,5 +193,11 @@ export function useMemberManagement({
     currentSignal,
     online,
     mayRetry,
+    retry,
+    visible:
+      enabled &&
+      query.isSuccess &&
+      query.fetchStatus === 'idle' &&
+      cache.getQueryState(key)?.isInvalidated === false,
   };
 }

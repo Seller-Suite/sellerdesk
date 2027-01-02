@@ -14,6 +14,7 @@ export function createApp({
   authHandler,
   inboxRoutes,
   templateChooserRoutes = new Hono<WorkspaceContext>(),
+  quickReplyReadRoutes = new Hono<WorkspaceContext>(),
   productRoutes,
   workspaceRoutes,
   businessSettingsRoutes = new Hono<WorkspaceContext>(),
@@ -41,6 +42,7 @@ export function createApp({
     .route(AUTH_BASE_PATH, authHandler)
     .route('/', inboxRoutes)
     .route('/', templateChooserRoutes)
+    .route('/', quickReplyReadRoutes)
     .route('/', receiptHealthRoutes)
     .route('/', actorBoundReceiptHealthRoutes)
     .route('/', orderCustomerRoutes)
@@ -67,5 +69,9 @@ export type { ActorBoundReceiptHealthAppType } from './modules/inbox/readiness/a
 export type { ActorBoundInvoiceDraftAppType } from './modules/orders/invoiceDraftRoutes';
 
 export type { CustomerTagsAppType } from './modules/customerTags/routes';
+
+export type { QuickReplyReadAppType } from './modules/quickReplies/routes';
+
+export type { OperationRecoveryAppType } from './modules/operationRecovery/routes';
 
 export type { ActorBoundTemplatePreviewAppType } from './modules/inbox/templateChooser/actorBoundRoutes';

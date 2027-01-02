@@ -5,6 +5,7 @@ import { createAdmissionBudget } from './modules/inbox/admissionBudget';
 import { createOutbound } from './modules/inbox/outbound';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
+import { createQuickReplyReadRoutes } from './modules/quickReplies/routes';
 import { createInventoryRoutes, readStockHistory } from './modules/inventory';
 import { cancelOrder } from './modules/orders/cancelOrder';
 import { confirmOrder } from './modules/orders/confirmOrder';
@@ -175,6 +176,14 @@ const templateChooserRoutes = createTemplateChooserRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
   findMembership: workspaceDependencies.findMembership,
 });
+// Saved quick replies are read-only and use the existing inbox.read grant; the exact signed
+// actor is rechecked before any private text is returned. No provider, send or CRUD is mounted.
+const quickReplyReadRoutes = createQuickReplyReadRoutes({
+  db,
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  getSession,
+});
 // Setup readiness reads presence flags only; it never receives a secret value or calls Meta.
 const receiptHealthRoutes = createReceiptHealthRoutes({
   getSessionUser: workspaceDependencies.getSessionUser,
@@ -305,6 +314,7 @@ const app = createApp({
   authHandler: authRouter,
   inboxRoutes,
   templateChooserRoutes,
+  quickReplyReadRoutes,
   receiptHealthRoutes,
   actorBoundReceiptHealthRoutes,
   productRoutes,

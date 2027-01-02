@@ -251,3 +251,5 @@ export * from './customerProfileEdit';
 export * from './customerNotes';
 
 export * from './inboxOutbound';
+
+export * from './quickReplies';

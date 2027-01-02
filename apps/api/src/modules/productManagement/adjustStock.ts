@@ -1,16 +1,35 @@
-import { MAX_MINOR_UNITS, adjustOnHand } from '@repo/contracts';
+import {
+  MAX_MINOR_UNITS,
+  WorkspaceStatus,
+  adjustOnHand,
+  operationRecoveryTokenSchema,
+} from '@repo/contracts';
 import {
   productVariants,
   products,
   stockAdjustmentRequests,
   stockMovements,
+  workspaces,
   type Database,
 } from '@repo/database';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { toFieldMessages } from '../../middleware/utils';
+import {
+  assertLegacyOperationKeyAvailable,
+  lockOperationKey,
+  OperationKeyAdmissionError,
+  recoveryOperationKey,
+} from '../operationRecovery/admission';
+import type { LegacyOperationKeyMode } from '../operationRecovery/types';
+import {
+  executeRegisteredOperation,
+  OperationRecoveryError,
+  type RecoveryActor,
+} from '../operationRecovery/service';
 import { PRODUCT_MESSAGES, STOCK_ADJUSTMENT_KIND, STOCK_ADJUST_LOCK_NAMESPACE } from './constants';
 import { ProductRequestError } from './errors';
+import { catalogWritePolicy } from './policy';
 import { adjustStockInputSchema, type AdjustStockInput } from './schema';
 import type { AdjustStockRequest, AdjustStockResult, CatalogWritePolicy, Tx } from './types';
 import {
@@ -140,17 +159,42 @@ function nextOnHand(level: { onHand: number; reserved: number }, quantity: numbe
 /**
  * Writes the adjustment inside the open transaction; any throw rolls all of it back. Order: member share
  * lock and role check, key lock, replay lookup, product share lock, variant update lock, stock check,
- * variant update, movement, key record.
+ * variant update, movement, key record. Aware legacy takes the common admission and workspace
+ * lock first; registered callers already hold those locks through executeRegisteredOperation.
  */
 async function adjustInTransaction(
   tx: Tx,
   request: AdjustStockRequest,
-  canWriteCatalog: CatalogWritePolicy
+  canWriteCatalog: CatalogWritePolicy,
+  legacyKeyMode: LegacyOperationKeyMode = 'disabled'
 ): Promise<AdjustStockResult> {
-  await authorizeActor(tx, request, canWriteCatalog);
-  const { workspaceId, memberId } = request.actor;
+  const { workspaceId, memberId, userId } = request.actor;
   const { idempotencyKey } = request;
+  if (legacyKeyMode === 'recovery-aware') {
+    const operationId =
+      typeof idempotencyKey === 'string' ? recoveryOperationKey(idempotencyKey) : undefined;
+    if (operationId) {
+      if (![workspaceId, memberId, userId].every(isUuid))
+        throw new ProductRequestError('forbidden');
+      // Common first, before workspace/member or domain locks. No registry lookup yet.
+      await lockOperationKey(tx, workspaceId, operationId, 'wait');
+      const [workspace] = await tx
+        .select({ status: workspaces.status })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .for('share');
+      if (workspace?.status !== WorkspaceStatus.ACTIVE) throw new ProductRequestError('forbidden');
+    }
+  }
+  await authorizeActor(tx, request, canWriteCatalog);
   assertIdempotencyKey(idempotencyKey);
+  // Inspect the registry only once the existing actor and injected policy authorize the write.
+  if (legacyKeyMode === 'recovery-aware')
+    await assertLegacyOperationKeyAvailable(tx, {
+      mode: legacyKeyMode,
+      workspaceId,
+      idempotencyKey,
+    });
   const input = parseInput(request.input);
   if (!isUuid(request.variantId)) {
     throw variantNotFound();
@@ -206,7 +250,69 @@ async function adjustInTransaction(
 export async function adjustStock(
   db: Database,
   request: AdjustStockRequest,
-  canWriteCatalog: CatalogWritePolicy
+  canWriteCatalog: CatalogWritePolicy,
+  options: Readonly<{ legacyKeyMode?: LegacyOperationKeyMode }> = {}
 ): Promise<AdjustStockResult> {
-  return db.transaction((tx) => adjustInTransaction(tx, request, canWriteCatalog));
+  const legacyKeyMode = options.legacyKeyMode ?? 'disabled';
+  if (legacyKeyMode === 'disabled') {
+    return db.transaction((tx) => adjustInTransaction(tx, request, canWriteCatalog));
+  }
+  if (legacyKeyMode !== 'recovery-aware') throw new ProductRequestError('forbidden');
+  try {
+    return await db.transaction(
+      (tx) => adjustInTransaction(tx, request, canWriteCatalog, legacyKeyMode),
+      { isolationLevel: 'read committed' }
+    );
+  } catch (error) {
+    if (error instanceof OperationKeyAdmissionError) {
+      throw new ProductRequestError(
+        error.kind === 'invalid_scope' ? 'forbidden' : 'idempotency_conflict'
+      );
+    }
+    throw error;
+  }
+}
+
+/** Staged internal writer only; no route or default activation. The registered operation id is
+ * the existing stock key, and the exact canonical movement/key and receipt commit in one transaction.
+ * Use the existing products.write catalog policy, identical to the receipt's stored-role check. */
+export async function adjustRegisteredStock(
+  db: Database,
+  request: {
+    actor: RecoveryActor;
+    variantId: string;
+    input: unknown;
+    token: unknown;
+  }
+): Promise<AdjustStockResult> {
+  const { actor, variantId } = request;
+  if (![actor.workspaceId, actor.memberId, actor.userId].every(isUuid)) {
+    throw new ProductRequestError('forbidden');
+  }
+  const parsed = operationRecoveryTokenSchema.safeParse(request.token);
+  if (!parsed.success) throw new OperationRecoveryError('invalid');
+  const input = parseInput(request.input);
+  if (!isUuid(variantId)) throw variantNotFound();
+  const requestHash = hashStockAdjustmentRequest(
+    actor.workspaceId,
+    actor.memberId,
+    variantId,
+    input
+  );
+  return executeRegisteredOperation(
+    db,
+    actor,
+    'stock_adjustment',
+    parsed.data,
+    requestHash,
+    async (tx, operationId) => {
+      const result = await adjustInTransaction(
+        tx,
+        { actor, variantId, idempotencyKey: operationId, input },
+        catalogWritePolicy
+      );
+      if (result.replayed) throw new OperationRecoveryError('unavailable');
+      return result;
+    }
+  );
 }

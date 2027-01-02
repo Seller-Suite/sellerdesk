@@ -5,6 +5,7 @@ import {
   IDEMPOTENCY_KEY_PATTERN,
   catalogListQuerySchema,
   editProductMetadataInputSchema,
+  productMetadataReadinessQuerySchema,
   catalogVariantsQuerySchema,
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
@@ -29,7 +30,10 @@ import {
   ProductMetadataEditError,
 } from '../productManagement/editProductMetadata';
 import { catalogWritePolicy } from '../productManagement/policy';
-import { readProductMetadata } from '../productManagement/readProductMetadata';
+import {
+  readProductMetadata,
+  readProductMetadataReadiness,
+} from '../productManagement/readProductMetadata';
 import { adjustStockInputSchema, createProductInputSchema } from '../productManagement/schema';
 import type { ProductCreator, StockAdjuster } from '../productManagement/types';
 import { WORKSPACES_BASE_PATH } from '../workspaces/constants';
@@ -243,6 +247,28 @@ export function createProductRoutes({
       if (!result.page) return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, 'Product not found.');
       return c.json(result.page, 200);
     })
+    .get(
+      '/:productId/metadata/edit-readiness',
+      read,
+      zValidator('query', productMetadataReadinessQuerySchema, validate),
+      async (c) => {
+        const productId = z.uuid().safeParse(c.req.param('productId'));
+        if (!productId.success)
+          return jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Check the request.');
+        const result = await readOrRefusal(() =>
+          readProductMetadataReadiness(
+            db,
+            readActor(c),
+            productId.data,
+            c.req.valid('query'),
+            createEnabled && metadataEditEnabled
+          )
+        );
+        if (result.refusal !== undefined) return respondToCatalogRefusal(c, result.refusal);
+        if (!result.page) return jsonError(c, 404, API_ERROR_CODES.NOT_FOUND, 'Product not found.');
+        return c.json(result.page, 200);
+      }
+    )
     .patch(
       '/:productId/metadata',
       requirePermission('products.write'),

@@ -18,6 +18,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { within } from '@testing-library/react-native';
 import { useLayoutEffect, useState, type PropsWithChildren } from 'react';
 
+import { createConnectivityMonitor } from '@/providers/connectivity';
 import { WorkspaceProvider } from '@/shell/workspaceContext';
 import { WorkspaceSelectionHostProvider } from '@/shell/workspaceSelectionHost';
 import { createRootSessionProofFixture } from './rootSessionProofFixture';
@@ -299,6 +300,15 @@ export type SyntheticApi = ReturnType<typeof createSyntheticApi>;
 
 /** Lets a test change the member's workspace list, for example to revoke a permission while a screen is open. */
 export type SessionControls = { setWorkspaces: (next: readonly WorkspaceListItem[]) => void };
+
+/** A positive native connectivity fixture from the real monitor, not a default-online assumption.
+ * The accessibility callers own its start/stop lifetime; route admission remains real. */
+export function createAccessibilityNativeConnection() {
+  return createConnectivityMonitor({
+    fetch: async () => ({ isConnected: true, isServiceReachable: true }),
+    subscribe: () => () => undefined,
+  });
+}
 
 /** The real workspace provider, query client and typed transport that the app stack gives every workspace route. */
 export function createSessionHarness(

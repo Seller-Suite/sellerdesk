@@ -18,7 +18,7 @@ import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { useState, type ComponentType, type PropsWithChildren } from 'react';
-import { Dimensions, Pressable, Text } from 'react-native';
+import { AppState, Dimensions, Pressable, Text } from 'react-native';
 
 import InventoryRoute from '@/app/(workspace)/inventory';
 import OrdersRoute from '@/app/(workspace)/orders';
@@ -469,9 +469,11 @@ const sectionOrder = () =>
     .getAllByTestId(/^order-(actions|totals|payment|return|items|customer|state-summary)$/)
     .map((node) => String(node.props.testID));
 
+const appStateBefore = AppState.currentState;
 const windowBefore = Dimensions.get('window');
 const screenBefore = Dimensions.get('screen');
 beforeEach(() => {
+  AppState.currentState = 'active';
   jest.clearAllMocks();
   unexpectedRequests.length = 0;
   mockSessionId = 'TEST-ONLY session';
@@ -483,6 +485,7 @@ beforeEach(() => {
   transport = createApiClient('http://api.test', { fetch: fetchMock });
 });
 afterEach(() => {
+  AppState.currentState = appStateBefore;
   // The whole journey is read-only and every request was one a typed fixture serves.
   expect(requests().filter(({ method }) => method !== 'GET')).toEqual([]);
   expect(unexpectedRequests).toEqual([]);

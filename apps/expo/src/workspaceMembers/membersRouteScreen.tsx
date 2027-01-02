@@ -1,10 +1,17 @@
 import { useApiClient } from '@repo/api-client';
 import { Banner, Button, EmptyState, LoadingScreen, Screen } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 
-import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
+import { authClient } from '@/lib/authClient';
+import { isPrivateReadRefusal } from '@/providers/usePrivateReadVisit';
+import {
+  createTeamSelectionVisit,
+  newTeamVisitId,
+  useSettingsReadConnection,
+} from '@/settings/readAuthority';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
@@ -14,8 +21,10 @@ import type { MemberOpening } from './types';
 
 const unavailable = () => null;
 const noSubscription = () => () => undefined;
+const noGeneration = () => 0;
 
-/** Binds the actual team reader to the current root session, selection and verified member receipt. */
+/** Binds the actual read-only Team roster to root/selection, authoritative member, route focus,
+ * foreground and real native/browser connectivity. No write gate or policy is changed. */
 export function MembersRouteScreen() {
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
   const root = useRootSessionDispatch();
@@ -23,22 +32,57 @@ export function MembersRouteScreen() {
   const session = proof?.authority.kind === 'signed-in' ? proof.authority : null;
   const client = useApiClient();
   const cache = useQueryClient();
-  const [binding, setBinding] = useState({ client, revision: 0 });
-  const revision = binding.client === client ? binding.revision : binding.revision + 1;
-  if (binding.client !== client) setBinding({ client, revision });
   const receipt = useSyncExternalStore(
     selectionProof?.subscribe ?? noSubscription,
     selectionProof?.getSnapshot ?? unavailable,
     unavailable
   );
+  const { source, focus } = useSettingsReadConnection();
+  const connection = useMemo(
+    () => ({
+      subscribe: source.connection.subscribe,
+      getSnapshot: () => (root?.isCurrent(proof) === true ? source.connection.getSnapshot() : null),
+    }),
+    [root, proof, source]
+  );
+  const generation = useSyncExternalStore(
+    connection.subscribe,
+    connection.getSnapshot,
+    unavailable
+  );
+  const observer = useMemo(() => createTeamSelectionVisit(selectionProof), [selectionProof]);
+  const selectionVisit = useSyncExternalStore(
+    observer.subscribe,
+    observer.getSnapshot,
+    noGeneration
+  );
+  const [confirmedRootEpoch, setConfirmedRootEpoch] = useState<number | undefined>();
+  if (proof && proof.identityEpoch !== confirmedRootEpoch)
+    setConfirmedRootEpoch(proof.identityEpoch);
+  const rootEpoch = proof?.identityEpoch ?? confirmedRootEpoch;
+  // A semantic actor replacement retires the old visit even before the new member proof settles.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const scopeKey = useMemo(() => newTeamVisitId(), [client, rootEpoch, selectionVisit]);
   const workspaceId = selectedWorkspace?.id;
   const permissions = selectedWorkspace?.permissions;
   const fingerprint = permissions?.slice().sort().join(',');
   const mayView = Boolean(permissions?.includes(MEMBERS_VIEW_PERMISSION));
+  const renderedRootMatches = Boolean(proof?.access?.canUseWorkspace && session && root);
+  const rootReady = renderedRootMatches && root?.isCurrent(proof) === true;
+  const [, recheckRoot] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    let mounted = true;
+    if (renderedRootMatches && !rootReady)
+      queueMicrotask(() => {
+        if (mounted && root?.isCurrent(proof) === true) recheckRoot();
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [renderedRootMatches, rootReady, root, proof]);
   const settled = Boolean(
-    proof?.access?.canUseWorkspace &&
+    rootReady &&
     session &&
-    root &&
     isSelectionReady &&
     workspaceId &&
     selectionProof &&
@@ -48,14 +92,17 @@ export function MembersRouteScreen() {
     receipt.authority.sessionId === session.sessionId &&
     receipt.authority.client === client
   );
-  const visitId = useId();
-  // This read-only proof is available to members without any write capability; the existing gate
-  // flags are not used to decide whether someone can view the roster.
-  const capability = useWorkspaceWriteCapabilities({ enabled: settled && mayView, visitId });
+  const capability = useWorkspaceWriteCapabilities({
+    enabled: settled && mayView,
+    visitId: scopeKey,
+    connection,
+  });
   const member = capability.capability;
   const verified =
     settled &&
     mayView &&
+    focus !== null &&
+    generation !== null &&
     member !== null &&
     member.workspaceId === workspaceId &&
     member.permissions.slice().sort().join(',') === fingerprint;
@@ -66,70 +113,90 @@ export function MembersRouteScreen() {
       isCurrent: () =>
         root.isCurrent(proof) &&
         selectionProof.getSnapshot() === receipt &&
+        connection.getSnapshot() === generation &&
+        source.getFocus() === focus &&
         capability.isCurrent(member),
       subscribe: (notify) => {
-        const clearSelection = selectionProof.subscribe(notify);
-        const clearCache = cache.getQueryCache().subscribe(notify);
+        const stopSelection = selectionProof.subscribe(notify);
+        const stopConnection = connection.subscribe(notify);
+        const stopCache = cache.getQueryCache().subscribe((event) => {
+          // Query construction emits an unrelated 'added' during render; the
+          // exact live cache verifier guards imperative callbacks independently.
+          if (event.type === 'updated' || event.type === 'removed') notify();
+        });
+        const stopSession = authClient.$store?.atoms?.session?.listen(notify);
         return () => {
-          clearSelection();
-          clearCache();
+          stopSelection();
+          stopConnection();
+          stopCache();
+          stopSession?.();
         };
       },
-    };
-    // The returned capability object is the exact immutable attempt proof. Its captured verifier
-    // must not retarget to a subsequent read of the same member.
+    }; // Captured immutable capability response is the only proof.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [verified, member, root, proof, selectionProof, receipt, cache]);
-  const scopeKey =
-    opening && session && workspaceId
-      ? JSON.stringify([
-          session.userId,
-          session.sessionId,
-          proof?.identityEpoch,
-          revision,
-          workspaceId,
-          opening.memberId,
-          fingerprint,
-        ])
-      : null;
+  }, [
+    verified,
+    member,
+    root,
+    proof,
+    selectionProof,
+    receipt,
+    cache,
+    connection,
+    generation,
+    source,
+    focus,
+  ]);
   const [last, setLast] = useState<{ key: string; workspaceId: string } | null>(null);
-  if (scopeKey && workspaceId && last?.key !== scopeKey) setLast({ key: scopeKey, workspaceId });
-  // Keep the mounted uncertainty/refusal owner across a temporary same-auth proof gap. A
-  // different settled workspace/member/client gets a new key, never an old roster.
-  const bound = scopeKey && workspaceId ? { key: scopeKey, workspaceId } : last;
-  if (settled && !mayView) {
+  const candidate = settled && workspaceId ? { key: scopeKey, workspaceId } : null;
+  if (candidate && (last?.key !== candidate.key || last.workspaceId !== candidate.workspaceId))
+    setLast(candidate);
+  const bound = candidate ?? (last?.key === scopeKey ? last : null);
+  if (settled && !mayView)
     return (
       <Screen>
         <EmptyState description={MEMBERS_COPY.deniedDescription} title={MEMBERS_COPY.deniedTitle} />
       </Screen>
     );
-  }
   const retryProof = () => {
-    if (settled && root?.isCurrent(proof) && selectionProof?.getSnapshot() === receipt)
+    if (
+      settled &&
+      root?.isCurrent(proof) &&
+      selectionProof?.getSnapshot() === receipt &&
+      generation !== null &&
+      connection.getSnapshot() === generation
+    )
       void capability.refresh();
   };
   const authorityError =
-    settled && mayView && !opening && capability.error ? (
-      isPrivateReadRefusal(capability.error) ? (
+    settled && mayView && !opening ? (
+      generation === null ? (
         <Screen>
-          <EmptyState
-            description={MEMBERS_COPY.deniedDescription}
-            title={MEMBERS_COPY.deniedTitle}
-          />
+          <Banner tone="info">{MEMBERS_COPY.readUnavailable}</Banner>
         </Screen>
-      ) : (
-        <Screen>
-          <Banner tone="error">{MEMBERS_COPY.loadFailed}</Banner>
-          <Button label={MEMBERS_COPY.retry} onPress={retryProof} variant="secondary" />
-        </Screen>
-      )
+      ) : capability.error ? (
+        isPrivateReadRefusal(capability.error) ? (
+          <Screen>
+            <EmptyState
+              description={MEMBERS_COPY.deniedDescription}
+              title={MEMBERS_COPY.deniedTitle}
+            />
+          </Screen>
+        ) : (
+          <Screen>
+            <Banner tone="error">{MEMBERS_COPY.loadFailed}</Banner>
+            <Button label={MEMBERS_COPY.retry} onPress={retryProof} variant="secondary" />
+          </Screen>
+        )
+      ) : null
     ) : null;
   if (!bound || (workspaceId && workspaceId !== bound.workspaceId))
     return authorityError ?? <LoadingScreen />;
   return (
     <MembersScreen
       key={bound.key}
-      ready={Boolean(scopeKey && opening)}
+      ready={Boolean(opening)}
+      readOnly={Platform.OS !== 'web'}
       opening={opening}
       authorityError={authorityError}
       scopeKey={bound.key}

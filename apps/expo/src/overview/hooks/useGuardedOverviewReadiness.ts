@@ -96,7 +96,11 @@ export function useGuardedOverviewReadiness({
   }, [transport, opening, capability, enabled, cache, observerCache, retiredEpoch]);
   type Registration = { opening: NonNullable<typeof registration>; controller: AbortController };
   const live = useRef<Registration | null>(null);
-  const key = ['workspace-overview', scopeKey, mount, 'readiness', registration?.id ?? 0] as const;
+  // A disabled observer still creates a cache entry. Do not retain private scope metadata
+  // when the actual opening is unavailable, including transient root refresh or offline.
+  const key = registration
+    ? (['workspace-overview', scopeKey, mount, 'readiness', registration.id] as const)
+    : (['inactive-query', 'overview-readiness'] as const);
   function isCurrent(value: Registration | null) {
     return Boolean(
       value &&

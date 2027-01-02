@@ -1,16 +1,19 @@
 import { useApiClient } from '@repo/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 
 import { useRootSessionDispatch } from '@/auth/rootSessionDispatch';
 import { authClient } from '@/lib/authClient';
+import { useNativeConnectionProof } from '@/providers/queryProvider';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { WORKSPACES_QUERY_KEY } from '@/workspaces/constants';
 import type { CapabilityConnectionProof } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import { CustomerDirectoryFeaturesHost } from './customerDirectoryFeaturesHost';
 import { CustomerDirectoryScreen } from './customerDirectoryScreen';
+import { createCustomerNativeFeatureConnection } from './nativeFeatureConnection';
 import { createCustomerDirectoryReader } from './reader';
 import type { CustomerDirectoryScope, CustomerOrderNavigator } from './types';
 
@@ -52,6 +55,9 @@ function useRouteFocus() {
 /** Read-only feature mount is enabled only with the paired actual API/CORS integration. */
 export const CUSTOMER_DIRECTORY_FEATURES_READ_ENABLED: boolean = true;
 
+const unavailable = () => null;
+const noSubscription = () => () => undefined;
+
 type RouteProps = {
   featuresEnabled?: boolean;
   featureConnection?: CapabilityConnectionProof;
@@ -63,6 +69,20 @@ export function CustomerDirectoryRoute({
   featureConnection,
 }: RouteProps = {}) {
   const queryClient = useQueryClient();
+  const native = useNativeConnectionProof();
+  const nativeConnection = useMemo(
+    () => (Platform.OS !== 'web' && native ? createCustomerNativeFeatureConnection(native) : null),
+    [native]
+  );
+  const nativeGeneration = useSyncExternalStore(
+    nativeConnection?.subscribe ?? noSubscription,
+    nativeConnection?.getSnapshot ?? unavailable,
+    unavailable
+  );
+  // Preserve the existing native directory and its baseline tag projection when proof is absent.
+  // Only a positive read connection supplies the exact richer feature host; no write gate changes.
+  const readConnection =
+    featureConnection ?? (nativeGeneration !== null ? (nativeConnection ?? undefined) : undefined);
   const router = useRouter();
   const {
     focused: screenFocused,
@@ -141,7 +161,7 @@ export function CustomerDirectoryRoute({
       screenFocusGeneration={screenFocusGeneration}
       isScreenFocused={isScreenFocused}
       FeatureHost={featuresEnabled ? CustomerDirectoryFeaturesHost : undefined}
-      featureConnection={featureConnection}
+      featureConnection={readConnection}
     />
   );
 }

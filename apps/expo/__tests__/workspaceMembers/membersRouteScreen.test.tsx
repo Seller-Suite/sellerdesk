@@ -3,10 +3,11 @@ import { WorkspaceRole, type Permission } from '@repo/contracts';
 import { ThemeModeProvider } from '@repo/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { AccessibilityInfo, Dimensions } from 'react-native';
+import { AccessibilityInfo, AppState, Dimensions } from 'react-native';
 
 import { createWorkspaceSelectionProof } from '@/shell/selectionProof';
 import { createRootSessionProofFixture } from '../utils/rootSessionProofFixture';
+import { installFakeBrowser } from '../utils/fakeBrowser';
 
 import { MEMBER_MANAGEMENT_QUERY_KEY, MEMBERS_COPY } from '@/workspaceMembers/constants';
 import { MembersRouteScreen } from '@/workspaceMembers/membersRouteScreen';
@@ -34,6 +35,16 @@ afterEach(() => {
   clients.forEach((client) => client.clear());
   clients.clear();
 });
+// Existing mounted synthetic route tests explicitly supply a foreground/focused connection proof.
+const mockNativeConnection = { getSnapshot: () => 1, subscribe: () => () => undefined };
+jest.mock('@/providers/queryProvider', () => ({
+  ...jest.requireActual('@/providers/queryProvider'),
+  useNativeConnectionProof: () => mockNativeConnection,
+}));
+jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void | (() => void)) =>
+    jest.requireActual('react').useLayoutEffect(effect, [effect]),
+}));
 const mockPressHandlers = new Map<string, () => void>();
 let mockSession: TestSession;
 let mockSelection: TestSelection;
@@ -254,7 +265,22 @@ function retainedPress(label: string): () => void {
   return handler;
 }
 
+let browser: ReturnType<typeof installFakeBrowser> | undefined;
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+function goWeb() {
+  browser = installFakeBrowser();
+  Object.assign(document, { visibilityState: 'visible', hasFocus: () => true });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+}
+afterEach(() => {
+  browser?.restore();
+  browser = undefined;
+  if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+  else Reflect.deleteProperty(globalThis, 'navigator');
+});
+
 beforeEach(() => {
+  AppState.currentState = 'active';
   mockPressHandlers.clear();
   mockSelectionController = createWorkspaceSelectionProof();
   mockAtomListeners.clear();
@@ -289,7 +315,7 @@ describe('MembersRouteScreen', () => {
       [WORKSPACE_A]: () => Response.json({ ...rosterBody(WORKSPACE_A), currentMemberId: AGENT_ID }),
     });
     await renderRoute(fetchMock);
-    expect(await screen.findByText(MEMBERS_COPY.networkFailed)).toBeOnTheScreen();
+    expect(await screen.findByText(MEMBERS_COPY.deniedTitle)).toBeOnTheScreen();
     expect(screen.queryByText(/Synthetic/)).not.toBeOnTheScreen();
     expect(writes()).toHaveLength(0);
   });
@@ -653,12 +679,13 @@ describe('MembersRouteScreen', () => {
       });
       await renderRoute(fetchMock);
 
-      expect(await screen.findByText(MEMBERS_COPY.networkFailed)).toBeOnTheScreen();
+      expect(await screen.findByText(MEMBERS_COPY.deniedTitle)).toBeOnTheScreen();
       expect(screen.queryByText(/Synthetic/)).not.toBeOnTheScreen();
     });
   });
 
-  describe('retained confirm callbacks', () => {
+  describe('retained confirm callbacks on the existing browser route', () => {
+    beforeEach(goWeb);
     /** Opens the role-change confirmation and returns the confirm handler that render retained. */
     async function openConfirmation(
       afterFirstRead?: RosterAnswer,
@@ -957,14 +984,14 @@ describe('MembersRouteScreen accessibility and responsive behaviour (synthetic, 
     }
   );
 
-  it('says plainly that the team is empty instead of showing a blank list', async () => {
+  it('refuses a malformed empty roster without a current actor row', async () => {
     const { fetchMock } = createServer({
       [WORKSPACE_A]: () => Response.json({ ...rosterBody(WORKSPACE_A), members: [] }),
     });
     await renderRoute(fetchMock);
 
-    expect(await screen.findByText(MEMBERS_COPY.emptyTitle)).toBeOnTheScreen();
-    expect(screen.getByText(MEMBERS_COPY.emptyDescription)).toBeOnTheScreen();
+    expect(await screen.findByText(MEMBERS_COPY.deniedTitle)).toBeOnTheScreen();
+    expect(screen.queryByText(MEMBERS_COPY.emptyTitle)).not.toBeOnTheScreen();
     expect(screen.queryByText(MEMBERS_COPY.readOnlyHint)).not.toBeOnTheScreen();
     expect(screen.queryByText(MEMBERS_COPY.writesDisabledHint)).not.toBeOnTheScreen();
   });
@@ -1044,7 +1071,8 @@ describe('MembersRouteScreen accessibility and responsive behaviour (synthetic, 
     expect(screen.queryByRole('button')).not.toBeOnTheScreen();
   });
 
-  it('marks the result notice as a polite live region (prop only) after a change', async () => {
+  it('marks the result notice as a polite live region (prop only) after a browser change', async () => {
+    goWeb();
     const { fetchMock } = createServer(
       { [WORKSPACE_A]: () => Response.json(rosterBody(WORKSPACE_A)) },
       () =>

@@ -42,12 +42,13 @@ export function resolveChannelConnectionView(input: {
   hasWorkspace: boolean;
   canManage: boolean;
   isWebPlatform: boolean;
+  hasNativeReadConnection?: boolean;
   accessRefused: boolean;
   accessFailed: boolean;
 }): ChannelConnectionView {
   if (!input.sessionCoherent || !input.selectionReady || !input.hasWorkspace) return 'loading';
   if (!input.canManage || input.accessRefused) return 'noAccess';
-  if (!input.isWebPlatform) return 'unsupportedPlatform';
+  if (!input.isWebPlatform && !input.hasNativeReadConnection) return 'unsupportedPlatform';
   if (input.accessFailed) return 'accessUnconfirmed';
   return 'ready';
 }
