@@ -15,6 +15,11 @@ import { formatMinorAmount } from '../utils';
 
 import { KeyValueRow } from './keyValueRow';
 import { LedgerEntryForm } from './ledgerEntryForm';
+import {
+  RegisteredLedgerEntryForm,
+  RegisteredLedgerStatus,
+  type RegisteredLedger,
+} from './registeredLedgerEntryForm';
 import { PaymentHistoryPanel } from './paymentHistoryPanel';
 import { SectionCard } from './sectionCard';
 
@@ -23,7 +28,21 @@ export type PaymentCardProps = {
   target: OrderTarget;
   permissions: readonly Permission[];
   onHistoryAccessLost?: (error: ApiError) => void;
+  /** Explicit staged-only injection. Omitted by every production host. */
+  registeredLedger?: RegisteredLedger | null;
 };
+
+// A replacement controller may represent another root, actor or opening. Never retain its draft.
+const registeredLedgerKeys = new WeakMap<RegisteredLedger, number>();
+let nextRegisteredLedgerKey = 0;
+function ledgerKey(ledger: RegisteredLedger, orderId: string) {
+  let key = registeredLedgerKeys.get(ledger);
+  if (key === undefined) {
+    key = ++nextRegisteredLedgerKey;
+    registeredLedgerKeys.set(ledger, key);
+  }
+  return `${key}:${orderId}`;
+}
 
 /** Explains why a payment cannot be recorded now; the order state, not the role, decides the sentence. */
 function paymentUnavailableReason(order: OrderActionSubject): string {
@@ -36,7 +55,21 @@ function paymentUnavailableReason(order: OrderActionSubject): string {
  * The money position of the order (paid, refunded, net paid and remaining, per order only) with the
  * payment and refund forms. The payment summary comes from the server; nothing here is recalculated.
  */
-export function PaymentCard({ order, target, permissions, onHistoryAccessLost }: PaymentCardProps) {
+export function PaymentCard({
+  order,
+  target,
+  permissions,
+  onHistoryAccessLost,
+  registeredLedger: injectedLedger,
+}: PaymentCardProps) {
+  const registeredLedger =
+    injectedLedger &&
+    (injectedLedger.orderId !== target.orderId ||
+      order.id !== target.orderId ||
+      injectedLedger.userId !== target.userId ||
+      injectedLedger.workspaceId !== target.workspaceId)
+      ? null
+      : injectedLedger;
   const [history, setHistory] = useState({ visible: false, generation: 0 });
   const liveHistory = useRef(history);
   const showHistory = history.visible;
@@ -93,22 +126,53 @@ export function PaymentCard({ order, target, permissions, onHistoryAccessLost }:
           onAccessLost={onHistoryAccessLost}
         />
       ) : null}
-      <LedgerEntryForm
-        available={paymentAccess.available}
-        kind="payment"
-        limitMinor={payment.remainingMinor}
-        permitted={paymentAccess.permitted}
-        target={target}
-        unavailableReason={paymentUnavailableReason(order)}
-      />
-      <LedgerEntryForm
-        available={refundAccess.available}
-        kind="refund"
-        limitMinor={payment.netPaidMinor}
-        permitted={refundAccess.permitted}
-        target={target}
-        unavailableReason={LEDGER_FORM_STRINGS.refund.empty}
-      />
+      {registeredLedger === null ? (
+        <Text accessibilityRole="alert">Payment recovery is unavailable in this opening.</Text>
+      ) : registeredLedger ? (
+        <RegisteredLedgerStatus ledger={registeredLedger} orderId={target.orderId} />
+      ) : null}
+      {registeredLedger ? (
+        <RegisteredLedgerEntryForm
+          key={ledgerKey(registeredLedger, target.orderId) + ':payment'}
+          ledger={registeredLedger}
+          available={paymentAccess.available}
+          kind="payment"
+          limitMinor={payment.remainingMinor}
+          permitted={paymentAccess.permitted}
+          target={target}
+          unavailableReason={paymentUnavailableReason(order)}
+        />
+      ) : registeredLedger === undefined ? (
+        <LedgerEntryForm
+          available={paymentAccess.available}
+          kind="payment"
+          limitMinor={payment.remainingMinor}
+          permitted={paymentAccess.permitted}
+          target={target}
+          unavailableReason={paymentUnavailableReason(order)}
+        />
+      ) : null}
+      {registeredLedger ? (
+        <RegisteredLedgerEntryForm
+          key={ledgerKey(registeredLedger, target.orderId) + ':refund'}
+          ledger={registeredLedger}
+          available={refundAccess.available}
+          kind="refund"
+          limitMinor={payment.netPaidMinor}
+          permitted={refundAccess.permitted}
+          target={target}
+          unavailableReason={LEDGER_FORM_STRINGS.refund.empty}
+        />
+      ) : registeredLedger === undefined ? (
+        <LedgerEntryForm
+          available={refundAccess.available}
+          kind="refund"
+          limitMinor={payment.netPaidMinor}
+          permitted={refundAccess.permitted}
+          target={target}
+          unavailableReason={LEDGER_FORM_STRINGS.refund.empty}
+        />
+      ) : null}
     </SectionCard>
   );
 }
