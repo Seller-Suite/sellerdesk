@@ -41,3 +41,21 @@ export const returnPositionResponseSchema = z.strictObject({
 });
 
 export type ReturnPositionResponse = z.infer<typeof returnPositionResponseSchema>;
+
+// Actor-bound read at the actual order detail opening. Expected IDs are preconditions,
+// never authority; the response attests the server-accepted workspace/member/user.
+export const actorBoundReturnPositionRequestSchema = z.strictObject({
+  expectedMemberId: z.uuid().refine((value) => value === value.toLowerCase()),
+  expectedUserId: z.uuid().refine((value) => value === value.toLowerCase()),
+});
+
+export const actorBoundReturnPositionResponseSchema = z.strictObject({
+  workspaceId: z.uuid(),
+  memberId: z.uuid(),
+  userId: z.uuid(),
+  position: returnPositionResponseSchema,
+});
+
+export type ActorBoundReturnPositionResponse = z.infer<
+  typeof actorBoundReturnPositionResponseSchema
+>;

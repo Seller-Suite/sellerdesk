@@ -12,6 +12,7 @@ import { OrderStateSummary } from '../components/orderStateSummary';
 import { OrderTotalsCard } from '../components/orderTotalsCard';
 import { PaymentCard } from '../components/paymentCard';
 import { ReturnCard } from '../components/returnCard';
+import { ReadOnlyReturnPosition } from '../components/returnPositionReadOnly';
 import { ORDER_DETAIL_STRINGS } from '../constants';
 import { useOrderDetail, type OrderDetailReadProof } from '../hooks/useOrderDetail';
 import { useOrderDirectoryOpening } from '../hooks/ledgerRecovery';
@@ -32,6 +33,8 @@ export type OrderDetailScreenProps = {
    * API client agree should pass it; left off, the rest of the detail works and no stock record is read.
    */
   returnStockEnabled?: boolean;
+  /** Actual canonical read-only admission, independent of restock write gate. */
+  returnPositionReadOnly?: boolean;
   /** Read-only optional host slot, admitted only by the exact settled order detail opening. */
   invoiceDraft?: (proof: OrderDetailReadProof, refuse: (error: ApiError) => void) => ReactNode;
 };
@@ -67,6 +70,7 @@ function OrderDetailContent({
   onBack,
   onAccessLost,
   returnStockEnabled = false,
+  returnPositionReadOnly = false,
   invoiceDraft,
 }: OrderDetailScreenProps) {
   const target = {
@@ -127,7 +131,16 @@ function OrderDetailContent({
       onAccessLost={setHistoryRefusal}
       order={order}
       permissions={permissions}
-      stockRecordEnabled={returnStockEnabled}
+      stockRecordEnabled={returnPositionReadOnly ? false : returnStockEnabled}
+      readOnlyPosition={
+        returnPositionReadOnly &&
+        directoryOpening &&
+        detail.settledProof?.isCurrent() &&
+        !readError &&
+        order.returnStatus !== 'none' ? (
+          <ReadOnlyReturnPosition order={order} target={target} proof={detail.settledProof} />
+        ) : undefined
+      }
       target={target}
     />
   );

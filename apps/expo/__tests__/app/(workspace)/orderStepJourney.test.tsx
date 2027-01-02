@@ -77,7 +77,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 const WORKSPACE_A = uuid(1);
 const WORKSPACE_B = uuid(2);
 const ORDER_ID = uuid(11);
-const USER_ID = 'TEST-ONLY user';
+const USER_ID = uuid(91);
 const SESSION_ID = 'TEST-ONLY session';
 const WRITE_PERMISSIONS = ['orders.read', 'orders.create'];
 const READ_ONLY_PERMISSIONS = ['orders.read'];
@@ -220,6 +220,36 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     compatibleOrderDetailResponseSchema.parse({ order: orderBody() });
     return Response.json({ order: orderBody() });
   }
+  if (method === 'POST' && suffix === 'return-position/actor-bound') {
+    expect(JSON.parse(String(init?.body))).toEqual({
+      expectedMemberId: uuid(41),
+      expectedUserId: USER_ID,
+    });
+    const current = orderBody();
+    return Response.json(
+      {
+        workspaceId: WORKSPACE_A,
+        memberId: uuid(41),
+        userId: USER_ID,
+        position: {
+          orderId: ORDER_ID,
+          orderVersion: current.version,
+          status: current.status,
+          fulfilmentStatus: current.fulfilmentStatus,
+          returnStatus: current.returnStatus,
+          ledger: 'deducted',
+          restockOpen: current.returnStatus === 'received',
+          lines: current.items.map((item) => ({
+            orderItemId: item.lineId,
+            orderedQuantity: item.quantity,
+            deductedQuantity: item.quantity,
+            restockedQuantity: null,
+          })),
+        },
+      },
+      { headers: { 'cache-control': 'private, no-store' } }
+    );
+  }
   if (method === 'GET' && suffix === 'payment-history') {
     return Response.json({ items: [], nextCursor: null });
   }
@@ -250,7 +280,10 @@ function holdSteps() {
 const orderReads = () =>
   calls.filter((call) => call.method === 'GET' && call.path.endsWith(`/orders/${ORDER_ID}`));
 /** Every request the server received that is not a read. */
-const writes = () => calls.filter((call) => call.method !== 'GET');
+const writes = () =>
+  calls.filter(
+    (call) => call.method !== 'GET' && !call.path.endsWith('/return-position/actor-bound')
+  );
 /** The step suffix of each write, such as `pack` or `return/approve`. */
 const writePaths = () => writes().map((call) => call.path.split(`/orders/${ORDER_ID}/`)[1]);
 
@@ -382,11 +415,14 @@ describe.each([
 
     expect(writes()[0]?.body).toBe(JSON.stringify({ expectedVersion: 4 }));
     expect(screen.getByTestId('return-status')).toHaveTextContent(/received/i);
-    // The return stock record is hard-false here, so no restock button, position read or stock movement exists.
-    expect(screen.getByTestId('return-stock-not-available')).toBeOnTheScreen();
+    // Canonical actor-bound read is independent of the hard-false restock writer.
+    await screen.findByTestId('return-stock-read-only');
+    expect(
+      calls.filter((call) => call.path.endsWith('/return-position/actor-bound')).length
+    ).toBeGreaterThan(0);
     expect(screen.queryByTestId('restock-form')).toBeNull();
     const forbiddenPath =
-      /return\/restock|return-position|payments|refunds|stock|inventory|products|invoice/;
+      /return\/restock|return-position$|payments|refunds|stock|inventory|products|invoice/;
     expect(calls.filter((call) => forbiddenPath.test(call.path))).toEqual([]);
     expect(writes().every((call) => call.method === 'POST')).toBe(true);
   });

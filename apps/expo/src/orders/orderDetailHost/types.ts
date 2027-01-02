@@ -13,6 +13,7 @@ export type GuardedOrderDetailProps = {
   /** True only while the instance that owns this detail is mounted and its visit is current. */
   isLive: () => boolean;
   /** Embedded directory supplies root authority only for the independently guarded invoice read. */
+  returnPositionReadOnly?: boolean;
   invoiceAuthority?: {
     client: ApiClient;
     memberId: string;

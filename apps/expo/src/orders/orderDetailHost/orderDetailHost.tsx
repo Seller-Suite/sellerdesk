@@ -49,13 +49,14 @@ import { createDirectOrderRouteLease } from './directRouteLease';
  * The one canonical host of the order detail, for the deep link and the landing embed alike. Its back and
  * access-lost callbacks do nothing once the detail or its owner is retired, so a handler a retired instance
  * retained can neither navigate nor refresh. It is the only place that decides `returnStockEnabled`, and it passes
- * the hard-false RETURN_STOCK_ENABLED, so neither path reads a return position or restocks.
+ * the hard-false RETURN_STOCK_ENABLED. The canonical host separately admits an actor-bound read-only return position.
  */
 export function GuardedOrderDetail({
   scope,
   orderId,
   isLive,
   invoiceAuthority,
+  returnPositionReadOnly,
   onBack,
   onAccessLost,
 }: GuardedOrderDetailProps) {
@@ -103,6 +104,7 @@ export function GuardedOrderDetail({
       onBack={goBack}
       orderId={orderId}
       returnStockEnabled={RETURN_STOCK_ENABLED}
+      returnPositionReadOnly={returnPositionReadOnly}
       workspace={scope}
     />
   );
@@ -159,6 +161,7 @@ export function CanonicalOrderDetail({
           orderId={orderId}
           isLive={directoryCurrent}
           invoiceAuthority={{ client: rootClient, memberId, sameVisit: stableSameVisit }}
+          returnPositionReadOnly
           onAccessLost={onAccessLost}
           onBack={onBack}
         />

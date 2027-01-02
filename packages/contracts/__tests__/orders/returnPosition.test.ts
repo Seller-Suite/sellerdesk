@@ -1,5 +1,7 @@
 import {
   ORDER_RETURN_STATUSES,
+  actorBoundReturnPositionRequestSchema,
+  actorBoundReturnPositionResponseSchema,
   RETURN_POSITION_LEDGER_STATES,
   returnPositionLineSchema,
   returnPositionResponseSchema,
@@ -69,5 +71,30 @@ describe('returnPositionLineSchema', () => {
     ['a variant id', { ...line, variantId: LINE_ID }],
   ])('rejects %s', (_label, body) => {
     expect(returnPositionLineSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('actor-bound return read contract', () => {
+  const request = { expectedMemberId: ORDER_ID, expectedUserId: LINE_ID };
+  const response = { workspaceId: LINE_ID, memberId: ORDER_ID, userId: LINE_ID, position };
+  it('accepts exact canonical expected actor IDs and an actor envelope', () => {
+    expect(actorBoundReturnPositionRequestSchema.parse(request)).toEqual(request);
+    expect(actorBoundReturnPositionResponseSchema.parse(response)).toEqual(response);
+  });
+  it.each([
+    { ...request, expectedMemberId: ORDER_ID.toUpperCase() },
+    { ...request, expectedUserId: LINE_ID.toUpperCase() },
+    { ...request, expectedUserId: undefined },
+    { ...request, data: 'PRIVATE' },
+  ])('rejects noncanonical or excessive actor request', (body) => {
+    expect(actorBoundReturnPositionRequestSchema.safeParse(body).success).toBe(false);
+  });
+  it.each([
+    { ...response, memberId: 'invalid' },
+    { ...response, userId: undefined },
+    { ...response, position: { ...position, onHand: 9 } },
+    { ...response, payment: 100 },
+  ])('rejects incomplete or excessive actor response', (body) => {
+    expect(actorBoundReturnPositionResponseSchema.safeParse(body).success).toBe(false);
   });
 });
