@@ -229,8 +229,16 @@ describe('InboxReadinessScreen', () => {
       );
       expect(screen.getByLabelText('By source, WhatsApp: 12')).toBeTruthy();
       await fireEvent.press(screen.getByText(READINESS_STRINGS.refreshLabel));
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+      // The loader can start before TanStack's batched observer notification commits.
+      // Wait for the actual busy render while the second promise is STILL held.
+      await waitFor(() => {
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(
+          screen.getByRole('button', { name: READINESS_STRINGS.refreshLabel }).props
+            .accessibilityState.busy
+        ).toBe(true);
+        expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+      });
       await view.rerender({ online: false });
       expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
       await view.rerender({ online: true, connectionEpoch: 1 });
