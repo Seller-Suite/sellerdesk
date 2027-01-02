@@ -1,7 +1,7 @@
 import type { ApiError } from '@repo/api-client';
 import { Box, Button, Text } from '@repo/ui';
 import type { Permission } from '@repo/contracts';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { OrderTarget } from '../api/orderRequests';
 import {
@@ -37,7 +37,16 @@ function paymentUnavailableReason(order: OrderActionSubject): string {
  * payment and refund forms. The payment summary comes from the server; nothing here is recalculated.
  */
 export function PaymentCard({ order, target, permissions, onHistoryAccessLost }: PaymentCardProps) {
-  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState({ visible: false, generation: 0 });
+  const liveHistory = useRef(history);
+  const showHistory = history.visible;
+  function toggleHistory() {
+    // Closing retires the exact child callback and credentials before React unmounts it.
+    if (liveHistory.current !== history) return;
+    const next = { visible: !history.visible, generation: history.generation + 1 };
+    liveHistory.current = next;
+    setHistory(next);
+  }
   const { payment } = order;
   const paymentAccess = getLedgerEntryAvailability(order, 'payment', permissions);
   const refundAccess = getLedgerEntryAvailability(order, 'refund', permissions);
@@ -74,10 +83,15 @@ export function PaymentCard({ order, target, permissions, onHistoryAccessLost }:
         label={showHistory ? PAYMENT_HISTORY_STRINGS.hide : PAYMENT_HISTORY_STRINGS.show}
         variant="secondary"
         size="sm"
-        onPress={() => setShowHistory((visible) => !visible)}
+        onPress={toggleHistory}
       />
       {showHistory ? (
-        <PaymentHistoryPanel target={target} onAccessLost={onHistoryAccessLost} />
+        <PaymentHistoryPanel
+          key={history.generation}
+          target={target}
+          isPanelCurrent={() => liveHistory.current === history && history.visible}
+          onAccessLost={onHistoryAccessLost}
+        />
       ) : null}
       <LedgerEntryForm
         available={paymentAccess.available}
