@@ -161,3 +161,5 @@ export * from './operationRecovery';
 export * from './actorBoundTemplatePreview';
 
 export * from './inboxLinkedCustomer';
+
+export * from './registeredWriter';
