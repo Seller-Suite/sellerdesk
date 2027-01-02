@@ -165,6 +165,106 @@ describe('InboxReadinessScreen', () => {
     });
   });
 
+  describe('receipt breakdown', () => {
+    it('discloses exact closed categories and real zero counts without another read or provider claims', async () => {
+      const base = buildUnhealthy();
+      const load = jest.fn(async () => ({
+        ...base,
+        receipts: {
+          ...base.receipts,
+          bySource: { whatsapp: 4, instagram: 3 },
+          byEventType: { inbound_message: 4, echo_message: 1, message_status: 2 },
+          failedByError: { ...base.receipts.failedByError, identity_held: 1 },
+          deadByError: { ...base.receipts.deadByError, status_held: 1, other: 1 },
+        },
+      }));
+      await mount({ load });
+      expect(await screen.findByText(READINESS_STRINGS.breakdownScope)).toBeTruthy();
+      expect(screen.queryByTestId('receipt-breakdown-details')).toBeNull();
+      const show = screen.getByRole('button', { name: READINESS_STRINGS.breakdownShow });
+      expect(show.props.accessibilityState.expanded).toBe(false);
+      await fireEvent.press(show);
+      expect(
+        screen.getByRole('button', { name: READINESS_STRINGS.breakdownHide }).props
+          .accessibilityState.expanded
+      ).toBe(true);
+      expect(screen.getByLabelText('By source, WhatsApp: 4')).toBeTruthy();
+      expect(screen.getByLabelText('By source, Instagram: 3')).toBeTruthy();
+      expect(screen.getByLabelText('By event type, Customer message: 4')).toBeTruthy();
+      expect(screen.getByLabelText('By event type, Message sent from the phone: 1')).toBeTruthy();
+      expect(screen.getByLabelText('By event type, Delivery update: 2')).toBeTruthy();
+      expect(
+        screen.getByLabelText('Retrying by recorded reason, Waiting for customer identity: 1')
+      ).toBeTruthy();
+      expect(
+        screen.getByLabelText('Retrying by recorded reason, Processing lease expired: 0')
+      ).toBeTruthy();
+      expect(
+        screen.getByLabelText('Parked by recorded reason, Waiting for message match: 1')
+      ).toBeTruthy();
+      expect(
+        screen.getByLabelText('Parked by recorded reason, Other recorded reason: 1')
+      ).toBeTruthy();
+      expect(screen.getAllByTestId(/^receipt-breakdown-(source|event|retry|parked)-/)).toHaveLength(
+        15
+      );
+      expect(screen.getByText(READINESS_STRINGS.breakdownZero)).toBeTruthy();
+      expect(load).toHaveBeenCalledTimes(1);
+      await fireEvent.press(screen.getByRole('button', { name: READINESS_STRINGS.breakdownHide }));
+      expect(screen.queryByTestId('receipt-breakdown-details')).toBeNull();
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides expanded counts while a fresh read is held, discards them on scope loss, and requires fresh disclosure', async () => {
+      const held = deferred<ReceiptHealth>();
+      const next = deferred<ReceiptHealth>();
+      const load = jest
+        .fn<Promise<ReceiptHealth>, []>()
+        .mockResolvedValueOnce(buildHealth())
+        .mockReturnValueOnce(held.promise)
+        .mockReturnValueOnce(next.promise);
+      const view = await mount({ load });
+      await fireEvent.press(
+        await screen.findByRole('button', { name: READINESS_STRINGS.breakdownShow })
+      );
+      expect(screen.getByLabelText('By source, WhatsApp: 12')).toBeTruthy();
+      await fireEvent.press(screen.getByText(READINESS_STRINGS.refreshLabel));
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+      await view.rerender({ online: false });
+      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+      await view.rerender({ online: true, connectionEpoch: 1 });
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+      await act(async () => held.resolve(buildUnhealthy()));
+      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+      await act(async () => next.resolve(buildHealth()));
+      await fireEvent.press(
+        await screen.findByRole('button', { name: READINESS_STRINGS.breakdownShow })
+      );
+      expect(screen.getByLabelText('By source, WhatsApp: 12')).toBeTruthy();
+      expect(load).toHaveBeenCalledTimes(3);
+      await view.rerender({ available: false });
+      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+    });
+
+    it('does not expose the breakdown after a malformed count or access refusal', async () => {
+      const base = buildHealth();
+      const load = jest
+        .fn<Promise<ReceiptHealth>, []>()
+        .mockResolvedValueOnce({
+          ...base,
+          receipts: { ...base.receipts, bySource: { whatsapp: -1, instagram: 0 } },
+        })
+        .mockRejectedValueOnce(refusal());
+      await mount({ load });
+      expect(await screen.findByText(READINESS_STRINGS.unknownBody)).toBeTruthy();
+      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+      await fireEvent.press(screen.getByText(READINESS_STRINGS.retryLabel));
+      expect(await screen.findByText(READINESS_STRINGS.forbiddenTitle)).toBeTruthy();
+      expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
+    });
+  });
+
   describe('readiness and permission gates', () => {
     it('reads nothing until the app session and workspace are ready, then reads once', async () => {
       const load = jest.fn(async () => buildHealth());

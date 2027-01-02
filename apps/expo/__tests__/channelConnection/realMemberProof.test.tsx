@@ -118,9 +118,9 @@ function health(workspaceId = WORKSPACE): ReceiptHealth {
     overall: 'local_checks_passed',
     providerVerification: 'unverified',
     receipts: {
-      byStatus: { pending: 0, processing: 0, done: 0, failed: 0, dead: 0 },
-      byEventType: { inbound_message: 0, echo_message: 0, message_status: 0 },
-      bySource: { whatsapp: 0, instagram: 0 },
+      byStatus: { pending: 0, processing: 0, done: 6, failed: 0, dead: 0 },
+      byEventType: { inbound_message: 3, echo_message: 1, message_status: 2 },
+      bySource: { whatsapp: 4, instagram: 2 },
       failedByError: NO_CODES,
       deadByError: NO_CODES,
       oldestUnfinishedAgeSeconds: null,
@@ -306,6 +306,10 @@ describe('ChannelConnectionHost with the real member proof', () => {
     const { Wrapper, queryClient } = mount({ withSelectionHost: true });
     await render(<ChannelConnectionHost />, { wrapper: Wrapper });
     expect(await screen.findByText('Local checks passed', {}, { timeout: 5000 })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show receipt breakdown' }));
+    expect(screen.getByLabelText('By source, WhatsApp: 4')).toBeOnTheScreen();
+    expect(screen.getByLabelText('By source, Instagram: 2')).toBeOnTheScreen();
+    expect(screen.getByLabelText('By event type, Delivery update: 2')).toBeOnTheScreen();
     expect(paths().filter((path) => path.endsWith('/write-capabilities'))).toHaveLength(1);
     expect(paths().filter((path) => path.endsWith('/inbox/setup/actor-bound'))).toHaveLength(1);
     expect(paths().some((path) => path.includes('/channels/'))).toBe(false);
@@ -429,6 +433,11 @@ it.each(['ios', 'android'] as const)(
     expect(screen.getByTestId('readiness-provider-note')).toHaveTextContent(/Meta is not verified/);
     expect(screen.queryByTestId('channel-synthetic-slots')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show receipt breakdown' }));
+    expect(screen.getByLabelText('By source, WhatsApp: 4')).toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Retrying by recorded reason, Processing lease expired: 0')
+    ).toBeOnTheScreen();
     expect(readinessCalls()).toHaveLength(1);
     const [url, init] = readinessCalls()[0]!;
     expect(new URL(String(url)).pathname).toBe(
@@ -517,6 +526,8 @@ it('retires a native held readiness credential and old refresh across physical o
   const { Wrapper, queryClient } = mount({ withSelectionHost: true });
   await render(<ChannelsRoute />, { wrapper: Wrapper });
   await screen.findByText('Local checks passed');
+  await fireEvent.press(screen.getByRole('button', { name: 'Show receipt breakdown' }));
+  expect(screen.getByLabelText('By source, WhatsApp: 4')).toBeOnTheScreen();
   const old = mockRetainedRefresh;
   expect(old).toBeDefined();
   let release!: (cookie: string) => void;
@@ -526,6 +537,7 @@ it('retires a native held readiness credential and old refresh across physical o
     });
   await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
   await waitFor(() => expect(release).toBeDefined());
+  expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
   await act(async () => {
     publishNetwork({ isConnected: false, isServiceReachable: false });
     release('session=retired');
@@ -534,10 +546,13 @@ it('retires a native held readiness credential and old refresh across physical o
     await Promise.resolve();
   });
   expect(screen.queryByText('Local checks passed')).toBeNull();
+  expect(screen.queryByTestId('receipt-breakdown')).toBeNull();
   expect(readinessCalls()).toHaveLength(1);
   nativeCookie = async () => 'session=fresh';
   await act(async () => publishNetwork({ isConnected: true, isServiceReachable: true }));
   await screen.findByText('Local checks passed');
+  expect(screen.getByRole('button', { name: 'Show receipt breakdown' })).toBeOnTheScreen();
+  expect(screen.queryByTestId('receipt-breakdown-details')).toBeNull();
   await act(async () => old!());
   expect(readinessCalls()).toHaveLength(2);
   expect(
