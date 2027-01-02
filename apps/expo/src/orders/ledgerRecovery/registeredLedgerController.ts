@@ -2,6 +2,7 @@ import {
   operationRecoveryResponseSchema,
   recordLedgerEntryInputSchema,
   type OperationRecoveryToken,
+  type OperationRecoveryResponse,
   type RecordLedgerEntryInput,
 } from '@repo/contracts';
 
@@ -67,17 +68,25 @@ export function createRegisteredLedgerController({
   port,
   canResolveKind,
   canDispatchKind,
+  beginFreshDispatch,
   crypto = globalThis.crypto,
 }: {
   opening: RecoveryOpening;
   orderId: string;
   /** Required shared root/device guard, preserving an observed missing pair across openings. */
   createStore: (
-    reader: RecoveryReceiptReader
+    reader: RecoveryReceiptReader,
+    validateReceipt: (
+      scope: RecoveryOpening,
+      token: OperationRecoveryToken,
+      receipt: OperationRecoveryResponse
+    ) => boolean
   ) => ReturnType<typeof createDeviceRecoveryStore> | null;
   port: RegisteredLedgerPort;
   canResolveKind: (kind: Kind) => boolean;
   canDispatchKind: (kind: Kind) => boolean;
+  /** Staged actual hook admission, once inside the synchronous submit claim, before reservation. */
+  beginFreshDispatch?: (kind: Kind) => Promise<boolean>;
   crypto?: Pick<Crypto, 'getRandomValues' | 'subtle'>;
 }) {
   const owner = Object.freeze({ ...opening });
@@ -155,17 +164,28 @@ export function createRegisteredLedgerController({
       current(kind)
     );
   }
-  const readReceipt: RecoveryReceiptReader = async (_scope, token) => {
+  // A shared root adapter already reads the authenticated receipt once inside its guarded CAS.
+  // Validate the exact attestation there without nesting another status request or store read.
+  const validateReceipt = (
+    scope: RecoveryOpening,
+    token: OperationRecoveryToken,
+    result: unknown
+  ) => {
+    if (!flight || !current(expectedKind) || !scope.isCurrent()) return false;
+    const receipt = exact(result, token, expectedKind);
+    if (!receipt || !ledgerKind(receipt.kind)) return false;
+    expectedKind = receipt.kind;
+    return true;
+  };
+  const readReceipt: RecoveryReceiptReader = async (scope, token) => {
     if (!flight || !current(expectedKind)) throw new Error('Retired ledger opening.');
     const result = await port.status(call(token, flight.signal, expectedKind));
-    const receipt = exact(result, token, expectedKind);
-    if (!receipt || !ledgerKind(receipt.kind)) throw new Error('Unconfirmed ledger receipt.');
-    expectedKind = receipt.kind;
-    return receipt;
+    if (!validateReceipt(scope, token, result)) throw new Error('Unconfirmed ledger receipt.');
+    return result;
   };
   const store = (() => {
     try {
-      return createStore(readReceipt);
+      return createStore(readReceipt, validateReceipt);
     } catch {
       return null;
     }
@@ -254,6 +274,8 @@ export function createRegisteredLedgerController({
     if (!dispatchCurrent(kind)) return;
     return run(async (signal) => {
       if (!store) return 'blocked';
+      if (beginFreshDispatch && !(await beginFreshDispatch(kind))) return 'blocked';
+      if (!dispatchCurrent(kind) || signal.aborted) return 'blocked';
       if (!crypto?.subtle || typeof crypto.getRandomValues !== 'function') return 'blocked';
       const bytes = new Uint8Array(
         await crypto.subtle.digest(
