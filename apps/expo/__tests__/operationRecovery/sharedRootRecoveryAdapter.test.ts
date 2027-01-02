@@ -138,6 +138,8 @@ function setup() {
     getSessionUser,
     findMembership,
     enabled: true,
+    // Only these five synthetic registered writer kinds are enabled in this fixture.
+    isPrepareKindEnabled: (kind) => commands.some((command) => command.kind === kind),
     prepareOperation: prepareService,
     readOperationStatus: async (_db, _actor, pair) => reply(pair),
     fenceOperation: fenceService,
