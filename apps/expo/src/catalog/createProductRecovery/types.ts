@@ -1,4 +1,4 @@
-import type { ApiClient, CreateProductOutcome } from '@repo/api-client';
+import type { ApiClient } from '@repo/api-client';
 import type { OperationRecoveryKind, OperationRecoveryToken } from '@repo/contracts';
 
 import type { SubmissionContext } from '../createProductSubmission/types';
@@ -33,7 +33,7 @@ export type ProductRecoveryPort = Readonly<{
   prepare: (call: ProductRecoveryCall) => Promise<unknown>;
   status: (call: ProductRecoveryCall) => Promise<unknown>;
   fence: (call: ProductRecoveryCall) => Promise<unknown>;
-  create: (call: ProductRecoveryCall & { payload: string }) => Promise<CreateProductOutcome>;
+  create: (call: ProductRecoveryCall & { payload: string }) => Promise<unknown>;
 }>;
 
 /** Builds the port for the current authenticated client; null while no typed transport exists, which fails closed. */
@@ -45,10 +45,11 @@ export type CreateProductRecoveryPort = (
 export type RecoverableContext = SubmissionContext & {
   memberId: string;
   isRecoveryCurrent?: () => boolean;
+  recoveryOnly?: boolean;
 };
 
 export type RecoverableSubmitResult =
-  | { status: 'confirmed'; outcome: CreateProductOutcome }
+  | { status: 'confirmed' }
   | {
       status:
         | 'inactive'

@@ -83,6 +83,7 @@ const backend = createMemoryBackend();
 /** One coordinator over the shared device slot; a fresh one simulates an app restart. */
 function newOwner() {
   return createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => true,
     createStore: double.storeOver(backend),
     createPort: double.createPort,
   });
@@ -140,6 +141,7 @@ it('keeps an unconfirmed request pending until the server fences it, after a con
   const fresh = createProductRecoveryDouble();
   const slot = createMemoryBackend();
   mockOwner = createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => true,
     createStore: fresh.storeOver(slot),
     createPort: fresh.createPort,
   });
@@ -167,6 +169,7 @@ it('stays unavailable, and reserves nothing, while no typed recovery transport i
   const unwired = createProductRecoveryDouble();
   const slot = createMemoryBackend();
   mockOwner = createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => true,
     createStore: unwired.storeOver(slot),
     createPort: () => null,
   });

@@ -31,6 +31,8 @@ type Dependencies = {
   /** Builds the one device slot over the supplied authoritative status reader; null when unsupported. */
   createStore: (readReceipt: RecoveryReceiptReader) => DeviceStore | null;
   createPort: CreateProductRecoveryPort;
+  /** Explicit staged admission, independent of legacy write capability. Default off. */
+  isRegisteredDispatchCurrent?: (context: RecoverableContext) => boolean;
   hashRequest?: typeof hashProductCreateRequest;
   createToken?: typeof createSecureRecoveryToken;
 };
@@ -58,6 +60,26 @@ function sameToken(
   return receipt.operationId === token.operationId && receipt.fingerprint === token.fingerprint;
 }
 
+/** No legacy product result or replay is accepted as the registered dispatch acknowledgement. */
+function isExactDispatchAcknowledgement(
+  raw: unknown,
+  scope: Scope,
+  token: OperationRecoveryToken
+): boolean {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
+  const value = raw as Record<string, unknown>;
+  return (
+    Object.keys(value).sort().join(',') ===
+      'ack,fingerprint,kind,memberId,operationId,workspaceId' &&
+    value.ack === 'dispatched' &&
+    value.operationId === token.operationId &&
+    value.fingerprint === token.fingerprint &&
+    value.kind === PRODUCT_RECOVERY_KIND &&
+    value.memberId === scope.context.memberId &&
+    value.workspaceId === scope.context.workspaceId
+  );
+}
+
 /**
  * One owner across form opens. Only an encrypted operation id and fingerprint pair is kept on the device;
  * the request body lives in memory for the open that typed it. A slot that is occupied, unreadable or whose
@@ -68,6 +90,7 @@ function sameToken(
 export function createRecoverableProductSubmission({
   createStore,
   createPort,
+  isRegisteredDispatchCurrent = () => false,
   hashRequest = hashProductCreateRequest,
   createToken = createSecureRecoveryToken,
 }: Dependencies) {
@@ -84,13 +107,25 @@ export function createRecoverableProductSubmission({
   >();
   // A positive registered response is only an in-memory consistency check, never persisted.
   const successfulResponses = new Set<string>();
-  // Pairs this runtime reserved whose registration the server never confirmed, so no body was ever sent.
-  const unregistered = new Map<string, { userId: string; memberId: string; workspaceId: string }>();
   const openings = new WeakMap<RecoveryOpening, Scope>();
 
   function isLive(scope: Scope) {
     try {
       return current === scope && scope.context.isRecoveryCurrent?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function canDispatch(scope: Scope, signal?: AbortSignal) {
+    try {
+      return (
+        isLive(scope) &&
+        scope.context.writeEnabled &&
+        !scope.context.recoveryOnly &&
+        isRegisteredDispatchCurrent(scope.context) === true &&
+        (!signal || (flight?.signal === signal && !signal.aborted))
+      );
     } catch {
       return false;
     }
@@ -117,7 +152,8 @@ export function createRecoverableProductSubmission({
   function callFor(
     scope: Scope,
     token: OperationRecoveryToken,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    writing = false
   ): ProductRecoveryCall {
     return Object.freeze({
       userId: scope.context.userId,
@@ -127,7 +163,7 @@ export function createRecoverableProductSubmission({
       kind: PRODUCT_RECOVERY_KIND,
       token: Object.freeze({ ...token }),
       signal,
-      isCurrent: () => isLive(scope) && !signal?.aborted,
+      isCurrent: () => (writing ? canDispatch(scope, signal) : isLive(scope) && !signal?.aborted),
     });
   }
 
@@ -179,7 +215,6 @@ export function createRecoverableProductSubmission({
       const key = pairKey(token);
       const originatingOpen = originatingOpens.get(key)?.openId;
       originatingOpens.delete(key);
-      unregistered.delete(key);
       successfulResponses.delete(key);
       if (scope.recoveryToken && sameToken(scope.recoveryToken, token))
         scope.recoveryToken = undefined;
@@ -222,33 +257,8 @@ export function createRecoverableProductSubmission({
     return isLive(scope) && slot.status === 'pending' && sameToken(slot.token, token);
   }
 
-  // A pair this runtime reserved but the server never registered has no body behind it. Register it exactly,
-  // fence it, and clear the slot only on the server's terminal answer. Any other pair stays blocked.
-  async function releaseUnregistered(scope: Scope, token: OperationRecoveryToken) {
-    if (!(await isSlotCurrent(scope, token)) || !isLive(scope)) return;
-    const owner = unregistered.get(pairKey(token));
-    if (
-      !owner ||
-      owner.userId !== scope.context.userId ||
-      owner.memberId !== scope.context.memberId ||
-      owner.workspaceId !== scope.context.workspaceId
-    )
-      return;
-    try {
-      const receipt = await scope.port.prepare(callFor(scope, token));
-      if (!isLive(scope) || !isExactPending(receipt, scope, token)) return;
-      if (!(await isSlotCurrent(scope, token))) return;
-      if (!isLive(scope)) return;
-      await scope.port.fence(callFor(scope, token));
-    } catch {
-      return;
-    }
-    return resolveExact(scope, token);
-  }
-
-  // The global slot may belong to an unrelated operation. Never fence unknown or wrong-kind
-  // pairs: obtain the exact product/member/workspace pending echo first, or use explicit cancel
-  // to prepare only a pair this runtime itself reserved for the same actor.
+  // The global slot may belong to an unrelated operation. Unknown stays blocked:
+  // recovery never prepares a restored or occupied pair, even if it was reserved locally.
   async function discard(scope: Scope): Promise<RecoverableResolveResult> {
     if (!store || !isLive(scope)) return { status: 'unavailable' };
     const slot = await store.readPending(scope.opening);
@@ -264,9 +274,7 @@ export function createRecoverableProductSubmission({
         await scope.port.status(callFor(scope, slot.token))
       );
       if (!isLive(scope) || !sameToken(receipt, slot.token)) return { status: 'unavailable' };
-      if (receipt.status === 'unknown') {
-        return (await releaseUnregistered(scope, slot.token)) ?? { status: 'unknown' };
-      }
+      if (receipt.status === 'unknown') return { status: 'unknown' };
       if (
         receipt.kind !== PRODUCT_RECOVERY_KIND ||
         receipt.workspaceId !== scope.context.workspaceId ||
@@ -274,6 +282,7 @@ export function createRecoverableProductSubmission({
       )
         return { status: 'unavailable' };
       if (isExactPending(receipt, scope, slot.token)) {
+        if (successfulResponses.has(pairKey(slot.token))) return { status: 'pending' };
         if (!(await isSlotCurrent(scope, slot.token)) || !isLive(scope))
           return { status: 'unavailable' };
         await scope.port.fence(callFor(scope, slot.token));
@@ -287,7 +296,7 @@ export function createRecoverableProductSubmission({
   // Validate, register, then write once under one freshly generated pair.
   async function submit(scope: Scope, input: unknown): Promise<RecoverableSubmitResult> {
     if (!isLive(scope)) return { status: 'inactive' };
-    if (!store) return { status: 'unavailable' };
+    if (!store || !canDispatch(scope)) return { status: 'unavailable' };
     if (scope.state !== 'ready') return { status: scope.state };
     if (busy || flight) return { status: 'busy' };
     busy = true;
@@ -297,7 +306,7 @@ export function createRecoverableProductSubmission({
       const payload = validatedPayload(input as never);
       if (!payload) return { status: 'invalid' };
       const slot = await store.readPending(scope.opening);
-      if (!isLive(scope)) return { status: 'inactive' };
+      if (!canDispatch(scope, controller.signal)) return { status: 'inactive' };
       if (slot.status === 'blocked') return { status: 'unavailable' };
       if (slot.status === 'pending') {
         if (!scope.recoveryToken) scope.recoveryToken = slot.token;
@@ -312,25 +321,27 @@ export function createRecoverableProductSubmission({
       } catch {
         return { status: 'unavailable' };
       }
-      if (!isLive(scope)) return { status: 'inactive' };
-      const reserved = await store.reserve(scope.opening, token);
-      if (!isLive(scope)) return { status: 'inactive' };
+      if (!canDispatch(scope, controller.signal)) return { status: 'inactive' };
+      const reserved = await store.reserve(
+        { ...scope.opening, isCurrent: () => canDispatch(scope, controller.signal) },
+        token
+      );
+      if (reserved.status === 'blocked' || reserved.status === 'reserved') {
+        // A failed/retired persistence call can still have written the OS slot. Pin the
+        // attempted pair before checking liveness so a same-open remount cannot start again.
+        scope.recoveryToken = token;
+        originatingOpens.set(pairKey(token), {
+          openId: scope.context.openId,
+          token: Object.freeze({ ...token }),
+        });
+      }
+      if (!canDispatch(scope, controller.signal)) return { status: 'inactive' };
       if (reserved.status === 'blocked') return { status: 'unavailable' };
       if (reserved.status === 'occupied') {
         const occupied = await store.readPending(scope.opening);
         if (isLive(scope) && occupied.status === 'pending') scope.recoveryToken = occupied.token;
         return { status: 'reconcile' };
       }
-      scope.recoveryToken = token;
-      originatingOpens.set(pairKey(token), {
-        openId: scope.context.openId,
-        token: Object.freeze({ ...token }),
-      });
-      unregistered.set(pairKey(token), {
-        userId: scope.context.userId,
-        memberId: scope.context.memberId,
-        workspaceId: scope.context.workspaceId,
-      });
       return await register(scope, token, payload, controller.signal);
     } finally {
       busy = false;
@@ -346,32 +357,33 @@ export function createRecoverableProductSubmission({
     signal: AbortSignal
   ): Promise<RecoverableSubmitResult> {
     try {
-      if (!(await isSlotCurrent(scope, token)) || !isLive(scope))
+      if (!(await isSlotCurrent(scope, token)) || !canDispatch(scope, signal))
         return { status: isLive(scope) ? 'reconcile' : 'inactive' };
-      const receipt = await scope.port.prepare(callFor(scope, token, signal));
-      if (!isLive(scope)) return { status: 'inactive' };
+      const receipt = await scope.port.prepare(callFor(scope, token, signal, true));
+      if (!canDispatch(scope, signal)) return { status: 'inactive' };
       if (!isExactPending(receipt, scope, token)) return { status: 'reconcile' };
-      // Registration is confirmed: from here a body may be sent, so recovery must go through the server.
-      unregistered.delete(pairKey(token));
     } catch {
       // Whether registration happened is unknown; the slot stays until the server answers.
       return isLive(scope) ? { status: 'reconcile' } : { status: 'inactive' };
     }
     try {
-      if (!(await isSlotCurrent(scope, token)) || !isLive(scope)) return { status: 'reconcile' };
-      const outcome = await scope.port.create({ ...callFor(scope, token, signal), payload });
-      if (!isLive(scope)) return { status: 'inactive' };
+      if (!(await isSlotCurrent(scope, token)) || !canDispatch(scope, signal))
+        return { status: 'reconcile' };
+      const acknowledgement = await scope.port.create({
+        ...callFor(scope, token, signal, true),
+        payload,
+      });
+      if (!canDispatch(scope, signal)) return { status: 'inactive' };
       // The transport must be the registered typed create, never legacy replay. Even a
       // successful response is not permission to discard the device pair or infer terminal state.
       scope.state = 'completed';
       terminalOpens.add(scope.context.openId);
-      if (outcome.replayed !== false) return { status: 'reconcile' };
+      if (!isExactDispatchAcknowledgement(acknowledgement, scope, token))
+        return { status: 'reconcile' };
       successfulResponses.add(pairKey(token));
       const resolution = await resolveExact(scope, token).catch(() => undefined);
       if (!isLive(scope)) return { status: 'inactive' };
-      return resolution?.status === 'committed'
-        ? { status: 'confirmed', outcome }
-        : { status: 'reconcile' };
+      return resolution?.status === 'committed' ? { status: 'confirmed' } : { status: 'reconcile' };
     } catch (error) {
       if (!isLive(scope)) return { status: 'inactive' };
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
@@ -416,7 +428,7 @@ export function createRecoverableProductSubmission({
     if (
       !context ||
       context.active !== true ||
-      context.writeEnabled !== true ||
+      (context.writeEnabled !== true && context.recoveryOnly !== true) ||
       context.isRecoveryCurrent?.() !== true ||
       !workspaceListItemSchema.shape.id.safeParse(context.workspaceId).success ||
       !workspaceListItemSchema.shape.permissions.safeParse(context.permissions).success ||
@@ -434,6 +446,8 @@ export function createRecoverableProductSubmission({
       context.userId,
       context.memberId,
       context.openId,
+      context.writeEnabled,
+      context.recoveryOnly,
       [...context.permissions].sort(),
     ]);
     if (

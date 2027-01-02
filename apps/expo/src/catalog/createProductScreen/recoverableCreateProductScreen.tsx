@@ -46,7 +46,14 @@ export function RecoverableCreateProductScreen({ owner, context }: Props) {
   const currency = orderCurrencySchema.safeParse(context?.currency);
   if (!handle || !currency.success || !owner.isSupported())
     return <Text accessibilityRole="alert">{PRODUCT_RECOVERY_MESSAGES.unavailable}</Text>;
-  return <RecoverableFlow currency={currency.data} binding={binding} handle={handle} />;
+  return (
+    <RecoverableFlow
+      currency={currency.data}
+      binding={binding}
+      handle={handle}
+      recoveryOnly={context?.recoveryOnly === true}
+    />
+  );
 }
 
 /** Walks recovery gate, edit, review and the single guarded write for one authorized open. */
@@ -54,10 +61,12 @@ function RecoverableFlow({
   currency,
   binding,
   handle,
+  recoveryOnly,
 }: {
   currency: OrderCurrency;
   binding: ReturnType<typeof createBinding<RecoverableProductHandle>>;
   handle: RecoverableProductHandle;
+  recoveryOnly: boolean;
 }) {
   const [draft, dispatch] = useReducer(productDraftReducer, undefined, createEmptyProductDraft);
   const [stage, setStage] = useState<Stage>('gate');
@@ -114,7 +123,7 @@ function RecoverableFlow({
           setStage('recover');
         } else if (slot.status === 'completed') {
           setStage('done');
-        } else setStage(slot.status === 'clear' ? 'edit' : 'unavailable');
+        } else setStage(slot.status === 'clear' && !recoveryOnly ? 'edit' : 'unavailable');
       })
       .catch(() => {
         if (isCurrent()) setStage('unavailable');
@@ -122,7 +131,7 @@ function RecoverableFlow({
     return () => {
       inspecting = false;
     };
-  }, [binding, handle]);
+  }, [binding, handle, recoveryOnly]);
 
   // Ignore late native edits while a write is in flight.
   function edit(action: ProductDraftAction) {
@@ -165,7 +174,7 @@ function RecoverableFlow({
             ? PRODUCT_RECOVERY_MESSAGES.discarded
             : undefined
       );
-      setStage(result.status === 'clear' ? 'edit' : 'recover');
+      setStage(result.status === 'clear' ? (recoveryOnly ? 'unavailable' : 'edit') : 'recover');
       if (result.status !== 'clear') setReleased(true);
       return;
     }
@@ -208,7 +217,7 @@ function RecoverableFlow({
 
   // A retained review callback cannot dispatch after an edit, reopening, or another review.
   async function confirm(body: CreateProductBody) {
-    if (!canPress('review') || evaluation.body !== body) return;
+    if (recoveryOnly || !canPress('review') || evaluation.body !== body) return;
     retirePress();
     locked.current = true;
     setPending(true);
@@ -224,7 +233,7 @@ function RecoverableFlow({
     if (!active.current || binding.snapshot() !== handle) return;
     setPending(false);
     if (result.status === 'confirmed') {
-      setCreatedName(result.outcome.product.name);
+      setCreatedName(body.name);
       setStage('done');
     } else if (
       result.status === 'skuConflict' ||
@@ -260,16 +269,18 @@ function RecoverableFlow({
       <View className="gap-3 p-4 lg:p-6">
         {notice ? <Text accessibilityRole="alert">{notice}</Text> : null}
         {released ? (
-          <Button
-            label={PRODUCT_RECOVERY_LABELS.continue}
-            onPress={() => {
-              if (!canPress('recover') || !released) return;
-              retirePress();
-              setReleased(false);
-              setNotice(undefined);
-              setStage('edit');
-            }}
-          />
+          recoveryOnly ? null : (
+            <Button
+              label={PRODUCT_RECOVERY_LABELS.continue}
+              onPress={() => {
+                if (!canPress('recover') || !released) return;
+                retirePress();
+                setReleased(false);
+                setNotice(undefined);
+                setStage(recoveryOnly ? 'unavailable' : 'edit');
+              }}
+            />
+          )
         ) : confirmingCancel ? (
           <>
             <Text>{PRODUCT_RECOVERY_LABELS.cancelWarning}</Text>

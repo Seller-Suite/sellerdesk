@@ -35,6 +35,7 @@ function fixture(initial: Answer = { status: 'pending' }) {
     inspect,
     resolve,
     submit: async () => ({ status: 'blocked' }),
+    matchesScope: () => current,
   };
   return {
     dispatch,

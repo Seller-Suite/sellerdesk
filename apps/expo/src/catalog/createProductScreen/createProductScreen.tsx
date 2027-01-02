@@ -21,6 +21,7 @@ export type ProductWriteProof = SubmissionContext & {
   memberId: string;
   currency: CurrencyCode | null;
   canCreateProduct: boolean;
+  recoveryOnly?: boolean;
 };
 
 /** A stable verifier belongs to one visit. Its initial proof cannot authorize a press. */
@@ -45,6 +46,7 @@ export function scopeKey(scope: ProductWriteProof) {
     scope.canCreateProduct,
     scope.active,
     scope.writeEnabled,
+    scope.recoveryOnly,
     [...scope.permissions].sort(),
   ]);
 }
@@ -80,8 +82,10 @@ export function createBinding<H extends { close: () => void }>(
       verifier &&
       proof.client === client &&
       proof.active === true &&
-      proof.writeEnabled === true &&
-      proof.canCreateProduct === true &&
+      ((proof.writeEnabled === true && proof.canCreateProduct === true) ||
+        (proof.recoveryOnly === true &&
+          proof.writeEnabled === false &&
+          proof.canCreateProduct === false)) &&
       proof.memberId?.trim() &&
       orderCurrencySchema.safeParse(proof.currency).success &&
       proof.permissions.includes('products.write') &&
