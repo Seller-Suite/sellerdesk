@@ -4,6 +4,7 @@ import { hc } from 'hono/client';
 import { createAuthenticatedFetch } from '../src/authenticatedFetch';
 import {
   listActorBoundTemplatePreview,
+  TemplatePreviewRetired,
   type TemplatePreviewReadAttempt,
 } from '../src/actorBoundTemplatePreview';
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
@@ -29,6 +30,20 @@ const page: TemplatePreviewResponse = {
   languages: [],
   lastSyncedAt: null,
 };
+const template: TemplatePreviewResponse['items'][number] = {
+  id: uuid(9),
+  name: 'greeting',
+  language: 'en',
+  revision: '2027-01-01T00:00:00.000Z',
+  category: null,
+  headerText: null,
+  bodyText: 'TEST-ONLY approved greeting',
+  footerText: null,
+  buttons: [],
+  parameterCount: 0,
+  sendable: true,
+  unsupportedReason: null,
+};
 function setup(
   fetcher: typeof fetch,
   getCookie: () => string | Promise<string> = () => 'fixture=only'
@@ -47,10 +62,12 @@ function setup(
 }
 function deferred<T>() {
   let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((r, fail) => {
     resolve = r;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 describe('strict read-only preview SDK, exact pending #227 transport guard', () => {
@@ -115,5 +132,192 @@ describe('strict read-only preview SDK, exact pending #227 transport guard', () 
     transport.resolve(response);
     await expect(pending).rejects.toMatchObject({ status: 403 });
     expect(json).not.toHaveBeenCalled();
+  });
+
+  it('sends an exact filtered page request and accepts only its new cursor', async () => {
+    const next = { ...page, items: [template], cursor: 'next_cursor' };
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json(next)
+    );
+    const { attempt } = setup(fetcher);
+    expect(
+      await listActorBoundTemplatePreview(attempt, {
+        name: 'greeting',
+        language: 'en',
+        q: '  ',
+        limit: 1,
+        cursor: 'old_cursor',
+      })
+    ).toEqual(next);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(new URL(String(url)).search).toBe('');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      expectedUserId: base.userId,
+      expectedMemberId: base.memberId,
+      expectedSessionId: base.sessionId,
+      expectedConversationId: base.conversationId,
+      expectedPermissions: ['inbox.read'],
+      name: 'greeting',
+      language: 'en',
+      limit: '1',
+      cursor: 'old_cursor',
+    });
+  });
+
+  it.each([
+    { channel: { ...page.channel, id: uuid(8) } },
+    { permissions: ['inbox.read', 'inbox.reply'] },
+    { items: [template, { ...template, id: uuid(10) }] },
+    { cursor: 'old_cursor' },
+  ])('refuses a valid-shaped but mismatched channel, permission or page %p', async (patch) => {
+    const { attempt } = setup(jest.fn(async () => Response.json({ ...page, ...patch })));
+    await expect(
+      listActorBoundTemplatePreview(attempt, { limit: 1, cursor: 'old_cursor' })
+    ).rejects.toThrow('Template preview response mismatch.');
+  });
+
+  it('refuses duplicate approved-template IDs even within the requested page size', async () => {
+    const { attempt } = setup(
+      jest.fn(async () => Response.json({ ...page, items: [template, template] }))
+    );
+    await expect(listActorBoundTemplatePreview(attempt, { limit: 2 })).rejects.toThrow(
+      'Template preview response mismatch.'
+    );
+  });
+
+  it('does not acquire credentials or dispatch without current read permission or with an aborted signal', async () => {
+    const getCookie = jest.fn(() => 'fixture=only');
+    const fetcher = jest.fn(async () => Response.json(page));
+    const { attempt } = setup(fetcher, getCookie);
+    await expect(
+      listActorBoundTemplatePreview({ ...attempt, permissions: ['inbox.reply'] })
+    ).rejects.toThrow(TemplatePreviewRetired);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(listActorBoundTemplatePreview(attempt, {}, controller.signal)).rejects.toThrow(
+      TemplatePreviewRetired
+    );
+    expect(getCookie).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('aborts while native credentials are held and never sends the private request', async () => {
+    const controller = new AbortController();
+    const started = deferred<void>();
+    const cookie = deferred<string>();
+    const fetcher = jest.fn(async () => Response.json(page));
+    const { attempt } = setup(fetcher, () => {
+      started.resolve(undefined);
+      return cookie.promise;
+    });
+    const pending = expect(
+      listActorBoundTemplatePreview(attempt, {}, controller.signal)
+    ).rejects.toBeDefined();
+    await started.promise;
+    controller.abort();
+    cookie.resolve('fixture=only');
+    await pending;
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unexpected successful status before reading its body', async () => {
+    const response = Response.json(page, { status: 201 });
+    const json = jest.spyOn(response, 'json');
+    const { attempt } = setup(jest.fn(async () => response));
+    await expect(listActorBoundTemplatePreview(attempt)).rejects.toThrow(
+      'Template preview response mismatch.'
+    );
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it('preserves a current API error and a current malformed response instead of a false page', async () => {
+    const { attempt } = setup(
+      jest.fn(async () =>
+        Response.json(
+          { error: { code: 'internal_error', message: 'Unavailable' } },
+          { status: 500 }
+        )
+      )
+    );
+    await expect(listActorBoundTemplatePreview(attempt)).rejects.toMatchObject({
+      status: 500,
+      code: 'internal_error',
+      message: 'Unavailable',
+    });
+    const error = new SyntaxError('Malformed response');
+    const response = new Response('invalid JSON');
+    jest.spyOn(response, 'json').mockRejectedValueOnce(error);
+    const malformed = setup(jest.fn(async () => response));
+    await expect(listActorBoundTemplatePreview(malformed.attempt)).rejects.toBe(error);
+  });
+
+  it('discards a late successful response before decoding if the opening retires', async () => {
+    const started = deferred<void>();
+    const transport = deferred<Response>();
+    const { attempt, retire } = setup(
+      jest.fn(() => {
+        started.resolve(undefined);
+        return transport.promise;
+      })
+    );
+    const pending = expect(listActorBoundTemplatePreview(attempt)).rejects.toThrow(
+      TemplatePreviewRetired
+    );
+    await started.promise;
+    retire();
+    const response = Response.json(page);
+    const json = jest.spyOn(response, 'json');
+    transport.resolve(response);
+    await pending;
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 403] as const)(
+    'does not expose a %s body decoded after the opening retires',
+    async (status) => {
+      const started = deferred<void>();
+      const body = deferred<unknown>();
+      const response = Response.json(page, { status });
+      jest.spyOn(response, 'json').mockImplementation(() => {
+        started.resolve(undefined);
+        return body.promise;
+      });
+      const { attempt, retire } = setup(jest.fn(async () => response));
+      const result = listActorBoundTemplatePreview(attempt);
+      const pending =
+        status === 403
+          ? expect(result).rejects.toMatchObject({
+              status: 403,
+              code: 'unknown_error',
+              message: 'Request failed',
+            })
+          : expect(result).rejects.toThrow(TemplatePreviewRetired);
+      await started.promise;
+      retire();
+      body.resolve(
+        status === 403
+          ? { error: { code: 'forbidden', message: 'TEST-ONLY private detail' } }
+          : page
+      );
+      await pending;
+    }
+  );
+
+  it('does not expose a decode error from a retired opening', async () => {
+    const started = deferred<void>();
+    const body = deferred<unknown>();
+    const response = Response.json(page);
+    jest.spyOn(response, 'json').mockImplementation(() => {
+      started.resolve(undefined);
+      return body.promise;
+    });
+    const { attempt, retire } = setup(jest.fn(async () => response));
+    const pending = expect(listActorBoundTemplatePreview(attempt)).rejects.toThrow(
+      TemplatePreviewRetired
+    );
+    await started.promise;
+    retire();
+    body.reject(new Error('TEST-ONLY private decode failure'));
+    await pending;
   });
 });
