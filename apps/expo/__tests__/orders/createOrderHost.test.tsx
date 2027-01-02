@@ -2,12 +2,18 @@ import { ApiClientProvider, createApiClient } from '@repo/api-client';
 import {
   IDEMPOTENCY_KEY_HEADER,
   type Permission,
+  type OperationRecoveryToken,
   type WorkspaceWriteCapabilities,
 } from '@repo/contracts';
 import { createOrderSubmission } from '@repo/orders';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { CreateOrderHost } from '@/orders/createOrderHost';
+import { CreateOrderHost, RegisteredManualOrderHost } from '@/orders/createOrderHost';
+import {
+  createRegisteredOrderDispatch,
+  createManualOrderRecoveryStore,
+} from '@/orders/createOrderEntry/registeredOrderDispatch';
+import type { RecoveryRecord } from '@/operationRecovery/storage';
 import { createFakeConnection } from '../utils/connectionFixture';
 import { createMirroredSelection, createMirroredSessionAtom } from '../utils/selectionAuthority';
 
@@ -83,7 +89,10 @@ function deferred() {
 async function setup(
   read: (index: number) => Response | Promise<Response>,
   write?: () => Promise<Response>,
-  options: { live?: boolean } = {}
+  options: {
+    live?: boolean;
+    recovery?: React.ComponentProps<typeof RegisteredManualOrderHost>['recovery'];
+  } = {}
 ) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const onAccessLost = jest.fn();
@@ -146,12 +155,21 @@ async function setup(
     return (
       <QueryClientProvider client={queries}>
         <ApiClientProvider client={api}>
-          <CreateOrderHost
-            openId={openId}
-            coordinator={coordinator}
-            connection={connection.proof}
-            onAccessLost={onAccessLost}
-          />
+          {options.recovery ? (
+            <RegisteredManualOrderHost
+              openId={openId}
+              recovery={options.recovery}
+              connection={connection.proof}
+              onAccessLost={onAccessLost}
+            />
+          ) : (
+            <CreateOrderHost
+              openId={openId}
+              coordinator={coordinator}
+              connection={connection.proof}
+              onAccessLost={onAccessLost}
+            />
+          )}
         </ApiClientProvider>
       </QueryClientProvider>
     );
@@ -403,4 +421,139 @@ it('blocks every customer in the opening after the original outcome is verified 
     expect(screen.queryByTestId('draft-create')).toBeNull();
   }
   expect(harness.write).toHaveBeenCalledTimes(1);
+});
+
+it('mounted registered host sends once, then checks exact status rather than replaying a lost response', async () => {
+  const crypto = jest.requireActual<{ webcrypto: Crypto }>('node:crypto').webcrypto;
+  let record: RecoveryRecord | null = null;
+  let verdict: 'pending' | 'committed' = 'pending';
+  let current = true;
+  const receipt = (token: OperationRecoveryToken) => ({
+    ...token,
+    status: verdict,
+    kind: 'manual_order_create',
+    workspaceId: WORKSPACE,
+    memberId: MEMBER,
+  });
+  const status = jest.fn(async (_scope, token: OperationRecoveryToken) => receipt(token));
+  const store = createManualOrderRecoveryStore(
+    {
+      read: async () => record,
+      reserveIfEmpty: async (raw, isCurrent) => {
+        if (record || !isCurrent()) return false;
+        record = { raw, revision: '1' };
+        return true;
+      },
+      clearIfSame: async (prior, isCurrent) => {
+        if (record !== prior || !isCurrent()) return false;
+        record = null;
+        return true;
+      },
+    },
+    status
+  );
+  const send = jest.fn(async () => {
+    verdict = 'committed';
+    throw new Error('lost response');
+  });
+  const dispatch = createRegisteredOrderDispatch({
+    isRegisteredDispatchCurrent: () => true,
+    opening: {
+      userId: 'user',
+      sessionId: 'session',
+      workspaceId: WORKSPACE,
+      memberId: MEMBER,
+      kind: 'manual_order_create',
+      isCurrent: () => current,
+    },
+    store,
+    crypto,
+    port: {
+      prepare: async ({ token }) => receipt(token),
+      dispatch: send,
+      fence: async ({ token }) => receipt(token),
+    },
+  });
+  const { requests } = await setup(() => Response.json(GRANT), undefined, {
+    recovery: { dispatch, onRefreshOrders: jest.fn() },
+  });
+  await screen.findByTestId('manual-order-draft');
+  await review();
+  await fireEvent.press(screen.getByTestId('draft-create'));
+  const check = await screen.findByRole('button', { name: 'Check status' });
+  expect(screen.queryByText('Retry same request')).toBeNull();
+  expect(record).not.toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+  await fireEvent.press(check);
+  await screen.findByText(
+    'An order was already created from this opening. Start a new order to create another.'
+  );
+  expect(record).toBeNull();
+  expect(status).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(requests.some((r) => r.path === PREFIX + '/orders')).toBe(false);
+  current = false;
+  await fireEvent.press(check);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('mounted recovery-only host checks an existing receipt after the new-write gate closes', async () => {
+  const token = {
+    operationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    fingerprint: 'a'.repeat(64),
+  };
+  let record: RecoveryRecord | null = { raw: JSON.stringify(token), revision: '1' };
+  const status = jest.fn(async () => ({
+    ...token,
+    status: 'committed',
+    kind: 'manual_order_create',
+    workspaceId: WORKSPACE,
+    memberId: MEMBER,
+  }));
+  const store = createManualOrderRecoveryStore(
+    {
+      read: async () => record,
+      reserveIfEmpty: async () => {
+        throw new Error('no reserve permitted');
+      },
+      clearIfSame: async (prior, current) => {
+        if (record !== prior || !current()) return false;
+        record = null;
+        return true;
+      },
+    },
+    status
+  );
+  const never = jest.fn(async () => {
+    throw new Error('no new write permitted');
+  });
+  const dispatch = createRegisteredOrderDispatch({
+    isRegisteredDispatchCurrent: () => true,
+    opening: {
+      userId: 'user',
+      sessionId: 'session',
+      workspaceId: WORKSPACE,
+      memberId: MEMBER,
+      kind: 'manual_order_create',
+      isCurrent: () => true,
+    },
+    store,
+    port: { prepare: never, dispatch: never, fence: never },
+  });
+  const refresh = jest.fn();
+  const { requests } = await setup(
+    () => Response.json({ ...GRANT, canCreateOrder: false }),
+    undefined,
+    {
+      recovery: { dispatch, onRefreshOrders: refresh },
+    }
+  );
+  expect(screen.queryByTestId('manual-order-draft')).toBeNull();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Check status' }));
+  await screen.findByRole('button', { name: 'Refresh Orders' });
+  expect(record).toBeNull();
+  expect(status).toHaveBeenCalledTimes(1);
+  expect(never).not.toHaveBeenCalled();
+  expect(requests.filter((r) => r.path === PREFIX + '/write-capabilities')).toHaveLength(2);
+  expect(screen.queryByTestId('manual-order-draft')).toBeNull();
 });

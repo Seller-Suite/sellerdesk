@@ -23,10 +23,14 @@ export function ManualOrderRecoveryGate({
   dispatch,
   children,
   onRefreshOrders,
+  verifyRecovery,
 }: {
   dispatch: Dispatch;
   children: ReactNode;
   onRefreshOrders: () => void;
+  verifyRecovery?: (
+    signal: AbortSignal
+  ) => Promise<{ signal: AbortSignal; isCurrent: () => boolean } | null>;
 }) {
   const [answer, setAnswer] = useState<{
     owner: Dispatch;
@@ -104,7 +108,18 @@ export function ManualOrderRecoveryGate({
   async function resolve(explicitFence: boolean) {
     const claimed = claim();
     if (!claimed) return;
-    const result = await dispatch.resolve({ explicitFence });
+    const controller = new AbortController();
+    let result: Answer;
+    try {
+      const guard = verifyRecovery ? await verifyRecovery(controller.signal) : undefined;
+      if (active.current !== claimed || !dispatch.isCurrent()) return;
+      result =
+        verifyRecovery && !guard
+          ? { status: 'blocked' }
+          : await dispatch.resolve({ explicitFence }, guard ?? undefined);
+    } catch {
+      result = { status: 'blocked' };
+    }
     if (active.current !== claimed || !dispatch.isCurrent()) return;
     const revision = Symbol();
     active.current = { ...claimed, revision, running: false, result };

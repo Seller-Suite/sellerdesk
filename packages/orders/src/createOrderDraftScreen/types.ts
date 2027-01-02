@@ -13,6 +13,7 @@ export type OrderWriteCapability = {
   scope: Readonly<ScreenScope>;
   client: ApiClient;
   coordinator: ReturnType<typeof createOrderSubmission>;
+  registeredRecovery?: boolean;
 };
 
 // Structural view of the fresh server result. The adapter must keep object identity intact.

@@ -9,6 +9,7 @@ import {
   installCatalogBrowserProof,
 } from '../../utils/catalogReadAuthorityFixture';
 import { ProductsWithAddProduct } from '@/catalog/addProductEntry/addProductEntry';
+import { CreateProductHost } from '@/catalog/createProductScreen/createProductHost';
 import {
   createRecoverableProductSubmission,
   type RecoverableProductOwner,
@@ -109,6 +110,7 @@ let backend = createMemoryBackend();
 /** One coordinator over the shared device slot; a fresh one simulates an app restart. */
 function newOwner(): RecoverableProductOwner {
   return createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => true,
     createStore: double.storeOver(backend),
     createPort: double.createPort,
   });
@@ -497,4 +499,37 @@ describe('enabled flow', () => {
     expect(screen.queryByLabelText('Product name')).toBeNull();
     expect(double.calls).toMatchObject({ prepare: 0, create: 0 });
   });
+});
+
+it('staged product host checks an existing pair without showing an editor after the new-write gate closes', async () => {
+  const token = {
+    operationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    fingerprint: 'a'.repeat(64),
+  };
+  expect(await backend.reserveIfEmpty(JSON.stringify(token), () => true)).toBe(true);
+  double.receipts.set(token.operationId, 'committed');
+  capability = { ...capability, canCreateProduct: false };
+  const transport = createTransport({
+    capability: () => capability,
+    list: () => listed,
+    create: () => create(),
+  });
+  await render(
+    <CreateProductHost
+      owner={mockOwner}
+      openId="staged-recovery-only"
+      isOpeningCurrent={() => true}
+      allowRecoveryOnly
+    />,
+    { wrapper: createWrapper(transport.fetchMock, mockAuthority) }
+  );
+  expect(screen.queryByLabelText('Product name')).toBeNull();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Check status' }));
+  await screen.findByText(
+    'The previous product was saved. Check the catalog before creating another.'
+  );
+  expect(backend.raw()).toBeNull();
+  expect(double.calls).toMatchObject({ status: 1, prepare: 0, create: 0, fence: 0 });
+  expect(screen.queryByLabelText('Product name')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
 });

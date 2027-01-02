@@ -136,7 +136,12 @@ function CustomerVisit({
   if (state && !['ready', 'invalid', 'keyUnavailable'].includes(state.status)) {
     return (
       <Screen>
-        <SubmissionStatus state={state} retry={() => void run()} online={online} />
+        <SubmissionStatus
+          state={state}
+          retry={() => void run()}
+          online={online}
+          registeredRecovery={capability?.registeredRecovery}
+        />
       </Screen>
     );
   }

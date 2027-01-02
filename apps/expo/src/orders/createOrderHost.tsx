@@ -6,13 +6,29 @@ import {
   type VerifyOrderWrite,
 } from '@repo/orders';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Text } from '@repo/ui';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { authClient } from '@/lib/authClient';
 import { useWorkspaceContext } from '@/shell/workspaceContext';
 import { useWorkspaceWriteCapabilities } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
 import type { CreateOrderConnectionProof } from './createOrderEntry/types';
+import { ManualOrderRecoveryGate } from './createOrderEntry/manualOrderRecoveryGate';
+import { createRegisteredOrderCoordinator } from './createOrderEntry/registeredOrderCoordinator';
+import type { createRegisteredOrderDispatch } from './createOrderEntry/registeredOrderDispatch';
+
+type RegisteredRecovery = {
+  dispatch: ReturnType<typeof createRegisteredOrderDispatch>;
+  onRefreshOrders: () => void;
+};
 
 type HostProps = {
   // The owner keeps this coordinator across openings and issues a new ID for each visit.
@@ -21,6 +37,7 @@ type HostProps = {
   onAccessLost: () => void;
   // Authoritative connection for dispatch. Unknown or offline never verifies a write.
   connection: CreateOrderConnectionProof;
+  registeredRecovery?: RegisteredRecovery;
 };
 
 // No editor or capability lookup until the authenticated workspace and picker permissions agree.
@@ -30,6 +47,7 @@ export function CreateOrderHost(props: HostProps) {
   const userId = session.data?.user.id;
   const sessionId = session.data?.session.id;
   if (
+    (props.registeredRecovery && !props.registeredRecovery.dispatch.isCurrent()) ||
     !props.openId.trim() ||
     !isSelectionReady ||
     !workspace ||
@@ -74,23 +92,32 @@ function OrderVisit({
   userId,
   sessionId,
   workspaceId,
+  registeredRecovery,
 }: HostProps & { userId: string; sessionId: string; workspaceId: string }) {
   const client = useApiClient();
   const queries = useQueryClient();
-  const [owner] = useState(() => ({ client, queries, coordinator, connection }));
+  const [owner] = useState(() => ({
+    client,
+    queries,
+    coordinator,
+    connection,
+    registeredRecovery,
+  }));
   const [closed, setClosed] = useState(false);
   const sameOwner =
     owner.client === client &&
     owner.queries === queries &&
     owner.coordinator === coordinator &&
-    owner.connection === connection;
+    owner.connection === connection &&
+    owner.registeredRecovery === registeredRecovery;
   const online = useSyncExternalStore(
     connection.subscribe,
     () => connection.getSnapshot() !== null,
     () => false
   );
   const read = useWorkspaceWriteCapabilities({
-    enabled: sameOwner && !closed,
+    enabled:
+      sameOwner && !closed && (!registeredRecovery || registeredRecovery.dispatch.isCurrent()),
     visitId: openId,
     connection,
   });
@@ -109,6 +136,7 @@ function OrderVisit({
       const source = live.current;
       const prior = source?.capability;
       if (
+        (registeredRecovery && !registeredRecovery.dispatch.isCurrent()) ||
         !source ||
         !prior?.canCreateOrder ||
         !source.isCurrent(prior) ||
@@ -125,6 +153,7 @@ function OrderVisit({
       try {
         const proof = await source.refresh();
         if (
+          (registeredRecovery && !registeredRecovery.dispatch.isCurrent()) ||
           request.signal.aborted ||
           !proof?.canCreateOrder ||
           proof.memberId !== prior.memberId ||
@@ -144,7 +173,7 @@ function OrderVisit({
         setChecking(null);
       }
     },
-    [client, workspaceId, userId, sessionId, openId]
+    [client, workspaceId, userId, sessionId, openId, registeredRecovery]
   );
 
   // Notify once and prevent a successful background refetch from reviving denied access.
@@ -162,7 +191,8 @@ function OrderVisit({
   const freshPermitted =
     sameOwner &&
     !read.error &&
-    fresh?.canCreateOrder === true &&
+    (fresh?.canCreateOrder === true ||
+      (!!registeredRecovery && fresh?.permissions.includes('orders.create'))) &&
     fresh.workspaceId === workspaceId &&
     orderCurrencySchema.safeParse(fresh.currency).success;
   // Derived state, set during render: remember the newest permitted proof for a later connection gap.
@@ -172,7 +202,8 @@ function OrderVisit({
   const permitted =
     sameOwner &&
     !read.error &&
-    proof?.canCreateOrder === true &&
+    (proof?.canCreateOrder === true ||
+      (!!registeredRecovery && proof?.permissions.includes('orders.create'))) &&
     proof.workspaceId === workspaceId &&
     currency.success;
   useLayoutEffect(() => {
@@ -188,7 +219,7 @@ function OrderVisit({
     permissions: proof.permissions,
     currency: currency.data,
   };
-  return (
+  const draft = proof.canCreateOrder ? (
     <CreateOrderDraftScreen
       open
       scope={scope}
@@ -201,7 +232,94 @@ function OrderVisit({
         client,
         coordinator,
         memberId: proof.memberId,
+        registeredRecovery: !!registeredRecovery,
       }}
     />
+  ) : (
+    <Text accessibilityRole="alert">
+      New order creation is unavailable. Earlier requests may still be checked.
+    </Text>
   );
+  if (!registeredRecovery) return draft;
+  if (
+    !registeredRecovery.dispatch.matchesScope({
+      userId,
+      sessionId,
+      workspaceId,
+      memberId: proof.memberId,
+    })
+  )
+    return null;
+  return (
+    <ManualOrderRecoveryGate
+      dispatch={registeredRecovery.dispatch}
+      onRefreshOrders={registeredRecovery.onRefreshOrders}
+      verifyRecovery={async (signal) => {
+        const source = live.current;
+        const prior = source?.capability;
+        if (
+          !source ||
+          !prior ||
+          !source.isCurrent(prior) ||
+          !registeredRecovery.dispatch.matchesScope({
+            userId,
+            sessionId,
+            workspaceId,
+            memberId: prior.memberId,
+          }) ||
+          !prior.permissions.includes('orders.create') ||
+          signal.aborted
+        )
+          return null;
+        setChecking(prior);
+        try {
+          const fresh = await source.refresh();
+          if (
+            !fresh ||
+            signal.aborted ||
+            !source.isCurrent(fresh) ||
+            fresh.memberId !== prior.memberId ||
+            fresh.workspaceId !== workspaceId ||
+            fresh.currency !== prior.currency ||
+            !fresh.permissions.includes('orders.create') ||
+            !registeredRecovery.dispatch.matchesScope({
+              userId,
+              sessionId,
+              workspaceId,
+              memberId: fresh.memberId,
+            })
+          )
+            return null;
+          return {
+            signal,
+            isCurrent: () =>
+              !signal.aborted &&
+              source.isCurrent(fresh) &&
+              registeredRecovery.dispatch.matchesScope({
+                userId,
+                sessionId,
+                workspaceId,
+                memberId: fresh.memberId,
+              }),
+          };
+        } finally {
+          setChecking(null);
+        }
+      }}
+    >
+      {draft}
+    </ManualOrderRecoveryGate>
+  );
+}
+
+/** Staged entry point: explicit registered dispatch is required; no legacy coordinator exists here. */
+export function RegisteredManualOrderHost({
+  recovery,
+  ...props
+}: Omit<HostProps, 'coordinator' | 'registeredRecovery'> & { recovery: RegisteredRecovery }) {
+  const coordinator = useMemo(
+    () => createRegisteredOrderCoordinator(recovery.dispatch),
+    [recovery.dispatch]
+  );
+  return <CreateOrderHost {...props} coordinator={coordinator} registeredRecovery={recovery} />;
 }

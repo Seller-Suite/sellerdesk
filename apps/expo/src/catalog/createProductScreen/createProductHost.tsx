@@ -35,6 +35,8 @@ type Props = {
   /** Actual route must synchronously retire its particular opening when Back is pressed. */
   isOpeningCurrent?: () => boolean;
   subscribeOpening?: (notify: () => void) => () => void;
+  /** Explicit staged recovery access; never grants new writes when capability is false. */
+  allowRecoveryOnly?: boolean;
 };
 type Read = ReturnType<typeof useWorkspaceWriteCapabilities>;
 type Scope = Omit<SubmissionContext, 'active' | 'writeEnabled'>;
@@ -42,7 +44,13 @@ const unavailable = () => null;
 const noSubscription = () => () => undefined;
 
 /** Bind a single mounted visit to the actual selected workspace and active session. No route is registered. */
-export function CreateProductHost({ owner, openId, isOpeningCurrent, subscribeOpening }: Props) {
+export function CreateProductHost({
+  owner,
+  openId,
+  isOpeningCurrent,
+  subscribeOpening,
+  allowRecoveryOnly = false,
+}: Props) {
   const client = useApiClient();
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
   const root = useRootSessionDispatch();
@@ -168,6 +176,7 @@ export function CreateProductHost({ owner, openId, isOpeningCurrent, subscribeOp
       owner={owner}
       isOpeningCurrent={recoverable ? current : undefined}
       read={read}
+      allowRecoveryOnly={allowRecoveryOnly && recoverable}
       scope={{ client, openId, userId, sessionId, workspaceId, permissions }}
     />
   );
@@ -184,10 +193,12 @@ function Visit({
   owner,
   read,
   isOpeningCurrent,
+  allowRecoveryOnly,
 }: {
   scope: Scope;
   owner: Props['owner'];
   read: Read;
+  allowRecoveryOnly: boolean;
   isOpeningCurrent?: () => boolean;
 }) {
   const [checking, setChecking] = useState<{
@@ -200,19 +211,20 @@ function Visit({
   if (read.error) return <Unavailable />;
   if (!proof) return read.isPending ? <Text>Checking product access…</Text> : <Unavailable />;
   if (
-    !proof.canCreateProduct ||
+    (!proof.canCreateProduct && !allowRecoveryOnly) ||
     proof.workspaceId !== scope.workspaceId ||
     !orderCurrencySchema.safeParse(proof.currency).success
   )
     return <Unavailable />;
   return (
     <Editor
-      key={JSON.stringify([proof.memberId, proof.currency])}
+      key={JSON.stringify([proof.memberId, proof.currency, proof.canCreateProduct])}
       scope={scope}
       owner={owner}
       isOpeningCurrent={isOpeningCurrent}
       read={read}
       proof={proof}
+      allowRecoveryOnly={allowRecoveryOnly}
       setChecking={setChecking}
     />
   );
@@ -226,11 +238,13 @@ function Editor({
   proof,
   setChecking,
   isOpeningCurrent,
+  allowRecoveryOnly,
 }: {
   scope: Scope;
   owner: Props['owner'];
   read: Read;
   proof: WorkspaceWriteCapabilities;
+  allowRecoveryOnly: boolean;
   isOpeningCurrent?: () => boolean;
   setChecking: (
     value: { client: Scope['client']; proof: WorkspaceWriteCapabilities } | null
@@ -246,6 +260,7 @@ function Editor({
         active: true,
         writeEnabled: value.canCreateProduct,
         canCreateProduct: value.canCreateProduct,
+        recoveryOnly: allowRecoveryOnly && !value.canCreateProduct,
         workspaceId: value.workspaceId,
         permissions: value.permissions,
         memberId: value.memberId,

@@ -103,11 +103,13 @@ export function createProductRecoveryDouble() {
       receipts.set(call.token.operationId, 'committed');
       created.push({ operationId: call.token.operationId, payload: call.payload });
       if (state.mode === 'commitThenLose') throw new Error('network');
-      const body = JSON.parse(call.payload) as { name: string };
       return {
-        replayed: false,
-        product: { id: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', name: body.name, currency: 'INR' },
-      } as never;
+        ...call.token,
+        ack: 'dispatched',
+        kind: call.kind,
+        workspaceId: call.workspaceId,
+        memberId: call.memberId,
+      };
     },
   };
   const createPort: CreateProductRecoveryPort = () => port;

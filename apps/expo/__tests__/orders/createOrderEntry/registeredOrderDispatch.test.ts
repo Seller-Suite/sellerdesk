@@ -34,6 +34,8 @@ function fixture() {
   let revision = 0;
   let verdict: 'pending' | 'committed' | 'definitive_not_committed' = 'pending';
   let forged = false;
+  let reserveAmbiguous = false;
+  let allowed = true;
   const snapshot = () => record;
   const receipt = (token: OperationRecoveryToken, status = verdict) => ({
     ...token,
@@ -49,6 +51,7 @@ function fixture() {
       reserveIfEmpty: async (raw, isCurrent) => {
         if (record || !isCurrent()) return false;
         record = { raw, revision: String(++revision) };
+        if (reserveAmbiguous) throw new Error('lost persistence acknowledgement');
         return true;
       },
       clearIfSame: async (previous, isCurrent) => {
@@ -63,14 +66,17 @@ function fixture() {
     expect(record?.raw).toBe(JSON.stringify(token));
     return receipt(token, 'pending');
   });
-  const dispatch = jest.fn(async () => ({ order: { id: INPUT.customerId } }));
+  const dispatch = jest.fn(
+    async (_call: { token: OperationRecoveryToken; isCurrent: () => boolean }) => ({}) as unknown
+  );
   const fence = jest.fn(async ({ token }: { token: OperationRecoveryToken }) => {
     verdict = 'definitive_not_committed';
     return receipt(token);
   });
-  const open = () => {
+  const open = (explicitAdmission = true) => {
     const start = generation;
     return createRegisteredOrderDispatch({
+      ...(explicitAdmission ? { isRegisteredDispatchCurrent: () => allowed } : {}),
       opening: {
         userId: 'user',
         sessionId: 'session',
@@ -94,6 +100,15 @@ function fixture() {
     change: () => generation++,
     setVerdict: (value: typeof verdict) => (verdict = value),
     forge: () => (forged = true),
+    retireAdmission: () => {
+      allowed = false;
+    },
+    failReserve: () => {
+      reserveAmbiguous = true;
+    },
+    remove: () => {
+      record = null;
+    },
     replace: (token: OperationRecoveryToken) => {
       record = { raw: JSON.stringify(token), revision: String(++revision) };
     },
@@ -125,6 +140,7 @@ it('uses exact canonical hash bytes including normalized identifiers and secure 
 });
 it('never claims created or clears the token from a legacy-shaped successful response', async () => {
   const f = fixture();
+  f.dispatch.mockResolvedValueOnce({ order: { id: INPUT.customerId } });
   const opening = f.open();
   expect(await opening.submit(INPUT)).toEqual({ status: 'pending' });
   expect(f.snapshot()).not.toBeNull();
@@ -204,4 +220,133 @@ it('never clears an exact same-actor successor token after a successful dispatch
   expect(await f.open().submit(INPUT)).toEqual({ status: 'blocked' });
   expect(f.snapshot()?.raw).toBe(JSON.stringify(successorToken));
   expect(f.read).not.toHaveBeenCalled();
+});
+
+it('refuses a replaced or missing pair before issuing status or a fence on this opening', async () => {
+  const f = fixture();
+  const visit = f.open();
+  await visit.submit(INPUT);
+  const replacement = {
+    operationId: (JSON.parse(f.snapshot()!.raw) as OperationRecoveryToken).operationId,
+    fingerprint: 'd'.repeat(64),
+  };
+  f.replace(replacement);
+  expect(await visit.resolve({ explicitFence: true })).toEqual({ status: 'blocked' });
+  expect(f.fence).not.toHaveBeenCalled();
+  expect(f.snapshot()?.raw).toBe(JSON.stringify(replacement));
+});
+
+it('blocks dispatch when the per-action fresh proof retires during prepare', async () => {
+  const f = fixture();
+  let allowed = true;
+  f.prepare.mockImplementationOnce(async ({ token }) => {
+    allowed = false;
+    return {
+      ...token,
+      status: 'pending',
+      kind: 'manual_order_create',
+      workspaceId: WORKSPACE,
+      memberId: MEMBER,
+    };
+  });
+  const visit = f.open();
+  const controller = new AbortController();
+  expect(
+    await visit.submit(INPUT, { signal: controller.signal, isCurrent: () => allowed })
+  ).toEqual({ status: 'retired' });
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(f.snapshot()).not.toBeNull();
+});
+
+it('retains the exact acknowledged pair when authoritative status contradicts a dispatched ack', async () => {
+  const f = fixture();
+  f.dispatch.mockImplementationOnce(async ({ token }) => ({
+    ...token,
+    ack: 'dispatched',
+    kind: 'manual_order_create',
+    workspaceId: WORKSPACE,
+    memberId: MEMBER,
+  }));
+  f.setVerdict('definitive_not_committed');
+  const visit = f.open();
+  expect(await visit.submit(INPUT)).toEqual({ status: 'blocked' });
+  expect(f.snapshot()).not.toBeNull();
+  expect(await visit.resolve({ explicitFence: true })).toEqual({ status: 'blocked' });
+  expect(f.fence).not.toHaveBeenCalled();
+  expect(f.snapshot()).not.toBeNull();
+  f.setVerdict('committed');
+  expect(await visit.resolve()).toEqual({ status: 'committed' });
+  expect(f.snapshot()).toBeNull();
+  expect(f.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it('does not infer not committed from a known missing same-device pair', async () => {
+  const f = fixture();
+  const visit = f.open();
+  await visit.submit(INPUT);
+  f.remove();
+  expect(await visit.inspect()).toEqual({ status: 'blocked' });
+  expect(await visit.resolve()).toEqual({ status: 'blocked' });
+  expect(await visit.submit(INPUT)).toEqual({ status: 'blocked' });
+  expect(f.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it('pins a possibly persisted reservation failure and refuses any second operation after loss', async () => {
+  const f = fixture();
+  f.failReserve();
+  const visit = f.open();
+  expect(await visit.submit(INPUT)).toEqual({ status: 'blocked' });
+  expect(f.snapshot()).not.toBeNull();
+  expect(f.prepare).not.toHaveBeenCalled();
+  f.remove();
+  expect(await visit.inspect()).toEqual({ status: 'blocked' });
+  expect(await visit.submit(INPUT)).toEqual({ status: 'blocked' });
+  expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+it('does not reserve or prepare by default without independent registered admission', async () => {
+  const f = fixture();
+  expect(await f.open(false).submit(INPUT)).toEqual({ status: 'blocked' });
+  expect(f.snapshot()).toBeNull();
+  expect(f.prepare).not.toHaveBeenCalled();
+});
+
+it('rereads exact pair after prepare, and dispatches nothing after pair replacement', async () => {
+  const f = fixture();
+  f.prepare.mockImplementationOnce(async ({ token }) => {
+    f.replace({ operationId: token.operationId, fingerprint: 'e'.repeat(64) });
+    return {
+      ...token,
+      status: 'pending',
+      kind: 'manual_order_create',
+      workspaceId: WORKSPACE,
+      memberId: MEMBER,
+    };
+  });
+  expect(await f.open().submit(INPUT)).toEqual({ status: 'blocked' });
+  expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+it('passes imperative registered proof to a held credential and rejects retired admission', async () => {
+  const f = fixture();
+  let release!: () => void;
+  let reached!: () => void;
+  const started = new Promise<void>((r) => {
+    reached = r;
+  });
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  f.dispatch.mockImplementationOnce(async (call) => {
+    reached();
+    await held;
+    expect(call.isCurrent()).toBe(false);
+    throw new Error('retired credential hold');
+  });
+  const request = f.open().submit(INPUT);
+  await started;
+  f.retireAdmission();
+  release();
+  expect(await request).toEqual({ status: 'unknown' });
+  expect(f.snapshot()).not.toBeNull();
 });

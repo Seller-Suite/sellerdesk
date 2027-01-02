@@ -44,6 +44,7 @@ function harness() {
   const backend = createMemoryBackend();
   const owner = () =>
     createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: double.storeOver(backend),
       createPort: double.createPort,
     });
@@ -233,6 +234,7 @@ describe('recoverable product submission', () => {
     };
     let replace = false;
     const owner = createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: double.storeOver(backend),
       createPort: () => ({
         ...double.port,
@@ -266,6 +268,7 @@ describe('recoverable product submission', () => {
       fingerprint: 'c'.repeat(64),
     };
     const owner = createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: double.storeOver(backend),
       createPort: () => ({
         ...double.port,
@@ -290,6 +293,7 @@ describe('recoverable product submission', () => {
     const backend = createMemoryBackend();
     let contradictory = true;
     const owner = createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: double.storeOver(backend),
       createPort: () => ({
         ...double.port,
@@ -339,6 +343,7 @@ describe('recoverable product submission', () => {
       reached = resolve;
     });
     const owner = createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: double.storeOver(backend),
       createPort: (opening) => {
         captured = opening;
@@ -428,7 +433,7 @@ describe('recoverable product submission', () => {
     }
   });
 
-  it('recovers a slot whose registration never reached the server, and never sends a body for it', async () => {
+  it('blocks a slot whose registration never reached the server; does not re-prepare or fence it', async () => {
     const { double, backend, owner } = harness();
     double.state.prepareFails = true;
     const handle = open(owner());
@@ -442,11 +447,11 @@ describe('recoverable product submission', () => {
     expect(await handle.resolve()).toEqual({ status: 'unknown' });
     expect(double.calls.prepare).toBe(before.prepare);
     expect(double.calls.fence).toBe(before.fence);
-    expect(await handle.discard()).toEqual({ status: 'discarded' });
-    expect(backend.raw()).toBeNull();
-    expect(double.calls.create).toBe(0);
-    expect((await handle.submit(BODY)).status).toBe('confirmed');
-    expect(double.created).toHaveLength(1);
+    expect(await handle.discard()).toEqual({ status: 'unknown' });
+    expect(backend.raw()).not.toBeNull();
+    expect(double.calls).toMatchObject({ prepare: before.prepare, fence: before.fence, create: 0 });
+    expect(await handle.submit(BODY)).toEqual({ status: 'reconcile' });
+    expect(double.created).toHaveLength(0);
   });
 
   it('keeps blocking for a pair this runtime did not reserve until the server resolves it', async () => {
@@ -504,6 +509,7 @@ describe('recoverable product submission', () => {
     let current = true;
     let finishHash!: (hash: string) => void;
     const owner = createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: double.storeOver(backend),
       createPort: double.createPort,
       hashRequest: () =>
@@ -536,6 +542,7 @@ describe('recoverable product submission', () => {
       expect(shared.sync(bad)).toBeUndefined();
     expect(shared.sync(null)).toBeUndefined();
     const unsupported = createRecoverableProductSubmission({
+      isRegisteredDispatchCurrent: () => true,
       createStore: () => null,
       createPort: createProductRecoveryDouble().createPort,
     });
@@ -564,4 +571,120 @@ describe('recoverable product submission', () => {
     expect((await first).status).toBe('confirmed');
     expect(double.created).toHaveLength(1);
   });
+});
+
+it('never accepts an untyped legacy business result as the registered acknowledgement', async () => {
+  const double = createProductRecoveryDouble();
+  const backend = createMemoryBackend();
+  const owner = createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => true,
+    createStore: double.storeOver(backend),
+    createPort: () => ({
+      ...double.port,
+      async create(call) {
+        await double.port.create(call);
+        return { replayed: false, product: { name: 'must not leak' } };
+      },
+    }),
+  });
+  const handle = open(owner);
+  expect(await handle.submit(BODY)).toEqual({ status: 'reconcile' });
+  expect(backend.raw()).not.toBeNull();
+  expect(double.calls.status).toBe(0);
+  expect(await handle.resolve()).toEqual({ status: 'committed', originatingOpen: true });
+  expect(backend.raw()).toBeNull();
+  expect(double.calls.create).toBe(1);
+});
+
+it('permits exact receipt resolution but never reserves or dispatches after the new-write gate closes', async () => {
+  const { double, backend, owner } = harness();
+  double.state.mode = 'commitThenLose';
+  const initial = owner();
+  expect(await open(initial).submit(BODY)).toEqual({ status: 'ambiguous' });
+  const restarted = open(
+    owner(),
+    context('restart-recovery', { writeEnabled: false, recoveryOnly: true })
+  );
+  expect(await restarted.inspect()).toEqual({ status: 'pending' });
+  expect(await restarted.submit(SECOND_BODY)).toEqual({ status: 'unavailable' });
+  expect(await restarted.resolve()).toEqual({ status: 'committed' });
+  expect(backend.raw()).toBeNull();
+  expect(await restarted.submit(SECOND_BODY)).toEqual({ status: 'unavailable' });
+  expect(double.calls).toMatchObject({ prepare: 1, create: 1, fence: 0 });
+});
+
+it('pins a possibly persisted product reservation across a same-open retirement and missing slot', async () => {
+  const double = createProductRecoveryDouble();
+  const backend = createMemoryBackend();
+  let current = true;
+  const ambiguous = {
+    ...backend,
+    async reserveIfEmpty(raw: string, isCurrent: () => boolean) {
+      await backend.reserveIfEmpty(raw, isCurrent);
+      current = false;
+      throw new Error('lost persistence acknowledgement');
+    },
+  };
+  const coordinator = createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => true,
+    createStore: double.storeOver(ambiguous),
+    createPort: double.createPort,
+  });
+  const handle = open(coordinator, context('same-open', { isRecoveryCurrent: () => current }));
+  expect(await handle.submit(BODY)).toEqual({ status: 'inactive' });
+  const record = await backend.read();
+  expect(record).not.toBeNull();
+  expect(await backend.clearIfSame(record!, () => true)).toBe(true);
+  const reopened = open(coordinator, context('same-open'));
+  expect(await reopened.inspect()).toEqual({ status: 'unavailable' });
+  expect(await reopened.submit(SECOND_BODY)).toEqual({ status: 'reconcile' });
+  expect(double.calls).toMatchObject({ prepare: 0, create: 0, fence: 0 });
+});
+
+it('defaults new registered dispatch off even with ordinary write capability, while receipt resolution remains independent', async () => {
+  const double = createProductRecoveryDouble();
+  const backend = createMemoryBackend();
+  const owner = createRecoverableProductSubmission({
+    createStore: double.storeOver(backend),
+    createPort: double.createPort,
+  });
+  const handle = open(owner);
+  expect(await handle.submit(BODY)).toEqual({ status: 'unavailable' });
+  expect(backend.raw()).toBeNull();
+  expect(double.calls).toMatchObject({ prepare: 0, create: 0, fence: 0 });
+});
+
+it('exposes the per-action registered guard through held prepare and does not dispatch after gate retirement', async () => {
+  const double = createProductRecoveryDouble();
+  const backend = createMemoryBackend();
+  let allowed = true;
+  let release!: () => void;
+  let reached!: () => void;
+  const started = new Promise<void>((r) => {
+    reached = r;
+  });
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const owner = createRecoverableProductSubmission({
+    isRegisteredDispatchCurrent: () => allowed,
+    createStore: double.storeOver(backend),
+    createPort: () => ({
+      ...double.port,
+      async prepare(call) {
+        reached();
+        await held;
+        expect(call.isCurrent()).toBe(false);
+        throw new Error('retired credential hold');
+      },
+    }),
+  });
+  const handle = open(owner);
+  const request = handle.submit(BODY);
+  await started;
+  allowed = false;
+  release();
+  expect(await request).toEqual({ status: 'reconcile' });
+  expect(double.calls.create).toBe(0);
+  expect(backend.raw()).not.toBeNull();
 });

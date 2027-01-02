@@ -8,10 +8,12 @@ export function SubmissionStatus({
   state,
   retry,
   online = true,
+  registeredRecovery = false,
 }: {
   state: SubmissionState;
   retry: () => void;
   online?: boolean;
+  registeredRecovery?: boolean;
 }) {
   if (state.status === 'created') {
     const { order, replayed } = state.outcome;
@@ -31,8 +33,9 @@ export function SubmissionStatus({
     return (
       <Box className="gap-3">
         <Text variant="body">
-          The order may already exist. Retry only this same request or verify the order
-          independently.
+          {registeredRecovery
+            ? 'The order may already exist. Check its server status before creating another.'
+            : 'The order may already exist. Retry only this same request or verify the order independently.'}
         </Text>
         {!online ? (
           <Text variant="body" accessibilityLiveRegion="polite" testID="draft-offline">
@@ -40,7 +43,7 @@ export function SubmissionStatus({
           </Text>
         ) : null}
         <Button
-          label="Retry same request"
+          label={registeredRecovery ? 'Check status' : 'Retry same request'}
           onPress={retry}
           disabled={!online}
           testID="draft-retry"
