@@ -9,6 +9,7 @@ import {
 import { Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -35,6 +36,7 @@ import {
   type CapabilityConnectionProof,
 } from '@/workspaces/hooks/useWorkspaceWriteCapabilities';
 
+import { CustomerFeatureWriteAdmission } from './customerFeatureWriteAdmission';
 import { createCustomerFeaturesAuthority } from './customerFeaturesAuthority';
 import { CustomerFeaturesSection } from './customerFeaturesSection';
 import { CustomerErasureReview } from './customerErasureReview';
@@ -98,11 +100,13 @@ type Props = {
   /** Exact positive native read connection from the route or an explicitly injected synthetic proof. */
   connectionOverride?: CapabilityConnectionProof;
   isErasureVisitCurrent?: () => boolean;
+  onReloadProfile?: () => void;
 };
 
 /**
  * The actual directory's selected profile uses the existing controlled feature section, with a
- * root-owned actor and exact read connection. No write is enabled here, even if the role permits it.
+ * root-owned actor and exact read connection. Writes require a separately injected staged admission;
+ * the existing production route never supplies it.
  */
 export function CustomerDirectoryFeaturesHost({
   scope,
@@ -112,8 +116,29 @@ export function CustomerDirectoryFeaturesHost({
   actorBinding,
   connectionOverride,
   isErasureVisitCurrent,
+  onReloadProfile,
 }: Props) {
   const root = useRootSessionDispatch();
+  const writeAdmission = useContext(CustomerFeatureWriteAdmission);
+  const admissionGeneration = useSyncExternalStore(
+    writeAdmission?.subscribe ?? noSubscription,
+    writeAdmission?.getSnapshot ?? unavailable,
+    unavailable
+  );
+  const writeForeground = useMemo(
+    () => (writeAdmission ? createInboxOpeningGeneration(createInboxAppVisibilityProof()) : null),
+    [writeAdmission]
+  );
+  const foregroundGeneration = useSyncExternalStore(
+    writeForeground?.subscribe ?? noSubscription,
+    writeForeground?.getSnapshot ?? unavailable,
+    unavailable
+  );
+  const writeAdmitted = admissionGeneration !== null && foregroundGeneration !== null;
+  const stagedWriteCurrent = () =>
+    writeAdmitted &&
+    writeAdmission?.getSnapshot() === admissionGeneration &&
+    writeForeground?.getSnapshot() === foregroundGeneration;
   const { selectedWorkspace, isSelectionReady, selectionProof } = useWorkspaceContext();
   const client = useApiClient();
   const cache = useQueryClient();
@@ -216,6 +241,10 @@ export function CustomerDirectoryFeaturesHost({
     isProfileCurrent,
     connection,
     actorBinding,
+    writeAdmission,
+    admissionGeneration,
+    writeForeground,
+    foregroundGeneration,
   ]);
   const [committedRegistration, setCommittedRegistration] = useState<{
     proposal: object;
@@ -243,6 +272,7 @@ export function CustomerDirectoryFeaturesHost({
   function currentFor(candidate: Registration | null) {
     return Boolean(
       candidate?.isActive &&
+      (!writeAdmitted || stagedWriteCurrent()) &&
       visit.isCurrent() &&
       isProfileCurrent() &&
       selectionCurrent() &&
@@ -272,6 +302,8 @@ export function CustomerDirectoryFeaturesHost({
     const stopRoot = atom?.listen(check);
     const stopSelection = selectionProof?.subscribe(check);
     const stopConnection = connection.subscribe(check);
+    const stopWriteAdmission = writeAdmission?.subscribe(check);
+    const stopWriteForeground = writeForeground?.subscribe(check);
     // Query construction and observer registration can happen during render, so only settled cache mutations invalidate an opening here.
     const stopCapability = cache.getQueryCache().subscribe((event) => {
       if (event.type === 'updated' || event.type === 'removed') check();
@@ -285,6 +317,8 @@ export function CustomerDirectoryFeaturesHost({
       stopRoot?.();
       stopSelection?.();
       stopConnection();
+      stopWriteAdmission?.();
+      stopWriteForeground?.();
       stopCapability();
     };
     // Exactly the registration's captured actor, selection, connection and profile inputs own this check.
@@ -350,12 +384,20 @@ export function CustomerDirectoryFeaturesHost({
       }),
       authority: createCustomerFeaturesAuthority(current),
       isCurrent: current,
-      readOnlyLifetime: true as const,
-      canWrite: () => false,
+      ...(writeAdmitted && onReloadProfile
+        ? { committedAuthorityLifetime: true as const }
+        : { readOnlyLifetime: true as const }),
+      canWrite: () => Boolean(onReloadProfile && current() && stagedWriteCurrent()),
       onReload: () => {
         if (!current()) return;
         registration.retire();
-        void capabilities.refresh();
+        if (writeAdmitted && onReloadProfile) {
+          // The directory owns a new selected-profile opening and authoritative list/detail reads.
+          // Never replay the previous patch or tag review, even if its response was lost.
+          onReloadProfile();
+        } else {
+          void capabilities.refresh();
+        }
       },
     });
     // Every new registration creates new immutable clients/openings; never retarget a retained one.

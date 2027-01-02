@@ -1,4 +1,4 @@
-import { Text } from '@repo/ui';
+import { Button, Text } from '@repo/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
@@ -134,9 +134,16 @@ function CustomerDirectoryReads({
   // Counts each time a profile is opened, so every opening gets its own erasure impact review and reads.
   const [opening, setOpening] = useState(0);
   const profileSerial = useRef(0);
+  type FeatureReload = { serial: number; pending: boolean };
+  const featureReload = useRef<FeatureReload | null>(null);
+  const [reloadState, setReloadState] = useState<FeatureReload | null>(null);
   /** Retire the previous profile synchronously, before a held callback can use its feature proof. */
   function advanceProfile() {
     profileSerial.current += 1;
+    if (featureReload.current) {
+      featureReload.current = null;
+      setReloadState(null);
+    }
     setOpening(profileSerial.current);
   }
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null);
@@ -168,6 +175,7 @@ function CustomerDirectoryReads({
       selectedId === null ||
       !isVisitCurrent() ||
       profileSerial.current !== opening ||
+      featureReload.current !== null ||
       openedOrder.current !== null ||
       !screenFocused ||
       !(isScreenFocused?.(screenFocusGeneration) ?? true)
@@ -177,6 +185,7 @@ function CustomerDirectoryReads({
     return (
       state?.status === 'success' &&
       state.fetchStatus === 'idle' &&
+      !state.isInvalidated &&
       state.data === detail.data &&
       state.data?.customerId === selectedId
     );
@@ -191,6 +200,64 @@ function CustomerDirectoryReads({
     visitKey,
     detail.data,
   ]);
+
+  /** A new write opening waits for both actual canonical route reads. The ref closes the
+   * previous opening synchronously, and an earlier reload cannot release a later one. */
+  function reloadSelectedFeatures(retry: FeatureReload | null = null) {
+    if (
+      selectedId === null ||
+      (retry
+        ? featureReload.current !== retry ||
+          retry.pending ||
+          !isCurrent() ||
+          profileSerial.current !== opening ||
+          !screenFocused ||
+          !(isScreenFocused?.(screenFocusGeneration) ?? true)
+        : !featureProfileCurrent())
+    )
+      return;
+    advanceProfile();
+    const token: FeatureReload = { serial: profileSerial.current, pending: true };
+    featureReload.current = token;
+    setReloadState(token);
+    function finish(success: boolean) {
+      if (
+        featureReload.current !== token ||
+        profileSerial.current !== token.serial ||
+        !isVisitCurrent()
+      )
+        return;
+      const next = success ? null : { serial: token.serial, pending: false };
+      featureReload.current = next;
+      setReloadState(next);
+    }
+    void Promise.all([detail.refetch(), list.refetch()]).then(
+      ([detailResult, listResult]) => {
+        const detailState = queryClient.getQueryState<CustomerDetail>([
+          ...visitKey,
+          'detail',
+          selectedId,
+        ]);
+        const listState = queryClient.getQueryState([...visitKey, 'list', search]);
+        finish(
+          Boolean(
+            detailResult.isSuccess &&
+            listResult.isSuccess &&
+            detailState?.status === 'success' &&
+            detailState.fetchStatus === 'idle' &&
+            !detailState.isInvalidated &&
+            detailState.data === detailResult.data &&
+            detailState.data?.customerId === selectedId &&
+            listState?.status === 'success' &&
+            listState.fetchStatus === 'idle' &&
+            !listState.isInvalidated &&
+            listState.data === listResult.data
+          )
+        );
+      },
+      () => finish(false)
+    );
+  }
 
   // The route's epoch records even a batched blur/refocus that never commits an unfocused render.
   // Standalone callers without a navigator epoch retain their committed boolean transition behavior.
@@ -378,10 +445,26 @@ function CustomerDirectoryReads({
               }
               onOrderFocusReturned={finishOrderFocusReturn}
             />
+            {reloadState && selectedId !== null && screenFocused ? (
+              <View className="gap-2">
+                {reloadState.pending ? (
+                  <Text accessibilityRole="progressbar">Refreshing customer details…</Text>
+                ) : (
+                  <>
+                    <Text>Customer details could not be refreshed.</Text>
+                    <Button
+                      label="Retry customer details refresh"
+                      onPress={() => reloadSelectedFeatures(reloadState)}
+                    />
+                  </>
+                )}
+              </View>
+            ) : null}
             {/* Counts belong only to a profile that loaded for the selected customer and is not being re-read. */}
             {selectedId !== null &&
             detail.isSuccess &&
             !detail.isFetching &&
+            !reloadState &&
             detail.data.customerId === selectedId ? (
               <>
                 {FeatureHost && screenFocused ? (
@@ -394,6 +477,7 @@ function CustomerDirectoryReads({
                     actorBinding={featureActor}
                     connectionOverride={featureConnection}
                     isErasureVisitCurrent={isErasureVisitCurrent}
+                    onReloadProfile={() => reloadSelectedFeatures()}
                   />
                 ) : null}
               </>

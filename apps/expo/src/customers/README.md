@@ -98,3 +98,12 @@ workspace stack registers the `customers` screen. The sidebar row (wide web) and
 (below the laptop width) navigate to the route and are selected while it is open. The row and tab stay
 visible for every member: the route itself refuses a workspace without the customer visibility
 permission and reads nothing. Covered by `__tests__/shell/customersNavigation.test.tsx`.
+
+## Staged selected-profile metadata writes
+
+`StagedCustomerDirectoryRoute` provides the actual directory's controlled profile editor and tag association flow only when an explicit, positive, monotonic staged admission is supplied. The ordinary app route supplies nothing, remains read-only and performs no write-only suggestion read. This is a testable composition, not a production gate or new authorization. The real server independently rechecks its existing write gate, actor, permissions, target and customer version.
+
+- The root/session/selection/current profile and exact member proof, positive connection, foreground, focus and staged-admission generations must all remain current at dispatch and after native credential acquisition. A retired opening cannot revive through ABA.
+- Only display name/location metadata and seller-confirmed tag links/additions/removals are supported. No identity, phone, email, notes mutation, global tag deletion or rename, balances or erasure policy.
+- The profile and assigned tags must have the same canonical customer version. The shared local claim serializes writes and paging; conflicts, malformed/uncertain results and successful writes require a fresh read. The explicit reload retires old editors and refreshes actual directory detail/list before opening a fresh actor-bound revision. The old patch/review is never automatically replayed. A no-op is not a historical receipt.
+- Synthetic actual mounted route tests exercise the staged path; there is no production enablement, live data or physical-device claim.

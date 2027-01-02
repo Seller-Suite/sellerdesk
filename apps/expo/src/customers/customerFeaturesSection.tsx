@@ -36,6 +36,8 @@ type Opening = Readonly<{
   authority: CustomerFeaturesAuthority;
   /** Irreversible read-only host declaration: a fresh effect may never acquire a write gate. */
   readOnlyLifetime?: true;
+  /** The real staged route supplies a new exact committed lifetime for every mount. */
+  committedAuthorityLifetime?: true;
   // Actual route must provide fresh permission and actor/selection/connection proof at dispatch.
   isCurrent: () => boolean;
   canWrite: () => boolean;
@@ -110,13 +112,16 @@ function OpeningSection({ opening }: { opening: Opening }) {
   }, [authorizedNow, gate]);
   useLayoutEffect(() => {
     const controller = new AbortController();
-    // Read-only openings can be replayed by StrictMode. Each committed effect owns a fresh
-    // authority; the externally supplied write gate remains unchanged for staged write consumers.
-    const readOnly = opening.readOnlyLifetime === true;
+    // Real route openings can be replayed by StrictMode. Each committed effect owns a fresh
+    // authority; generic consumers without a committed lifetime retain their external gate.
+    const ownLifetime =
+      opening.readOnlyLifetime === true || opening.committedAuthorityLifetime === true;
     const captured: Lifetime = {
       id: ++nextReadLifetimeId,
       controller,
-      gate: readOnly ? createCustomerFeaturesAuthority(() => lifetimeCurrent()) : opening.authority,
+      gate: ownLifetime
+        ? createCustomerFeaturesAuthority(() => lifetimeCurrent())
+        : opening.authority,
     };
     function lifetimeCurrent() {
       return (
@@ -147,7 +152,7 @@ function OpeningSection({ opening }: { opening: Opening }) {
             readWorkspaceTagPage(
               opening.tags.client,
               opening.tags,
-              live,
+              () => live() && canWrite(),
               undefined,
               controller.signal
             )
@@ -204,7 +209,8 @@ function OpeningSection({ opening }: { opening: Opening }) {
     if (!cursor) return;
     paging.current = true;
     setBusyPage(true);
-    const live = () => current() && gate.getSnapshot() === 'ready';
+    const live = () =>
+      current() && gate.getSnapshot() === 'ready' && (kind !== 'suggestions' || canWrite());
     try {
       if (kind === 'assigned') {
         const next = await readCustomerTagPage(opening.tags.client, opening.tags, live, cursor);
@@ -317,11 +323,15 @@ function OpeningSection({ opening }: { opening: Opening }) {
         </View>
       )}
       <CustomerTagsEditor
-        key={`tags:${opening.readOnlyLifetime ? lifetime.id : opening.id}`}
+        key={`tags:${opening.readOnlyLifetime || opening.committedAuthorityLifetime ? lifetime.id : opening.id}`}
         actor={pages.assigned.actor}
         customerId={opening.tags.customerId}
         customerVersion={pages.profile.version}
-        visitId={opening.readOnlyLifetime ? `${opening.id}:${lifetime.id}` : opening.id}
+        visitId={
+          opening.readOnlyLifetime || opening.committedAuthorityLifetime
+            ? `${opening.id}:${lifetime.id}`
+            : opening.id
+        }
         assigned={pages.assigned.items}
         suggestions={pages.suggestions?.items ?? []}
         assignedHasMore={Boolean(pages.assigned.nextCursor)}
