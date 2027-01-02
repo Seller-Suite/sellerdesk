@@ -245,8 +245,10 @@ function RootSessionRoutes({
       captureUnauthorized: () =>
         isProofCurrent(store.getSnapshot()) ? captureRegisteredSessionRecheck() : undefined,
     };
-    const client = createApiClient(apiUrl, { auth });
-    const receiptHealthClient = createActorBoundReceiptHealthClient(apiUrl, { auth });
+    const options = Object.freeze({ auth: Object.freeze(auth) });
+    const client = createApiClient(apiUrl, options);
+    const receiptHealthClient = createActorBoundReceiptHealthClient(apiUrl, options);
+    const transport = Object.freeze({ client, baseUrl: apiUrl, options });
     // Native connection evidence belongs to this settled identity/provider lifetime.
     // Guests keep the existing auth flow, including an offline sign-out transition.
     const connectivity =
@@ -256,6 +258,7 @@ function RootSessionRoutes({
     return {
       client,
       receiptHealthClient,
+      transport,
       connectivity,
       isProofCurrent,
       activate: () => {
@@ -294,7 +297,11 @@ function RootSessionRoutes({
       <ApiClientProvider client={binding.client}>
         <ReceiptHealthClientProvider client={binding.receiptHealthClient}>
           <ThemeProvider value={getNavigationTheme(mode)}>
-            <RootSessionDispatchProvider proof={activeProof} isCurrent={binding.isProofCurrent}>
+            <RootSessionDispatchProvider
+              proof={activeProof}
+              isCurrent={binding.isProofCurrent}
+              transport={binding.transport}
+            >
               <WorkspaceSelectionHostProvider
                 client={binding.client}
                 isSettled={activeProof !== undefined}

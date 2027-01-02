@@ -7,6 +7,7 @@ import { AppState, Platform } from 'react-native';
 import type { NativeConnectionProof } from '@/providers/types';
 
 import RootLayout from '@/app/_layout';
+import type { RootSessionTransport } from '@/auth/rootSessionDispatch';
 import type { SessionAuthorityInput } from '@/auth/utils';
 
 type TestSession = SessionAuthorityInput & { refetch: () => Promise<void> };
@@ -27,6 +28,7 @@ let mockSession: TestSession;
 let mockHookSnapshot: TestSession | undefined;
 type Probe = {
   client: ApiClient;
+  transport: RootSessionTransport | undefined;
   queryClient: QueryClient;
   settled: boolean;
   localMarker: string;
@@ -137,6 +139,7 @@ jest.mock('expo-router', () => {
   const { useApiClient } = jest.requireActual('@repo/api-client');
   const { useQueryClient } = jest.requireActual('@tanstack/react-query');
   const { useNativeConnectionProof } = jest.requireActual('@/providers/queryProvider');
+  const { useRootSessionDispatch } = jest.requireActual('@/auth/rootSessionDispatch');
   const { useWorkspaceSelectionSettled } = jest.requireActual('@/shell/workspaceSelectionHost');
   function Stack({ children }: PropsWithChildren) {
     return <>{children}</>;
@@ -146,6 +149,7 @@ jest.mock('expo-router', () => {
   };
   Stack.Screen = function Screen({ name }: { name: string }) {
     const client = useApiClient();
+    const transport = useRootSessionDispatch()?.transport;
     const queryClient = useQueryClient();
     const settled = useWorkspaceSelectionSettled();
     const connection = useNativeConnectionProof();
@@ -155,8 +159,8 @@ jest.mock('expo-router', () => {
       if (name === '(workspace)') mockPrivateMounts += 1;
     }, [name]);
     useEffect(() => {
-      mockProbes.set(name, { client, queryClient, settled, localMarker, connection });
-    }, [client, connection, localMarker, name, queryClient, settled]);
+      mockProbes.set(name, { client, transport, queryClient, settled, localMarker, connection });
+    }, [client, connection, localMarker, name, queryClient, settled, transport]);
     return (
       <View>
         <Text>{`screen:${name}`}</Text>
@@ -314,6 +318,11 @@ describe('mounted root session bootstrap', () => {
   it('keeps same-auth state/client/query owner across pending, missing and failed refresh, hides private content and refuses event-time transport', async () => {
     await render(<RootLayout />);
     const original = await waitForWorkspace();
+    expect(original.transport?.client).toBe(original.client);
+    expect(original.transport?.baseUrl).toBe('https://api.example.test');
+    expect(original.transport?.options.auth?.usesBrowserCookies).toBe(false);
+    const requestCurrent = original.transport?.options.auth?.captureRequestCurrent?.();
+    expect(requestCurrent?.()).toBe(true);
     await fireEvent.press(screen.getByRole('button', { name: 'mark (workspace)' }));
     await act(async () => {
       original.queryClient.setQueryData(['synthetic-uncertain-write'], { key: 'same-key' });
@@ -344,6 +353,9 @@ describe('mounted root session bootstrap', () => {
     await act(async () => publish(signedIn()));
     const recovered = await waitForWorkspace();
     expect(recovered.client).toBe(original.client);
+    expect(recovered.transport).toBe(original.transport);
+    expect(requestCurrent?.()).toBe(false);
+    expect(recovered.transport?.options.auth?.captureRequestCurrent?.()()).toBe(true);
     expect(recovered.connection).toBe(original.connection);
     expect(recovered.queryClient).toBe(original.queryClient);
     expect(recovered.localMarker).toBe('uncertain');
