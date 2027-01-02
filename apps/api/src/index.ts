@@ -3,6 +3,8 @@ import { createBusinessSettingsRoutes } from './modules/businessSettings/routes'
 import { updateBusinessSettings } from './modules/businessSettings/updateBusinessSettings';
 import { createAdmissionBudget } from './modules/inbox/admissionBudget';
 import { createOutbound } from './modules/inbox/outbound';
+import { createInboxLinkedCustomerRoutes } from './modules/inbox/customerPanel/routes';
+import { readLinkedCustomer } from './modules/inbox/customerPanel/readLinkedCustomer';
 import { createInboxRoutes } from './modules/inbox/routes';
 import { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
 import { createQuickReplyReadRoutes } from './modules/quickReplies/routes';
@@ -155,6 +157,12 @@ const loops = createInboxLoops({
   startDrain: () => startDrain(db),
   senderDeps,
   startSender: startOutboxSender,
+});
+const inboxLinkedCustomerRoutes = createInboxLinkedCustomerRoutes({
+  getSessionUser: workspaceDependencies.getSessionUser,
+  findMembership: workspaceDependencies.findMembership,
+  getSession,
+  readSummary: (request) => readLinkedCustomer(db, request),
 });
 const inboxRoutes = createInboxRoutes({
   db,
@@ -313,6 +321,7 @@ const app = createApp({
   corsOrigins,
   authHandler: authRouter,
   inboxRoutes,
+  inboxLinkedCustomerRoutes,
   templateChooserRoutes,
   quickReplyReadRoutes,
   receiptHealthRoutes,

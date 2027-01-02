@@ -13,6 +13,7 @@ export function createApp({
   corsOrigins,
   authHandler,
   inboxRoutes,
+  inboxLinkedCustomerRoutes = new Hono<WorkspaceContext>(),
   templateChooserRoutes = new Hono<WorkspaceContext>(),
   quickReplyReadRoutes = new Hono<WorkspaceContext>(),
   productRoutes,
@@ -40,6 +41,7 @@ export function createApp({
     .get('/health', (c) => c.json({ status: 'ok' }))
     .route('/webhooks/meta', webhookRoutes)
     .route(AUTH_BASE_PATH, authHandler)
+    .route('/', inboxLinkedCustomerRoutes)
     .route('/', inboxRoutes)
     .route('/', templateChooserRoutes)
     .route('/', quickReplyReadRoutes)

@@ -159,3 +159,5 @@ export * from './quickReplies';
 export * from './operationRecovery';
 
 export * from './actorBoundTemplatePreview';
+
+export * from './inboxLinkedCustomer';

@@ -268,6 +268,7 @@ export function ReceivedInbox({ scope, selectionMemory }: ReceivedInboxProps) {
             <ConversationDetail
               key={`${scope.workspaceId}:${selectedId}:${selection?.generation}`}
               conversationId={selectedId}
+              wide={isWide}
               isOpeningCurrent={() =>
                 mountedSelection.current &&
                 selectionRef.current === selection &&
