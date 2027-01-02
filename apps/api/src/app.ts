@@ -73,3 +73,5 @@ export type { CustomerTagsAppType } from './modules/customerTags/routes';
 export type { QuickReplyReadAppType } from './modules/quickReplies/routes';
 
 export type { OperationRecoveryAppType } from './modules/operationRecovery/routes';
+
+export type { ActorBoundTemplatePreviewAppType } from './modules/inbox/templateChooser/actorBoundRoutes';

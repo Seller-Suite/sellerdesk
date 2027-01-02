@@ -68,72 +68,82 @@ export function listApprovedTemplates(
   return db.transaction(
     async (tx) => {
       await authorizeTemplateReader(tx, actor);
-      const [channel] = await tx
-        .select({ id: channels.id, type: channels.type, status: channels.status })
-        .from(channels)
-        .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, channelId)));
-      if (!channel || channel.type !== TEMPLATE_CHANNEL_TYPE) throw new Error('channel_not_found');
-      const scope = and(
-        eq(templates.workspaceId, workspaceId),
-        eq(templates.channelId, channelId),
-        eq(templates.status, APPROVED_TEMPLATE_STATUS)
-      );
-      const search = filters.q ? containsPattern(filters.q) : undefined;
-      const rows = await tx
-        .select({
-          id: templates.id,
-          name: templates.name,
-          language: templates.language,
-          category: templates.category,
-          components: templates.components,
-          updatedAt: templates.updatedAt,
-        })
-        .from(templates)
-        .where(
-          and(
-            scope,
-            filters.name ? eq(templates.name, filters.name) : undefined,
-            filters.language ? eq(templates.language, filters.language) : undefined,
-            search
-              ? sql`(${templates.name} ilike ${search} escape '\\' or exists (
-                  select 1 from jsonb_array_elements(
-                    case when jsonb_typeof(${templates.components}) = 'array'
-                      then ${templates.components} else '[]'::jsonb end
-                  ) as part
-                  where jsonb_typeof(part -> 'text') = 'string'
-                    and (part ->> 'text') ilike ${search} escape '\\'
-                ))`
-              : undefined,
-            filters.after
-              ? sql`(${templates.name}, ${templates.language}) > (${filters.after.n}, ${filters.after.l})`
-              : undefined
-          )
-        )
-        .orderBy(asc(templates.name), asc(templates.language))
-        .limit(filters.limit + 1);
-      const page = rows.slice(0, filters.limit);
-      const last = page.at(-1);
-      const languages = await tx
-        .selectDistinct({ language: templates.language })
-        .from(templates)
-        .where(scope)
-        .orderBy(asc(templates.language))
-        .limit(MAX_LANGUAGES);
-      const [synced] = await tx
-        .select({ at: sql<string | null>`max(${templates.lastSyncedAt})` })
-        .from(templates)
-        .where(and(eq(templates.workspaceId, workspaceId), eq(templates.channelId, channelId)));
-      return {
-        channel: { id: channel.id, type: TEMPLATE_CHANNEL_TYPE, status: channel.status },
-        items: page.map(describeTemplate),
-        cursor:
-          rows.length > filters.limit && last
-            ? encodeTemplateCursor({ n: last.name, l: last.language })
-            : null,
-        languages: languages.map((row) => row.language),
-        lastSyncedAt: synced?.at ? new Date(synced.at).toISOString() : null,
-      };
+      return readApprovedTemplatePage(tx, workspaceId, channelId, filters);
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
+}
+
+/** The original approved-template projection, shared by the legacy reader and the actor-bound preview. */
+export async function readApprovedTemplatePage(
+  tx: Parameters<Parameters<Database['transaction']>[0]>[0],
+  workspaceId: string,
+  channelId: string,
+  filters: TemplateFilters
+): Promise<TemplateChooserResponse> {
+  const [channel] = await tx
+    .select({ id: channels.id, type: channels.type, status: channels.status })
+    .from(channels)
+    .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, channelId)));
+  if (!channel || channel.type !== TEMPLATE_CHANNEL_TYPE) throw new Error('channel_not_found');
+  const scope = and(
+    eq(templates.workspaceId, workspaceId),
+    eq(templates.channelId, channelId),
+    eq(templates.status, APPROVED_TEMPLATE_STATUS)
+  );
+  const search = filters.q ? containsPattern(filters.q) : undefined;
+  const rows = await tx
+    .select({
+      id: templates.id,
+      name: templates.name,
+      language: templates.language,
+      category: templates.category,
+      components: templates.components,
+      updatedAt: templates.updatedAt,
+    })
+    .from(templates)
+    .where(
+      and(
+        scope,
+        filters.name ? eq(templates.name, filters.name) : undefined,
+        filters.language ? eq(templates.language, filters.language) : undefined,
+        search
+          ? sql`(${templates.name} ilike ${search} escape '\\' or exists (
+              select 1 from jsonb_array_elements(
+                case when jsonb_typeof(${templates.components}) = 'array'
+                  then ${templates.components} else '[]'::jsonb end
+              ) as part
+              where jsonb_typeof(part -> 'text') = 'string'
+                and (part ->> 'text') ilike ${search} escape '\\'
+            ))`
+          : undefined,
+        filters.after
+          ? sql`(${templates.name}, ${templates.language}) > (${filters.after.n}, ${filters.after.l})`
+          : undefined
+      )
+    )
+    .orderBy(asc(templates.name), asc(templates.language))
+    .limit(filters.limit + 1);
+  const page = rows.slice(0, filters.limit);
+  const last = page.at(-1);
+  const languages = await tx
+    .selectDistinct({ language: templates.language })
+    .from(templates)
+    .where(scope)
+    .orderBy(asc(templates.language))
+    .limit(MAX_LANGUAGES);
+  const [synced] = await tx
+    .select({ at: sql<string | null>`max(${templates.lastSyncedAt})` })
+    .from(templates)
+    .where(and(eq(templates.workspaceId, workspaceId), eq(templates.channelId, channelId)));
+  return {
+    channel: { id: channel.id, type: TEMPLATE_CHANNEL_TYPE, status: channel.status },
+    items: page.map(describeTemplate),
+    cursor:
+      rows.length > filters.limit && last
+        ? encodeTemplateCursor({ n: last.name, l: last.language })
+        : null,
+    languages: languages.map((row) => row.language),
+    lastSyncedAt: synced?.at ? new Date(synced.at).toISOString() : null,
+  };
 }
