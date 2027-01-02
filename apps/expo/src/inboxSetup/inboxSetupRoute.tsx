@@ -21,14 +21,18 @@ import { useBrowserConnection } from './useIsOnline';
 export function InboxSetupRoute({
   memberAuthority,
   reader,
+  readConnection,
 }: {
   memberAuthority: ReadinessMemberAuthority;
   reader: ReadinessActorSnapshotReader | null;
+  /** Exact native read connection from the actual focused Channel authority. */
+  readConnection?: { online: boolean; epoch: number; isCurrent: (epoch: number) => boolean };
 }) {
   const session = authClient.useSession();
   const selection = useWorkspaceContext();
   const client = useApiClient();
-  const connection = useBrowserConnection();
+  const browserConnection = useBrowserConnection();
+  const connection = readConnection ?? browserConnection;
   const queryClient = useQueryClient();
   // A refusal means the access this app holds is stale, so refresh the workspace list once.
   const refreshAccess = useCallback(() => {
