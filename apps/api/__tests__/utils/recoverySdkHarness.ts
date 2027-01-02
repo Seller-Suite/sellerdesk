@@ -47,6 +47,7 @@ export function createRecoveryReadHarness(
     getSessionUser,
     findMembership,
     enabled: options.enabled ?? true,
+    isPrepareKindEnabled: (candidate) => candidate === kind,
     prepareOperation,
     readOperationStatus,
     fenceOperation,

@@ -5,6 +5,7 @@ import {
   operationRecoveryPrepareRequestSchema,
   operationRecoveryReconcileRequestSchema,
   roleHasPermission,
+  type OperationRecoveryKind,
   type OperationRecoveryResponse,
 } from '@repo/contracts';
 import type { Database } from '@repo/database';
@@ -38,6 +39,10 @@ type Dependencies = OperationRecoveryServices & {
   findMembership: WorkspaceMembershipFinder;
   /** Only a verified synthetic test or explicitly reviewed all-writer integration may enable the route. */
   enabled?: boolean;
+  /** Stop new prepares while preserving existing receipt resolution; cannot override disabled. */
+  prepareEnabled?: boolean;
+  /** Optional trusted per-kind write gate; never applied to status or fence. */
+  isPrepareKindEnabled?: (kind: OperationRecoveryKind) => boolean;
 };
 
 /** Read only trusted middleware identity and permissions; claim fields are preconditions. */
@@ -64,23 +69,26 @@ export function createOperationRecoveryRoutes({
   readOperationStatus,
   fenceOperation,
   enabled = false,
+  prepareEnabled = enabled,
+  isPrepareKindEnabled = () => false,
 }: Dependencies) {
   const privateResponse = createMiddleware<WorkspaceContext>(async (c, next) => {
     c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
     await next();
   });
-  const requireEnabled = createMiddleware<WorkspaceContext>(async (c, next) => {
-    if (!enabled) {
-      return jsonError(
-        c,
-        503,
-        API_ERROR_CODES.SERVICE_UNAVAILABLE,
-        'Operation recovery is unavailable.'
-      );
-    }
-    await next();
-    return undefined;
-  });
+  const requireEnabled = (allowed: boolean) =>
+    createMiddleware<WorkspaceContext>(async (c, next) => {
+      if (!allowed) {
+        return jsonError(
+          c,
+          503,
+          API_ERROR_CODES.SERVICE_UNAVAILABLE,
+          'Operation recovery is unavailable.'
+        );
+      }
+      await next();
+      return undefined;
+    });
   const invalid = (c: Context) =>
     jsonError(c, 422, API_ERROR_CODES.VALIDATION_FAILED, 'Invalid operation recovery request.');
   /** Never interpret or retain a token in the URL; accept the strict JSON media type only. */
@@ -124,115 +132,143 @@ export function createOperationRecoveryRoutes({
     return c.json(result, 200);
   }
 
-  return new Hono<WorkspaceContext>()
-    .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/operation-recovery`)
-    .onError((error, c) => {
-      c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
-      if (error instanceof OperationRecoveryError) {
-        if (error.kind === 'forbidden') return forbidden(c);
-        if (error.kind === 'invalid') return invalid(c);
-        return jsonError(
-          c,
-          409,
-          API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
-          'Operation recovery is unavailable.'
-        );
-      }
-      if (error instanceof HTTPException)
+  return (
+    new Hono<WorkspaceContext>()
+      .basePath(`${WORKSPACES_BASE_PATH}/:workspaceId/operation-recovery`)
+      .onError((error, c) => {
+        c.header('Cache-Control', PRIVATE_CACHE_CONTROL);
+        if (error instanceof OperationRecoveryError) {
+          if (error.kind === 'forbidden') return forbidden(c);
+          if (error.kind === 'invalid') return invalid(c);
+          return jsonError(
+            c,
+            409,
+            API_ERROR_CODES.IDEMPOTENCY_CONFLICT,
+            'Operation recovery is unavailable.'
+          );
+        }
+        if (error instanceof HTTPException)
+          return c.json(
+            { error: { code: ERROR_CODES.HTTP_ERROR, message: 'Request failed' } },
+            error.status
+          );
         return c.json(
-          { error: { code: ERROR_CODES.HTTP_ERROR, message: 'Request failed' } },
-          error.status
+          { error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Something went wrong' } },
+          500
         );
-      return c.json(
-        { error: { code: ERROR_CODES.INTERNAL_ERROR, message: 'Something went wrong' } },
-        500
-      );
-    })
-    .use(
-      '*',
-      privateResponse,
-      requireNoQuery,
-      requireAuth(getSessionUser),
-      requireWorkspace(findMembership),
-      requireEnabled,
-      requireJsonType
-    )
-    .post(
-      '/prepare',
-      bodyLimit({
-        maxSize: 2048,
-        onError: (c) =>
-          jsonError(
-            c,
-            413,
-            API_ERROR_CODES.PAYLOAD_TOO_LARGE,
-            'Invalid operation recovery request.'
-          ),
-      }),
-      requireJsonBody,
-      zValidator('json', operationRecoveryPrepareRequestSchema, (r, c) => {
-        if (!r.success) return invalid(c);
-        return undefined;
-      }),
-      async (c) => {
-        const actor = actorFor(c);
-        const { expectedMemberId, kind, ...token } = c.req.valid('json');
-        if (expectedMemberId !== actor.memberId) return notFound(c);
-        const fresh = await getSessionUser(c.req.raw.headers);
-        if (fresh?.id !== actor.userId) return unauthorized(c);
-        return release(c, actor, await prepareOperation(db, actor, kind, token));
-      }
-    )
-    .post(
-      '/status',
-      bodyLimit({
-        maxSize: 2048,
-        onError: (c) =>
-          jsonError(
-            c,
-            413,
-            API_ERROR_CODES.PAYLOAD_TOO_LARGE,
-            'Invalid operation recovery request.'
-          ),
-      }),
-      requireJsonBody,
-      zValidator('json', operationRecoveryReconcileRequestSchema, (r, c) => {
-        if (!r.success) return invalid(c);
-        return undefined;
-      }),
-      async (c) => {
-        const actor = actorFor(c);
-        const { expectedMemberId, ...token } = c.req.valid('json');
-        if (expectedMemberId !== actor.memberId) return notFound(c);
-        return release(c, actor, await readOperationStatus(db, actor, token));
-      }
-    )
-    .post(
-      '/fence',
-      bodyLimit({
-        maxSize: 2048,
-        onError: (c) =>
-          jsonError(
-            c,
-            413,
-            API_ERROR_CODES.PAYLOAD_TOO_LARGE,
-            'Invalid operation recovery request.'
-          ),
-      }),
-      requireJsonBody,
-      zValidator('json', operationRecoveryReconcileRequestSchema, (r, c) => {
-        if (!r.success) return invalid(c);
-        return undefined;
-      }),
-      async (c) => {
-        const actor = actorFor(c);
-        const { expectedMemberId, ...token } = c.req.valid('json');
-        if (expectedMemberId !== actor.memberId) return notFound(c);
-        const fresh = await getSessionUser(c.req.raw.headers);
-        if (fresh?.id !== actor.userId) return unauthorized(c);
-        return release(c, actor, await fenceOperation(db, actor, token));
-      }
-    );
+      })
+      // Scope middleware to our exact routes so a separately staged dispatch router can coexist.
+      .use(
+        '/prepare',
+        privateResponse,
+        requireNoQuery,
+        requireAuth(getSessionUser),
+        requireWorkspace(findMembership),
+        requireEnabled(enabled && prepareEnabled),
+        requireJsonType
+      )
+      .use(
+        '/status',
+        privateResponse,
+        requireNoQuery,
+        requireAuth(getSessionUser),
+        requireWorkspace(findMembership),
+        requireEnabled(enabled),
+        requireJsonType
+      )
+      .use(
+        '/fence',
+        privateResponse,
+        requireNoQuery,
+        requireAuth(getSessionUser),
+        requireWorkspace(findMembership),
+        requireEnabled(enabled),
+        requireJsonType
+      )
+      .post(
+        '/prepare',
+        bodyLimit({
+          maxSize: 2048,
+          onError: (c) =>
+            jsonError(
+              c,
+              413,
+              API_ERROR_CODES.PAYLOAD_TOO_LARGE,
+              'Invalid operation recovery request.'
+            ),
+        }),
+        requireJsonBody,
+        zValidator('json', operationRecoveryPrepareRequestSchema, (r, c) => {
+          if (!r.success) return invalid(c);
+          return undefined;
+        }),
+        async (c) => {
+          const actor = actorFor(c);
+          const { expectedMemberId, kind, ...token } = c.req.valid('json');
+          if (expectedMemberId !== actor.memberId) return notFound(c);
+          const fresh = await getSessionUser(c.req.raw.headers);
+          if (fresh?.id !== actor.userId) return unauthorized(c);
+          if (isPrepareKindEnabled(kind) !== true)
+            return jsonError(
+              c,
+              503,
+              API_ERROR_CODES.SERVICE_UNAVAILABLE,
+              'Operation recovery is unavailable.'
+            );
+          return release(c, actor, await prepareOperation(db, actor, kind, token));
+        }
+      )
+      .post(
+        '/status',
+        bodyLimit({
+          maxSize: 2048,
+          onError: (c) =>
+            jsonError(
+              c,
+              413,
+              API_ERROR_CODES.PAYLOAD_TOO_LARGE,
+              'Invalid operation recovery request.'
+            ),
+        }),
+        requireJsonBody,
+        zValidator('json', operationRecoveryReconcileRequestSchema, (r, c) => {
+          if (!r.success) return invalid(c);
+          return undefined;
+        }),
+        async (c) => {
+          const actor = actorFor(c);
+          const { expectedMemberId, ...token } = c.req.valid('json');
+          if (expectedMemberId !== actor.memberId) return notFound(c);
+          return release(c, actor, await readOperationStatus(db, actor, token));
+        }
+      )
+      .post(
+        '/fence',
+        bodyLimit({
+          maxSize: 2048,
+          onError: (c) =>
+            jsonError(
+              c,
+              413,
+              API_ERROR_CODES.PAYLOAD_TOO_LARGE,
+              'Invalid operation recovery request.'
+            ),
+        }),
+        requireJsonBody,
+        zValidator('json', operationRecoveryReconcileRequestSchema, (r, c) => {
+          if (!r.success) return invalid(c);
+          return undefined;
+        }),
+        async (c) => {
+          const actor = actorFor(c);
+          const { expectedMemberId, ...token } = c.req.valid('json');
+          if (expectedMemberId !== actor.memberId) return notFound(c);
+          const fresh = await getSessionUser(c.req.raw.headers);
+          if (fresh?.id !== actor.userId) return unauthorized(c);
+          return release(c, actor, await fenceOperation(db, actor, token));
+        }
+      )
+  );
 }
 
 export type OperationRecoveryAppType = ReturnType<typeof createOperationRecoveryRoutes>;
