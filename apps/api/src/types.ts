@@ -12,6 +12,7 @@ import type { createOrderPaymentRoutes } from './modules/orderPayments/routes';
 import type { createOrderReturnRoutes } from './modules/orderReturns/routes';
 import type { createInboxRoutes } from './modules/inbox/routes';
 import type { createTemplateChooserRoutes } from './modules/inbox/templateChooser/routes';
+import type { createQuickReplyReadRoutes } from './modules/quickReplies/routes';
 import type {
   createActorBoundReceiptHealthRoutes,
   createReceiptHealthRoutes,
@@ -29,6 +30,7 @@ export type AppDependencies = {
   authHandler: ReturnType<typeof createAuthRouter>;
   inboxRoutes: ReturnType<typeof createInboxRoutes>;
   templateChooserRoutes?: ReturnType<typeof createTemplateChooserRoutes>;
+  quickReplyReadRoutes?: ReturnType<typeof createQuickReplyReadRoutes>;
   productRoutes: ReturnType<typeof createProductRoutes>;
   workspaceRoutes: ReturnType<typeof createWorkspaceRoutes>;
   businessSettingsRoutes?: ReturnType<typeof createBusinessSettingsRoutes>;

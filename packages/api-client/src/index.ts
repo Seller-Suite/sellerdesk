@@ -154,4 +154,6 @@ export * from './customerNotes';
 
 export * from './inboxOutbound';
 
+export * from './quickReplies';
+
 export * from './operationRecovery';
